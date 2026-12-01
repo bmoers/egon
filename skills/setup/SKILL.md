@@ -21,6 +21,11 @@ propose each fix, and you carry out a fix only after the person said yes to exac
      `brew install terminal-notifier`) and run it after the yes. For Node, ask first how the
      person manages versions (mise, nvm, fnm, asdf, Homebrew) and use that tool's command for
      Node 22.18 or later; do not assume Homebrew.
+   - **terminal-notifier's permission,** when doctor's `fix` for `notifications` says to
+     launch its app once: macOS asks for the permission only after the app has run. Run that
+     `open -n …` command after a yes; macOS shows its prompt. The person allows notifications
+     and sets the alert style to Banners in System Settings > Notifications > terminal-notifier.
+     Then run doctor again and offer `${CLAUDE_PLUGIN_ROOT}/bin/egon notify-test`.
    - **Ignore the local files:** append `.egon/` and `.claude/egon.local.md` to
      `.git/info/exclude` of the repository (the path doctor names), never to `.gitignore`.
    - **Local settings:** create `.claude/egon.local.md` from

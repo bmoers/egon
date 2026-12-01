@@ -1,6 +1,6 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadConfig } from '../core/config.ts';
 import { codeownersGaps, doctor, formatChecks, type Check } from '../core/doctor.ts';
@@ -14,7 +14,7 @@ import { makeRepo } from './helpers/repo.ts';
 
 const LOCAL_OK = '---\nclaude_token: keychain\nclaude_token_created: 2026-12-01\nchannels:\n  local:\n    notify: "off"\n---\n';
 
-async function setup(t: TestContext, options: { local?: string; profile?: string; files?: Record<string, string>; exclude?: boolean; token?: string; http?: Fetch } = {}) {
+async function setup(t: TestContext, options: { local?: string; profile?: string; files?: Record<string, string>; exclude?: boolean; token?: string; http?: Fetch; env?: Record<string, string> } = {}) {
   const repo = await makeRepo(t);
   repo.write({
     '.claude/egon.md': options.profile ?? profileText('commands:\n  verify: "true"'),
@@ -34,7 +34,7 @@ async function setup(t: TestContext, options: { local?: string; profile?: string
     return fake.runner(call.command, call.args, call.options);
   });
   const claude = fakeRunner(async () => result('2.1.333 (Claude Code)\n'));
-  const ctx = testCtx({ cwd: repo.work, env: { ...repo.env, USER: 'boris' }, gh: gh.runner, claude: claude.runner, ...(options.http ? { http: options.http } : {}) });
+  const ctx = testCtx({ cwd: repo.work, env: { ...repo.env, USER: 'boris', ...options.env }, gh: gh.runner, claude: claude.runner, ...(options.http ? { http: options.http } : {}) });
   const keychain = new Keychain({}, fakeRunner(async () => (options.token === '' ? result('', 44) : result('sk-ant-oat01-x\n'))).runner);
   const userSettings = join(tempDir(t), 'settings.json');
   writeFileSync(userSettings, '{}');
@@ -164,4 +164,57 @@ test('notifications: osascript chosen on purpose is no warning', async (t) => {
   const s = await setup(t, { local: '---\nclaude_token: keychain\nclaude_token_created: 2026-12-01\nchannels:\n  local:\n    notify: osascript\n---\n' });
   const checks = await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect });
   assert.deepEqual(find(checks, 'notifications').map((c) => [c.level, c.detail, c.fix]), [['ok', 'osascript, and the bell', undefined]]);
+});
+
+// terminal-notifier -diagnose (3.1) as it answered on macOS 15.7 before the app ever ran, and
+// with exit 3, because it found a problem (live, 2026-12-02).
+const DIAGNOSIS = (authorization: string, style: string) => `terminal-notifier 3.1.0
+  bundle id           fr.julienxx.oss.terminal-notifier
+  bundle path         /opt/homebrew/Cellar/terminal-notifier/3.1.0/terminal-notifier.app
+  macOS               Version 15.7.4 (Build 24G517)
+  NotificationCenter  running
+
+  authorization       ${authorization}
+  alerts              not supported
+  alert style         ${style}
+`;
+
+async function notifierDoctor(t: TestContext, notify: string, diagnosis: string, code: number) {
+  const bin = tempDir(t);
+  writeFileSync(join(bin, 'terminal-notifier'), '#!/bin/sh\n');
+  chmodSync(join(bin, 'terminal-notifier'), 0o755);
+  const local = `---\nclaude_token: keychain\nclaude_token_created: 2026-12-01\nchannels:\n  local:\n    notify: ${notify}\n---\n`;
+  const s = await setup(t, { local, env: { PATH: `${bin}:${process.env['PATH'] ?? ''}` } });
+  const { runner, calls } = fakeRunner(async () => result(diagnosis, code));
+  const checks = await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect, run: runner });
+  return { check: find(checks, 'notifications')[0], calls, tn: join(bin, 'terminal-notifier') };
+}
+
+test('notifications: terminal-notifier macOS never asked about is a warning with the way to the prompt', async (t) => {
+  const n = await notifierDoctor(t, 'auto', DIAGNOSIS('not requested yet', 'none'), 3);
+  assert.deepEqual(n.calls.map((c) => [c.command, c.args]), [[n.tn, ['-diagnose']]]);
+  assert.equal(n.check?.level, 'warn');
+  assert.equal(n.check?.detail, `terminal-notifier (${n.tn}): macOS has never asked for its permission, so nothing shows; run falls back to osascript`);
+  assert.equal(
+    n.check?.fix,
+    "launch its app once and allow notifications: open -n '/opt/homebrew/Cellar/terminal-notifier/3.1.0/terminal-notifier.app' --args -message 'Permission test'; then set its alert style to Banners in System Settings > Notifications > terminal-notifier (/egon:setup launches it after a yes)",
+  );
+});
+
+test('notifications: terminal-notifier denied, or allowed without an alert style, is a warning; allowed with banners is fine', async (t) => {
+  const denied = await notifierDoctor(t, 'terminal-notifier', DIAGNOSIS('denied', 'none'), 3);
+  assert.equal(denied.check?.level, 'warn');
+  assert.match(denied.check?.detail ?? '', /macOS answers "denied", so nothing shows$/);
+  const silent = await notifierDoctor(t, 'terminal-notifier', DIAGNOSIS('authorized', 'none'), 3);
+  assert.equal(silent.check?.level, 'warn');
+  assert.match(silent.check?.fix ?? '', /alert style to Banners/);
+  const fine = await notifierDoctor(t, 'terminal-notifier', DIAGNOSIS('authorized', 'banners'), 0);
+  assert.equal(fine.check?.level, 'ok');
+  assert.match(fine.check?.detail ?? '', /macOS: authorized, alert style banners$/);
+});
+
+test('notifications: a terminal-notifier without -diagnose stays ok and points to notify-test', async (t) => {
+  const old = await notifierDoctor(t, 'terminal-notifier', '', 1);
+  assert.equal(old.check?.level, 'ok');
+  assert.match(old.check?.detail ?? '', /egon notify-test shows whether macOS lets it notify$/);
 });

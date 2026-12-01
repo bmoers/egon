@@ -13,14 +13,15 @@ import { GitHub } from './github/client.ts';
 import { appFormUrl, appKeyFromKeychain, GitHubApp, keyFingerprint, missingPermissions } from './github/app.ts';
 import { originRepoName, type RepoName } from './github/client.ts';
 import { connect, usesApp } from './github/identity.ts';
-import { loadLocal, readClaudeToken, tokenExpiry, LOCAL_PATH, CLAUDE_TOKEN_SERVICE, TELEGRAM_TOKEN_SERVICE, type LocalSettings, type TelegramSettings } from './local.ts';
-import { resolveNotifier } from './local-channel.ts';
+import { loadLocal, readClaudeToken, tokenExpiry, LOCAL_PATH, CLAUDE_TOKEN_SERVICE, TELEGRAM_TOKEN_SERVICE, type LocalSettings, type NotifyMethod, type TelegramSettings } from './local.ts';
+import { findOnPath, resolveNotifier } from './local-channel.ts';
 import { PROFILE_PATH, type Profile } from './profile.ts';
 import { loadBaseProfile, readAtRef, locateRepo, type Repo } from './repo.ts';
 import { readHalt, readLock } from './runstate.ts';
 import { claudeArgs, parseStream, sessionConfigDir, sessionSettings, unexpectedLoad } from './sessions.ts';
 import { botApi, telegramAccount, type BotApi } from './telegram.ts';
 import { Keychain } from './wrap/keychain.ts';
+import { run as defaultRun, type Runner } from './wrap/proc.ts';
 
 export type Level = 'ok' | 'warn' | 'error';
 
@@ -42,6 +43,8 @@ export interface DoctorOptions {
   readonly connect?: (profile: Profile) => Promise<GitHub>;
   /** owner/name of origin on GitHub; tests pass it, the core reads the remote. */
   readonly repoName?: RepoName;
+  /** Runs the local tools doctor only reads from (`terminal-notifier -diagnose`); tests pass a stub. */
+  readonly run?: Runner;
 }
 
 const MIN_NODE = [22, 18] as const;
@@ -270,13 +273,18 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     if (local.telegram) await telegramChecks(ctx, r, local.telegram, options, add);
     if (!local.localChannel) return;
     const notifier = resolveNotifier(ctx, local.localChannel.notify, { group: 'egon', url: () => 'http://127.0.0.1/' });
+    const tn = notifier.description.startsWith('terminal-notifier (') ? findOnPath('terminal-notifier', ctx.config.env['PATH'] ?? '') : undefined;
+    if (tn) {
+      add(await notifierPermission(tn, local.localChannel.notify, options.run ?? defaultRun));
+      return;
+    }
     // A warning only when auto found nothing better; osascript chosen on purpose is fine.
     const better = local.localChannel.notify === 'auto' && notifier.description === 'osascript';
     add({
       area: 'notifications',
       level: better ? 'warn' : 'ok',
-      detail: `${notifier.description}, and the bell${notifier.description.startsWith('terminal-notifier (') ? '; egon notify-test shows whether macOS lets it notify' : ''}`,
-      ...(better ? { fix: 'brew install terminal-notifier (own icon, opens the page on a click), then egon notify-test: macOS asks for its permission once' } : {}),
+      detail: `${notifier.description}, and the bell`,
+      ...(better ? { fix: 'brew install terminal-notifier (own icon, opens the page on a click), then egon doctor: macOS asks for its permission once' } : {}),
     });
   });
 
@@ -412,4 +420,59 @@ async function telegramChecks(ctx: Ctx, repo: Repo, settings: TelegramSettings, 
   if (hook.url !== '') {
     add({ area: 'telegram', level: 'error', detail: 'the bot has a webhook; getUpdates does not work while one is set', fix: 'delete it with the Bot API method deleteWebhook (the bot belongs to this repository alone)' });
   }
+}
+
+/** What `terminal-notifier -diagnose` (3.1) says about the permission macOS gave it. */
+export interface NotifierDiagnosis {
+  readonly authorization?: string;
+  readonly alertStyle?: string;
+  readonly bundlePath?: string;
+}
+
+export function parseDiagnosis(text: string): NotifierDiagnosis {
+  const field = (name: string) => new RegExp(`^\\s*${name}\\s{2,}(\\S.*?)\\s*$`, 'm').exec(text)?.[1];
+  const authorization = field('authorization');
+  const alertStyle = field('alert style');
+  const bundlePath = field('bundle path');
+  return { ...(authorization ? { authorization } : {}), ...(alertStyle ? { alertStyle } : {}), ...(bundlePath ? { bundlePath } : {}) };
+}
+
+const shellQuote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
+
+/**
+ * Whether macOS lets terminal-notifier notify. It asks for the permission only once the app has
+ * run; until then every call ends with exit 3 and nothing shows (live on macOS 15.7,
+ * 2026-12-02). -diagnose only reads; launching the app is /egon:setup's, after a yes.
+ */
+async function notifierPermission(tn: string, method: NotifyMethod, runner: Runner): Promise<Check> {
+  const way = `terminal-notifier (${tn})`;
+  const r = await runner(tn, ['-diagnose'], { timeoutMs: 15_000 }).catch(() => undefined);
+  // -diagnose ends with exit 3 when it found a problem (live, 2026-12-02): read its output anyway.
+  const d = r ? parseDiagnosis(r.stdout) : {};
+  if (!d.authorization) {
+    return { area: 'notifications', level: 'ok', detail: `${way}, and the bell; egon notify-test shows whether macOS lets it notify` };
+  }
+  const fallback = method === 'auto' ? '; run falls back to osascript' : '';
+  const banners = 'set its alert style to Banners in System Settings > Notifications > terminal-notifier';
+  if (d.authorization === 'not requested yet') {
+    const app = d.bundlePath ? shellQuote(d.bundlePath) : '"$(brew --prefix terminal-notifier)/terminal-notifier.app"';
+    return {
+      area: 'notifications',
+      level: 'warn',
+      detail: `${way}: macOS has never asked for its permission, so nothing shows${fallback}`,
+      fix: `launch its app once and allow notifications: open -n ${app} --args -message 'Permission test'; then ${banners} (/egon:setup launches it after a yes)`,
+    };
+  }
+  if (d.authorization !== 'authorized') {
+    return {
+      area: 'notifications',
+      level: 'warn',
+      detail: `${way}: macOS answers "${d.authorization}", so nothing shows${fallback}`,
+      fix: `allow notifications for terminal-notifier in System Settings > Notifications, and ${banners}`,
+    };
+  }
+  if (!d.alertStyle || d.alertStyle === 'none') {
+    return { area: 'notifications', level: 'warn', detail: `${way}: allowed, but its alert style is none, so nothing shows`, fix: banners };
+  }
+  return { area: 'notifications', level: 'ok', detail: `${way}, and the bell; macOS: authorized, alert style ${d.alertStyle}` };
 }
