@@ -3,7 +3,8 @@
 **Status:** Accepted\
 **Date:** 2026-11-30\
 **Updated:** 2026-12-01, after the concept review;
-2026-12-01, decisions for the start of phase 1 (`docs/whats-next.md`)\
+2026-12-01, decisions for the start of phase 1 (`docs/whats-next.md`);
+2026-12-02, §2.4 no. 1 aligned with ADR-002 §2.3 no. 8 (a red base is no `Failed` FR)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -80,9 +81,10 @@ the run. A change is `Failed` (ADR-005 2.3); no further session starts (Boris, 2
 ### 2.4 Flow from build to merge
 
 1. `reserve`: branch `fr/<id>` on `origin`, through the API (ADR-002). Before the first build,
-   `verify` runs on the base, once per base commit; red is `Failed` with a notice, and no
-   session starts (Boris, 2026-12-01). This way a red `main` does not reach the FR as a
-   finding.
+   `verify` runs on the base, once per base commit; red is a state of the queue with a
+   notice, not a `Failed` FR: no FR starts and no session starts, and a new base commit is
+   checked again on its own (Boris, 2026-12-01; ADR-002 §2.3 no. 8). This way a red `main`
+   does not reach the FR as a finding.
 2. Session `build`: first the tests from `## Test requirements`, committed alone with type
    `test`; then the code. It never pushes.
 3. Core: `verify`, `scope`, `weakening`. Whether `verify` is green, the core determines
