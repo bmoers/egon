@@ -1,7 +1,7 @@
 # What's next
 
 As of 2026-12-02. egon is at the end of phase 1 (attended, serial); v0.1.1 is the first public
-release. The concept, its review and the decisions up to 2026-12-01 were worked out in an
+release, v0.1.2 the current one. The concept, its review and the decisions up to 2026-12-01 were worked out in an
 earlier private history; the decisions themselves are in the [ADRs](architecture/README.md), the
 facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 
@@ -9,7 +9,7 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 
 ## 1. Where things stand
 
-### What v0.1.1 does
+### What v0.1.2 does
 
 - **The core** (`bin/egon`, TypeScript on Node ≥ 22.18, no build step, one vendored dependency):
   `run` (the loop without a model), `status`, `resume`, `doctor`, and the steps it is made of:
@@ -39,7 +39,8 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   permissions and the CI logs).
 - **Questions and channels** (ADR-008): a session asks, the core reaches the person and resumes
   the same session with the answer. Channels `local` (a page on 127.0.0.1 on the design system,
-  with desktop notifications) and `telegram` (one bot per repository and machine, answers only
+  with desktop notifications; a notifier that fails is reported, and `auto` falls back from
+  terminal-notifier to osascript) and `telegram` (one bot per repository and machine, answers only
   from the registered user).
 - **Metrics** per session from `modelUsage` (tokens, list price, duration), in the FR's
   implementation notes and in the PR.
@@ -63,6 +64,9 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
 - The update of a project to a new tag (`v0.1.0` to `v0.1.1` in the sandbox): `marketplace add`
   with the new tag, then `plugin update`, as the README says; `marketplace update` alone stays
   on the tag registered first.
+- terminal-notifier from Homebrew on macOS 15.7 ends with exit 3 and shows nothing until macOS
+  has asked for its permission; until v0.1.2 the core did not notice. Now `egon notify-test`
+  fails and says how to get the permission (`terminal-notifier -diagnose`, launch its app once).
 
 ### Not yet
 
