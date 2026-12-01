@@ -355,6 +355,21 @@ CLI reference):
   merged by the app (PR #32), build 18 s and 0.08 USD, review 19 s and 0.14 USD, reserve to
   finish about 2 minutes.
 
+Notifications on macOS, checked live on 2026-12-02 (macOS 15.7.4, terminal-notifier 3.1.0 from
+Homebrew, signed ad hoc):
+
+- Until its app has run once, macOS has never asked for terminal-notifier's permission: every
+  call ends with exit 3, "Could not request notification permission: Notifications are not
+  allowed for this application", nothing shows, and it is missing from System Settings >
+  Notifications. `terminal-notifier -diagnose` only reads (`authorization  not requested yet`,
+  `alert style  none`, `bundle path …`) and itself ends with exit 3 when it finds a problem.
+  Launching the bundled app once (`open -n '<bundle path>' --args -message '…'`) makes macOS
+  ask (Boris's finding); then allow it and set the alert style to Banners.
+- `osascript` with `display notification` showed at once, without a prompt.
+- Until v0.1.2 the core read no exit code of a notifier, so `notify-test` named
+  terminal-notifier while nothing showed. Now a failing notifier is reported, `auto` falls back
+  to osascript, and `doctor` reads `-diagnose` and names the `open -n` command.
+
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
 - **Headless runs** (`claude -p`) do not load plugins from project settings: use
