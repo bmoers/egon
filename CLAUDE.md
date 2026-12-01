@@ -330,6 +330,8 @@ CLI reference):
   that only project settings declare (docs; not checked live). `claude plugin marketplace add
   bmoers/egon@v0.1.0 --scope project` registers it, then the install works; the add re-sorts the
   top-level keys of `.claude/settings.json` (`enabledPlugins` first), not to be committed.
+  Committed in that order (egon.works, 2026-12-02), `marketplace add` and `install` leave the
+  file unchanged.
 - Sessions with the pin in the project settings (`--setting-sources project`, own config dir):
   the probes 63/63; the `init` event lists `egon` from the cache path as `egon@inline` and the
   built-ins, no `egon@egon`, no marketplace fetched, no prompt.

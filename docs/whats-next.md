@@ -129,6 +129,10 @@ The core, the three sessions, the channels `local` and `telegram`, `identity: us
   bypass only for the owner in the mode "pull requests only"), CODEOWNERS for the agent
   configuration and the gates, the GitHub App, a profile through `/egon:setup`, and a test runner
   so that FRs can have tests first. The first FRs there calibrate with `merge: manual`.
+  **Set up on 2026-12-02:** all of this is in place (CI job `check` with design system, types,
+  build, tests of the built pages and drift against `v0.1.1`; ruleset; the app installed; pin
+  `v0.1.1`; profile with the target models), `egon doctor` without an error. The site's pages
+  are checked against `v0.1.1`. Next: the first FRs.
 - **Then the first client project:** `identity: app`, because waiting for a code owner's
   approval needs a pull request that is not the owner's own (GitHub does not let anyone approve
   their own); the ruleset with `dismiss_stale_reviews_on_push: true`, without which egon refuses
