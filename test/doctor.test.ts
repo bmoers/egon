@@ -159,3 +159,9 @@ test('base protection: a code owner review that survives a push is an error; dis
   s.rules([{ type: 'pull_request', parameters: { require_code_owner_review: true, dismiss_stale_reviews_on_push: true } }]);
   assert.deepEqual(find(await doctor(s.ctx, opts), 'base protection').map((c) => c.level), ['ok']);
 });
+
+test('notifications: osascript chosen on purpose is no warning', async (t) => {
+  const s = await setup(t, { local: '---\nclaude_token: keychain\nclaude_token_created: 2026-12-01\nchannels:\n  local:\n    notify: osascript\n---\n' });
+  const checks = await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect });
+  assert.deepEqual(find(checks, 'notifications').map((c) => [c.level, c.detail, c.fix]), [['ok', 'osascript, and the bell', undefined]]);
+});

@@ -270,12 +270,13 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     if (local.telegram) await telegramChecks(ctx, r, local.telegram, options, add);
     if (!local.localChannel) return;
     const notifier = resolveNotifier(ctx, local.localChannel.notify, { group: 'egon', url: () => 'http://127.0.0.1/' });
-    const better = notifier.description === 'osascript';
+    // A warning only when auto found nothing better; osascript chosen on purpose is fine.
+    const better = local.localChannel.notify === 'auto' && notifier.description === 'osascript';
     add({
       area: 'notifications',
       level: better ? 'warn' : 'ok',
-      detail: `${notifier.description}, and the bell`,
-      ...(better ? { fix: 'brew install terminal-notifier (own icon, opens the page on a click); try it with egon notify-test' } : {}),
+      detail: `${notifier.description}, and the bell${notifier.description.startsWith('terminal-notifier (') ? '; egon notify-test shows whether macOS lets it notify' : ''}`,
+      ...(better ? { fix: 'brew install terminal-notifier (own icon, opens the page on a click), then egon notify-test: macOS asks for its permission once' } : {}),
     });
   });
 

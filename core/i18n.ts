@@ -68,6 +68,8 @@ export interface Messages {
   readonly questionOpen: (id: string) => string;
   readonly event: (event: string, id: string | undefined) => string;
   readonly testNotification: string;
+  /** Once per run, when notifications fail; the page and the terminal still have the text. */
+  readonly notifyFailed: (reason: string) => string;
   readonly localPage: string;
   /** The local page (docs/design): labels, sentences and the formats of numbers and times. */
   readonly page: PageMessages;
@@ -396,6 +398,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     questionOpen: (id) => `question on FR ${id} is open`,
     event: (e, id) => `${id ? `FR ${id}: ` : ''}${e.replace('_', ' ')}`,
     testNotification: 'test notification of egon',
+    notifyFailed: (reason) => `notifications fail (${reason}); the page and this terminal still show everything; egon notify-test shows how to fix it`,
     localPage: 'local page',
     page: PAGE_EN,
   },
@@ -470,6 +473,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     questionOpen: (id) => `Frage zu FR ${id} offen`,
     event: (e, id) => `${id ? `FR ${id}: ` : ''}${EVENTS_DE[e] ?? e}`,
     testNotification: 'Testmeldung von egon',
+    notifyFailed: (reason) => `Benachrichtigungen scheitern (${reason}); Seite und Terminal zeigen trotzdem alles; egon notify-test zeigt, wie man es behebt`,
     localPage: 'lokale Seite',
     page: PAGE_DE,
   },

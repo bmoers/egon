@@ -442,3 +442,48 @@ test('a question past its deadline shows as expired, without a form, and does no
   assert.doesNotMatch(page, /<form/);
   assert.equal(JSON.parse((await call(`${c.origin}/count`, { cookie })).body).open, 0);
 });
+
+// macOS refuses a terminal-notifier that never asked for permission (live on 15.7, 2026-12-02):
+// exit 3, and nothing shows. The core must neither pretend nor stop.
+const REFUSED = 'Could not request notification permission: Notifications are not allowed for this application';
+
+function refusingRunner() {
+  return fakeRunner(async (call) => (call.command.endsWith('terminal-notifier') ? result('', 3, `${REFUSED}\n`) : result('')));
+}
+
+function stubNotifier(t: TestContext): string {
+  const bin = tempDir(t);
+  writeFileSync(join(bin, 'terminal-notifier'), '#!/bin/sh\n');
+  chmodSync(join(bin, 'terminal-notifier'), 0o755);
+  return bin;
+}
+
+test('notifications auto: a terminal-notifier macOS refuses hands over to osascript for the rest of the run', async (t) => {
+  const { runner, calls } = refusingRunner();
+  const c = await channel(t, { notify: 'auto', runner }, { PATH: stubNotifier(t) });
+  await c.local.ask(QUESTION);
+  assert.deepEqual(calls.map((x) => basename(x.command)), ['terminal-notifier', 'osascript']);
+  assert.equal(c.local.notifier, `osascript (terminal-notifier failed: ${REFUSED})`);
+  await c.local.ask({ ...QUESTION, id: 'b2c3d4e5' });
+  assert.deepEqual(calls.map((x) => basename(x.command)), ['terminal-notifier', 'osascript', 'osascript']);
+  assert.ok(!c.ctx.captured.stdout.some((line) => line.includes('notifications fail')), 'osascript showed it');
+  await c.local.notifyTest();
+});
+
+test('notifications set to terminal-notifier: a refusal is said once on the terminal, the run goes on, notifyTest throws', async (t) => {
+  const { runner, calls } = refusingRunner();
+  const c = await channel(t, { notify: 'terminal-notifier', runner }, { PATH: stubNotifier(t) });
+  await c.local.ask(QUESTION);
+  await c.local.ask({ ...QUESTION, id: 'b2c3d4e5' });
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every((x) => basename(x.command) === 'terminal-notifier'));
+  const said = c.ctx.captured.stdout.filter((line) => line.includes('notifications fail'));
+  assert.deepEqual(said, [`notifications fail (terminal-notifier failed: ${REFUSED}); the page and this terminal still show everything; egon notify-test shows how to fix it`]);
+  await assert.rejects(c.local.notifyTest(), new RegExp(`terminal-notifier failed: ${REFUSED}`));
+});
+
+test('osascript that fails is reported too, with its exit code when it says nothing', async (t) => {
+  const { runner } = fakeRunner(async () => result('', 1));
+  const c = await channel(t, { notify: 'osascript', runner });
+  await assert.rejects(c.local.notifyTest(), /osascript failed: exit 1/);
+});

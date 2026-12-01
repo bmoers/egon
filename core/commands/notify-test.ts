@@ -6,12 +6,21 @@
 import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';
 import { EXIT } from '../errors.ts';
-import { loadLocal } from '../local.ts';
+import { LOCAL_PATH, loadLocal } from '../local.ts';
 import { LocalChannel } from '../local-channel.ts';
 import { locateRepo } from '../repo.ts';
 import { personMessages } from './run.ts';
 import { openTelegram, TelegramError } from '../telegram.ts';
 import { Keychain } from '../wrap/keychain.ts';
+
+/** What to do when macOS does not let terminal-notifier notify. */
+export const TERMINAL_NOTIFIER_HELP = [
+  'Notifications are not authorized for terminal-notifier.',
+  'Run `terminal-notifier -diagnose` for details.',
+  'If installed with Homebrew and it does not appear in System Settings > Notifications, launch the bundled app once:',
+  '`open -n "$(brew --prefix terminal-notifier)/terminal-notifier.app" --args -message "Permission test"`',
+  'Then allow notifications in System Settings.',
+].join('\n');
 
 export const notifyTest: Command = {
   name: 'notify-test',
@@ -25,9 +34,20 @@ export const notifyTest: Command = {
     const m = await personMessages(ctx, repo, settings);
     const local = new LocalChannel(ctx, repo, { notify: settings.localChannel?.notify ?? 'auto', m });
     await local.start();
+    let failed: string | undefined;
     try {
-      await local.notifyTest();
+      try {
+        await local.notifyTest();
+      } catch (error) {
+        failed = (error as Error).message;
+      }
       ctx.out.print(`notifications: ${local.notifier}${settings.localChannel || settings.telegram ? '' : ' (channels.local is not set in .claude/egon.local.md; run uses only the terminal)'}`);
+      // The notifier ended badly: nothing showed (live: macOS refused terminal-notifier).
+      if (failed) ctx.out.print(`notifications: ${failed}; set channels.local.notify to another way in ${LOCAL_PATH} (osascript, terminal, off)`);
+      // terminal-notifier failed, also when auto went on with osascript: macOS has usually never
+      // asked for its permission (terminal-notifier -diagnose: "not requested yet", live
+      // 2026-12-02). Launching its app once makes macOS ask.
+      if (/terminal-notifier failed/.test(failed ?? local.notifier)) ctx.out.print(TERMINAL_NOTIFIER_HELP);
     } finally {
       await local.close();
     }
@@ -44,6 +64,6 @@ export const notifyTest: Command = {
         return EXIT.failed;
       }
     }
-    return EXIT.ok;
+    return failed ? EXIT.failed : EXIT.ok;
   },
 };

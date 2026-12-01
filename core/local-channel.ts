@@ -35,7 +35,7 @@ import { frStates } from './run.ts';
 import { parseProfile } from './profile.ts';
 import { readHalt } from './runstate.ts';
 import { readFrState, readProfileSnapshot } from './state.ts';
-import { run as defaultRun, type Runner } from './wrap/proc.ts';
+import { run as defaultRun, type RunResult, type Runner } from './wrap/proc.ts';
 
 /** Every answer of the page carries these (ADR-008 §2.2; Boris, 01.12.2026). */
 export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
@@ -113,7 +113,19 @@ export interface Notifier {
   send(text: string): Promise<void>;
 }
 
-/** The way notifications go, chosen once at the start (auto: terminal-notifier, OSC 9, osascript). */
+/** A notifier that ended badly, with the first line it said; undefined when it worked. */
+function notifyFailure(name: string, r: RunResult): Failure | undefined {
+  if (r.code === 0 && !r.timedOut) return undefined;
+  const said = (r.stderr.trim() || r.stdout.trim()).split('\n')[0];
+  return new Failure(`${name} failed: ${r.timedOut ? 'timed out' : said || `exit ${r.code}`}`);
+}
+
+/**
+ * The way notifications go, chosen once at the start (auto: terminal-notifier, OSC 9, osascript).
+ * send() throws when the notifier fails. With auto, a failing terminal-notifier hands over to
+ * osascript for the rest of the run: macOS may refuse an ad hoc signed terminal-notifier
+ * ("Notifications are not allowed for this application", live on macOS 15.7, 2026-12-02).
+ */
 export function resolveNotifier(
   ctx: Ctx,
   method: NotifyMethod,
@@ -121,30 +133,48 @@ export function resolveNotifier(
   runner: Runner = defaultRun,
 ): Notifier {
   const env = ctx.config.env;
+  const osascript = async (text: string): Promise<void> => {
+    const r = await runner('osascript', ['-e', 'on run argv', '-e', 'display notification (item 2 of argv) with title (item 1 of argv)', '-e', 'end run', 'egon', text], { timeoutMs: 10_000 });
+    const failure = notifyFailure('osascript', r);
+    if (failure) throw failure;
+  };
   const tn = method === 'auto' || method === 'terminal-notifier' ? findOnPath('terminal-notifier', env['PATH'] ?? '') : undefined;
   const chosen: NotifyMethod =
     method !== 'auto' ? method : tn ? 'terminal-notifier' : OSC9_TERMINALS.includes(env['TERM_PROGRAM'] ?? '') ? 'terminal' : 'osascript';
   if (chosen === 'terminal-notifier') {
     if (!tn) return { description: 'terminal-notifier: not installed, so none', send: async () => undefined };
-    return {
+    const direct: Notifier = {
       description: `terminal-notifier (${tn})`,
       send: async (text) => {
         // Fixed arguments, no shell; the page without the token.
-        await runner(tn, ['-title', 'egon', '-message', text, '-group', page.group, '-open', page.url()], { timeoutMs: 10_000 });
+        const r = await runner(tn, ['-title', 'egon', '-message', text, '-group', page.group, '-open', page.url()], { timeoutMs: 10_000 });
+        const failure = notifyFailure('terminal-notifier', r);
+        if (failure) throw failure;
+      },
+    };
+    if (method !== 'auto') return direct;
+    let fallback: string | undefined;
+    return {
+      get description() {
+        return fallback === undefined ? direct.description : `osascript (${fallback})`;
+      },
+      send: async (text) => {
+        if (fallback === undefined) {
+          try {
+            await direct.send(text);
+            return;
+          } catch (error) {
+            fallback = (error as Error).message;
+          }
+        }
+        await osascript(text);
       },
     };
   }
   if (chosen === 'terminal') {
     return { description: `OSC 9 (${env['TERM_PROGRAM'] ?? 'terminal'})`, send: async (text) => ctx.out.raw(`\u001b]9;${text.replace(/[\u0000-\u001f\u007f]/g, ' ')}\u0007`) };
   }
-  if (chosen === 'osascript') {
-    return {
-      description: 'osascript',
-      send: async (text) => {
-        await runner('osascript', ['-e', 'on run argv', '-e', 'display notification (item 2 of argv) with title (item 1 of argv)', '-e', 'end run', 'egon', text], { timeoutMs: 10_000 });
-      },
-    };
-  }
+  if (chosen === 'osascript') return { description: 'osascript', send: osascript };
   return { description: 'off', send: async () => undefined };
 }
 
@@ -185,6 +215,7 @@ export class LocalChannel implements Channel {
   #server: Server | undefined;
   #port = 0;
   #notifier: Notifier | undefined;
+  #notifyFailedSaid = false;
   #static = new Map<string, StaticFile>();
   #mark = '';
   #repoName = '';
@@ -287,17 +318,22 @@ export class LocalChannel implements Channel {
     if (open) open.closed = by;
   }
 
-  /** Text for a person, from the catalog and an FR ID only: the bell always, then the notifier. */
+  /** The bell, then the notifier; a failure goes to the caller, which reports it (notify-test). */
   async notifyTest(): Promise<void> {
-    await this.#signal(this.#m.testNotification);
+    this.#ctx.out.raw('\u0007');
+    await this.#notifier?.send(this.#m.testNotification);
   }
 
+  /** Text for a person, from the catalog and an FR ID only: the bell always, then the notifier. */
   async #signal(text: string): Promise<void> {
     this.#ctx.out.raw('\u0007');
     try {
       await this.#notifier?.send(text);
-    } catch {
+    } catch (error) {
       // A notification that does not show is no reason to stop; page and terminal have it.
+      // Said once, so a person knows to look at the page.
+      if (!this.#notifyFailedSaid) this.#ctx.out.print(this.#m.notifyFailed((error as Error).message));
+      this.#notifyFailedSaid = true;
     }
   }
 
