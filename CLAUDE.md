@@ -349,7 +349,9 @@ CLI reference):
   points the registration at the new tag ("was already added from …@v0.1.0 and now points at
   …@v0.1.1"), then `claude plugin update egon@egon --scope project` installs it ("updated from
   0.1.0 to 0.1.1"). The cache copy holds exactly the repository's tracked files (2.4 MB);
-  `doctor` 0 errors, 0 warnings (`pinned: v0.1.1`).
+  `doctor` 0 errors, 0 warnings (`pinned: v0.1.1`). A run with FR 0001 from the 0.1.1 cache:
+  merged by the app (PR #32), build 18 s and 0.08 USD, review 19 s and 0.14 USD, reserve to
+  finish about 2 minutes.
 
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
