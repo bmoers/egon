@@ -60,6 +60,9 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   as expected, 3.79 USD in total; single runs, not a general statement.
 - The release installed from its tag into the plugin cache: `doctor` without an error or a
   warning, one FR built, reviewed and merged from the cache.
+- The update of a project to a new tag (`v0.1.0` to `v0.1.1` in the sandbox): `marketplace add`
+  with the new tag, then `plugin update`, as the README says; `marketplace update` alone stays
+  on the tag registered first.
 
 ### Not yet
 
@@ -74,8 +77,6 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   `git -C <dir> push`, `bash -c '…'` and plain `ssh` with `UseKeychain` get through, and a
   session can reach whatever the owner's user can reach, on that whole machine. Only a separate
   user closes it (ADR-002 §2.5).
-- The update of a project to a new tag (`claude plugin marketplace update`,
-  `claude plugin update`) is checked live with the next release.
 
 ### Open on the dashboard
 

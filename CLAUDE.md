@@ -338,7 +338,18 @@ CLI reference):
   `post_merge` green; build 17 s and 0.13 USD, review 19 s and 0.20 USD, reserve to finish
   about 2.5 minutes.
 - `claude plugin validate .` warns only about `CLAUDE.md` at the root (not loaded, on purpose);
-  its plugin-directory checks also want a licence, which does not matter for an own marketplace.
+  its plugin-directory checks wanted a licence until `LICENSE` (MIT) came with v0.1.1.
+- `v0.1.0` was a tag of the earlier private history; the public history starts at `v0.1.1`
+  (2026-12-02), so a new tag name for different content, never the old one again.
+- The update to a new tag, checked live on 2026-12-02 (sandbox, `v0.1.0` to `v0.1.1`):
+  `claude plugin marketplace update egon` fetches the ref the machine registered first
+  (`known_marketplaces.json`), not the raised one from the project settings; here it failed
+  because `v0.1.0` does not exist in the new repository, after an ordinary release it would
+  stay on the old tag. `claude plugin marketplace add bmoers/egon@v0.1.1 --scope project`
+  points the registration at the new tag ("was already added from …@v0.1.0 and now points at
+  …@v0.1.1"), then `claude plugin update egon@egon --scope project` installs it ("updated from
+  0.1.0 to 0.1.1"). The cache copy holds exactly the repository's tracked files (2.4 MB);
+  `doctor` 0 errors, 0 warnings (`pinned: v0.1.1`).
 
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 

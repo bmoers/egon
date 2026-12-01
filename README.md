@@ -61,17 +61,19 @@ is its own marketplace, `egon`.
 
 ### A new release
 
-Raise `ref` in `.claude/settings.json` through a pull request, then in each clone:
+Raise `ref` in `.claude/settings.json` through a pull request, then in each clone, with the new
+tag:
 
 ```sh
-claude plugin marketplace update egon
+claude plugin marketplace add bmoers/egon@v0.1.1 --scope project
 claude plugin update egon@egon --scope project
 ```
 
-Claude Code installs only a changed `version` from `.claude-plugin/plugin.json`, so every tag
-carries a new version. `egon doctor` reports an error while the running version does not match
-the pin. These two commands are the ones Claude Code's documentation gives; they are checked
-live with the next release.
+`claude plugin marketplace update egon` is not enough: it fetches the tag the machine registered
+first, not the raised one. `marketplace add` with the new tag points the registration at it, and
+`plugin update` installs it. Claude Code installs only a changed `version` from
+`.claude-plugin/plugin.json`, so every tag carries a new version. `egon doctor` reports an
+error while the running version does not match the pin.
 
 ## For projects: approvals by code owners
 
