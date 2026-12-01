@@ -1,0 +1,750 @@
+// `egon run` (ADR-002): the loop of the core, without a model. It reconciles first, then
+// works the queue FR by FR until nothing can be taken or a state waits for a person
+// (approval, halt, Failed); a question it waits out itself (ADR-008). Truth comes from GitHub,
+// then git, then the run state, which is the only source for its four values (ADR-001).
+// Every step checks first whether it has happened already, so a new run picks up anywhere.
+import { randomUUID } from 'node:crypto';
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { verifyBase } from './base-verify.ts';
+import { writeBrief, type QuotedText } from './brief.ts';
+import { notifyAll, awaitAnswer, type Channel, type Notice } from './channels.ts';
+import { hashFile } from './checks/agent-config.ts';
+import { MESSAGES, type Messages } from './i18n.ts';
+import { changedPaths, head, mergeBase } from './checks/range.ts';
+import { verifyFr } from './checks/verify.ts';
+import type { Ctx } from './context.ts';
+import { Failure } from './errors.ts';
+import { execProfileCommand, tail } from './exec.ts';
+import { acceptanceItems, SECTION, testCount, type Fr } from './fr.ts';
+import { openFr, readyFrAt, type FrContext } from './frctx.ts';
+import { failedJobLog, baseProtection, waitForChecks } from './github/ci.ts';
+import type { GitHub } from './github/client.ts';
+import { loadLocal, readClaudeToken } from './local.ts';
+import type { Profile } from './profile.ts';
+import { queueView } from './queue.ts';
+import { fetchOrigin, loadBaseProfile, remoteFrBranches, type Repo } from './repo.ts';
+import { changedLines, reviewLevel } from './review-level.ts';
+import { prBody, readReview, reviewComment, saveReview } from './review-result.ts';
+import { dropRound, resolutionProblem, resolved, startMerge } from './steps/conflict.ts';
+import { appendEvent, readHalt, readLock } from './runstate.ts';
+import type { ReviewDone, StopReport } from './schemas.ts';
+import { runSession, settingsLocalPath, type RunStart, type SessionOutcome } from './session-run.ts';
+import { readFrState, updateFrState, type FrState, type NextRound, type PendingConflict, type SessionKind, type SessionRecord } from './state.ts';
+import { block, finishBlock, readBlockState } from './steps/block.ts';
+import { finalize } from './steps/finalize.ts';
+import { finish } from './steps/finish.ts';
+import { merge } from './steps/merge.ts';
+import { postMerge } from './steps/post-merge.ts';
+import { publish } from './steps/publish.ts';
+import { reserve } from './steps/reserve.ts';
+import { loadFrSet } from './store.ts';
+import { Keychain } from './wrap/keychain.ts';
+
+/** What a run needs from outside; tests replace each. */
+export interface RunDeps {
+  readonly channels: readonly Channel[];
+  /** The language of the person (i18n.ts). */
+  readonly m: Messages;
+  readonly sleep: (ms: number) => Promise<void>;
+  readonly pollSeconds: number;
+  readonly newId: () => string;
+  readonly connect: (profile: Profile) => Promise<GitHub>;
+  readonly readToken: () => Promise<string>;
+}
+
+export function defaultDeps(ctx: Ctx, repo: Repo, channels: readonly Channel[], connect: RunDeps['connect'], m: Messages = MESSAGES.en): RunDeps {
+  return {
+    channels,
+    m,
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    pollSeconds: 30,
+    newId: () => randomUUID(),
+    connect,
+    readToken: async () => readClaudeToken(new Keychain(ctx.config.env), loadLocal(repo).settings, ctx.config.env['USER'] ?? ''),
+  };
+}
+
+export type RunEnd =
+  | 'idle'
+  | 'waiting_approval'
+  | 'halted'
+  | 'failed'
+  | 'base_red'
+  | 'closed'
+  | 'refused';
+
+export interface RunResult {
+  readonly end: RunEnd;
+  readonly message: string;
+}
+
+/** What one FR came to: on to the next, or the run ends. */
+type Driven = { readonly next: true } | { readonly next: false; readonly end: RunEnd; readonly message: string };
+
+const NEXT: Driven = { next: true };
+
+interface Run {
+  readonly ctx: Ctx;
+  readonly repo: Repo;
+  readonly deps: RunDeps;
+  readonly start: RunStart;
+  readonly gh: GitHub;
+}
+
+/** The FRs with run state, by status; ignores the archived states of blocked FRs. */
+export function frStates(repo: Repo): FrState[] {
+  const dir = join(repo.stateDir, 'fr');
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((name) => /^[0-9]{4}$/.test(name))
+    .map((id) => readFrState(repo, id))
+    .filter((s): s is FrState => s !== undefined);
+}
+
+/** Refusals before anything happens: halt, and FRs on Failed. */
+export function runRefusal(repo: Repo): string | undefined {
+  const halt = readHalt(repo);
+  if (halt) return `the queue is halted since ${halt.at}: ${halt.reason}. After fixing it, run egon resume`;
+  const failed = frStates(repo).filter((s) => s.status === 'failed');
+  if (failed.length > 0) {
+    return failed.map((s) => `FR ${s.id} is Failed since ${s.failure?.at ?? '?'}: ${s.failure?.message ?? ''}. After fixing it, run egon resume ${s.id}`).join('\n');
+  }
+  return undefined;
+}
+
+/** The run, inside the lock the caller holds for its whole length. */
+export async function runQueue(ctx: Ctx, repo: Repo, deps: RunDeps, lockTakenOver?: string): Promise<RunResult> {
+  // Every unexpected error reaches the channels before the run ends: a stop nobody sees is a
+  // stalled factory (Boris, 01.12.2026). The error itself still ends the run.
+  const at: Where = {};
+  try {
+    return await work(ctx, repo, deps, at, lockTakenOver);
+  } catch (error) {
+    const text = ((error as Error).message || String(error)).trim().split('\n').map((l) => l.trim()).filter((l) => l !== '').join('; ');
+    await notifyAll(ctx, repo, deps.channels, { event: 'failed', ...(at.fr ? { fr: at.fr } : {}), line: deps.m.unexpected(text.slice(0, 600)), next: deps.m.seeStatusRunAgain });
+    throw error;
+  }
+}
+
+/** The FR the run is working on, for the notice of an unexpected error. */
+interface Where {
+  fr?: string;
+}
+
+async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOver?: string): Promise<RunResult> {
+  const notify = (n: Notice) => notifyAll(ctx, repo, deps.channels, n);
+  const m = deps.m;
+  if (lockTakenOver) await notify({ event: 'info', line: m.lockTakenOver(lockTakenOver), next: m.nothingToDo });
+
+  const refusal = runRefusal(repo);
+  if (refusal) {
+    await notify({ event: readHalt(repo) ? 'halted' : 'failed', line: refusal.split('\n')[0] ?? refusal, next: m.seeStatus });
+    return { end: 'refused', message: refusal };
+  }
+
+  // egon.local.md is read once, here (ADR-004 §2.3).
+  const local = loadLocal(repo);
+  const start: RunStart = {
+    local: local.settings,
+    localHash: local.hash,
+    settingsLocalHash: hashFile(settingsLocalPath(repo)),
+    token: await deps.readToken(),
+  };
+
+  await fetchOrigin(ctx, repo);
+  const { profile } = await loadBaseProfile(ctx, repo);
+  const run: Run = { ctx, repo, deps, start, gh: await deps.connect(profile) };
+
+  for (;;) {
+    await fetchOrigin(ctx, repo, await run.gh.gitEnv());
+    const { profile: base, ref } = await loadBaseProfile(ctx, repo);
+
+    // The open FR first (ADR-002 §2.3: one at a time): a branch on origin, a blocking PR, or
+    // run state that is not complete.
+    const remote = await remoteFrBranches(ctx, repo);
+    const open = new Set<string>([...remote]);
+    for (const s of frStates(repo)) if (s.status !== 'complete') open.add(s.id);
+    if (open.size > 0) {
+      for (const id of [...open].sort()) {
+        at.fr = id;
+        const driven = await drive(run, id);
+        delete at.fr;
+        if (!driven.next) return { end: driven.end, message: driven.message };
+      }
+      // Merges and blocks changed origin: fetch again before the next choice.
+      continue;
+    }
+
+    const halt = readHalt(repo);
+    if (halt) return { end: 'halted', message: halt.reason };
+
+    const set = await loadFrSet(ctx, repo, ref, base);
+    const view = queueView(set, await remoteFrBranches(ctx, repo));
+    if (view.eligible.length === 0) {
+      const line = view.waiting.length > 0 ? m.nothingToTakeWaiting(view.waiting.map((w) => `${w.id} -> ${w.on.join(', ')}`).join('; ')) : m.nothingToTake;
+      await notify({ event: 'info', line, next: m.moveToReady });
+      return { end: 'idle', message: line };
+    }
+
+    const baseSha = await ctx.git.out(['rev-parse', ref], { cwd: repo.main });
+    const verified = await verifyBase(ctx, repo, base, baseSha);
+    if (!verified.ok) {
+      const line = m.baseRed(ref, baseSha.slice(0, 7), verified.ended);
+      await notify({ event: 'failed', line, next: m.fixBase(base.base), path: verified.log });
+      return { end: 'base_red', message: line };
+    }
+
+    const picked = await choose(run, base, ref, view.eligible);
+    if (!picked.ok) {
+      await notify({ event: 'failed', line: picked.message, next: m.seeStatusRunAgain });
+      return { end: 'failed', message: picked.message };
+    }
+    at.fr = picked.id;
+    const reserved = await reserve(ctx, repo, run.gh, base, picked.id);
+    if (!reserved.reserved) {
+      await notify({ event: 'info', fr: picked.id, line: m.notReserved(reserved.reason), next: m.queueGoesOn });
+      continue;
+    }
+    // The pick sessions belong to the FR they chose: their tokens and cost count there.
+    updateFrState(repo, picked.id, (s) => ({ ...s, ...(picked.reason ? { pick: { reason: picked.reason } } : {}), sessions: [...picked.sessions, ...s.sessions] }));
+    appendEvent(repo, ctx.now(), { event: 'started', fr: picked.id });
+    delete at.fr;
+  }
+}
+
+/** One eligible FR is taken as it is; for several, pick chooses and the core checks. */
+async function choose(
+  run: Run,
+  profile: Profile,
+  ref: string,
+  eligible: readonly string[],
+): Promise<{ ok: true; id: string; reason?: string; sessions: SessionRecord[] } | { ok: false; message: string }> {
+  const first = eligible[0];
+  if (eligible.length === 1 && first) return { ok: true, id: first, sessions: [] };
+  const sessions: SessionRecord[] = [];
+  const { ctx, repo } = run;
+  const set = await loadFrSet(ctx, repo, ref, profile);
+  const candidates = eligible.map((id) => {
+    const fr = set.frs.find((f) => f.meta.id === id);
+    return { id, title: fr?.meta.title ?? '', path: fr?.path ?? '' };
+  });
+  const brief = writeBrief(repo, { kind: 'pick', candidates });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const out = await runSession(ctx, run.start, { kind: 'pick', repo, profile, round: 0, brief, launch: { kind: 'start', sessionId: run.deps.newId() } });
+    if (out.kind !== 'stop') sessions.push(out.record);
+    if (out.kind === 'status' && out.status.status === 'done') {
+      if (!eligible.includes(out.status.done.id)) return { ok: false, message: `pick chose ${out.status.done.id}, which is not among ${eligible.join(', ')}` };
+      return { ok: true, id: out.status.done.id, reason: out.status.done.reason, sessions };
+    }
+    if (out.kind === 'status') return { ok: false, message: `pick ended with ${out.status.status}, not with a choice` };
+    if (out.kind === 'stop') return { ok: false, message: 'pick reported a stop' };
+    appendEvent(repo, ctx.now(), { event: 'pick-failed', detail: out.message });
+  }
+  return { ok: false, message: 'the pick session failed twice' };
+}
+
+// --- one FR ------------------------------------------------------------------------------
+
+function setFailed(run: Run, id: string, message: string): Driven {
+  updateFrState(run.repo, id, (s) => ({ ...s, status: 'failed', failure: { at: run.ctx.now().toISOString(), message } }));
+  return { next: false, end: 'failed', message };
+}
+
+async function fail(run: Run, id: string, message: string): Promise<Driven> {
+  const driven = setFailed(run, id, message);
+  await notifyAll(run.ctx, run.repo, run.deps.channels, { event: 'failed', fr: id, line: message, next: run.deps.m.fixThenResume(id) });
+  return driven;
+}
+
+/** Drives one FR until it is merged or blocked (next) or something waits for a person. */
+export async function drive(run: Run, id: string): Promise<Driven> {
+  const { ctx, repo } = run;
+  for (let steps = 0; steps < 200; steps += 1) {
+    const blockState = readBlockState(repo, id);
+    if (blockState) return driveBlock(run, id);
+    const state = readFrState(repo, id);
+    if (!state) {
+      // A branch on origin without run state (ADR-001 §2): nothing is set to zero.
+      const message = run.deps.m.stateMissing(id);
+      await notifyAll(ctx, repo, run.deps.channels, { event: 'failed', fr: id, line: message, next: run.deps.m.restoreOrDelete });
+      return { next: false, end: 'failed', message };
+    }
+    if (state.status === 'complete') return NEXT;
+    if (state.status === 'failed') return { next: false, end: 'failed', message: state.failure?.message ?? 'Failed' };
+    // Waiting for an approval ends a run; the next one looks again (gate, catch-up, merge).
+    if (state.status === 'waiting_approval') updateFrState(repo, id, (s) => ({ ...s, status: 'running' }));
+
+    // 1. GitHub: a merged or closed PR decides before anything local.
+    if (state.pr) {
+      const pr = await run.gh.pr(state.pr.number);
+      if (pr.state === 'MERGED') return afterMerge(run, await openFr(ctx, id, repo, state.baseSha), pr.mergeCommit?.oid ?? '');
+      if (pr.state === 'CLOSED') {
+        const line = run.deps.m.prClosed(state.pr.number);
+        await notifyAll(ctx, repo, run.deps.channels, { event: 'info', fr: id, line, next: run.deps.m.personDecidesNothing });
+        return { next: false, end: 'closed', message: line };
+      }
+    }
+
+    const frc = await openFr(ctx, id, repo);
+    const step = await advance(run, frc, state);
+    if (step !== 'again') return step;
+  }
+  return fail(run, id, 'the run took 200 steps on this FR without an end; a person looks');
+}
+
+/** One step for an FR; `again` when the next step follows right away. */
+async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven | 'again'> {
+  const { ctx, repo, gh } = run;
+  const id = frc.id;
+  const notify = (n: Notice) => notifyAll(ctx, repo, run.deps.channels, n);
+
+  // 2. An open question: wait for the answer, then resume the session that asked.
+  const question = state.questions.find((q) => !q.answer);
+  if (question) {
+    updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_input' }));
+    const answered = await awaitAnswer(ctx, repo, run.deps.channels, { ...question, fr: id }, frc.profile.limits.answerHours, {
+      sleep: run.deps.sleep,
+      pollSeconds: run.deps.pollSeconds,
+      repeatMinutes: run.start.local.notifyRepeat,
+      m: run.deps.m,
+    });
+    if (!answered.answered) {
+      return stopFr(run, frc, { condition: '11', evidence: `The question stayed open for ${frc.profile.limits.answerHours} hours:\n${question.text}`, needed: 'Answer the question in the FR, then move it back to ready/.' });
+    }
+    updateFrState(repo, id, (s) => ({ ...s, status: 'running' }));
+    const record = state.sessions.find((s) => s.id === question.session);
+    const kind = record?.kind ?? 'build';
+    return handle(run, frc, kind, record?.round ?? state.fixRound, await session(run, frc, kind, record?.round ?? state.fixRound, { kind: 'resume', sessionId: question.session, answer: answered.answer.text }));
+  }
+
+  // 3. A build session the run lost while it worked: resume it with a fixed text.
+  const lost = [...state.sessions].reverse().find((s) => s.kind === 'build' && s.endedAt === undefined);
+  if (lost) return handle(run, frc, 'build', lost.round, await session(run, frc, 'build', lost.round, { kind: 'resume', sessionId: lost.id }));
+
+  // 4. git: commits pushed to fr/<id> by someone else come in; the fix counter stays.
+  const sha = await head(ctx, frc.worktree);
+  const remoteSha = (await ctx.git.run(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/fr/${id}`], { cwd: frc.worktree })).stdout.trim();
+  if (remoteSha && remoteSha !== sha && !(await ctx.git.ok(['merge-base', '--is-ancestor', remoteSha, sha], { cwd: frc.worktree }))) {
+    if (!(await ctx.git.ok(['merge-base', '--is-ancestor', sha, remoteSha], { cwd: frc.worktree }))) {
+      return fail(run, id, `fr/${id} on origin and the worktree went apart (${remoteSha.slice(0, 7)} and ${sha.slice(0, 7)})`);
+    }
+    await ctx.git.out(['merge', '--quiet', '--ff-only', remoteSha], { cwd: frc.worktree });
+    appendEvent(repo, ctx.now(), { event: 'foreign-push', fr: id, detail: `${sha.slice(0, 7)} -> ${remoteSha.slice(0, 7)}` });
+    return 'again';
+  }
+
+  // 5. Build, for the current round.
+  const built = state.sessions.some((s) => s.kind === 'build' && s.round === state.fixRound && s.outcome === 'done');
+  if (!built) return handle(run, frc, 'build', state.fixRound, await session(run, frc, 'build', state.fixRound, { kind: 'start', sessionId: run.deps.newId() }));
+
+  // 5b. The merge a conflict round left to the session: it holds, or the round is lost.
+  if (state.conflict) return settleConflict(run, frc, state.conflict);
+
+  // 6. The core's checks.
+  if (state.verified?.sha !== sha) {
+    const v = await verifyFr(ctx, frc);
+    if (v.agentConfig.length > 0) {
+      return stopFr(run, frc, { condition: '6', evidence: `The branch changed the agent configuration:\n${v.agentConfig.join('\n')}`, needed: 'A person reverts or takes over the change.' });
+    }
+    if (v.findings.length > 0) {
+      return fixRound(run, frc, state, {
+        findings: [],
+        scope: v.findings.filter((f) => f.source === 'scope').map((f) => f.message),
+        quoted: v.findings.filter((f) => f.source !== 'scope').map((f) => ({ title: f.source, text: f.message })),
+      });
+    }
+    return 'again';
+  }
+
+  // 7. finalize: FR to done/, notes; the core's own commit counts as verified.
+  if (state.finalized?.sha !== sha) {
+    const f = await finalize(ctx, frc);
+    updateFrState(repo, id, (s) => ({ ...s, verified: { sha: f.sha, at: ctx.now().toISOString() }, finalized: { sha: f.sha, at: ctx.now().toISOString() } }));
+    return 'again';
+  }
+
+  // 8. Review on exactly this commit; it carries over a catch-up that changed only FR files.
+  if (state.reviewed?.sha !== sha) {
+    if (state.reviewed?.clean && (await onlyFrFiles(ctx, frc, state.reviewed.sha, sha))) {
+      saveReview(repo, id, sha, readReview(state.reviewed.file), ctx.now().toISOString());
+      appendEvent(repo, ctx.now(), { event: 'review-carried', fr: id, detail: `${state.reviewed.sha.slice(0, 7)} -> ${sha.slice(0, 7)}` });
+      return 'again';
+    }
+    return handle(run, frc, 'review', state.fixRound, await session(run, frc, 'review', state.fixRound, { kind: 'start', sessionId: run.deps.newId() }));
+  }
+  const review = readReview(state.reviewed.file);
+  if (!review.clean) {
+    const weak = review.weakening.filter((w) => !w.justified).map((w) => ({ level: 'fix' as const, source: 'weakening', where: w.hit, text: w.reason }));
+    return fixRound(run, frc, state, { findings: [...review.findings.filter((f) => f.level === 'fix'), ...weak], scope: [], quoted: [] });
+  }
+
+  // 9. pr, with the title from the review.
+  if (state.prCheck?.sha !== sha || state.prCheck.title !== review.title) {
+    if (frc.profile.commands.pr !== '') {
+      const r = await execProfileCommand(ctx, frc, 'pr', {
+        EGON_PR_TITLE: review.title,
+        EGON_BASE_SHA: await mergeBase(ctx, frc.worktree, frc.baseRef),
+        EGON_PR_AUTHOR: await gh.login(),
+      });
+      if (!r.ok) {
+        const red = { title: `pr: ${r.ended}`, text: tail(r.output, 200) };
+        updateFrState(repo, id, (s) => ({ ...s, prRed: red }));
+        return fixRound(run, frc, state, { findings: [], scope: [], quoted: [red] });
+      }
+    }
+    updateFrState(repo, id, (s) => {
+      const { prRed: _gone, ...rest } = s;
+      return { ...rest, prCheck: { sha, title: review.title } };
+    });
+    return 'again';
+  }
+
+  // 10. Push and PR, unless origin and the PR have this commit already.
+  if (remoteSha !== sha || !state.pr) {
+    await publish(ctx, frc, gh, { title: review.title, body: prBody(frc.fr, state, review), comment: reviewComment(review, sha) });
+    return 'again';
+  }
+
+  // 11. CI on exactly this commit.
+  const protection = await baseProtection(gh, frc.profile.base);
+  const ci = await waitForChecks(ctx, gh, sha, {
+    minutes: frc.profile.limits.ciMinutes,
+    expected: protection.requiredChecks,
+    expectChecks: protection.requiredChecks.length > 0,
+    sleep: run.deps.sleep,
+    pollSeconds: run.deps.pollSeconds,
+  });
+  if (ci.verdict === 'red') {
+    const quoted: QuotedText[] = [];
+    for (const check of ci.checks.filter((c) => c.result === 'red')) {
+      quoted.push({ title: `CI check ${check.name}: ${check.detail}`, link: check.url, text: (await failedJobLog(gh, check)) ?? '(no log)' });
+    }
+    return fixRound(run, frc, state, { findings: [], scope: [], quoted });
+  }
+  if (ci.verdict === 'no_result' || ci.verdict === 'timeout') {
+    return fail(run, id, `CI on ${sha.slice(0, 7)} ended without a result (${ci.verdict}); a person starts it again`);
+  }
+
+  // 12. Gate and merge.
+  const fr = await readyFrAt(ctx, repo, frc.baseRef, frc.profile, id);
+  const outcome = await merge(ctx, repo, gh, { kind: 'code', number: state.pr.number, head: sha, fr, profile: frc.profile, state, sleep: run.deps.sleep }, `Implements feature request ${id}.`);
+  if (outcome.merged) return afterMerge(run, frc, outcome.sha);
+  if (outcome.waitingApproval) {
+    updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_approval' }));
+    await notify({ event: 'waiting_approval', fr: id, line: outcome.reason, next: run.deps.m.afterApprovalOrMerge(state.pr.url) });
+    return { next: false, end: 'waiting_approval', message: outcome.reason };
+  }
+  const gate = outcome.gate;
+  // Behind the base: merge it in first and check again; that may resolve other reasons too
+  // (the base changed the running FR's text, which the branch does not have yet).
+  if (gate.reasons.some((r) => r.verdict === 'behind')) return catchUp(run, frc);
+  switch (gate.verdict) {
+    case 'behind':
+      return catchUp(run, frc);
+    case 'wait_checks':
+      return 'again';
+    case 'wait_approval': {
+      const line = gate.reasons.map((r) => r.message).join('; ');
+      // A push of egon dismissed an approval and GitHub asked nobody again: egon asks.
+      if (gate.rerequest && gate.rerequest.length > 0) {
+        try {
+          await gh.requestReviewers(state.pr.number, gate.rerequest);
+          appendEvent(repo, ctx.now(), { event: 'review-requested', fr: id, detail: gate.rerequest.join(', ') });
+        } catch (error) {
+          // The notice below still names who has to review; asking is a courtesy.
+          appendEvent(repo, ctx.now(), { event: 'review-request-failed', fr: id, detail: (error as Error).message });
+        }
+      }
+      updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_approval' }));
+      await notify({ event: 'waiting_approval', fr: id, line, next: run.deps.m.afterApproval(state.pr.url) });
+      return { next: false, end: 'waiting_approval', message: line };
+    }
+    case 'red':
+      return 'again';
+    default:
+      return fail(run, id, `the merge gate refused (${gate.verdict}): ${gate.reasons.map((r) => r.message).join('; ')}`);
+  }
+}
+
+/** Whether only files under the features path changed between two commits. */
+/**
+ * Whether the review of `from` holds for `to` (ADR-006 §2.1): only files under the features
+ * path changed, and the FR's own file only in its appended notes. A change to the FR text
+ * itself (someone edited the running FR in ready/, and git carried it into done/ without a
+ * conflict) needs a new review (Boris, 01.12.2026).
+ */
+async function onlyFrFiles(ctx: Ctx, frc: FrContext, from: string, to: string): Promise<boolean> {
+  if (!(await ctx.git.ok(['merge-base', '--is-ancestor', from, to], { cwd: frc.worktree }))) return false;
+  const changes = await changedPaths(ctx, frc.worktree, from, to);
+  if (!changes.every((c) => c.path.startsWith(`${frc.profile.paths.features}/`))) return false;
+  const name = frc.fr.path.split('/').pop() ?? '';
+  for (const change of changes.filter((c) => c.path.split('/').pop() === name)) {
+    const text = async (sha: string) => {
+      const r = await ctx.git.run(['show', `${sha}:${change.path}`], { cwd: frc.worktree });
+      return r.code === 0 ? (r.stdout.split(`\n## ${SECTION.implementationNotes}\n`)[0] ?? '') : undefined;
+    };
+    if ((await text(from)) !== (await text(to))) return false;
+  }
+  return true;
+}
+
+/** Starts or resumes a session of an FR, with its brief. */
+async function session(run: Run, frc: FrContext, kind: SessionKind, round: number, launch: { kind: 'start'; sessionId: string } | { kind: 'resume'; sessionId: string; answer?: string }): Promise<SessionOutcome<SessionKind>> {
+  const { ctx, repo } = run;
+  const state = readFrState(repo, frc.id) as FrState;
+  const sha = await head(ctx, frc.worktree);
+  const base = await mergeBase(ctx, frc.worktree, frc.baseRef);
+  let level = { level: '', reason: '' };
+  if (kind === 'review') {
+    const lines = await changedLines(ctx, frc.worktree, base, frc.profile);
+    const chosen = reviewLevel(lines, frc.profile, state.reviewLevel);
+    updateFrState(repo, frc.id, (s) => ({ ...s, reviewLevel: chosen }));
+    const kept = chosen !== reviewLevel(lines, frc.profile, undefined);
+    level = {
+      level: chosen,
+      reason:
+        frc.profile.review.codeReview !== 'auto'
+          ? 'fixed in the profile'
+          : `${lines} changed line(s) without ${frc.profile.paths.features}/ and the lockfiles${kept ? '; kept from an earlier round, it never sinks' : ''}`,
+    };
+  }
+  const brief =
+    kind === 'review'
+      ? writeBrief(repo, {
+          kind: 'review',
+          id: frc.id,
+          frPath: `${frc.profile.paths.features}/done/${frc.fr.path.split('/').pop() ?? ''}`,
+          worktree: frc.worktree,
+          base: frc.profile.base,
+          branch: `fr/${frc.id}`,
+          level: level.level,
+          levelReason: level.reason,
+          head: sha,
+          mergeBase: base,
+          testsCommit: state.testsCommit ?? '',
+          round,
+          ...(state.prRed ? { pr: state.prRed } : {}),
+          ...(state.conflicts && state.conflicts.length > 0 ? { conflicts: state.conflicts } : {}),
+        })
+      : writeBrief(repo, {
+          kind: 'build',
+          id: frc.id,
+          frPath: frc.fr.path,
+          worktree: frc.worktree,
+          base: frc.profile.base,
+          baseSha: state.baseSha,
+          round,
+          fixRounds: frc.profile.limits.fixRounds,
+          commands: (['setup', 'verify', 'pr'] as const).filter((c) => frc.profile.commands[c] !== ''),
+          findings: state.next?.findings ?? [],
+          scope: state.next?.scope ?? [],
+          quoted: state.next?.quoted ?? [],
+          ...(state.next?.conflict && state.conflict ? { conflict: { ...state.next.conflict, lockfileCommand: frc.profile.commands.setup !== '' } } : {}),
+        });
+  const out = await runSession(ctx, run.start, {
+    kind,
+    repo,
+    profile: frc.profile,
+    frc,
+    round,
+    brief,
+    launch,
+    ...(kind === 'review' ? { expect: { acceptance: acceptanceItems(frc.fr).length, tests: testCount(frc.fr) } } : {}),
+  });
+  // The lock is what holds against writing commands from a session (sessions.ts): it must
+  // still be this run's.
+  if (readLock(repo)?.pid !== process.pid) throw new Failure('the lock of the run was taken or removed while a session ran; the run stops');
+  return out;
+}
+
+/** What follows from a session's outcome. */
+async function handle(run: Run, frc: FrContext, kind: SessionKind, round: number, out: SessionOutcome<SessionKind>): Promise<Driven | 'again'> {
+  const { ctx, repo } = run;
+  const id = frc.id;
+  if (out.kind === 'stop') return stopFr(run, frc, out.stop);
+  if (out.kind === 'failed') {
+    // ADR-005 §2.3: once more, then Failed. A review that changed the tree never again.
+    const failures = (readFrState(repo, id)?.sessions ?? []).filter((s) => s.kind === kind && s.round === round && s.outcome === 'failed').length;
+    if (/moved HEAD|left changes/.test(out.message) || failures >= 2) return fail(run, id, `${kind} session failed: ${out.message}`);
+    appendEvent(repo, ctx.now(), { event: 'session-restart', fr: id, detail: `${kind}: ${out.message}` });
+    return 'again';
+  }
+  const status = out.status;
+  if (status.status === 'stop') return stopFr(run, frc, status.stop);
+  if (status.status === 'question') {
+    updateFrState(repo, id, (s) => ({
+      ...s,
+      status: 'waiting_input',
+      questions: [...s.questions, { session: out.sessionId, stage: s.stage, askedAt: ctx.now().toISOString(), text: status.question.text, context: status.question.context, options: status.question.options }],
+    }));
+    return 'again';
+  }
+  if (kind === 'review') {
+    const sha = await head(ctx, frc.worktree);
+    saveReview(repo, id, sha, status.done as ReviewDone, ctx.now().toISOString());
+  }
+  if (kind === 'build') {
+    updateFrState(repo, id, (s) => {
+      const { next: _done, ...rest } = s;
+      return { ...rest, stage: 'build', status: 'running' };
+    });
+  }
+  return 'again';
+}
+
+/** Findings send the FR back to build, unless the fix rounds are used up (stop 7). */
+async function fixRound(run: Run, frc: FrContext, state: FrState, next: NextRound): Promise<Driven | 'again'> {
+  if (state.fixRound >= frc.profile.limits.fixRounds) {
+    const evidence =
+      [
+        ...next.findings.map((f) => `${f.source}, ${f.where}: ${f.text}`),
+        ...next.scope,
+        ...next.quoted.map((q) => q.title),
+        ...(next.conflict ? [`merging the base at ${next.conflict.base.slice(0, 7)} conflicts in ${next.conflict.files.join(', ')}${next.conflict.lost ? ` (last round lost: ${next.conflict.lost})` : ''}`] : []),
+      ].join('\n') || 'findings remain';
+    return stopFr(run, frc, { condition: '7', evidence: `After ${state.fixRound} fix round(s):\n${evidence}`, needed: 'A person looks at the findings and changes the FR or the code.' });
+  }
+  updateFrState(run.repo, frc.id, (s) => ({ ...s, fixRound: s.fixRound + 1, stage: 'build', status: 'running', next }));
+  appendEvent(run.repo, run.ctx.now(), { event: 'fix-round', fr: frc.id, detail: String(state.fixRound + 1) });
+  return 'again';
+}
+
+/**
+ * Merges the base into the branch, never a rebase (ADR-006 §2.1). A conflict is a fix round:
+ * the merge stays open for the build session, with the base commit fixed now; a conflict in
+ * the FR folder is Failed, those files are the core's and the owner's (Boris, 01.12.2026).
+ */
+async function catchUp(run: Run, frc: FrContext): Promise<Driven | 'again'> {
+  const { ctx, repo } = run;
+  const state = readFrState(repo, frc.id) as FrState;
+  const message = `chore: merge ${frc.profile.base} into fr/${frc.id}`;
+  const base = (await ctx.git.out(['rev-parse', frc.baseRef], { cwd: frc.worktree })).trim();
+  const merged = await startMerge(ctx, frc.worktree, base, message);
+  if (merged.kind === 'merged') {
+    appendEvent(repo, ctx.now(), { event: 'caught-up', fr: frc.id, detail: `${frc.baseRef} at ${base.slice(0, 7)}: ${message}` });
+    return 'again';
+  }
+  const abort = () => ctx.git.run(['merge', '--abort'], { cwd: frc.worktree });
+  const inFrFolder = merged.files.filter((f) => f.startsWith(`${frc.profile.paths.features}/`));
+  if (inFrFolder.length > 0) {
+    await abort();
+    return fail(run, frc.id, `merging ${frc.baseRef} at ${base.slice(0, 7)} conflicts in the FR folder (${inFrFolder.join(', ')}); a person resolves it, the FR files are not a session's`);
+  }
+  const lockfiles = merged.files.filter((f) => frc.profile.lockfiles.includes(f));
+  const round = { findings: [], scope: [], quoted: [], conflict: { base, files: merged.files, lockfiles, ...(state.conflictLost ? { lost: state.conflictLost } : {}) } };
+  if (state.fixRound >= frc.profile.limits.fixRounds) {
+    await abort();
+    return fixRound(run, frc, state, round);
+  }
+  updateFrState(repo, frc.id, (s) => {
+    const { conflictLost: _told, ...rest } = s;
+    return { ...rest, conflict: { base, head: merged.head, files: merged.files, at: ctx.now().toISOString() } };
+  });
+  appendEvent(repo, ctx.now(), { event: 'conflict', fr: frc.id, detail: `${frc.baseRef} at ${base.slice(0, 7)}: ${merged.files.join(', ')}` });
+  return fixRound(run, frc, state, round);
+}
+
+/** After the build session of a conflict round: the merge commit holds, or the round is lost. */
+async function settleConflict(run: Run, frc: FrContext, pending: PendingConflict): Promise<'again'> {
+  const { ctx, repo } = run;
+  const problem = await resolutionProblem(ctx, frc.worktree, pending);
+  if (problem === undefined) {
+    const done = await resolved(ctx, frc.worktree, pending);
+    updateFrState(repo, frc.id, (s) => {
+      const { conflict: _settled, ...rest } = s;
+      return { ...rest, conflicts: [...(s.conflicts ?? []), done] };
+    });
+    appendEvent(repo, ctx.now(), { event: 'conflict-resolved', fr: frc.id, detail: `${done.merge.slice(0, 7)}: ${done.files.join(', ')}` });
+    return 'again';
+  }
+  const dropped = await dropRound(ctx, frc.worktree, frc.id, pending);
+  const at = ctx.now().toISOString();
+  updateFrState(repo, frc.id, (s) => {
+    const { conflict: _lost, ...rest } = s;
+    return { ...rest, conflictLost: problem, ...(dropped ? { dropped: [...(s.dropped ?? []), { sha: dropped, at, reason: problem }] } : {}) };
+  });
+  appendEvent(repo, ctx.now(), { event: 'conflict-round-lost', fr: frc.id, detail: problem });
+  const line = run.deps.m.conflictRoundLost(problem, dropped);
+  await notifyAll(ctx, repo, run.deps.channels, { event: 'info', fr: frc.id, line, next: run.deps.m.queueGoesOn });
+  return 'again';
+}
+
+/** A stop: block the FR (ADR-005 §2.2), then merge the blocking PR. */
+async function stopFr(run: Run, frc: FrContext, stop: StopReport): Promise<Driven> {
+  const { ctx, repo, gh } = run;
+  const fr: Fr = await readyFrAt(ctx, repo, frc.baseRef, frc.profile, frc.id);
+  const r = await block(ctx, repo, gh, frc.profile, fr, stop);
+  await notifyAll(ctx, repo, run.deps.channels, {
+    event: 'stopped',
+    fr: frc.id,
+    line: run.deps.m.stopped(stop.condition, r.pr.number),
+    next: run.deps.m.toGoOn(r.pr.url, stop.needed),
+  });
+  return driveBlock(run, frc.id);
+}
+
+/** The blocking PR: CI, gate of kind blocking, merge, clean-up. */
+async function driveBlock(run: Run, id: string): Promise<Driven> {
+  const { ctx, repo, gh } = run;
+  const b = readBlockState(repo, id);
+  if (!b) return NEXT;
+  const pr = await gh.pr(b.pr.number);
+  if (pr.state === 'MERGED') {
+    await finishBlock(ctx, repo, gh, id);
+    return NEXT;
+  }
+  if (pr.state === 'CLOSED') {
+    const line = run.deps.m.blockingPrClosed(b.pr.number);
+    await notifyAll(ctx, repo, run.deps.channels, { event: 'info', fr: id, line, next: run.deps.m.personDecides });
+    return { next: false, end: 'closed', message: line };
+  }
+  const { profile } = await loadBaseProfile(ctx, repo);
+  const protection = await baseProtection(gh, profile.base);
+  const ci = await waitForChecks(ctx, gh, b.sha, { minutes: profile.limits.ciMinutes, expected: protection.requiredChecks, expectChecks: protection.requiredChecks.length > 0, sleep: run.deps.sleep, pollSeconds: run.deps.pollSeconds });
+  if (ci.verdict === 'red' || ci.verdict === 'no_result' || ci.verdict === 'timeout') {
+    const message = run.deps.m.blockingCi(b.pr.number, ci.verdict);
+    await notifyAll(ctx, repo, run.deps.channels, { event: 'failed', fr: id, line: message, next: run.deps.m.personLooks(b.pr.url) });
+    return { next: false, end: 'failed', message };
+  }
+  const fr = await readyFrAt(ctx, repo, `origin/${profile.base}`, profile, id);
+  const outcome = await merge(ctx, repo, gh, { kind: 'blocking', number: b.pr.number, head: b.sha, fr, profile, sleep: run.deps.sleep }, `Blocks feature request ${id} (stop condition ${b.condition}).`);
+  if (outcome.merged) {
+    await finishBlock(ctx, repo, gh, id);
+    return NEXT;
+  }
+  const line = outcome.waitingApproval ? outcome.reason : `the gate of the blocking PR says ${outcome.gate.verdict}: ${outcome.gate.reasons.map((r) => r.message).join('; ')}`;
+  await notifyAll(ctx, repo, run.deps.channels, { event: 'waiting_approval', fr: id, line, next: run.deps.m.afterMerge(b.pr.url) });
+  return { next: false, end: 'waiting_approval', message: line };
+}
+
+/** After the merge, by the core or by hand: post_merge, finish, report, notice. */
+async function afterMerge(run: Run, frc: FrContext, mergeSha: string): Promise<Driven> {
+  const { ctx, repo, gh } = run;
+  const id = frc.id;
+  // post_merge once per merge: after a halt and `resume`, the FR is finished, not checked again.
+  if (readFrState(repo, id)?.postMerged?.sha !== mergeSha) {
+    const post = await postMerge(ctx, frc, gh, mergeSha, { sleep: run.deps.sleep, pollSeconds: run.deps.pollSeconds });
+    updateFrState(repo, id, (s) => ({ ...s, postMerged: { sha: mergeSha, ok: post.ok } }));
+    if (!post.ok) {
+      await notifyAll(ctx, repo, run.deps.channels, { event: 'halted', fr: id, line: post.halt.reason, next: run.deps.m.fixBaseThenResume });
+      return { next: false, end: 'halted', message: post.halt.reason };
+    }
+  }
+  const done = await finish(ctx, repo, gh, frc.profile, id);
+  await notifyAll(ctx, repo, run.deps.channels, {
+    event: 'merged',
+    fr: id,
+    line: run.deps.m.merged(id, mergeSha.slice(0, 7)),
+    next: done.ownerChecklist ? run.deps.m.checklistBelow : run.deps.m.nothingToDo,
+    ...(done.ownerChecklist ? { detail: done.ownerChecklist } : {}),
+  });
+  return NEXT;
+}
+
+/** For `run`: the lock's holder before this run, when its process is gone. */
+export function staleLock(repo: Repo, alive: (pid: number) => boolean): string | undefined {
+  const held = readLock(repo);
+  if (!held || alive(held.pid)) return undefined;
+  return `'${held.command}', pid ${held.pid}, since ${held.since}`;
+}

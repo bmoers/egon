@@ -1,0 +1,480 @@
+// What the core says to the person who runs it, in their language (Boris, 01.12.2026): the
+// notices, the local page, desktop notifications and the labels on the terminal. The language
+// comes from `language` in .claude/egon.local.md, else from the profile. Only the core's
+// own frame is translated; technical detail (git and GitHub messages) and what sessions wrote
+// stay as they are. Headings and keys in FR files are read by the core and stay English.
+
+import type { NoticeEvent } from './channels.ts';
+import type { Stage, Status } from './state.ts';
+
+export type Lang = 'en' | 'de';
+
+export function langOf(code: string): Lang {
+  return code.toLowerCase().startsWith('de') ? 'de' : 'en';
+}
+
+export interface Messages {
+  readonly lang: Lang;
+  // Terminal labels
+  readonly next: string;
+  readonly see: string;
+  readonly context: string;
+  readonly options: string;
+  readonly answerBefore: (deadline: string) => string;
+  // Notices of run
+  readonly lockTakenOver: (holder: string) => string;
+  readonly nothingToDo: string;
+  readonly seeStatus: string;
+  readonly nothingToTake: string;
+  readonly nothingToTakeWaiting: (waiting: string) => string;
+  readonly moveToReady: string;
+  readonly baseRed: (ref: string, sha: string, ended: string) => string;
+  readonly fixBase: (base: string) => string;
+  readonly seeStatusRunAgain: string;
+  readonly unexpected: (error: string) => string;
+  readonly conflictRoundLost: (reason: string, dropped: string | undefined) => string;
+  readonly notReserved: (reason: string) => string;
+  readonly queueGoesOn: string;
+  readonly fixThenResume: (id: string) => string;
+  readonly stateMissing: (id: string) => string;
+  readonly restoreOrDelete: string;
+  readonly prClosed: (n: number) => string;
+  readonly blockingPrClosed: (n: number) => string;
+  readonly personDecides: string;
+  readonly personDecidesNothing: string;
+  readonly afterApprovalOrMerge: (url: string) => string;
+  readonly afterApproval: (url: string) => string;
+  readonly afterMerge: (url: string) => string;
+  readonly stopped: (condition: string, pr: number) => string;
+  readonly toGoOn: (url: string, needed: string) => string;
+  readonly blockingCi: (n: number, verdict: string) => string;
+  readonly personLooks: (url: string) => string;
+  readonly fixBaseThenResume: string;
+  readonly merged: (id: string, sha: string) => string;
+  readonly checklistBelow: string;
+  readonly stillOpen: (text: string) => string;
+  /** Telegram (ADR-008): what leaves the machine is catalog text, FR and PR link only. */
+  readonly tg: {
+    readonly notice: (event: NoticeEvent, fr?: string) => string | undefined;
+    readonly question: (fr: string, stage: string) => string;
+    readonly howToAnswer: (deadline: string, withOptions: boolean) => string;
+    readonly loose: string;
+    readonly alreadyAnswered: string;
+    readonly taken: string;
+    readonly test: string;
+  };
+  readonly answerInChannelBefore: (deadline: string) => string;
+  // Desktop notifications: only an FR ID and what happened, never text from a session.
+  readonly questionOpen: (id: string) => string;
+  readonly event: (event: string, id: string | undefined) => string;
+  readonly testNotification: string;
+  readonly localPage: string;
+  /** The local page (docs/design): labels, sentences and the formats of numbers and times. */
+  readonly page: PageMessages;
+}
+
+/** A label for every status the page shows; never a status without one (docs/design/README.md). */
+export type PageStatus = Status | 'halted' | 'passing' | 'failing' | 'answered' | 'expired';
+
+export interface PageMessages {
+  readonly title: (open: number, repo: string) => string;
+  readonly locale: string;
+  readonly status: Readonly<Record<PageStatus, string>>;
+  readonly stage: Readonly<Record<Stage, string>>;
+  readonly stageLabel: string;
+  readonly stepDone: string;
+  readonly stepCurrent: string;
+  readonly stepFailed: string;
+  readonly kind: Readonly<Record<NoticeEvent, string>>;
+  readonly openQuestions: string;
+  readonly openCount: (n: number) => string;
+  readonly inProgress: string;
+  readonly frCount: (n: number) => string;
+  readonly notices: string;
+  readonly newestFirst: string;
+  readonly counter: (n: number) => string;
+  readonly verifyOnBase: string;
+  /** Followed by the branch in code. */
+  readonly verifyOn: string;
+  readonly notRunYet: string;
+  readonly haltedSince: string;
+  readonly haltNext: string;
+  readonly answerBefore: string;
+  /** Minutes from now, already rounded up: "in 38 min", "in 1 h 58 min". */
+  readonly inTime: (minutes: number) => string;
+  readonly context: string;
+  readonly lines: (n: number) => string;
+  readonly chooseOne: string;
+  readonly ownWords: string;
+  readonly yourAnswer: string;
+  readonly freeTextWins: string;
+  readonly sendAnswer: string;
+  readonly continuesWhenAnswered: (fr: string) => string;
+  readonly answeredAt: string;
+  readonly answeredIn: (channel: string) => string;
+  readonly noAnswerBy: string;
+  readonly expiredWhat: string;
+  readonly expiredNext: string;
+  readonly nextStep: string;
+  readonly fixRound: (n: number, of: number | undefined) => string;
+  readonly noFixRound: string;
+  readonly noPr: string;
+  readonly pr: (n: number) => string;
+  readonly tokens: string;
+  readonly cost: string;
+  readonly costValue: (usd: string) => string;
+  readonly duration: string;
+  /** Whole minutes and seconds: "14 min 02 s", "1 h 02 min". */
+  readonly durationValue: (seconds: number) => string;
+  readonly failedSince: string;
+  readonly noQuestions: string;
+  readonly noQuestionsText: string;
+  readonly nothingInProgress: string;
+  readonly nothingInProgressText: string;
+  readonly noNotices: string;
+  readonly noNoticesText: string;
+  readonly servedOn: (host: string) => string;
+  readonly runStarted: string;
+  readonly hintTitle: string;
+  readonly hintWhy: string;
+  readonly hintStep1: string;
+  readonly hintStep2: string;
+  readonly hintNote: string;
+  readonly notFoundTitle: string;
+  readonly notFoundText: string;
+  readonly backToDashboard: string;
+}
+
+const pad = (n: number): string => String(n).padStart(2, '0');
+
+function durationParts(seconds: number, h: string, min: string, s: string): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  return hours > 0 ? `${hours} ${h} ${pad(minutes)} ${min}` : `${minutes} ${min} ${pad(total % 60)} ${s}`;
+}
+
+function inParts(minutes: number, h: string, min: string): string {
+  const hours = Math.floor(minutes / 60);
+  if (hours === 0) return `${minutes} ${min}`;
+  return minutes % 60 === 0 ? `${hours} ${h}` : `${hours} ${h} ${minutes % 60} ${min}`;
+}
+
+const PAGE_EN: PageMessages = {
+  title: (n, repo) => `${n > 0 ? `(${n}) ` : ''}egon · ${repo}`,
+  locale: 'en-GB',
+  status: {
+    running: 'Running',
+    waiting_input: 'Waiting for input',
+    waiting_approval: 'Waiting for approval',
+    failed: 'Failed',
+    blocked: 'Blocked',
+    complete: 'Complete',
+    halted: 'Halted',
+    passing: 'Passing',
+    failing: 'Failing',
+    answered: 'Answered',
+    expired: 'Expired',
+  },
+  stage: { build: 'Build', review: 'Review', deploy: 'Deploy' },
+  stageLabel: 'Stage',
+  stepDone: ' (done)',
+  stepCurrent: ' (current)',
+  stepFailed: ' (failed)',
+  kind: { question: 'Question', waiting_approval: 'Needs approval', failed: 'Failed', merged: 'Merged', halted: 'Halted', stopped: 'Stopped', report: 'Report', info: 'Info' },
+  openQuestions: 'Open questions',
+  openCount: (n) => `${n} open, soonest deadline first`,
+  inProgress: 'In progress',
+  frCount: (n) => (n === 1 ? '1 FR' : `${n} FRs`),
+  notices: 'Notices',
+  newestFirst: 'newest first',
+  counter: (n) => (n === 1 ? 'open question' : 'open questions'),
+  verifyOnBase: 'verify on the base',
+  verifyOn: 'verify on',
+  notRunYet: 'not run yet',
+  haltedSince: 'Halted since',
+  haltNext: 'Fix the base, then run egon resume.',
+  answerBefore: 'Answer before',
+  inTime: (m) => `in ${inParts(m, 'h', 'min')}`,
+  context: 'Context',
+  lines: (n) => (n === 1 ? '1 line' : `${n} lines`),
+  chooseOne: 'Choose one',
+  ownWords: 'Or answer in your own words',
+  yourAnswer: 'Your answer',
+  freeTextWins: 'Free text wins over the selected option.',
+  sendAnswer: 'Send answer',
+  continuesWhenAnswered: (fr) => `egon continues FR ${fr} as soon as you answer.`,
+  answeredAt: 'answered at',
+  answeredIn: (c) => `answered in ${c}`,
+  noAnswerBy: 'No answer by',
+  expiredWhat: 'egon stops the FR with stop condition 11; it goes to blocked/.',
+  expiredNext: 'Answer the question in the FR, then move it back to ready/.',
+  nextStep: 'Next step',
+  fixRound: (n, of) => (of === undefined ? `Fix round ${n}` : `Fix round ${n} of ${of}`),
+  noFixRound: 'No fix round yet',
+  noPr: 'No pull request yet',
+  pr: (n) => `Pull request #${n}`,
+  tokens: 'Tokens',
+  cost: 'Cost',
+  costValue: (usd) => `$${usd}`,
+  duration: 'Duration',
+  durationValue: (s) => durationParts(s, 'h', 'min', 's'),
+  failedSince: 'Failed since',
+  noQuestions: 'No open questions',
+  noQuestionsText: 'egon asks here when it cannot decide alone. You can leave this tab open.',
+  nothingInProgress: 'Nothing in progress',
+  nothingInProgressText: 'egon shows an FR here as soon as it takes one.',
+  noNotices: 'No notices yet',
+  noNoticesText: 'What happens in this run appears here.',
+  servedOn: (h) => `Served on ${h}`,
+  runStarted: 'Run started',
+  hintTitle: 'Open the link from your terminal',
+  hintWhy: 'This page answers only to the browser egon run opened. This browser has no session cookie yet.',
+  hintStep1: 'Go to the terminal where egon run runs.',
+  hintStep2: 'Open the link it printed. It looks like this:',
+  hintNote: 'The link holds the key for this run only. Nothing leaves your machine.',
+  notFoundTitle: 'This page does not exist',
+  notFoundText: 'The run may have ended, or the address has a typo.',
+  backToDashboard: 'Back to the dashboard',
+};
+
+const PAGE_DE: PageMessages = {
+  title: PAGE_EN.title,
+  locale: 'de-CH',
+  status: {
+    running: 'Läuft',
+    waiting_input: 'Wartet auf Eingabe',
+    waiting_approval: 'Wartet auf Freigabe',
+    failed: 'Fehlgeschlagen',
+    blocked: 'Blockiert',
+    complete: 'Abgeschlossen',
+    halted: 'Angehalten',
+    passing: 'Grün',
+    failing: 'Rot',
+    answered: 'Beantwortet',
+    expired: 'Abgelaufen',
+  },
+  stage: { build: 'Bauen', review: 'Review', deploy: 'Deployment' },
+  stageLabel: 'Phase',
+  stepDone: ' (erledigt)',
+  stepCurrent: ' (aktuell)',
+  stepFailed: ' (fehlgeschlagen)',
+  kind: { question: 'Frage', waiting_approval: 'Braucht Freigabe', failed: 'Fehlgeschlagen', merged: 'Gemergt', halted: 'Angehalten', stopped: 'Gestoppt', report: 'Bericht', info: 'Info' },
+  openQuestions: 'Offene Fragen',
+  openCount: (n) => `${n} offen, früheste Frist zuerst`,
+  inProgress: 'In Arbeit',
+  frCount: (n) => (n === 1 ? '1 FR' : `${n} FRs`),
+  notices: 'Meldungen',
+  newestFirst: 'neueste zuerst',
+  counter: (n) => (n === 1 ? 'offene Frage' : 'offene Fragen'),
+  verifyOnBase: 'verify auf der Basis',
+  verifyOn: 'verify auf',
+  notRunYet: 'noch nicht gelaufen',
+  haltedSince: 'Angehalten seit',
+  haltNext: 'Die Basis reparieren, dann egon resume.',
+  answerBefore: 'Antworten bis',
+  inTime: (m) => `in ${inParts(m, 'Std.', 'Min.')}`,
+  context: 'Kontext',
+  lines: (n) => (n === 1 ? '1 Zeile' : `${n} Zeilen`),
+  chooseOne: 'Eine Möglichkeit wählen',
+  ownWords: 'Oder in eigenen Worten antworten',
+  yourAnswer: 'Antwort',
+  freeTextWins: 'Freitext hat Vorrang vor der Auswahl.',
+  sendAnswer: 'Antwort senden',
+  continuesWhenAnswered: (fr) => `egon setzt FR ${fr} fort, sobald die Antwort da ist.`,
+  answeredAt: 'beantwortet um',
+  answeredIn: (c) => `in ${c} beantwortet`,
+  noAnswerBy: 'Keine Antwort bis',
+  expiredWhat: 'egon stoppt den FR mit Stoppbedingung 11; er geht nach blocked/.',
+  expiredNext: 'Die Frage im FR beantworten, dann den FR zurück nach ready/ legen.',
+  nextStep: 'Nächster Schritt',
+  fixRound: (n, of) => (of === undefined ? `Fix-Runde ${n}` : `Fix-Runde ${n} von ${of}`),
+  noFixRound: 'Noch keine Fix-Runde',
+  noPr: 'Noch kein Pull Request',
+  pr: (n) => `Pull Request #${n}`,
+  tokens: 'Tokens',
+  cost: 'Kosten',
+  costValue: (usd) => `${usd} USD`,
+  duration: 'Dauer',
+  durationValue: (s) => durationParts(s, 'Std.', 'Min.', 's'),
+  failedSince: 'Fehlgeschlagen seit',
+  noQuestions: 'Keine offenen Fragen',
+  noQuestionsText: 'egon fragt hier, wenn es allein nicht entscheiden kann. Der Tab darf offen bleiben.',
+  nothingInProgress: 'Nichts in Arbeit',
+  nothingInProgressText: 'egon zeigt hier einen FR, sobald es einen nimmt.',
+  noNotices: 'Noch keine Meldungen',
+  noNoticesText: 'Was in diesem Lauf geschieht, erscheint hier.',
+  servedOn: (h) => `Ausgeliefert auf ${h}`,
+  runStarted: 'Lauf gestartet um',
+  hintTitle: 'Den Link aus dem Terminal öffnen',
+  hintWhy: 'Diese Seite antwortet nur dem Browser, den egon run geöffnet hat. Dieser Browser hat noch kein Sitzungs-Cookie.',
+  hintStep1: 'Zum Terminal wechseln, in dem egon run läuft.',
+  hintStep2: 'Den Link öffnen, den es ausgegeben hat. Er sieht so aus:',
+  hintNote: 'Der Link enthält den Schlüssel nur für diesen Lauf. Nichts verlässt den Rechner.',
+  notFoundTitle: 'Diese Seite gibt es nicht',
+  notFoundText: 'Vielleicht ist der Lauf zu Ende, oder die Adresse hat einen Tippfehler.',
+  backToDashboard: 'Zurück zum Dashboard',
+};
+
+const EVENTS_DE: Record<string, string> = {
+  stopped: 'gestoppt',
+  failed: 'fehlgeschlagen',
+  halted: 'Warteschlange angehalten',
+  waiting_approval: 'wartet auf Freigabe',
+  merged: 'gemergt',
+};
+
+export const MESSAGES: Readonly<Record<Lang, Messages>> = {
+  en: {
+    lang: 'en',
+    next: 'next',
+    see: 'see',
+    context: 'context',
+    options: 'options',
+    answerBefore: (d) => `answer before ${d}`,
+    lockTakenOver: (h) => `took over the lock of a process that is gone: ${h}`,
+    nothingToDo: 'nothing to do',
+    seeStatus: 'see egon status',
+    nothingToTake: 'nothing to take',
+    nothingToTakeWaiting: (w) => `nothing to take; waiting: ${w}`,
+    moveToReady: 'move an FR to ready/ and start egon run again',
+    baseRed: (ref, sha, ended) => `verify is red on ${ref} at ${sha} (${ended}); no FR starts`,
+    fixBase: (base) => `fix ${base}; a new commit there runs verify again`,
+    seeStatusRunAgain: 'see egon status; start egon run again',
+    unexpected: (error) => `the run ended on an unexpected error: ${error}`,
+    conflictRoundLost: (reason, dropped) => `conflict round lost: ${reason}${dropped ? `; what the session tried: git show ${dropped}` : ''}`,
+    notReserved: (r) => `not reserved: ${r}`,
+    queueGoesOn: 'the run goes on with the queue',
+    fixThenResume: (id) => `fix the cause, then egon resume ${id}`,
+    stateMissing: (id) => `fr/${id} exists on origin, but the run state of FR ${id} is missing`,
+    restoreOrDelete: 'a person decides: restore the run state, or delete the branch',
+    prClosed: (n) => `PR #${n} was closed without a merge`,
+    blockingPrClosed: (n) => `the blocking PR #${n} was closed without a merge`,
+    personDecides: 'a person decides',
+    personDecidesNothing: 'a person decides; the run does nothing with this FR',
+    afterApprovalOrMerge: (url) => `${url}; after the approval or the merge, start egon run again`,
+    afterApproval: (url) => `${url}; after the approval, start egon run again`,
+    afterMerge: (url) => `${url}; after the merge, start egon run again`,
+    stopped: (c, pr) => `stop condition ${c}; the FR goes to blocked/ with PR #${pr}`,
+    toGoOn: (url, needed) => `${url}; to go on: ${needed}`,
+    blockingCi: (n, v) => `CI on the blocking PR #${n} is ${v}`,
+    personLooks: (url) => `${url}; a person looks`,
+    fixBaseThenResume: 'fix the base, then egon resume',
+    merged: (id, sha) => `FR ${id} is merged (${sha})`,
+    checklistBelow: 'the owner checklist below is for a person',
+    stillOpen: (t) => `still open: ${t}`,
+    tg: {
+      notice: (event, fr) => {
+        const of = fr ? `FR ${fr}` : 'the run';
+        switch (event) {
+          case 'question':
+            return `The question about ${of} is still open.`;
+          case 'stopped':
+            return `${of} stopped. Details on the machine: egon status.`;
+          case 'waiting_approval':
+            return `${of} waits for an approval.`;
+          case 'failed':
+            return `${of} is Failed. Details on the machine: egon status.`;
+          case 'merged':
+            return `${of} is merged.`;
+          case 'halted':
+            return 'The queue is halted. Details on the machine: egon status.';
+          case 'report':
+            return 'A report is ready on the machine.';
+          default:
+            return undefined;
+        }
+      },
+      question: (fr, stage) => `Question about FR ${fr} (${stage})`,
+      howToAnswer: (d, withOptions) => `${withOptions ? 'Tap an option, or reply' : 'Reply'} to this message with your answer. Deadline: ${d}`,
+      loose: 'Not taken as an answer: reply to the question message, or tap one of its options.',
+      alreadyAnswered: 'This question is answered already or no longer open.',
+      taken: 'Answer received.',
+      test: 'egon: test message. This channel works.',
+    },
+    answerInChannelBefore: (d) => `answer in a channel before ${d}`,
+    questionOpen: (id) => `question on FR ${id} is open`,
+    event: (e, id) => `${id ? `FR ${id}: ` : ''}${e.replace('_', ' ')}`,
+    testNotification: 'test notification of egon',
+    localPage: 'local page',
+    page: PAGE_EN,
+  },
+  de: {
+    lang: 'de',
+    next: 'weiter',
+    see: 'siehe',
+    context: 'Kontext',
+    options: 'Optionen',
+    answerBefore: (d) => `Antwort bis ${d}`,
+    lockTakenOver: (h) => `Lock eines beendeten Prozesses übernommen: ${h}`,
+    nothingToDo: 'nichts zu tun',
+    seeStatus: 'siehe egon status',
+    nothingToTake: 'nichts zu nehmen',
+    nothingToTakeWaiting: (w) => `nichts zu nehmen; wartet: ${w}`,
+    moveToReady: 'einen FR nach ready/ legen und egon run neu starten',
+    baseRed: (ref, sha, ended) => `verify ist rot auf ${ref} bei ${sha} (${ended}); kein FR startet`,
+    fixBase: (base) => `${base} reparieren; ein neuer Commit dort prüft verify neu`,
+    seeStatusRunAgain: 'siehe egon status; egon run neu starten',
+    unexpected: (error) => `der Lauf endete mit einem unerwarteten Fehler: ${error}`,
+    conflictRoundLost: (reason, dropped) => `Konflikt-Runde verloren: ${reason}${dropped ? `; was die Session versucht hat: git show ${dropped}` : ''}`,
+    notReserved: (r) => `nicht reserviert: ${r}`,
+    queueGoesOn: 'der Lauf macht mit der Warteschlange weiter',
+    fixThenResume: (id) => `Ursache beheben, dann egon resume ${id}`,
+    stateMissing: (id) => `fr/${id} gibt es auf origin, aber der Laufzustand von FR ${id} fehlt`,
+    restoreOrDelete: 'ein Mensch entscheidet: Laufzustand wiederherstellen oder den Branch löschen',
+    prClosed: (n) => `PR #${n} wurde ohne Merge geschlossen`,
+    blockingPrClosed: (n) => `der Blockier-PR #${n} wurde ohne Merge geschlossen`,
+    personDecides: 'ein Mensch entscheidet',
+    personDecidesNothing: 'ein Mensch entscheidet; der Lauf tut mit diesem FR nichts',
+    afterApprovalOrMerge: (url) => `${url}; nach der Freigabe oder dem Merge egon run neu starten`,
+    afterApproval: (url) => `${url}; nach der Freigabe egon run neu starten`,
+    afterMerge: (url) => `${url}; nach dem Merge egon run neu starten`,
+    stopped: (c, pr) => `Stoppbedingung ${c}; der FR geht mit PR #${pr} nach blocked/`,
+    toGoOn: (url, needed) => `${url}; zum Weitermachen: ${needed}`,
+    blockingCi: (n, v) => `CI auf dem Blockier-PR #${n} ist ${v}`,
+    personLooks: (url) => `${url}; ein Mensch schaut nach`,
+    fixBaseThenResume: 'Basis reparieren, dann egon resume',
+    merged: (id, sha) => `FR ${id} ist gemergt (${sha})`,
+    checklistBelow: 'die Owner-Checkliste unten ist für einen Menschen',
+    stillOpen: (t) => `noch offen: ${t}`,
+    tg: {
+      notice: (event, fr) => {
+        const of = fr ? `FR ${fr}` : 'Der Lauf';
+        switch (event) {
+          case 'question':
+            return `Die Frage zu ${fr ? `FR ${fr}` : 'einem FR'} ist noch offen.`;
+          case 'stopped':
+            return `${of} ist gestoppt. Details auf dem Rechner: egon status.`;
+          case 'waiting_approval':
+            return `${of} wartet auf eine Freigabe.`;
+          case 'failed':
+            return `${of} ist Failed. Details auf dem Rechner: egon status.`;
+          case 'merged':
+            return `${of} ist gemergt.`;
+          case 'halted':
+            return 'Die Warteschlange ist angehalten. Details auf dem Rechner: egon status.';
+          case 'report':
+            return 'Ein Bericht liegt auf dem Rechner bereit.';
+          default:
+            return undefined;
+        }
+      },
+      question: (fr, stage) => `Frage zu FR ${fr} (${stage})`,
+      howToAnswer: (d, withOptions) => `${withOptions ? 'Tippe eine Option an oder antworte' : 'Antworte'} auf diese Nachricht. Frist: ${d}`,
+      loose: 'Nicht als Antwort übernommen: Antworte auf die Nachricht mit der Frage oder tippe eine ihrer Optionen an.',
+      alreadyAnswered: 'Diese Frage ist schon beantwortet oder nicht mehr offen.',
+      taken: 'Antwort erhalten.',
+      test: 'egon: Testnachricht. Dieser Kanal funktioniert.',
+    },
+    answerInChannelBefore: (d) => `in einem Kanal antworten bis ${d}`,
+    questionOpen: (id) => `Frage zu FR ${id} offen`,
+    event: (e, id) => `${id ? `FR ${id}: ` : ''}${EVENTS_DE[e] ?? e}`,
+    testNotification: 'Testmeldung von egon',
+    localPage: 'lokale Seite',
+    page: PAGE_DE,
+  },
+};
+
+export function messages(language: string): Messages {
+  return MESSAGES[langOf(language)];
+}

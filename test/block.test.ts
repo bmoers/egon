@@ -1,0 +1,131 @@
+// GitHub part 3: blocking an FR, before and after publishing; merge and clean-up.
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { main } from '../core/cli.ts';
+import { EXIT, UsageError } from '../core/errors.ts';
+import { readyFrAt } from '../core/frctx.ts';
+import { GitHub } from '../core/github/client.ts';
+import { parseProfile } from '../core/profile.ts';
+import { locateRepo } from '../core/repo.ts';
+import { setHalt } from '../core/runstate.ts';
+import { frStateDir, readFrState, updateFrState } from '../core/state.ts';
+import { block, blockedSection, finishBlock, readBlockState } from '../core/steps/block.ts';
+import { mergeGate } from '../core/steps/gate.ts';
+import { merge } from '../core/steps/merge.ts';
+import { reserve } from '../core/steps/reserve.ts';
+import { testCtx } from './helpers/ctx.ts';
+import { FakeGitHub } from './helpers/fake-github.ts';
+import { frText, profileText } from './helpers/fr.ts';
+import { makeRepo } from './helpers/repo.ts';
+
+const PROFILE = profileText('commands:\n  setup: "true"\n  verify: "true"');
+const READY = 'docs/features/ready/0001-a-small-feature.md';
+const BLOCKED = 'docs/features/blocked/0001-a-small-feature.md';
+const reason = { condition: '1', evidence: 'T2 says "fast";\n## not a heading\nhow fast?', needed: 'Say how fast in T2.' };
+
+async function started(t: TestContext) {
+  const repo = await makeRepo(t);
+  repo.write({ '.claude/egon.md': PROFILE, [READY]: frText() });
+  await repo.commit('docs: profile and FR');
+  await repo.push();
+  appendFileSync(join(repo.work, '.git', 'info', 'exclude'), '.egon/\n');
+  const fake = new FakeGitHub(repo.origin, repo.env);
+  fake.protection = { protected: true, requiredChecks: ['quality'] };
+  const ctx = testCtx({ cwd: repo.work, env: repo.env, gh: fake.runner });
+  const r = await locateRepo(ctx);
+  const gh = new GitHub(ctx, { owner: 'o', name: 'r' }, async () => undefined);
+  const profile = parseProfile(PROFILE);
+  const res = await reserve(ctx, r, gh, profile, '0001');
+  assert.ok(res.reserved);
+  await repo.git.out(['commit', '--quiet', '--allow-empty', '-m', 'test: add tests'], { cwd: res.frc.worktree });
+  return { repo, fake, ctx, r, gh, profile, fr: res.frc.fr, worktree: res.frc.worktree };
+}
+
+test('the Blocked section: condition, quoted evidence, what it takes; unknown conditions refused', () => {
+  const text = blockedSection(reason);
+  assert.equal(
+    text,
+    '## Blocked\n\nStop condition 1: the FR is ambiguous, and a question does not resolve it.\n\nEvidence:\n\n> T2 says "fast";\n> ## not a heading\n> how fast?\n\nTo go on:\n\n> Say how fast in T2.\n',
+  );
+  assert.match(blockedSection({ ...reason, condition: 'fr-3' }), /Stop condition fr-3: stop condition 3 of the FR\./);
+  assert.throws(() => blockedSection({ ...reason, condition: '9' }), UsageError);
+  assert.throws(() => blockedSection({ ...reason, condition: '12' }), UsageError);
+});
+
+test('block before the first push: reservation released, work kept, blocking PR changes only the FR', async (t) => {
+  const w = await started(t);
+  const r = await block(w.ctx, w.r, w.gh, w.profile, w.fr, reason);
+
+  assert.equal(await w.fake.refSha('refs/heads/fr/0001'), undefined);
+  assert.equal(r.keptBranch, 'fr/0001-blocked-1');
+  assert.ok(await w.repo.git.ok(['rev-parse', '--verify', 'refs/heads/fr/0001-blocked-1'], { cwd: w.repo.work }));
+  assert.equal(existsSync(w.worktree), false);
+  assert.equal(readFrState(w.r, '0001')?.status, 'blocked');
+
+  const pr = w.fake.prs[0];
+  assert.equal(pr?.title, 'chore(fr): block 0001');
+  assert.equal(pr?.head, 'fr/0001-block');
+  const files = await w.repo.git.out(['show', '--name-status', '--no-renames', '--format=', r.sha], { cwd: w.repo.work });
+  assert.equal(files, `A\t${BLOCKED}\nD\t${READY}`);
+  const content = await w.repo.git.out(['show', `${r.sha}:${BLOCKED}`], { cwd: w.repo.work });
+  assert.equal(`${content}\n`, `${frText()}\n${blockedSection(reason)}`);
+
+  // Gate for a blocking PR, merge, clean-up.
+  w.fake.checks.set(r.sha, [{ name: 'quality' }]);
+  const fr = await readyFrAt(w.ctx, w.r, 'origin/main', w.profile, '0001');
+  const input = { kind: 'blocking' as const, number: r.pr.number, head: r.sha, fr, profile: w.profile };
+  assert.equal((await mergeGate(w.ctx, w.r, w.gh, { ...input, requiredChecks: ['quality'] })).verdict, 'ok');
+  const outcome = await merge(w.ctx, w.r, w.gh, input, 'Blocks feature request 0001 (stop condition 1).');
+  assert.ok(outcome.merged);
+  const onMain = await w.fake.git.out(['ls-tree', '-r', '--name-only', 'main', 'docs/features'], { cwd: w.repo.origin });
+  assert.equal(onMain, BLOCKED);
+
+  await finishBlock(w.ctx, w.r, w.gh, '0001');
+  assert.equal(existsSync(frStateDir(w.r, '0001')), false);
+  assert.ok(existsSync(`${frStateDir(w.r, '0001')}-blocked-1`));
+  assert.equal(await w.fake.refSha('refs/heads/fr/0001-block'), undefined);
+});
+
+test('block with an open PR: closed with the reason as a comment', async (t) => {
+  const w = await started(t);
+  w.fake.prs.push({ number: 1, title: 'feat: x', body: '', head: 'fr/0001', base: 'main', state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', reviewDecision: '', mergeCommit: null, comments: [], reviewRequests: [], latestReviews: [], unknownViews: 0 });
+  updateFrState(w.r, '0001', (s) => ({ ...s, pr: { number: 1, url: 'https://github.test/o/r/pull/1' } }));
+  await block(w.ctx, w.r, w.gh, w.profile, w.fr, reason);
+  assert.equal(w.fake.prs[0]?.state, 'CLOSED');
+  assert.match(w.fake.prs[0]?.comments[0] ?? '', /^Blocked\.\n\n## Blocked\n\nStop condition 1/);
+  assert.equal(readBlockState(w.r, '0001')?.pr.number, 2);
+});
+
+test('an invalid condition changes nothing', async (t) => {
+  const w = await started(t);
+  await assert.rejects(block(w.ctx, w.r, w.gh, w.profile, w.fr, { ...reason, condition: '9' }), UsageError);
+  assert.ok(await w.fake.refSha('refs/heads/fr/0001'));
+  assert.ok(existsSync(w.worktree));
+});
+
+test('the gate refuses a blocking PR that changes anything besides the FR', async (t) => {
+  const w = await started(t);
+  const r = await block(w.ctx, w.r, w.gh, w.profile, w.fr, reason);
+  const tree = readBlockState(w.r, '0001')?.worktree ?? '';
+  appendFileSync(join(tree, 'README.md'), 'more\n');
+  await w.repo.git.out(['commit', '--quiet', '-am', 'docs: and more'], { cwd: tree });
+  const head = await w.repo.git.out(['rev-parse', 'HEAD'], { cwd: tree });
+  const fr = await readyFrAt(w.ctx, w.r, 'origin/main', w.profile, '0001');
+  const gate = await mergeGate(w.ctx, w.r, w.gh, { kind: 'blocking', number: r.pr.number, head, fr, profile: w.profile, requiredChecks: [] });
+  assert.equal(gate.verdict, 'refused');
+  assert.match(gate.reasons.map((x) => x.message).join('\n'), /change nothing else; it changes A docs\/features\/blocked/);
+  assert.ok(readFileSync(join(tree, BLOCKED)).length > 0);
+});
+
+test('reserve from the command line respects the halt and the queue', async (t) => {
+  const w = await started(t);
+  const ctx = testCtx({ cwd: w.repo.work, env: w.repo.env });
+  assert.equal(await main(['reserve', '0001'], ctx), EXIT.refused);
+  assert.match(ctx.captured.stderr.join(''), /FR 0001 is in progress; one at a time/);
+  setHalt(w.r, { fr: '0000', reason: 'red on main', at: 'now' });
+  const halted = testCtx({ cwd: w.repo.work, env: w.repo.env });
+  assert.equal(await main(['reserve', '0001'], halted), EXIT.refused);
+  assert.match(halted.captured.stderr.join(''), /the queue is halted .* egon resume/);
+});

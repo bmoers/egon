@@ -1,0 +1,5 @@
+#!/bin/sh
+# Entry point of egon core. Claude Code puts a plugin's bin/ on the PATH of the
+# Bash tool; humans and launchd call it by its full path.
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P) || exit 3
+exec node "$root/core/main.js" "$@"

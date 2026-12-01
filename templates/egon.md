@@ -1,0 +1,45 @@
+---
+# The profile of egon for this repository (ADR-003). The core reads it from
+# origin/<base>, never from a branch; change it through a pull request, like CLAUDE.md.
+# Every key is optional; the values below are the defaults unless the comment says otherwise.
+base: main
+paths:
+  features: docs/features      # FRs in <features>/<status>/NNNN-title.md
+  builds: off
+  reviews: off
+test_env: none                 # Phase 1: none only
+commands:                      # run through `egon exec`, never from an FR (ADR-004)
+  setup: ""                    # tools and dependencies in the worktree
+  verify: ""                   # all deterministic gates; required before the first FR
+  pr: ""                       # checks with PR data (EGON_PR_TITLE, ...)
+  post_merge: ""               # check on the base after the merge (ADR-006)
+  report: ""                   # after every merged FR of the owner
+lockfiles: []                  # allowed besides touches when new_dependencies names something
+weakening_patterns: []         # patterns that switch a gate off (biome-ignore, @ts-expect-error, ...)
+env_pass: []                   # variables profile commands and sessions get from the machine
+merge: auto                    # auto | manual; auto needs a protected base with a required check
+identity: user                 # user | app (app: Phase 1 step 10)
+language: en                   # language of everything written into the repository and GitHub
+permission_mode: auto          # auto | acceptEdits | dontAsk; bypassPermissions only autonomous
+sessions:                      # model and effort per role
+  pick: { model: sonnet, effort: medium }
+  build: { model: opus, effort: high }
+  review: { model: opus, effort: high }
+  build_allowed:               # what an FR may choose with its frontmatter field `build`
+    model: []
+    effort: []
+review:                        # level of /code-review (ADR-004 2.6)
+  code_review: auto            # auto | low | medium | high
+  low_max: 50                  # auto: up to this many changed lines low
+  medium_max: 400              # auto: up to this many medium, above high
+limits:
+  fix_rounds: 2
+  session_minutes: 120
+  command_minutes: 30
+  ci_minutes: 60
+  post_merge_minutes: 30
+  answer_hours: 24
+---
+
+Instructions for the sessions that hold only for this project. They add to egon's
+rules and to CLAUDE.md; they never relax them.

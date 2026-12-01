@@ -1,0 +1,78 @@
+// Everything a check needs about one FR in progress: its worktree, the profile that holds for
+// it, and the FR file as it lies in ready/ on the base.
+import { existsSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Ctx } from './context.ts';
+import { Failure, UsageError } from './errors.ts';
+import { readFr, type Fr } from './fr.ts';
+import { parseProfile, PROFILE_PATH, type Profile } from './profile.ts';
+import { loadBaseProfile, locateRepo, readAtRef, type Repo } from './repo.ts';
+import { readFrState, readProfileSnapshot, type FrState } from './state.ts';
+import { listFrPaths } from './store.ts';
+
+export interface FrContext {
+  readonly repo: Repo;
+  readonly id: string;
+  readonly worktree: string;
+  readonly profile: Profile;
+  /** `origin/<base>`. */
+  readonly baseRef: string;
+  /** The FR as it lies in ready/ on the base: the measure (ADR-004 §2.6). */
+  readonly fr: Fr;
+  readonly state?: FrState;
+}
+
+/** The FR file in ready/ on `ref`; a Failure when it is not there (anymore). */
+export async function readyFrAt(ctx: Ctx, repo: Repo, ref: string, profile: Profile, id: string): Promise<Fr> {
+  const ready = `${profile.paths.features}/ready/`;
+  const path = (await listFrPaths(ctx, repo, ref, profile.paths.features)).find(
+    (p) => p.startsWith(ready) && p.slice(ready.length).startsWith(`${id}-`),
+  );
+  const bytes = path ? await readAtRef(ctx, repo, ref, path) : undefined;
+  if (!path || !bytes) throw new Failure(`FR ${id} is not in ready/ on ${ref}`);
+  const read = readFr(path, bytes, profile.paths.features);
+  if (!read.fr) throw new Failure(read.problems.join('\n'));
+  return read.fr;
+}
+
+/**
+ * `frAt` reads the FR from another commit than the base: `run` uses the commit the FR started
+ * from once the PR is merged and the FR lies in done/ on the base.
+ */
+export async function openFr(ctx: Ctx, id: string, known?: Repo, frAt?: string): Promise<FrContext> {
+  const repo = known ?? (await locateRepo(ctx));
+  const state = readFrState(repo, id);
+  let profile: Profile;
+  let baseRef: string;
+  if (state) {
+    const snapshot = readProfileSnapshot(repo, id);
+    if (!snapshot) throw new Failure(`run state of FR ${id} has no profile snapshot`);
+    profile = parseProfile(snapshot.toString('utf8'), `run state of ${id}: ${PROFILE_PATH}`);
+    baseRef = `origin/${state.base}`;
+  } else {
+    // Called by hand without a run: the profile as it is on the base now.
+    ({ profile, ref: baseRef } = await loadBaseProfile(ctx, repo));
+  }
+  const worktree = state?.worktree ?? join(repo.worktreesDir, id);
+  if (!existsSync(worktree)) throw new UsageError(`FR ${id} has no worktree at ${worktree}`);
+  const branch = await ctx.git.out(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: worktree });
+  if (branch !== `fr/${id}`) {
+    throw new Failure(`worktree ${worktree} is on '${branch}', not on fr/${id}`);
+  }
+  const fr = await readyFrAt(ctx, repo, frAt ?? baseRef, profile, id);
+  return { repo, id, worktree, profile, baseRef, fr, ...(state ? { state } : {}) };
+}
+
+/** The FR whose worktree the current directory is in; for commands sessions call. */
+export async function openFrFromCwd(ctx: Ctx): Promise<FrContext> {
+  const repo = await locateRepo(ctx);
+  const branch = await ctx.git.out(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: ctx.config.cwd });
+  const id = /^fr\/([0-9]{4})$/.exec(branch)?.[1];
+  const expected = join(repo.worktreesDir, id ?? '');
+  if (!id || !existsSync(expected) || realpathSync(repo.top) !== realpathSync(expected)) {
+    throw new UsageError(
+      `not inside an FR worktree of egon (${repo.worktreesDir}/<id> on branch fr/<id>)`,
+    );
+  }
+  return openFr(ctx, id, repo);
+}

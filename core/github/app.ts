@@ -1,0 +1,141 @@
+// The GitHub App (ADR-006 §2.3, §2.4): a JWT signed with the app's private key (RS256,
+// node:crypto), the installation on the repository, and installation tokens of one hour.
+// The key comes from the Keychain (app_key: keychain); the JWT and the tokens live in memory
+// only. The Keychain protects the key against backups and slips, not against processes of the
+// same user: that separation comes with the session user of Phase 3 (Boris, 01.12.2026).
+import { createHash, createPrivateKey, createPublicKey, sign, type KeyObject } from 'node:crypto';
+import type { Ctx } from '../context.ts';
+import { Failure, UsageError } from '../errors.ts';
+import { APP_KEY_SERVICE } from '../local.ts';
+import type { Keychain } from '../wrap/keychain.ts';
+import type { RepoName } from './client.ts';
+
+/** What the core needs of the app; ADR-006 §2.3. Actions: read for CI logs, checked by doctor. */
+export const APP_PERMISSIONS: Readonly<Record<string, 'read' | 'write'>> = {
+  contents: 'write',
+  pull_requests: 'write',
+  workflows: 'write',
+  checks: 'read',
+  statuses: 'read',
+  metadata: 'read',
+};
+
+const b64url = (data: Buffer | string) => Buffer.from(data).toString('base64url');
+
+/** The app's JWT: RS256, issued a minute back for clock drift, valid for nine minutes. */
+export function appJwt(appId: string, key: KeyObject, now: Date): string {
+  const seconds = Math.floor(now.getTime() / 1000);
+  const head = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const body = b64url(JSON.stringify({ iat: seconds - 60, exp: seconds + 9 * 60, iss: appId }));
+  const signature = sign('RSA-SHA256', Buffer.from(`${head}.${body}`), key);
+  return `${head}.${body}.${b64url(signature)}`;
+}
+
+/** Reads a PEM private key; a Failure names what is wrong, never the key. */
+export function privateKey(pem: string): KeyObject {
+  try {
+    const key = createPrivateKey(pem);
+    if (key.asymmetricKeyType !== 'rsa') throw new Error(`a ${key.asymmetricKeyType} key, not RSA`);
+    return key;
+  } catch (error) {
+    throw new UsageError(`not the private key of a GitHub App (PEM, RSA): ${(error as Error).message.split('\n')[0]}`);
+  }
+}
+
+/** The key from the Keychain, stored there base64 by `egon app-key import`. */
+export async function appKeyFromKeychain(keychain: Keychain, appId: string): Promise<KeyObject> {
+  const stored = await keychain.read(APP_KEY_SERVICE, appId);
+  if (stored === undefined) {
+    throw new UsageError(`the Keychain has no key of GitHub App ${appId} (${APP_KEY_SERVICE}); import it with egon app-key import <file>`);
+  }
+  return privateKey(Buffer.from(stored, 'base64').toString('utf8'));
+}
+
+export interface AppInfo {
+  readonly id: number;
+  readonly slug: string;
+  readonly name: string;
+}
+
+export interface InstallationToken {
+  readonly token: string;
+  readonly expiresAt: Date;
+  readonly permissions: Readonly<Record<string, string>>;
+}
+
+export class GitHubApp {
+  readonly #ctx: Ctx;
+  readonly #appId: string;
+  readonly #key: () => Promise<KeyObject>;
+  #cached: { repo: string; token: InstallationToken } | undefined;
+
+  constructor(ctx: Ctx, appId: string, key: () => Promise<KeyObject>) {
+    this.#ctx = ctx;
+    this.#appId = appId;
+    this.#key = key;
+  }
+
+  async #jwt(): Promise<string> {
+    return appJwt(this.#appId, await this.#key(), this.#ctx.now());
+  }
+
+  /** GET /app: proves the key and the App ID belong together. */
+  async info(): Promise<AppInfo> {
+    const r = await this.#ctx.http.github('GET', 'app', await this.#jwt());
+    if (r.status !== 200) throw new Failure(`GitHub App ${this.#appId}: GET /app answered ${r.status}; check app_id and the key`);
+    const d = r.data as { id: number; slug: string; name: string };
+    return { id: d.id, slug: d.slug, name: d.name };
+  }
+
+  /** The installation on the repository (ADR-006 §2.4). */
+  async installation(repo: RepoName): Promise<number> {
+    const r = await this.#ctx.http.github('GET', `repos/${repo.owner}/${repo.name}/installation`, await this.#jwt());
+    if (r.status === 404) throw new UsageError(`GitHub App ${this.#appId} is not installed on ${repo.owner}/${repo.name}; install it on the app's page`);
+    if (r.status !== 200) throw new Failure(`GitHub App ${this.#appId}: installation of ${repo.owner}/${repo.name}: HTTP ${r.status}`);
+    return (r.data as { id: number }).id;
+  }
+
+  /** An installation token, reused until five minutes before it ends. */
+  async token(repo: RepoName): Promise<InstallationToken> {
+    const key = `${repo.owner}/${repo.name}`;
+    const cached = this.#cached;
+    if (cached && cached.repo === key && cached.token.expiresAt.getTime() - this.#ctx.now().getTime() > 5 * 60_000) return cached.token;
+    const id = await this.installation(repo);
+    const r = await this.#ctx.http.github('POST', `app/installations/${id}/access_tokens`, await this.#jwt(), { repositories: [repo.name] });
+    if (r.status !== 201) throw new Failure(`GitHub App ${this.#appId}: installation token for ${key}: HTTP ${r.status}`);
+    const d = r.data as { token: string; expires_at: string; permissions?: Record<string, string> };
+    const token = { token: d.token, expiresAt: new Date(d.expires_at), permissions: d.permissions ?? {} };
+    this.#cached = { repo: key, token };
+    return token;
+  }
+}
+
+/**
+ * The key's fingerprint as GitHub computes it (docs, "Verifying private keys": SHA-256 of the
+ * public key in DER, base64): `SHA256:<base64>`, to compare on the app's page and delete the
+ * other keys. Nothing of the private key shows.
+ */
+export function keyFingerprint(key: KeyObject): string {
+  const der = createPublicKey(key).export({ type: 'spki', format: 'der' });
+  return `SHA256:${createHash('sha256').update(der).digest('base64')}`;
+}
+
+/**
+ * The form that registers the app, filled in (docs, "Registering a GitHub App using URL
+ * parameters"): under the organization when it owns the repository, so the app belongs to the
+ * organization and not to a person; else under the person's account. One app per account or
+ * organization, one key per machine (ADR-006 §2.4).
+ */
+export function appFormUrl(repo: RepoName, ownerType: 'User' | 'Organization', name: string): string {
+  const base = ownerType === 'Organization' ? `https://github.com/organizations/${repo.owner}/settings/apps/new` : 'https://github.com/settings/apps/new';
+  const params = new URLSearchParams({ name, url: `https://github.com/${repo.owner}/${repo.name}`, public: 'false', webhook_active: 'false' });
+  for (const [permission, level] of Object.entries({ ...APP_PERMISSIONS, actions: 'read' })) params.set(permission, level);
+  return `${base}?${params.toString()}`;
+}
+
+/** Permissions the token lacks, against APP_PERMISSIONS ("write" covers "read"). */
+export function missingPermissions(granted: Readonly<Record<string, string>>): string[] {
+  return Object.entries(APP_PERMISSIONS)
+    .filter(([name, level]) => !(granted[name] === level || (level === 'read' && granted[name] === 'write')))
+    .map(([name, level]) => `${name}: ${level}`);
+}

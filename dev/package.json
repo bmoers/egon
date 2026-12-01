@@ -1,0 +1,9 @@
+{
+  "name": "egon-dev",
+  "private": true,
+  "description": "Type checking of the core, for development only. Apart from the plugin root, so Claude Code installs nothing into a cache copy.",
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "typescript": "7.0.2"
+  }
+}

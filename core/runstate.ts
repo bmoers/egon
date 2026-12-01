@@ -1,0 +1,121 @@
+// Run-level state under <git common dir>/egon/: the lock (one egon per repository,
+// ADR-002 §2.3), the halt of the queue after stop condition 9 (ADR-005 §2.2), and the event
+// log. The halt is one of the four values only the run state holds (ADR-001 §2).
+import { appendFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { hostname } from 'node:os';
+import { join } from 'node:path';
+import { Failure, Refused } from './errors.ts';
+import type { Repo } from './repo.ts';
+import { writeAtomic } from './state.ts';
+
+export interface LockInfo {
+  readonly pid: number;
+  readonly host: string;
+  readonly command: string;
+  readonly since: string;
+}
+
+function ensureStateDir(repo: Repo): void {
+  mkdirSync(repo.stateDir, { recursive: true, mode: 0o700 });
+}
+
+export function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM: the process exists but belongs to someone else; it still holds the lock.
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+export function readLock(repo: Repo): LockInfo | undefined {
+  try {
+    return JSON.parse(readFileSync(join(repo.stateDir, 'lock'), 'utf8')) as LockInfo;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw new Failure(`cannot read the lock in ${repo.stateDir}: ${(error as Error).message}`);
+  }
+}
+
+/**
+ * Takes the lock of the repository for `command`; returns the function that releases it. A
+ * lock whose process is gone is taken over and logged. Refused while another process lives.
+ */
+export function acquireLock(repo: Repo, command: string, now: Date): () => void {
+  ensureStateDir(repo);
+  const path = join(repo.stateDir, 'lock');
+  const mine: LockInfo = { pid: process.pid, host: hostname(), command, since: now.toISOString() };
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      writeFileSync(path, `${JSON.stringify(mine)}\n`, { flag: 'wx', mode: 0o600 });
+      return () => {
+        if (readLock(repo)?.pid === process.pid) unlinkSync(path);
+      };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+    const held = readLock(repo);
+    if (held && held.pid !== process.pid && held.host === hostname() && processAlive(held.pid)) {
+      throw new Refused(
+        `another egon process holds this repository: '${held.command}', pid ${held.pid}, since ${held.since}`,
+      );
+    }
+    appendEvent(repo, now, { event: 'lock_taken_over', detail: held ? JSON.stringify(held) : 'unreadable lock' });
+    unlinkSync(path);
+  }
+  throw new Failure(`cannot take the lock ${path}`);
+}
+
+/** Runs `work` while holding the lock. */
+export async function withLock<T>(repo: Repo, command: string, now: Date, work: () => Promise<T>): Promise<T> {
+  const release = acquireLock(repo, command, now);
+  try {
+    return await work();
+  } finally {
+    release();
+  }
+}
+
+export interface Halt {
+  readonly fr: string;
+  readonly reason: string;
+  readonly at: string;
+  readonly mergeSha?: string;
+}
+
+export function readHalt(repo: Repo): Halt | undefined {
+  try {
+    return JSON.parse(readFileSync(join(repo.stateDir, 'halt.json'), 'utf8')) as Halt;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    // An unreadable halt is still a halt: never start the next FR on a guess.
+    throw new Failure(`the halt file in ${repo.stateDir} cannot be read: ${(error as Error).message}`);
+  }
+}
+
+export function setHalt(repo: Repo, halt: Halt): void {
+  ensureStateDir(repo);
+  writeAtomic(join(repo.stateDir, 'halt.json'), `${JSON.stringify(halt, null, 2)}\n`);
+}
+
+/** Lifts the halt; only `egon resume`, called by a person, does this. */
+export function clearHalt(repo: Repo): Halt | undefined {
+  const halt = readHalt(repo);
+  if (halt) unlinkSync(join(repo.stateDir, 'halt.json'));
+  return halt;
+}
+
+export interface EventEntry {
+  readonly event: string;
+  readonly fr?: string;
+  readonly detail?: string;
+}
+
+/** Appends one line to events.jsonl: the log of everything the core did. */
+export function appendEvent(repo: Repo, now: Date, entry: EventEntry): void {
+  ensureStateDir(repo);
+  appendFileSync(join(repo.stateDir, 'events.jsonl'), `${JSON.stringify({ at: now.toISOString(), ...entry })}\n`, {
+    mode: 0o600,
+  });
+}

@@ -1,0 +1,17 @@
+---
+# Values of this machine for egon (ADR-003 2.2). Not in git: /egon:setup puts
+# this file into .git/info/exclude. It may only tighten the profile, never loosen it.
+operation: attended            # attended | autonomous (autonomous: Phase 3)
+# language: de                 # what the core says to you; default: the profile's language
+claude_token: keychain         # the long-lived token from `claude setup-token`, in the Keychain
+claude_token_created: YYYY-MM-DD
+# permission_mode: dontAsk     # only stricter than the profile
+# app_id: "123456"             # the GitHub App, with identity: app (ADR-006)
+# app_key: keychain            # its key: egon app-key import <file>
+notify_repeat: 60              # minutes between reminders while a question is open
+channels:
+  local: {}                    # the page on 127.0.0.1; notify: auto | terminal-notifier | terminal | osascript | off
+  # telegram:                  # one bot per repository and machine; token in the Keychain
+  #   user_id: "123456789"     # the one person whose answers count: egon telegram link
+  #   bot: my_repo_bot
+---

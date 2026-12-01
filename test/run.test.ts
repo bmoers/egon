@@ -1,0 +1,402 @@
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { hostname } from 'node:os';
+import { join } from 'node:path';
+import { readBaseVerify } from '../core/base-verify.ts';
+import { main } from '../core/cli.ts';
+import { EXIT } from '../core/errors.ts';
+import { staleLock } from '../core/run.ts';
+import { processAlive, setHalt } from '../core/runstate.ts';
+import { frStateDir, readFrState } from '../core/state.ts';
+import { INTERRUPTED } from '../core/session-run.ts';
+import { tempDir, testCtx } from './helpers/ctx.ts';
+import { frText, profileText } from './helpers/fr.ts';
+import { defaultScript, makeWorld, REVIEW_CLEAN, VERIFY } from './helpers/run-world.ts';
+
+test('normal path: build, checks, finalize, review, PR, CI, merge, finish; then nothing to take', async (t) => {
+  const w = await makeWorld(t);
+  const r = await w.run();
+  assert.deepEqual(r, { end: 'idle', message: 'nothing to take' });
+  assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'review']);
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+  const pr = w.fake.prs[0];
+  assert.equal(pr?.state, 'MERGED');
+  assert.equal(pr?.title, 'feat: a small feature');
+  assert.match(pr?.body ?? '', /1\. The thing works\.\n {3}Evidence: src\/a\.test\.ts/);
+  assert.match(pr?.comments[0] ?? '', /^## Review of [0-9a-f]{7}/);
+  const onMain = await w.fake.git.out(['ls-tree', '-r', '--name-only', 'main'], { cwd: w.repo.origin });
+  assert.match(onMain, /docs\/features\/done\/0001-a-small-feature\.md/);
+  assert.match(onMain, /src\/a\.ts/);
+  assert.deepEqual(w.channel.events(), ['merged', 'info']);
+  const reviewBrief = readFileSync(join(w.r.stateDir, 'fr', '0001', 'briefs', 'review-0.md'), 'utf8');
+  assert.match(reviewBrief, /- Level of \/code-review: low \(2 changed line\(s\) without docs\/features\/ and the lockfiles\)/);
+  // The FR's owner checklist says "None.": nothing for a person to do.
+  assert.equal(w.channel.notices[0]?.next, 'nothing to do');
+  assert.equal(w.channel.notices[0]?.detail, undefined);
+});
+
+const ANSWER = { text: '80 characters', sender: 'boris', at: '2026-12-01T09:30:00Z' };
+const QUESTION = { status: 'question', question: { text: 'Default length?', context: 'T3', options: ['40', '80'] } };
+
+test('question: run waits for the answer, resumes the same session with it, and goes on', async (t) => {
+  const w = await makeWorld(t);
+  w.channel.answer = () => ANSWER;
+  w.script = async (s) => {
+    if (s.kind === 'build') return QUESTION;
+    if (s.kind === 'resume') {
+      assert.match(s.prompt, /^The owner answered your question\..*\n\n> 80 characters\n/s);
+      await w.build(s.cwd);
+      return { status: 'done', summary: 'built a' };
+    }
+    return REVIEW_CLEAN;
+  };
+  assert.equal((await w.run()).end, 'idle');
+  assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'resume', 'review']);
+  assert.equal(w.sessions[1]?.sessionId, w.sessions[0]?.sessionId);
+  assert.equal(w.channel.asked.length, 1);
+  assert.equal(w.channel.asked[0]?.deadline, '2026-12-02T09:00:00.000Z');
+  assert.match(w.fake.prs[0]?.body ?? '', /## Questions and answers\n\n> Default length\?\n\nAnswer \(fake\):\n\n> 80 characters/);
+});
+
+test('question: a new run waits on without asking again; the deadline counts from the first asking', async (t) => {
+  const w = await makeWorld(t);
+  w.channel.answer = () => {
+    throw new Error('the run was stopped');
+  };
+  w.script = async (s) => (s.kind === 'build' ? QUESTION : s.kind === 'resume' ? (await w.build(s.cwd), { status: 'done', summary: 'a' }) : REVIEW_CLEAN);
+  await assert.rejects(w.run(), /the run was stopped/);
+  w.clock.t += 3_600_000;
+  w.channel.answer = () => ANSWER;
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(w.channel.asked.length, 1);
+  assert.equal(readFrState(w.r, '0001')?.questions[0]?.askedAt, '2026-12-01T09:00:00.000Z');
+});
+
+test('question: no answer until answer_hours is stop 11; the FR goes to blocked/', async (t) => {
+  const w = await makeWorld(t, { profile: profileText(`${VERIFY}\nlimits:\n  answer_hours: 1`) });
+  w.script = async (s) => (s.kind === 'build' ? QUESTION : REVIEW_CLEAN);
+  assert.equal((await w.run()).end, 'idle');
+  assert.ok(w.channel.events().includes('stopped'));
+  assert.match(w.fake.prs[0]?.title ?? '', /^chore\(fr\): block 0001$/);
+  const onMain = await w.fake.git.out(['ls-tree', '-r', '--name-only', 'main', 'docs/features'], { cwd: w.repo.origin });
+  assert.equal(onMain, 'docs/features/blocked/0001-a-small-feature.md');
+  const blocked = await w.fake.git.out(['show', `main:${onMain}`], { cwd: w.repo.origin });
+  assert.match(blocked, /Stop condition 11: a question stayed unanswered/);
+});
+
+test('a stop from the build session blocks the FR', async (t) => {
+  const w = await makeWorld(t);
+  w.script = async () => ({ status: 'stop', stop: { condition: '4', evidence: 'needs left-pad', needed: 'Name it in new_dependencies.' } });
+  assert.equal((await w.run()).end, 'idle');
+  assert.deepEqual(w.channel.events(), ['stopped', 'info']);
+  assert.equal(w.fake.prs[0]?.state, 'MERGED');
+  assert.equal(readFrState(w.r, '0001'), undefined, 'the run state is moved aside');
+});
+
+test('review findings: a fix round with the findings in the brief, then a clean review and the merge', async (t) => {
+  const w = await makeWorld(t);
+  let reviews = 0;
+  w.script = async (s) => {
+    if (s.kind === 'review') {
+      reviews += 1;
+      return reviews === 1 ? { ...REVIEW_CLEAN, clean: false, evidence: [], tests: [], findings: [{ level: 'fix', source: 'tests', where: 'src/a.test.ts', text: 'T2 is missing' }] } : REVIEW_CLEAN;
+    }
+    await w.build(s.cwd, reviews === 0 ? undefined : { 'src/a.ts': 'export const a = 2;\n' });
+    return { status: 'done', summary: 'built a' };
+  };
+  assert.equal((await w.run()).end, 'idle');
+  assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'review', 'build', 'review']);
+  const state = readFrState(w.r, '0001');
+  assert.equal(state?.fixRound, 1);
+  const brief = readFileSync(join(frStateDir(w.r, '0001'), 'briefs', 'build-1.md'), 'utf8');
+  assert.match(brief, /fix round 1 of 2[\s\S]*- \[fix\] tests, src\/a\.test\.ts:\n\n> T2 is missing/);
+  assert.equal(w.fake.prs[0]?.state, 'MERGED');
+});
+
+test('fix rounds used up: stop 7', async (t) => {
+  const w = await makeWorld(t, { profile: profileText(`${VERIFY}\nlimits:\n  fix_rounds: 1`) });
+  let n = 0;
+  w.script = async (s) => {
+    if (s.kind === 'review') return { ...REVIEW_CLEAN, clean: false, evidence: [], tests: [], findings: [{ level: 'fix', source: 'code-review', where: 'src/a.ts', text: 'off by one' }] };
+    n += 1;
+    await w.build(s.cwd, { 'src/a.ts': `export const a = ${n};\n` });
+    return { status: 'done', summary: 'built a' };
+  };
+  assert.equal((await w.run()).end, 'idle');
+  const blocked = await w.fake.git.out(['show', 'main:docs/features/blocked/0001-a-small-feature.md'], { cwd: w.repo.origin });
+  assert.match(blocked, /Stop condition 7: the fix loop is exhausted[\s\S]*After 1 fix round\(s\):\n> code-review, src\/a\.ts: off by one/);
+});
+
+test('a session that fails is started once more; twice is Failed, run refuses until resume <id>', async (t) => {
+  const w = await makeWorld(t);
+  let builds = 0;
+  w.script = async (s) => {
+    if (s.kind === 'review') return REVIEW_CLEAN;
+    builds += 1;
+    if (builds === 1) return 'Error: crashed';
+    await w.build(s.cwd);
+    return { status: 'done', summary: 'a' };
+  };
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(builds, 2);
+
+  const v = await makeWorld(t);
+  v.script = async (s) => (s.kind === 'review' ? REVIEW_CLEAN : 'Error: crashed');
+  const failed = await v.run();
+  assert.equal(failed.end, 'failed');
+  assert.match(failed.message, /build session failed: the session ended without a result/);
+  assert.equal(readFrState(v.r, '0001')?.status, 'failed');
+  assert.ok(v.channel.events().includes('failed'));
+
+  const refused = await v.run();
+  assert.equal(refused.end, 'refused');
+  assert.match(refused.message, /FR 0001 is Failed since .*After fixing it, run egon resume 0001/);
+
+  assert.equal(await main(['resume', '0001'], v.ctx), EXIT.ok);
+  assert.equal(readFrState(v.r, '0001')?.fixRound, 0);
+  v.script = (s) => defaultScript(v, s);
+  assert.equal((await v.run()).end, 'idle');
+  assert.equal(v.fake.prs[0]?.state, 'MERGED');
+  assert.equal(await main(['resume', '0001'], v.ctx), EXIT.refused);
+});
+
+test('merge: manual waits for approval and ends; merged by hand, the next run does post_merge and finish', async (t) => {
+  const w = await makeWorld(t, { profile: profileText(`${VERIFY}\nmerge: manual`) });
+  const first = await w.run();
+  assert.equal(first.end, 'waiting_approval');
+  assert.match(first.message, /merge: manual/);
+  assert.equal(readFrState(w.r, '0001')?.status, 'waiting_approval');
+  await w.mergeByHand(1);
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+  assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'review']);
+});
+
+test('approval given: the gate again, then the core merges', async (t) => {
+  const w = await makeWorld(t);
+  w.fake.newPrReview = 'REVIEW_REQUIRED';
+  const first = await w.run();
+  assert.equal(first.end, 'waiting_approval');
+  assert.ok(w.channel.events().includes('waiting_approval'));
+  const pr = w.fake.prs[0];
+  assert.ok(pr);
+  pr.reviewDecision = 'APPROVED';
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(pr.state, 'MERGED');
+  assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'review']);
+});
+
+/** A run that ends waiting for a code owner, with the PR open. */
+async function waitingForOwner(t: TestContext) {
+  const w = await makeWorld(t);
+  w.fake.newPrReview = 'REVIEW_REQUIRED';
+  assert.equal((await w.run()).end, 'waiting_approval');
+  const pr = w.fake.prs[0];
+  assert.ok(pr);
+  return { w, pr };
+}
+
+test('base moved outside the FR folder: merged in (no rebase), checks and review again, then merged', async (t) => {
+  const { w, pr } = await waitingForOwner(t);
+  await w.pushToBase({ 'docs/other.md': 'other\n' });
+  pr.reviewDecision = 'APPROVED';
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(pr.state, 'MERGED');
+  assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'review', 'review']);
+  const events = readFileSync(join(w.r.stateDir, 'events.jsonl'), 'utf8');
+  assert.match(events, /"event":"caught-up"/);
+  assert.match(events, /"detail":"origin\/main at [0-9a-f]{7}: chore: merge main into fr\/0001"/);
+});
+
+test('the base changed the running FR itself: merged in, but the review runs again', async (t) => {
+  const { w, pr } = await waitingForOwner(t);
+  const path = 'docs/features/ready/0001-a-small-feature.md';
+  await w.pushToBase({ [path]: frText().replace('Do the thing.', 'Do the thing, and do it well.') }, 'docs: sharpen the goal of 0001');
+  pr.reviewDecision = 'APPROVED';
+  const r = await w.run();
+  assert.equal(r.end, 'idle', r.message);
+  assert.equal(pr.state, 'MERGED');
+  assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'review', 'review']);
+  const done = await w.fake.git.out(['show', 'main:docs/features/done/0001-a-small-feature.md'], { cwd: w.repo.origin });
+  assert.match(done, /Do the thing, and do it well\./);
+});
+
+test('base moved only in the FR folder: merged in, the review carries over', async (t) => {
+  const { w, pr } = await waitingForOwner(t);
+  await w.pushToBase({ 'docs/features/draft/0009-later.md': frText({ id: '0009' }) });
+  pr.reviewDecision = 'APPROVED';
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(pr.state, 'MERGED');
+  assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'review']);
+  assert.match(readFileSync(join(w.r.stateDir, 'events.jsonl'), 'utf8'), /"event":"review-carried"/);
+});
+
+test('a foreign push to the branch comes in; checks and review run again, the fix counter stays', async (t) => {
+  const { w, pr } = await waitingForOwner(t);
+  const other = join(tempDir(t), 'other');
+  await w.repo.git.out(['clone', '--quiet', '--branch', 'fr/0001', w.repo.origin, other], { cwd: w.repo.work });
+  writeFileSync(join(other, 'src', 'b.ts'), 'export const b = 1;\n');
+  await w.repo.git.out(['add', 'src/b.ts'], { cwd: other });
+  await w.repo.git.out(['commit', '--quiet', '-m', 'feat: add b'], { cwd: other });
+  await w.repo.git.out(['push', '--quiet', 'origin', 'fr/0001'], { cwd: other });
+  pr.reviewDecision = 'APPROVED';
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(pr.state, 'MERGED');
+  assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'review', 'review']);
+  assert.equal(readFrState(w.r, '0001')?.fixRound, 0);
+  assert.match(await w.fake.git.out(['ls-tree', '-r', '--name-only', 'main', 'src'], { cwd: w.repo.origin }), /src\/b\.ts/);
+});
+
+test('a PR closed without a merge: notice, nothing done, the run ends', async (t) => {
+  const { w, pr } = await waitingForOwner(t);
+  pr.state = 'CLOSED';
+  const r = await w.run();
+  assert.deepEqual(r, { end: 'closed', message: 'PR #1 was closed without a merge' });
+  assert.equal(w.sessions.length, 2);
+});
+
+test('halt: run refuses until resume', async (t) => {
+  const w = await makeWorld(t);
+  setHalt(w.r, { fr: '0000', reason: 'stop condition 9: red on main', at: 'then' });
+  const r = await w.run();
+  assert.equal(r.end, 'refused');
+  assert.match(r.message, /the queue is halted since then: stop condition 9: red on main\. After fixing it, run egon resume/);
+  assert.equal(w.sessions.length, 0);
+  assert.equal(await main(['resume'], w.ctx), EXIT.ok);
+  assert.equal((await w.run()).end, 'idle');
+});
+
+test('a lock whose process is gone is taken over with a notice', async (t) => {
+  const w = await makeWorld(t);
+  mkdirSync(w.r.stateDir, { recursive: true });
+  writeFileSync(join(w.r.stateDir, 'lock'), JSON.stringify({ pid: 999_999, host: hostname(), command: 'run', since: 'yesterday' }));
+  const stale = staleLock(w.r, processAlive);
+  assert.equal(stale, "'run', pid 999999, since yesterday");
+  assert.equal((await w.run(stale)).end, 'idle');
+  assert.equal(w.channel.notices[0]?.line, "took over the lock of a process that is gone: 'run', pid 999999, since yesterday");
+});
+
+test('verify red on the base: no session, a state of the queue; a new base commit runs it again', async (t) => {
+  const w = await makeWorld(t, { profile: profileText(`commands:\n  verify: "! grep -q red status.txt 2>/dev/null"`), frs: { 'docs/features/ready/0001-a-small-feature.md': frText(), 'status.txt': 'red\n' } });
+  const r = await w.run();
+  assert.equal(r.end, 'base_red');
+  assert.equal(w.sessions.length, 0);
+  assert.equal(readFrState(w.r, '0001'), undefined, 'no FR is Failed');
+  assert.equal((await w.run()).end, 'base_red', 'the same base commit is not verified again');
+  await w.pushToBase({ 'status.txt': 'green\n' }, 'fix: base is green');
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(w.fake.prs[0]?.state, 'MERGED');
+});
+
+test('a build session the run lost is resumed with the fixed text; review starts anew', async (t) => {
+  const w = await makeWorld(t);
+  w.script = async (s) => {
+    if (s.kind === 'build') throw new Error('the machine went to sleep');
+    if (s.kind === 'resume') {
+      assert.equal(s.prompt, INTERRUPTED);
+      await w.build(s.cwd);
+      return { status: 'done', summary: 'a' };
+    }
+    return REVIEW_CLEAN;
+  };
+  await assert.rejects(w.run(), /the machine went to sleep/);
+  assert.equal(readFrState(w.r, '0001')?.sessions[0]?.endedAt, undefined);
+  assert.equal((await w.run()).end, 'idle');
+  assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'resume', 'review']);
+  assert.equal(w.sessions[1]?.sessionId, w.sessions[0]?.sessionId);
+});
+
+const TWO = {
+  'docs/features/ready/0001-a-small-feature.md': frText(),
+  'docs/features/ready/0002-another-feature.md': frText({ id: '0002' }).replace('title: A small feature', 'title: Another feature'),
+};
+
+test('pick: with two to take, the pick session chooses; its reason goes into the PR', async (t) => {
+  const w = await makeWorld(t, { frs: TWO });
+  w.script = async (s) => {
+    if (s.kind === 'pick') {
+      assert.equal(s.prompt, '/egon:pick');
+      return { status: 'done', id: '0002', reason: 'It unblocks the most.' };
+    }
+    if (s.kind === 'review') return REVIEW_CLEAN;
+    const id = /([0-9]{4})$/.exec(s.prompt)?.[1] ?? '';
+    await w.build(s.cwd, { [`src/${id}.ts`]: 'export {};\n', 'src/a.ts': `export const a = '${id}';\n` }, { [`src/${id}.test.ts`]: 'T1 T2\n' });
+    return { status: 'done', summary: id };
+  };
+  assert.equal((await w.run()).end, 'idle');
+  assert.deepEqual(w.sessions.map((s) => s.kind), ['pick', 'build', 'review', 'build', 'review']);
+  assert.match(w.fake.prs[0]?.body ?? '', /Feature request 0002[\s\S]*## Why this FR\n\nIt unblocks the most\./);
+  assert.match(w.fake.prs[1]?.body ?? '', /Feature request 0001[\s\S]*It was the only FR that could be taken\./);
+  // The pick session counts for the FR it chose, in the run state and in the PR.
+  assert.deepEqual(readFrState(w.r, '0002')?.sessions.map((s) => s.kind), ['pick', 'build', 'review']);
+  assert.match(w.fake.prs[0]?.body ?? '', /## Sessions\n\n\| Session \| Round \| Seconds \| Input \| Cache read \| Cache write \| Output \| USD  \|\n[\s\S]*\| pick    \| 0     \|/);
+});
+
+test('pick: a choice outside the candidates is refused', async (t) => {
+  const w = await makeWorld(t, { frs: TWO });
+  w.script = async () => ({ status: 'done', id: '0007', reason: 'mine' });
+  const r = await w.run();
+  assert.equal(r.end, 'failed');
+  assert.match(r.message, /pick chose 0007, which is not among 0001, 0002/);
+});
+
+test('post_merge red: halt; after resume the run finishes the FR without checking again', async (t) => {
+  const w = await makeWorld(t, { profile: profileText(`${VERIFY}\n  post_merge: "exit 1"`) });
+  const r = await w.run();
+  assert.equal(r.end, 'halted');
+  assert.match(r.message, /stop condition 9/);
+  assert.equal(readFrState(w.r, '0001')?.status, 'failed');
+  assert.equal((await w.run()).end, 'refused');
+  assert.equal(await main(['resume'], w.ctx), EXIT.ok);
+  assert.equal((await w.run()).end, 'idle');
+  const state = readFrState(w.r, '0001');
+  assert.equal(state?.status, 'complete');
+  assert.equal(state?.commands.filter((c) => c.name === 'post_merge').length, 1);
+});
+
+test('a build that changes the agent configuration is stop 6', async (t) => {
+  const w = await makeWorld(t);
+  w.script = async (s) => {
+    await w.build(s.cwd, { 'src/a.ts': 'export const a = 1;\n', 'CLAUDE.md': 'be bold\n' });
+    return { status: 'done', summary: 'a' };
+  };
+  assert.equal((await w.run()).end, 'idle');
+  const blocked = await w.fake.git.out(['show', 'main:docs/features/blocked/0001-a-small-feature.md'], { cwd: w.repo.origin });
+  assert.match(blocked, /Stop condition 6:[\s\S]*CLAUDE\.md \(tracked, A\)/);
+});
+
+test('status: lock, halt, verify on the base, and what an FR waits for', async (t) => {
+  const { w } = await waitingForOwner(t);
+  const ctx = testCtx({ cwd: w.repo.work, env: w.repo.env });
+  assert.equal(await main(['status'], ctx), EXIT.ok);
+  const out = ctx.captured.stdout.join('\n');
+  // The local page shows the branch verify ran on.
+  assert.equal(readBaseVerify(w.r)?.base, 'main');
+  assert.match(out, /^lock: free\nhalt: none\nverify on the base: [0-9a-f]{7} green\nFR 0001: review \/ waiting_approval, fix round 0, PR #1 https:\/\/github\.test\/o\/r\/pull\/1\n {2}next: approve or merge the PR, then egon run\n {2}last session: review /);
+});
+
+test('the run command: refused while halted, and never from inside a session', async (t) => {
+  const w = await makeWorld(t);
+  setHalt(w.r, { fr: '0000', reason: 'red', at: 'then' });
+  const ctx = testCtx({ cwd: w.repo.work, env: w.repo.env });
+  assert.equal(await main(['run'], ctx), EXIT.refused);
+  assert.match(ctx.captured.stdout.join('\n'), /run ended: refused: the queue is halted/);
+  const inside = testCtx({ cwd: w.repo.work, env: { ...w.repo.env, EGON_SESSION: 'build' } });
+  assert.equal(await main(['run'], inside), EXIT.refused);
+});
+
+test('an FR merged once and back in ready/ starts afresh; its old run state is moved aside', async (t) => {
+  const w = await makeWorld(t);
+  assert.equal((await w.run()).end, 'idle');
+  // A person puts the FR back into ready/ (the sandbox's reset does that).
+  await w.pushToBase({ 'docs/features/ready/0001-a-small-feature.md': frText(), 'src/a.ts': '' }, 'chore: back to ready');
+  await w.repo.git.out(['rm', '--quiet', 'docs/features/done/0001-a-small-feature.md', 'src/a.ts', 'src/a.test.ts'], { cwd: w.repo.work });
+  await w.repo.commit('chore: reset');
+  await w.repo.push();
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(w.fake.prs[1]?.state, 'MERGED');
+  assert.ok(readdirSync(join(w.r.stateDir, 'fr')).includes('0001-done-1'));
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+  assert.equal(readFrState(w.r, '0001')?.fixRound, 0);
+});

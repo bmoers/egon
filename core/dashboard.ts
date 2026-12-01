@@ -1,0 +1,398 @@
+// The pages of the channel `local` in the markup of the design system (docs/design, the
+// `preview.html` of each component): dashboard, hint page and 404. Pure functions from the run
+// state to HTML; the server, the key and the checks stay in local-channel.ts.
+//
+// Every value is escaped. Text comes from the catalog (core/i18n.ts) or from the run state;
+// nothing is shown that the run state does not hold (Boris, 01.12.2026): the FR title only
+// when reserve kept it, no run phase beyond halted, no option hints. Status always with label and icon, never colour
+// alone; no inline style, no inline script, no data URI (CSP `default-src 'self'`).
+import type { BaseVerify } from './base-verify.ts';
+import type { AskedQuestion, ChannelAnswer, Notice, NoticeEvent } from './channels.ts';
+import type { Messages, PageStatus } from './i18n.ts';
+import type { Halt } from './runstate.ts';
+import { metricsOf } from './steps/finalize.ts';
+import type { FrState, Stage } from './state.ts';
+
+export function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c);
+}
+
+const e = escapeHtml;
+
+/**
+ * Escaped, with a break opportunity after every `/` in a long word: URLs and paths in text from
+ * the core (a next step with a PR link) would push the page wider than a phone otherwise, and
+ * the stylesheet stays as the design system ships it.
+ */
+function wrapping(text: string): string {
+  return e(text).replace(/\S{25,}/g, (word) => word.replace(/\//g, '/<wbr>'));
+}
+
+export interface PageQuestion {
+  readonly question: AskedQuestion;
+  /** The title of the FR, when its run state has one. */
+  readonly title?: string;
+  readonly answer?: ChannelAnswer;
+  /** The channel that took the answer, when it was not this page. */
+  readonly answeredIn?: string;
+}
+
+export interface PageFr {
+  readonly state: FrState;
+  /** limits.fix_rounds of the profile the FR started with, when it can be read. */
+  readonly fixRounds?: number;
+}
+
+export interface PageNotice {
+  readonly notice: Notice;
+  /** When the notice reached this channel; Notice has no time of its own. */
+  readonly at: string;
+}
+
+export interface DashboardData {
+  /** owner/name of origin, else the directory name. */
+  readonly repo: string;
+  /** https://github.com/owner/name, when origin is on GitHub. */
+  readonly repoUrl?: string;
+  readonly halt?: Halt;
+  readonly base?: BaseVerify;
+  readonly questions: readonly PageQuestion[];
+  readonly frs: readonly PageFr[];
+  readonly notices: readonly PageNotice[];
+  readonly formKey: string;
+  readonly version: string;
+  /** 127.0.0.1:<port> */
+  readonly host: string;
+  readonly startedAt: string;
+  readonly now: Date;
+  /** The head of the robot as inline SVG (assets/dashboard/mark.svg). */
+  readonly mark: string;
+}
+
+/** Tone, icon and extra class per status (docs/design/README.md, StatusBadge). */
+const BADGES: Readonly<Record<PageStatus, { readonly tone: string; readonly icon: string; readonly extra?: string }>> = {
+  running: { tone: 'running', icon: 'running', extra: 'is-running' },
+  waiting_input: { tone: 'waiting-input', icon: 'waiting-input', extra: 'badge--solid' },
+  waiting_approval: { tone: 'waiting-approval', icon: 'waiting-approval', extra: 'badge--solid' },
+  blocked: { tone: 'blocked', icon: 'blocked' },
+  halted: { tone: 'blocked', icon: 'halted' },
+  failed: { tone: 'failed', icon: 'failed' },
+  failing: { tone: 'failed', icon: 'failed' },
+  expired: { tone: 'failed', icon: 'clock' },
+  complete: { tone: 'complete', icon: 'complete' },
+  answered: { tone: 'complete', icon: 'complete' },
+  passing: { tone: 'complete', icon: 'check' },
+};
+
+/** Tone and icon per notice (NoticeItem); `loud` only for the two that wait for a person. */
+const NOTICES: Readonly<Record<NoticeEvent, { readonly tone: string; readonly icon: string; readonly loud?: true }>> = {
+  question: { tone: 'waiting-input', icon: 'waiting-input', loud: true },
+  waiting_approval: { tone: 'waiting-approval', icon: 'waiting-approval', loud: true },
+  failed: { tone: 'failed', icon: 'failed' },
+  merged: { tone: 'complete', icon: 'merged' },
+  halted: { tone: 'blocked', icon: 'halted' },
+  stopped: { tone: 'neutral', icon: 'stopped' },
+  report: { tone: 'neutral', icon: 'report' },
+  info: { tone: 'neutral', icon: 'info' },
+};
+
+const STAGES: readonly Stage[] = ['build', 'review', 'deploy'];
+
+/** A context longer than this starts closed (ContextBlock). */
+const CONTEXT_OPEN_LINES = 12;
+
+/** An icon from the sprite; presentation attributes are on its symbols. */
+function icon(name: string): string {
+  return `<svg class="icon" width="16" height="16" aria-hidden="true"><use href="/icons.svg#i-${name}"></use></svg>`;
+}
+
+function badge(status: PageStatus, m: Messages): string {
+  const b = BADGES[status];
+  return `<span class="badge tone-${b.tone}${b.extra ? ` ${b.extra}` : ''}">${icon(b.icon)}${e(m.page.status[status])}</span>`;
+}
+
+/** Local time of day; with the date when it is not today. */
+function clock(iso: string, m: Messages, now: Date): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return e(iso);
+  const sameDay = at.toDateString() === now.toDateString();
+  const text = new Intl.DateTimeFormat(m.page.locale, {
+    ...(sameDay ? {} : { weekday: 'short', day: 'numeric', month: 'short' }),
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(at);
+  return `<time datetime="${e(at.toISOString())}">${e(text)}</time>`;
+}
+
+function stepper(stage: Stage, status: FrState['status'], m: Messages): string {
+  const current = STAGES.indexOf(stage);
+  const steps = STAGES.map((s, i) => {
+    const label = e(m.page.stage[s]);
+    if (i < current || (i === current && status === 'complete')) {
+      return `<li class="stepper__step is-done"><span class="stepper__dot">${icon('check')}</span>${label}<span class="sr-only">${e(m.page.stepDone)}</span></li>`;
+    }
+    if (i === current && status === 'failed') {
+      return `<li class="stepper__step is-failed" aria-current="step"><span class="stepper__dot">${icon('failed')}</span>${label}<span class="sr-only">${e(m.page.stepFailed)}</span></li>`;
+    }
+    if (i === current) {
+      return `<li class="stepper__step is-current" aria-current="step"><span class="stepper__dot">${i + 1}</span>${label}<span class="sr-only">${e(m.page.stepCurrent)}</span></li>`;
+    }
+    return `<li class="stepper__step"><span class="stepper__dot">${i + 1}</span>${label}</li>`;
+  });
+  return `<ol class="stepper" aria-label="${e(m.page.stageLabel)}">${steps.join('')}</ol>`;
+}
+
+function next(text: string, m: Messages): string {
+  return `<p class="next"><span class="next__label">${e(m.page.nextStep)}</span><span>${wrapping(text)}</span></p>`;
+}
+
+function prLink(pr: { readonly number: number; readonly url: string }, m: Messages): string {
+  return `<a class="link--ext" href="${e(pr.url)}">${icon('pr')}${e(m.page.pr(pr.number))}</a>`;
+}
+
+function empty(title: string, text: string, tone: string | undefined, iconName: string): string {
+  return `<div class="empty${tone ? ` tone-${tone}` : ''}">${icon(iconName)}<p class="empty__title">${e(title)}</p><p>${e(text)}</p></div>`;
+}
+
+function questionCard(p: PageQuestion, data: DashboardData, m: Messages): string {
+  const q = p.question;
+  const qid = `q-${q.id}`;
+  const ref = `<span class="question__ref"><span class="id">FR ${e(q.fr)}</span>${p.title ? ` ${e(p.title)}` : ''}</span>`;
+  const text = `<h3 class="question__text" id="${e(qid)}-text">${e(q.text)}</h3>`;
+  const answered = p.answer !== undefined || p.answeredIn !== undefined;
+  if (answered) {
+    const what = p.answer
+      ? `<span class="outcome__answer">${e(p.answer.text)}</span> <span class="muted">${e(m.page.answeredAt)} ${clock(p.answer.at, m, data.now)}</span>`
+      : `<span class="muted">${e(m.page.answeredIn(p.answeredIn ?? ''))}</span>`;
+    return [
+      `<article class="card question question--closed tone-complete" aria-labelledby="${e(qid)}-text">`,
+      `<header class="card__head">${badge('answered', m)}${ref}</header>`,
+      text,
+      `<p class="outcome">${icon('complete')}<span>${what}</span></p>`,
+      '</article>',
+    ].join('\n');
+  }
+  if (Date.parse(q.deadline) <= data.now.getTime()) {
+    return [
+      `<article class="card question question--closed tone-failed" aria-labelledby="${e(qid)}-text">`,
+      `<header class="card__head">${badge('expired', m)}${ref}</header>`,
+      text,
+      `<p class="outcome">${icon('clock')}<span><span class="outcome__answer">${e(m.page.noAnswerBy)} ${clock(q.deadline, m, data.now)}.</span> <span class="muted">${e(m.page.expiredWhat)}</span></span></p>`,
+      next(m.page.expiredNext, m),
+      '</article>',
+    ].join('\n');
+  }
+  const minutes = Math.ceil((Date.parse(q.deadline) - data.now.getTime()) / 60_000);
+  const lines = q.context === '' ? 0 : q.context.replace(/\n+$/, '').split('\n').length;
+  const options = q.options.map(
+    (opt, i) =>
+      `<label class="choice"><input type="radio" name="option" value="${e(opt)}" id="${e(qid)}-opt-${i}"><span class="choice__body"><span class="choice__label">${e(opt)}</span></span></label>`,
+  );
+  const withOptions = q.options.length > 0;
+  return [
+    `<article class="card question question--open tone-waiting-input" aria-labelledby="${e(qid)}-text">`,
+    '<header class="card__head">',
+    badge('waiting_input', m),
+    ref,
+    stepper(q.stage, 'waiting_input', m),
+    // One span after the icon: with a date the parts would otherwise become columns of the flex row.
+    `<span class="deadline card__end">${icon('clock')}<span>${e(m.page.answerBefore)} ${clock(q.deadline, m, data.now)} (${e(m.page.inTime(minutes))})</span></span>`,
+    '</header>',
+    text,
+    ...(lines > 0
+      ? [
+          `<details class="context"${lines <= CONTEXT_OPEN_LINES ? ' open' : ''}>`,
+          `<summary>${icon('chevron')}${e(m.page.context)}<span class="context__meta">${e(m.page.lines(lines))}</span></summary>`,
+          `<pre tabindex="0">${e(q.context)}</pre>`,
+          '</details>',
+        ]
+      : []),
+    '<form class="question__form" method="post" action="/answer">',
+    `<input type="hidden" name="fr" value="${e(q.fr)}"><input type="hidden" name="asked" value="${e(q.askedAt)}"><input type="hidden" name="key" value="${e(data.formKey)}">`,
+    ...(withOptions ? [`<fieldset class="choices">`, `<legend>${e(m.page.chooseOne)}</legend>`, options.join(''), '</fieldset>'] : []),
+    '<div class="field">',
+    `<label class="field__label" for="${e(qid)}-free">${e(withOptions ? m.page.ownWords : m.page.yourAnswer)}</label>`,
+    `<textarea class="input" id="${e(qid)}-free" name="text" rows="3"${withOptions ? ` aria-describedby="${e(qid)}-free-hint"` : ''}></textarea>`,
+    ...(withOptions ? [`<p class="field__hint" id="${e(qid)}-free-hint">${e(m.page.freeTextWins)}</p>`] : []),
+    '</div>',
+    '<div class="actions">',
+    `<button class="btn btn--primary" type="submit">${e(m.page.sendAnswer)}</button>`,
+    `<span class="actions__note">${e(m.page.continuesWhenAnswered(q.fr))}</span>`,
+    '</div>',
+    '</form>',
+    '</article>',
+  ].join('\n');
+}
+
+function frCard(p: PageFr, data: DashboardData, m: Messages): string {
+  const s = p.state;
+  const id = `fr-${s.id}`;
+  const metrics = metricsOf(s, data.now);
+  const seconds = (data.now.getTime() - Date.parse(s.startedAt)) / 1000;
+  const fmt = new Intl.NumberFormat(m.page.locale === 'de-CH' ? 'de-CH' : 'en-US');
+  return [
+    `<article class="card fr" id="${e(id)}" aria-labelledby="${e(id)}-${s.title ? 't' : 'id'}">`,
+    `<header class="card__head"><span class="id" id="${e(id)}-id">FR ${e(s.id)}</span>${badge(s.status, m)}${s.title ? `<h3 class="card__title" id="${e(id)}-t">${e(s.title)}</h3>` : ''}</header>`,
+    '<div class="card__meta">',
+    stepper(s.stage, s.status, m),
+    `<span>${e(s.fixRound > 0 ? m.page.fixRound(s.fixRound, p.fixRounds) : m.page.noFixRound)}</span>`,
+    s.pr ? prLink(s.pr, m) : `<span>${e(m.page.noPr)}</span>`,
+    '</div>',
+    ...(s.status === 'failed' && s.failure
+      ? [
+          `<div class="alert tone-failed" role="group" aria-label="${e(m.page.status.failed)}">`,
+          `<p class="alert__title">${icon('failed')}${e(m.page.failedSince)} ${clock(s.failure.at, m, data.now)}</p>`,
+          `<pre class="pre" tabindex="0">${e(s.failure.message)}</pre>`,
+          next(m.fixThenResume(s.id), m),
+          '</div>',
+        ]
+      : []),
+    '<dl class="metrics">',
+    ...(metrics.tokens === undefined ? [] : [`<div><dt>${e(m.page.tokens)}</dt><dd>${e(fmt.format(metrics.tokens))}</dd></div>`]),
+    ...(metrics.costUsd === undefined ? [] : [`<div><dt>${e(m.page.cost)}</dt><dd>${e(m.page.costValue(metrics.costUsd.toFixed(2)))}</dd></div>`]),
+    `<div><dt>${e(m.page.duration)}</dt><dd>${e(m.page.durationValue(seconds))}</dd></div>`,
+    '</dl>',
+    '</article>',
+  ].join('\n');
+}
+
+/** The link of a notice: a pull request by its number, anything else by its address. */
+function noticeLink(url: string, m: Messages): string {
+  const pr = /\/pull\/([0-9]+)$/.exec(url)?.[1];
+  return `<a class="link--ext" href="${e(url)}">${icon(pr ? 'pr' : 'external')}${e(pr ? m.page.pr(Number(pr)) : url)}</a>`;
+}
+
+function noticeItem(p: PageNotice, data: DashboardData, m: Messages): string {
+  const n = p.notice;
+  const look = NOTICES[n.event] ?? NOTICES.info;
+  return [
+    `<li class="notice tone-${look.tone}${look.loud ? ' notice--loud' : ''}">`,
+    `<span class="notice__icon">${icon(look.icon)}</span>`,
+    '<div class="notice__body">',
+    `<span><span class="notice__kind">${e(m.page.kind[n.event] ?? n.event)}</span>${n.fr ? ` <span class="id">FR ${e(n.fr)}</span>` : ''} ${wrapping(n.line)}</span>`,
+    ...(n.next.trim() !== '' ? [`<span class="next"><span class="next__label">${e(m.page.nextStep)}</span><span>${wrapping(n.next)}</span></span>`] : []),
+    ...(n.link ? [`<span>${noticeLink(n.link, m)}</span>`] : []),
+    '</div>',
+    `<span class="notice__time">${clock(p.at, m, data.now)}</span>`,
+    '</li>',
+  ].join('\n');
+}
+
+function head(m: Messages, title: string, notify: boolean, script: boolean): string {
+  const fav = notify ? 'favicon-notify' : 'favicon';
+  return [
+    '<!doctype html>',
+    `<html lang="${m.lang}">`,
+    '<head>',
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<meta name="color-scheme" content="dark light">',
+    `<title>${e(title)}</title>`,
+    '<link rel="stylesheet" href="/egon.css">',
+    `<link rel="icon" href="/${fav}.svg" type="image/svg+xml">`,
+    `<link rel="icon" href="/${fav}-32.png" sizes="32x32" type="image/png">`,
+    ...(script ? ['<script src="/app.js" defer></script>'] : []),
+    '</head>',
+    '<body>',
+  ].join('\n');
+}
+
+function wordmark(mark: string): string {
+  return `<a class="wordmark" href="/">${mark}egon</a>`;
+}
+
+/** Open questions by deadline, soonest first; closed ones below in the order they came. */
+export function openQuestions(questions: readonly PageQuestion[], now: Date): PageQuestion[] {
+  return questions.filter((q) => !q.answer && !q.answeredIn && Date.parse(q.question.deadline) > now.getTime());
+}
+
+export function dashboardPage(data: DashboardData, m: Messages): string {
+  const open = openQuestions(data.questions, data.now).sort((a, b) => Date.parse(a.question.deadline) - Date.parse(b.question.deadline));
+  const closed = data.questions.filter((q) => !open.includes(q));
+  const base = data.base;
+  const sha = base ? base.sha.slice(0, 7) : '';
+  const verify = base
+    ? `${icon('commit')}${base.base ? `${e(m.page.verifyOn)} <code>${e(base.base)}</code>` : e(m.page.verifyOnBase)} ${data.repoUrl ? `<a class="sha" href="${e(`${data.repoUrl}/commit/${base.sha}`)}">${e(sha)}</a>` : `<span class="sha">${e(sha)}</span>`} ${badge(base.ok ? 'passing' : 'failing', m)}`
+    : `${icon('commit')}${e(m.page.verifyOnBase)}: ${e(m.page.notRunYet)}`;
+  const counter =
+    open.length > 0
+      ? `<a class="counter counter--open" href="#questions"><span class="counter__n">${open.length}</span>${e(m.page.counter(open.length))}</a>`
+      : `<span class="counter"><span class="counter__n">0</span>${e(m.page.counter(0))}</span>`;
+  return [
+    head(m, m.page.title(open.length, data.repo), open.length > 0, true),
+    '<header class="header">',
+    '<div class="header__in">',
+    wordmark(data.mark),
+    `<span class="repo mono">${e(data.repo)}</span>`,
+    '<ul class="header__state">',
+    // The page is served only while `run` holds the lock: running, unless the queue is halted.
+    `<li>${badge(data.halt ? 'halted' : 'running', m)}</li>`,
+    `<li class="verify">${verify}</li>`,
+    `<li>${counter}</li>`,
+    '</ul>',
+    '</div>',
+    '</header>',
+    ...(data.halt
+      ? [
+          `<div class="banner tone-blocked" role="status">${icon('halted')}<div class="banner__body"><p class="banner__title">${e(m.page.haltedSince)} ${clock(data.halt.at, m, data.now)}</p><p>${wrapping(data.halt.reason)}</p><p>${e(m.page.haltNext)}</p></div></div>`,
+        ]
+      : []),
+    '<main class="page">',
+    '<div class="layout">',
+    '<div class="stack">',
+    '<section class="section" id="questions" aria-labelledby="questions-t">',
+    `<div class="section__head"><h2 class="section__title" id="questions-t">${e(m.page.openQuestions)}</h2>${open.length > 0 ? `<span class="section__count">${e(m.page.openCount(open.length))}</span>` : ''}</div>`,
+    ...(open.length === 0 ? [empty(m.page.noQuestions, m.page.noQuestionsText, 'complete', 'complete')] : []),
+    ...open.map((q) => questionCard(q, data, m)),
+    ...closed.map((q) => questionCard(q, data, m)),
+    '</section>',
+    '<section class="section" id="frs" aria-labelledby="frs-t">',
+    `<div class="section__head"><h2 class="section__title" id="frs-t">${e(m.page.inProgress)}</h2>${data.frs.length > 0 ? `<span class="section__count">${e(m.page.frCount(data.frs.length))}</span>` : ''}</div>`,
+    ...(data.frs.length === 0 ? [empty(m.page.nothingInProgress, m.page.nothingInProgressText, undefined, 'idle')] : []),
+    ...data.frs.map((f) => frCard(f, data, m)),
+    '</section>',
+    '</div>',
+    '<section class="section" id="notices" aria-labelledby="notices-t">',
+    `<div class="section__head"><h2 class="section__title" id="notices-t">${e(m.page.notices)}</h2>${data.notices.length > 0 ? `<span class="section__count">${e(m.page.newestFirst)}</span>` : ''}</div>`,
+    ...(data.notices.length === 0 ? [empty(m.page.noNotices, m.page.noNoticesText, undefined, 'info')] : ['<ul class="notices">', ...data.notices.map((n) => noticeItem(n, data, m)), '</ul>']),
+    '</section>',
+    '</div>',
+    '</main>',
+    `<footer class="footer"><span>egon ${e(data.version)}</span><span>${e(m.page.servedOn(data.host))}</span><span>${e(m.page.runStarted)} ${clock(data.startedAt, m, data.now)}</span></footer>`,
+    '</body>',
+    '</html>',
+  ].join('\n');
+}
+
+/** Without the cookie: where the key is. Loads nothing but egon.css and the favicon. */
+export function hintPage(m: Messages, host: string, mark: string): string {
+  return [
+    head(m, 'egon', false, false),
+    '<main class="hint"><div class="hint__panel">',
+    wordmark(mark),
+    `<h1 class="hint__title">${e(m.page.hintTitle)}</h1>`,
+    `<p>${e(m.page.hintWhy)}</p>`,
+    `<ol class="steps"><li>${e(m.page.hintStep1)}</li><li>${e(m.page.hintStep2)}</li></ol>`,
+    `<pre class="pre" tabindex="0">${e(`${m.localPage}: http://${host}/t/…`)}</pre>`,
+    `<p class="muted">${e(m.page.hintNote)}</p>`,
+    '</div></main>',
+    '</body>',
+    '</html>',
+  ].join('\n');
+}
+
+export function notFoundPage(m: Messages, mark: string): string {
+  return [
+    head(m, 'egon', false, false),
+    '<main class="hint"><div class="hint__panel">',
+    wordmark(mark),
+    '<p class="hint__code">404</p>',
+    `<h1 class="hint__title">${e(m.page.notFoundTitle)}</h1>`,
+    `<p>${e(m.page.notFoundText)}</p>`,
+    `<div class="actions"><a class="btn btn--primary" href="/">${e(m.page.backToDashboard)}</a></div>`,
+    '</div></main>',
+    '</body>',
+    '</html>',
+  ].join('\n');
+}

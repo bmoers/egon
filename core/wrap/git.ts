@@ -1,0 +1,114 @@
+// The only way the core calls git. Never with the machine's git configuration (Boris,
+// 01.12.2026): a person's global settings such as push.followTags, fetch.pruneTags, fetch.all or
+// credential helpers that open windows must not change what the core does. Global and system
+// config are off; what the core needs it sets here or passes per call: the credential helper
+// for github.com (gh, with the user's login or the app's token as GH_TOKEN), and author and
+// committer from the main checkout.
+import { Failure } from '../errors.ts';
+import { describeEnd, run as defaultRun, type RunResult, type Runner } from './proc.ts';
+
+export interface GitOptions {
+  readonly cwd: string;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly input?: string;
+  readonly timeoutMs?: number;
+}
+
+/** Config entries through the environment, appended to those already there (tests use them). */
+function withConfig(env: Readonly<Record<string, string>>, entries: readonly [string, string][]): Record<string, string> {
+  const out: Record<string, string> = { ...env };
+  let n = Number(env['GIT_CONFIG_COUNT'] ?? '0') || 0;
+  for (const [key, value] of entries) {
+    out[`GIT_CONFIG_KEY_${n}`] = key;
+    out[`GIT_CONFIG_VALUE_${n}`] = value;
+    n += 1;
+  }
+  out['GIT_CONFIG_COUNT'] = String(n);
+  return out;
+}
+
+export interface GitIdentity {
+  readonly name: string;
+  readonly email: string;
+}
+
+export class Git {
+  readonly #bin: string;
+  /** The machine's environment, for reading the person's own settings (user.name). */
+  readonly #machine: Readonly<Record<string, string>>;
+  #env: Readonly<Record<string, string>>;
+  readonly #run: Runner;
+
+  constructor(bin: string, env: Readonly<Record<string, string>>, runner: Runner = defaultRun) {
+    this.#bin = bin;
+    this.#machine = env;
+    // Never wait for a password prompt; a missing credential is a failure, not a hang.
+    // Messages in English whatever the machine's locale: they go to logs, channels and PRs.
+    this.#env = withConfig({ ...env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }, [
+      // Only gh answers for github.com: the user's login, or GH_TOKEN of the app (gitEnv).
+      ['credential.https://github.com.helper', ''],
+      ['credential.https://github.com.helper', '!gh auth git-credential'],
+    ]);
+    this.#run = runner;
+  }
+
+  /** Author and committer of the core's own commits (finalize, block, catch-up). */
+  setIdentity(identity: GitIdentity): void {
+    this.#env = {
+      ...this.#env,
+      GIT_AUTHOR_NAME: identity.name,
+      GIT_AUTHOR_EMAIL: identity.email,
+      GIT_COMMITTER_NAME: identity.name,
+      GIT_COMMITTER_EMAIL: identity.email,
+    };
+  }
+
+  /** One more config entry for every later call. */
+  addConfig(key: string, value: string): void {
+    this.#env = withConfig(this.#env, [[key, value]]);
+  }
+
+  /** A value of the person's own git config (global included); '' when unset. */
+  async userConfig(key: string, cwd: string, type?: 'path'): Promise<string> {
+    const args = type === undefined ? ['config', '--get', key] : ['config', `--type=${type}`, '--get', key];
+    const r = await this.#run(this.#bin, args, { cwd, env: { ...this.#machine, LC_ALL: 'C' } });
+    return r.code === 0 ? r.stdout.trim() : '';
+  }
+
+  /** Runs git and returns the result, whatever the exit code. */
+  run(args: readonly string[], options: GitOptions): Promise<RunResult> {
+    return this.#run(this.#bin, args, {
+      cwd: options.cwd,
+      env: { ...this.#env, ...options.env },
+      ...(options.input === undefined ? {} : { input: options.input }),
+      ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    });
+  }
+
+  /** Runs git, fails on a non-zero exit, returns stdout without the final newline. */
+  async out(args: readonly string[], options: GitOptions): Promise<string> {
+    const result = await this.run(args, options);
+    if (result.code !== 0) {
+      throw new Failure(`git ${args.join(' ')}: ${describeEnd(result)}: ${result.stderr.trim()}`);
+    }
+    return result.stdout.endsWith('\n') ? result.stdout.slice(0, -1) : result.stdout;
+  }
+
+  /** Runs git, fails on a non-zero exit, returns stdout as bytes. */
+  async bytes(args: readonly string[], options: GitOptions): Promise<Buffer> {
+    const result = await this.run(args, options);
+    if (result.code !== 0) {
+      throw new Failure(`git ${args.join(' ')}: ${describeEnd(result)}: ${result.stderr.trim()}`);
+    }
+    return result.stdoutBytes;
+  }
+
+  /** True when git exits with 0. For questions like "does this ref exist". */
+  async ok(args: readonly string[], options: GitOptions): Promise<boolean> {
+    const result = await this.run(args, options);
+    if (result.timedOut || result.signal) {
+      throw new Failure(`git ${args.join(' ')}: ${describeEnd(result)}`);
+    }
+    return result.code === 0;
+  }
+}

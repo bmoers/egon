@@ -1,0 +1,213 @@
+// GitHub part 1: client, reserve, publish, CI.
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { Failure, Refused } from '../core/errors.ts';
+import { baseProtection, verdictOf, waitForChecks, failedJobLog, checksOf, type CheckInfo } from '../core/github/ci.ts';
+import { GitHub, parseIncluded } from '../core/github/client.ts';
+import { locateRepo } from '../core/repo.ts';
+import { readFrState, updateFrState } from '../core/state.ts';
+import { parseProfile } from '../core/profile.ts';
+import { publish, titleProblem } from '../core/steps/publish.ts';
+import { reserve } from '../core/steps/reserve.ts';
+import { testCtx } from './helpers/ctx.ts';
+import { FakeGitHub } from './helpers/fake-github.ts';
+import { frText, profileText } from './helpers/fr.ts';
+import { makeRepo } from './helpers/repo.ts';
+import { appendFileSync } from 'node:fs';
+
+const PROFILE = profileText('commands:\n  setup: "true"\n  verify: "true"');
+
+async function world(t: TestContext, profile = PROFILE) {
+  const repo = await makeRepo(t);
+  repo.write({ '.claude/egon.md': profile, 'docs/features/ready/0001-a-small-feature.md': frText() });
+  await repo.commit('docs: profile and FR');
+  await repo.push();
+  appendFileSync(join(repo.work, '.git', 'info', 'exclude'), '.egon/\n');
+  const fake = new FakeGitHub(repo.origin, repo.env);
+  const ctx = testCtx({ cwd: repo.work, env: repo.env, gh: fake.runner });
+  const r = await locateRepo(ctx);
+  const gh = new GitHub(ctx, { owner: 'o', name: 'r' }, async () => undefined);
+  return { repo, fake, ctx, r, gh, profile: parseProfile(profile) };
+}
+
+test('parseIncluded reads status and body of gh api -i', () => {
+  assert.deepEqual(parseIncluded('HTTP/2.0 201 Created\nA: b\n\n{"x":1}'), { status: 201, body: '{"x":1}' });
+  assert.deepEqual(parseIncluded('HTTP/2.0 204 No Content\nA: b\n'), { status: 204, body: '' });
+  assert.throws(() => parseIncluded('gh: connection refused'), Failure);
+});
+
+test('reserve: 201 creates fr/<id> on origin, a worktree, frozen profile, state, baseline after setup', async (t) => {
+  const w = await world(t);
+  const r = await reserve(w.ctx, w.r, w.gh, w.profile, '0001');
+  assert.equal(r.reserved, true);
+  const main = await w.fake.refSha('refs/heads/main');
+  assert.equal(await w.fake.refSha('refs/heads/fr/0001'), main);
+  assert.ok(existsSync(join(w.r.worktreesDir, '0001', 'README.md')));
+  const state = readFrState(w.r, '0001');
+  assert.equal(state?.baseSha, main);
+  assert.equal(state?.title, 'A small feature', 'the title for the local page');
+  assert.equal(state?.stage, 'build');
+  assert.deepEqual(state?.agentConfigBaseline, {});
+  assert.equal(state?.commands[0]?.name, 'setup');
+});
+
+test('reserve: taken when fr/<id> exists; other HTTP answers are failures, never a reservation', async (t) => {
+  const w = await world(t);
+  const main = await w.fake.refSha('refs/heads/main');
+  await w.fake.git.out(['update-ref', 'refs/heads/fr/0001', main ?? ''], { cwd: w.repo.origin });
+  const taken = await reserve(w.ctx, w.r, w.gh, w.profile, '0001');
+  assert.deepEqual(taken, { reserved: false, reason: 'fr/0001 exists on origin already (HTTP 422)' });
+  assert.equal(readFrState(w.r, '0001'), undefined);
+
+  w.fake.forceRefStatus = 403;
+  await assert.rejects(reserve(w.ctx, w.r, w.gh, w.profile, '0002'), /HTTP 403; not reserved/);
+});
+
+test('reserve: leftovers of an earlier attempt are never reset', async (t) => {
+  const w = await world(t);
+  await w.repo.git.out(['branch', 'fr/0001'], { cwd: w.repo.work });
+  await assert.rejects(reserve(w.ctx, w.r, w.gh, w.profile, '0001'), /local branch fr\/0001 exists already/);
+  assert.equal(await w.fake.refSha('refs/heads/fr/0001'), undefined);
+});
+
+test('reserve: a failing setup is Failed, recorded in the state', async (t) => {
+  const w = await world(t, profileText('commands:\n  setup: echo broken; exit 1'));
+  await assert.rejects(reserve(w.ctx, w.r, w.gh, w.profile, '0001'), /setup failed \(exit code 1\)/);
+  assert.equal(readFrState(w.r, '0001')?.status, 'failed');
+});
+
+test('publish: only the reviewed commit; push, PR, review comment; a second publish updates', async (t) => {
+  const w = await world(t);
+  const r = await reserve(w.ctx, w.r, w.gh, w.profile, '0001');
+  assert.ok(r.reserved);
+  const wt = r.frc.worktree;
+  await w.repo.git.out(['commit', '--quiet', '--allow-empty', '-m', 'test: add tests'], { cwd: wt });
+  const sha = await w.repo.git.out(['rev-parse', 'HEAD'], { cwd: wt });
+  const input = { title: 'feat: a small feature', body: 'Maps 1 → T1.', comment: 'Review: no findings.' };
+
+  await assert.rejects(publish(w.ctx, r.frc, w.gh, input), (e: unknown) => e instanceof Refused && /no clean review result/.test(e.message));
+  updateFrState(w.r, '0001', (s) => ({ ...s, reviewed: { sha, at: 'x', file: 'r.json', clean: true } }));
+  await assert.rejects(publish(w.ctx, r.frc, w.gh, { ...input, title: 'Add feature' }), /not a Conventional Commit/);
+  await assert.rejects(publish(w.ctx, r.frc, w.gh, { ...input, body: 'x [skip ci]' }), /skip marker/);
+
+  const pr = await publish(w.ctx, r.frc, w.gh, input);
+  assert.deepEqual(pr, { number: 1, url: 'https://github.test/o/r/pull/1' });
+  assert.equal(await w.fake.refSha('refs/heads/fr/0001'), sha);
+  assert.equal(w.fake.prs[0]?.title, 'feat: a small feature');
+  assert.deepEqual(w.fake.prs[0]?.comments, ['Review: no findings.']);
+  assert.deepEqual(readFrState(w.r, '0001')?.pr, pr);
+
+  await w.repo.git.out(['commit', '--quiet', '--allow-empty', '-m', 'fix: round 1'], { cwd: wt });
+  const sha2 = await w.repo.git.out(['rev-parse', 'HEAD'], { cwd: wt });
+  updateFrState(w.r, '0001', (s) => ({ ...s, reviewed: { sha: sha2, at: 'y', file: 'r2.json', clean: true } }));
+  await publish(w.ctx, r.frc, w.gh, { ...input, title: 'feat: a smaller feature', comment: 'Review 2.' });
+  assert.equal(w.fake.prs.length, 1);
+  assert.equal(w.fake.prs[0]?.title, 'feat: a smaller feature');
+  assert.deepEqual(w.fake.prs[0]?.comments, ['Review: no findings.', 'Review 2.']);
+  assert.equal(await w.fake.refSha('refs/heads/fr/0001'), sha2);
+  assert.ok(w.fake.restCalls().includes('PATCH repos/o/r/pulls/1'));
+});
+
+test('PR titles', () => {
+  assert.equal(titleProblem('feat(model): add tables'), undefined);
+  assert.match(titleProblem('feat: a\nb') ?? '', /one line/);
+  assert.match(titleProblem('feat: x [ci skip]') ?? '', /skip marker/);
+});
+
+const check = (name: string, result: CheckInfo['result']): CheckInfo => ({ name, kind: 'check_run', result, detail: '', url: '' });
+
+test('verdict over all checks: no result beats red beats pending; required ones must be present', () => {
+  assert.equal(verdictOf([], []), 'none');
+  assert.equal(verdictOf([check('a', 'success')], []), 'green');
+  assert.equal(verdictOf([check('a', 'success')], ['a', 'b']), 'pending');
+  assert.equal(verdictOf([check('a', 'red'), check('b', 'pending')], []), 'red');
+  assert.equal(verdictOf([check('a', 'red')], ['b']), 'red');
+  assert.equal(verdictOf([check('a', 'red'), check('b', 'success')], []), 'red');
+  assert.equal(verdictOf([check('a', 'red'), check('b', 'no_result')], []), 'no_result');
+});
+
+test('check runs and statuses are classified as ADR-005 asks', async (t) => {
+  const w = await world(t);
+  w.fake.checks.set('abc', [
+    { name: 'quality', conclusion: 'success' },
+    { name: 'skipped', conclusion: 'skipped' },
+    { name: 'security', conclusion: 'failure' },
+    { name: 'flaky', conclusion: 'cancelled' },
+    { name: 'slow', status: 'in_progress', conclusion: null },
+  ]);
+  w.fake.statuses.set('abc', [
+    { context: 'legacy', state: 'error' },
+    { context: 'legacy', state: 'success' },
+  ]);
+  const checks = await checksOf(w.gh, 'abc');
+  assert.deepEqual(
+    checks.map((c) => `${c.name}:${c.result}`),
+    ['quality:success', 'skipped:success', 'security:red', 'flaky:no_result', 'slow:pending', 'legacy:no_result'],
+  );
+});
+
+test('waiting for CI: pending until done; time limit; none after the grace period without checks', async (t) => {
+  const w = await world(t);
+  let clock = Date.parse('2026-12-01T09:00:00Z');
+  const ctx = { ...w.ctx, now: () => new Date(clock) };
+  const sleep = async (ms: number) => {
+    clock += ms;
+  };
+  w.fake.checks.set('a1', [{ name: 'ci', status: 'in_progress', conclusion: null }]);
+  w.fake.onChecksRead = (sha, reads) => {
+    if (sha === 'a1' && reads >= 3) w.fake.checks.set('a1', [{ name: 'ci', conclusion: 'failure' }]);
+  };
+  const red = await waitForChecks(ctx, w.gh, 'a1', { minutes: 60, expected: [], expectChecks: true, sleep });
+  assert.equal(red.verdict, 'red');
+
+  w.fake.checks.set('a2', [{ name: 'ci', status: 'queued', conclusion: null }]);
+  const slow = await waitForChecks(ctx, w.gh, 'a2', { minutes: 5, expected: [], expectChecks: true, sleep });
+  assert.equal(slow.verdict, 'timeout');
+
+  const none = await waitForChecks(ctx, w.gh, 'a3', { minutes: 60, expected: [], expectChecks: false, sleep });
+  assert.equal(none.verdict, 'none');
+
+  const missing = await waitForChecks(ctx, w.gh, 'a4', { minutes: 10, expected: ['quality'], expectChecks: true, sleep });
+  assert.equal(missing.verdict, 'timeout');
+});
+
+test('the failed job log: last lines of an Actions job, nothing for other apps', async (t) => {
+  const w = await world(t);
+  w.fake.jobLogs.set(7, Array.from({ length: 300 }, (_, i) => `line ${i + 1}`).join('\n'));
+  const log = await failedJobLog(w.gh, { name: 'ci', kind: 'check_run', result: 'red', detail: '', url: '', id: 7, app: 'github-actions' });
+  assert.equal(log?.split('\n').length, 200);
+  assert.match(log ?? '', /^line 101\n/);
+  assert.equal(await failedJobLog(w.gh, { name: 'x', kind: 'check_run', result: 'red', detail: '', url: '', id: 7, app: 'circleci' }), undefined);
+});
+
+test('base protection: classic required checks and rulesets', async (t) => {
+  const w = await world(t);
+  const plain = { codeOwnerReview: false, dismissStale: false };
+  assert.deepEqual(await baseProtection(w.gh, 'main'), { protected: false, requiredChecks: [], ...plain });
+  w.fake.protection = { protected: true, requiredChecks: ['quality'] };
+  w.fake.rules = [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'security' }] } }];
+  assert.deepEqual(await baseProtection(w.gh, 'main'), { protected: true, requiredChecks: ['quality', 'security'], ...plain });
+  w.fake.protection = { protected: false, requiredChecks: [] };
+  w.fake.rules = 'not-found';
+  assert.deepEqual(await baseProtection(w.gh, 'main'), { protected: false, requiredChecks: [], ...plain });
+});
+
+test('base protection: a code owner review, and whether a push dismisses approvals, from rulesets and classic protection', async (t) => {
+  const w = await world(t);
+  const review = (dismiss: boolean) => ({ type: 'pull_request', parameters: { require_code_owner_review: true, dismiss_stale_reviews_on_push: dismiss } });
+  w.fake.rules = [review(false)];
+  // Rulesets alone: no classic protection to ask, even when the app may not read it.
+  w.fake.reviewProtection = 'forbidden';
+  assert.deepEqual(await baseProtection(w.gh, 'main'), { protected: true, requiredChecks: [], codeOwnerReview: true, dismissStale: false });
+  w.fake.reviewProtection = undefined;
+  w.fake.rules = [review(false), { type: 'pull_request', parameters: { dismiss_stale_reviews_on_push: true } }];
+  assert.equal((await baseProtection(w.gh, 'main')).dismissStale, true, 'the strictest rule wins');
+  w.fake.rules = [];
+  w.fake.protection = { protected: true, requiredChecks: ['quality'] };
+  w.fake.reviewProtection = { require_code_owner_reviews: true, dismiss_stale_reviews: false };
+  assert.deepEqual(await baseProtection(w.gh, 'main'), { protected: true, requiredChecks: ['quality'], codeOwnerReview: true, dismissStale: false });
+  w.fake.reviewProtection = 'forbidden';
+  assert.equal((await baseProtection(w.gh, 'main')).dismissStale, undefined, 'classic protection the app may not read');
+});

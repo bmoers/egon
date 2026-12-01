@@ -1,0 +1,93 @@
+# egon
+
+[egon.works](https://egon.works)
+
+A Claude Code plugin that takes feature requests as files from a repository, builds them, tests
+them itself, has them reviewed independently and merges them through the rules of `main`. It
+stops only on a stop condition.
+
+Status: v0.1.1, attended, on your own Mac. What this version does and does not do is in
+[What's next](docs/whats-next.md).
+
+## Requirements
+
+- **macOS.** egon keeps its tokens in the Keychain and notifies through macOS.
+- **Node 22.18 or later.** The core is TypeScript that Node runs directly: no build step, no
+  `npm install`.
+- **Claude Code** with a subscription, and a token from `claude setup-token` in the Keychain.
+  No session starts without it.
+- **The GitHub CLI** `gh`, logged in.
+- **A repository on GitHub** with a base branch. For `merge: auto`, the base must be protected
+  and have at least one required check.
+
+## Installation
+
+Each project pins egon to a release tag, so every clone runs the same version. This repository
+is its own marketplace, `egon`.
+
+1. **Pin.** In the project's `.claude/settings.json` (if the file exists, add the two keys):
+
+   ```json
+   {
+     "enabledPlugins": { "egon@egon": true },
+     "extraKnownMarketplaces": {
+       "egon": { "source": { "source": "github", "repo": "bmoers/egon", "ref": "v0.1.1" } }
+     }
+   }
+   ```
+
+   Commit it through a pull request. `.claude/` is agent configuration and belongs to a code
+   owner (`/egon:setup` proposes the CODEOWNERS lines).
+
+2. **Trust the folder.** Open Claude Code in the repository and accept the trust dialog. Claude
+   Code reads the marketplace from the project settings only in a folder you trust.
+
+3. **Install in each clone**, once, at the root of the repository: first the marketplace, then
+   the plugin. `claude plugin install` alone does not know a marketplace that only the project
+   settings declare ("Plugin "egon" not found in marketplace "egon"").
+
+   ```sh
+   claude plugin marketplace add bmoers/egon@v0.1.1 --scope project
+   claude plugin install egon@egon --scope project
+   ```
+
+   The first command writes the same declaration into `.claude/settings.json` again and may
+   re-sort its keys; do not commit a change that only re-sorts them. Then run `/reload-plugins`
+   or start a new session. `/egon:setup` sets up the repository and the machine; `egon doctor`
+   checks both.
+
+**Never in the user scope.** A plugin enabled in your user settings overrides every pin;
+`egon doctor` reports it as an error.
+
+### A new release
+
+Raise `ref` in `.claude/settings.json` through a pull request, then in each clone:
+
+```sh
+claude plugin marketplace update egon
+claude plugin update egon@egon --scope project
+```
+
+Claude Code installs only a changed `version` from `.claude-plugin/plugin.json`, so every tag
+carries a new version. `egon doctor` reports an error while the running version does not match
+the pin. These two commands are the ones Claude Code's documentation gives; they are checked
+live with the next release.
+
+## For projects: approvals by code owners
+
+When an FR changes a path under CODEOWNERS, its pull request waits for a code owner's approval
+(Waiting for Approval). `main` requires a code owner review for that and dismisses earlier
+approvals on every push (`dismiss_stale_reviews_on_push: true`; `/egon:setup` shows the command,
+`egon doctor` checks it). If `main` moves between the request and the merge, egon catches up,
+and the approval is dismissed: a new one is needed. egon then requests the reviewers again and
+says so.
+
+## Documentation
+
+[Mission and vision](docs/mission-vision.md), [decisions](docs/architecture/README.md),
+[what's next](docs/whats-next.md), [design system](docs/design/README.md).
+
+## License
+
+MIT, see [LICENSE](LICENSE). Bundled third-party code keeps its own licence: the `yaml` package
+in `vendor/yaml/` (ISC) and the fonts in `assets/dashboard/fonts/` (SIL Open Font License).

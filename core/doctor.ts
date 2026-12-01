@@ -1,0 +1,414 @@
+// egon doctor (ADR-002 §4): checks what a run needs on this machine and in this
+// repository, and says for each finding how to fix it. It only reads; it never installs,
+// logs in or changes a file. /egon:setup fixes, with the person's consent.
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { frStates } from './run.ts';
+import type { Ctx } from './context.ts';
+import { claudeEnv, gitIdentity, isolation } from './env.ts';
+import { baseProtection } from './github/ci.ts';
+import { GitHub } from './github/client.ts';
+import { appFormUrl, appKeyFromKeychain, GitHubApp, keyFingerprint, missingPermissions } from './github/app.ts';
+import { originRepoName, type RepoName } from './github/client.ts';
+import { connect, usesApp } from './github/identity.ts';
+import { loadLocal, readClaudeToken, tokenExpiry, LOCAL_PATH, CLAUDE_TOKEN_SERVICE, TELEGRAM_TOKEN_SERVICE, type LocalSettings, type TelegramSettings } from './local.ts';
+import { resolveNotifier } from './local-channel.ts';
+import { PROFILE_PATH, type Profile } from './profile.ts';
+import { loadBaseProfile, readAtRef, locateRepo, type Repo } from './repo.ts';
+import { readHalt, readLock } from './runstate.ts';
+import { claudeArgs, parseStream, sessionConfigDir, sessionSettings, unexpectedLoad } from './sessions.ts';
+import { botApi, telegramAccount, type BotApi } from './telegram.ts';
+import { Keychain } from './wrap/keychain.ts';
+
+export type Level = 'ok' | 'warn' | 'error';
+
+export interface Check {
+  readonly area: string;
+  readonly level: Level;
+  readonly detail: string;
+  /** What to do, as a command or a step; absent when all is well. */
+  readonly fix?: string;
+}
+
+export interface DoctorOptions {
+  /** One tiny real session with the core's isolation (costs a few tokens). */
+  readonly live?: boolean;
+  readonly keychain?: Keychain;
+  /** The user settings of Claude Code, for the check against a user-scope install. */
+  readonly userSettings?: string;
+  /** How to reach GitHub; tests pass a simulated one. */
+  readonly connect?: (profile: Profile) => Promise<GitHub>;
+  /** owner/name of origin on GitHub; tests pass it, the core reads the remote. */
+  readonly repoName?: RepoName;
+}
+
+const MIN_NODE = [22, 18] as const;
+const MIN_GIT = [2, 38] as const;
+
+export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Check[]> {
+  const checks: Check[] = [];
+  const add = (c: Check) => checks.push(c);
+  const guard = async (area: string, work: () => Promise<void>) => {
+    try {
+      await work();
+    } catch (error) {
+      add({ area, level: 'error', detail: (error as Error).message.split('\n')[0] ?? String(error) });
+    }
+  };
+
+  // --- this machine ---------------------------------------------------------------------
+  const [major = 0, minor = 0] = process.versions.node.split('.').map(Number);
+  const nodeOk = major > MIN_NODE[0] || (major === MIN_NODE[0] && minor >= MIN_NODE[1]);
+  add({ area: 'node', level: nodeOk ? 'ok' : 'error', detail: `Node ${process.versions.node}`, ...(nodeOk ? {} : { fix: 'install Node 22.18 or later, e.g. brew install node' }) });
+
+  await guard('git', async () => {
+    const r = await ctx.git.run(['--version'], { cwd: ctx.config.cwd });
+    if (r.code !== 0) {
+      add({ area: 'git', level: 'error', detail: 'git does not run', fix: 'xcode-select --install, or brew install git' });
+      return;
+    }
+    // git merge-tree --write-tree checks the merge commit of a conflict round (ADR-006 §2.1).
+    const [gMajor = 0, gMinor = 0] = (/(\d+)\.(\d+)/.exec(r.stdout)?.slice(1) ?? []).map(Number);
+    const gitOk = gMajor > MIN_GIT[0] || (gMajor === MIN_GIT[0] && gMinor >= MIN_GIT[1]);
+    add(gitOk ? { area: 'git', level: 'ok', detail: r.stdout.trim() } : { area: 'git', level: 'error', detail: `${r.stdout.trim()}: egon needs git 2.38 or later (merge-tree --write-tree)`, fix: 'brew install git' });
+  });
+
+  await guard('gh', async () => {
+    const version = await ctx.gh.run(['--version']).catch(() => undefined);
+    if (!version || version.code !== 0) {
+      add({ area: 'gh', level: 'error', detail: 'gh is not installed', fix: 'brew install gh' });
+      return;
+    }
+    const auth = await ctx.gh.run(['auth', 'status', '--hostname', 'github.com']);
+    add(
+      auth.code === 0
+        ? { area: 'gh', level: 'ok', detail: `${version.stdout.split('\n')[0] ?? 'gh'}, logged in to github.com` }
+        : { area: 'gh', level: 'error', detail: 'gh is not logged in to github.com', fix: 'gh auth login (in your own terminal)' },
+    );
+  });
+
+  let claudeVersion = '';
+  await guard('claude', async () => {
+    const r = await ctx.claude.run(['--version'], { cwd: ctx.config.cwd, env: ctx.config.env, timeoutMs: 30_000 }).catch(() => undefined);
+    if (!r || r.code !== 0) {
+      add({ area: 'claude', level: 'error', detail: 'Claude Code does not run', fix: 'install Claude Code: https://code.claude.com' });
+      return;
+    }
+    claudeVersion = r.stdout.trim();
+    add({ area: 'claude', level: 'ok', detail: claudeVersion });
+  });
+
+  // --- this repository --------------------------------------------------------------------
+  let repo: Repo | undefined;
+  await guard('repository', async () => {
+    repo = await locateRepo(ctx);
+    add({ area: 'repository', level: 'ok', detail: repo.main });
+  });
+  if (!repo) return checks;
+  const r = repo;
+
+  let profile: Profile | undefined;
+  await guard('profile', async () => {
+    const loaded = await loadBaseProfile(ctx, r);
+    profile = loaded.profile;
+    add({ area: 'profile', level: 'ok', detail: `${PROFILE_PATH} on ${loaded.ref}: base ${profile.base}, merge ${profile.merge}, identity ${profile.identity}, language ${profile.language}` });
+  });
+
+  let local: LocalSettings | undefined;
+  await guard('local settings', async () => {
+    const loaded = loadLocal(r);
+    local = loaded.settings;
+    add({
+      area: 'local settings',
+      level: 'ok',
+      detail: `${loaded.hash ? LOCAL_PATH : `${LOCAL_PATH} (not there; defaults)`}: ${local.operation}, language ${local.language ?? `${profile?.language ?? 'en'} (from the profile)`}`,
+    });
+  });
+
+  if (local?.operation === 'autonomous') {
+    add({ area: 'identity', level: 'error', detail: 'autonomous operation comes with Phase 3 (sessions under a user of their own)', fix: 'operation: attended' });
+  }
+  if (profile && local && local.operation === 'attended' && usesApp(profile, local.operation)) {
+    const app = local.app;
+    await guard('github app', async () => {
+      const name = options.repoName ?? (await originRepoName(ctx, r));
+      if (!app) {
+        // The person's own gh login reads who owns the repository: an organization gets the app.
+        const owner = await new GitHub(ctx, name, async () => undefined).call<{ owner?: { type?: string } }>('GET', `repos/${name.owner}/${name.name}`);
+        const form = appFormUrl(name, owner.owner?.type === 'Organization' ? 'Organization' : 'User', `${name.owner}-egon`);
+        add({ area: 'github app', level: 'error', detail: 'identity: app, but no app_id and app_key in the local settings', fix: `register the app with ${form}, then app_id: "<ID>" and app_key: keychain in ${LOCAL_PATH}; /egon:setup guides through it` });
+        return;
+      }
+      const keychain = options.keychain ?? new Keychain(ctx.config.env);
+      const key = await appKeyFromKeychain(keychain, app.id);
+      const github = new GitHubApp(ctx, app.id, async () => key);
+      const info = await github.info();
+      add({ area: 'github app', level: 'ok', detail: `${info.name} (${info.slug}, ID ${info.id}); the key in the Keychain has the fingerprint ${keyFingerprint(key)}; compare it on the app's page (Private keys): one key per machine, a key no machine uses can go` });
+      const token = await github.token(name);
+      const missing = missingPermissions(token.permissions);
+      add(
+        missing.length === 0
+          ? { area: 'github app', level: 'ok', detail: `installed on ${name.owner}/${name.name}; token with ${Object.entries(token.permissions).map(([k, v]) => `${k}: ${v}`).join(', ')}` }
+          : { area: 'github app', level: 'error', detail: `the installation token lacks ${missing.join(', ')}`, fix: "add them on the app's page, then accept the new permissions on the installation" },
+      );
+      // CI logs (the fix brief) need Actions: read; ADR-006 leaves that to this probe.
+      const runs = await ctx.http.github('GET', `repos/${name.owner}/${name.name}/actions/runs?per_page=1`, token.token);
+      add(
+        runs.status === 200
+          ? { area: 'github app', level: 'ok', detail: 'CI logs are readable (Actions: read)' }
+          : { area: 'github app', level: 'warn', detail: `CI logs are not readable (HTTP ${runs.status}); a red CI reaches the fix round without its log`, fix: "Actions: read on the app's page" },
+      );
+    });
+  }
+
+  await guard('claude token', async () => {
+    if (!local?.claudeToken) {
+      add({
+        area: 'claude token',
+        level: 'error',
+        detail: 'no long-lived token; sessions do not start without it',
+        fix: `in your own terminal: claude setup-token, then security add-generic-password -U -a "$USER" -s ${CLAUDE_TOKEN_SERVICE} -w, then claude_token: keychain and claude_token_created: <date> in ${LOCAL_PATH}`,
+      });
+      return;
+    }
+    await readClaudeToken(options.keychain ?? new Keychain(ctx.config.env), local, ctx.config.env['USER'] ?? '');
+    const expiry = tokenExpiry(local, ctx.now());
+    add(
+      expiry?.warning
+        ? { area: 'claude token', level: Date.parse(expiry.expires.toISOString()) < ctx.now().getTime() ? 'error' : 'warn', detail: expiry.warning, fix: 'claude setup-token, store it again, update claude_token_created' }
+        : { area: 'claude token', level: 'ok', detail: `in the Keychain (not shown), valid until ${expiry?.expires.toISOString().slice(0, 10) ?? '?'}` },
+    );
+  });
+
+  await guard('git identity', async () => {
+    const who = await gitIdentity(ctx, r);
+    add({ area: 'git identity', level: 'ok', detail: `${who.name} <${who.email}>, author of the sessions' commits` });
+  });
+
+  await guard('git exclude', async () => {
+    const path = join(r.commonDir, 'info', 'exclude');
+    const lines = existsSync(path) ? readFileSync(path, 'utf8').split('\n').map((l) => l.trim()) : [];
+    const missing = ['.egon/', LOCAL_PATH].filter((entry) => !lines.includes(entry));
+    add(
+      missing.length === 0
+        ? { area: 'git exclude', level: 'ok', detail: '.egon/ and the local settings are ignored' }
+        : { area: 'git exclude', level: 'warn', detail: `not ignored: ${missing.join(', ')}`, fix: `printf '%s\\n' ${missing.map((m) => `'${m}'`).join(' ')} >> ${path}` },
+    );
+  });
+
+  // The agent configuration is changed by a human only (ADR-003 §2.3): CODEOWNERS should say
+  // so for every path of it, at any depth.
+  await guard('codeowners', async () => {
+    const base = profile ? `origin/${profile.base}` : undefined;
+    let file: string | undefined;
+    let text = '';
+    for (const path of ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS']) {
+      const bytes = base ? await readAtRef(ctx, r, base, path) : undefined;
+      if (bytes) {
+        file = path;
+        text = bytes.toString('utf8');
+        break;
+      }
+    }
+    const missing = codeownersGaps(text);
+    add(
+      missing.length === 0
+        ? { area: 'codeowners', level: 'ok', detail: `${file} covers the agent configuration` }
+        : {
+            area: 'codeowners',
+            level: 'warn',
+            detail: `${file ?? 'no CODEOWNERS'}: not covered at any depth: ${missing.join(', ')}`,
+            fix: `in .github/CODEOWNERS, through a pull request: ${missing.map((m) => `${m} @<owner>`).join('; ')}`,
+          },
+    );
+  });
+
+  // apiKeyHelper outranks the token and would bill the API (docs, Authentication).
+  await guard('api key helper', async () => {
+    const sources: [string, Buffer | undefined][] = [
+      ['.claude/settings.json on the base', profile ? await readAtRef(ctx, r, `origin/${profile.base}`, '.claude/settings.json') : undefined],
+      ['.claude/settings.json in the checkout', existsSync(join(r.main, '.claude', 'settings.json')) ? readFileSync(join(r.main, '.claude', 'settings.json')) : undefined],
+    ];
+    const found = sources.filter(([, bytes]) => bytes !== undefined && /"apiKeyHelper"\s*:/.test(bytes.toString('utf8'))).map(([where]) => where);
+    add(
+      found.length === 0
+        ? { area: 'api key helper', level: 'ok', detail: 'none in the project settings' }
+        : { area: 'api key helper', level: 'error', detail: `apiKeyHelper in ${found.join(', ')}: it outranks the token and bills the API`, fix: 'remove apiKeyHelper from the project settings' },
+    );
+  });
+
+  // --- the plugin ------------------------------------------------------------------------
+  await guard('plugin', async () => {
+    const version = (JSON.parse(readFileSync(join(ctx.config.pluginRoot, '.claude-plugin', 'plugin.json'), 'utf8')) as { version?: string }).version ?? '?';
+    const settings = profile ? await readAtRef(ctx, r, `origin/${profile.base}`, '.claude/settings.json') : undefined;
+    const refs = settings ? [...settings.toString('utf8').matchAll(/"ref"\s*:\s*"([^"]+)"/g)].map((m) => m[1] ?? '') : [];
+    const egonPinned = settings !== undefined && /egon/.test(settings.toString('utf8')) && refs.length > 0;
+    if (!egonPinned) {
+      add({ area: 'plugin', level: 'warn', detail: `version ${version} from ${ctx.config.pluginRoot}; the project does not pin the plugin`, fix: 'pin a tag in .claude/settings.json once the plugin is released' });
+    } else {
+      const pinned = refs.includes(`v${version}`);
+      add({ area: 'plugin', level: pinned ? 'ok' : 'error', detail: `version ${version}; pinned: ${refs.join(', ')}`, ...(pinned ? {} : { fix: `run the plugin at the pinned tag, or raise the pin to v${version} in a PR` }) });
+    }
+    const userSettings = options.userSettings ?? join(ctx.config.env['CLAUDE_CONFIG_DIR'] ?? join(homedir(), '.claude'), 'settings.json');
+    const userText = existsSync(userSettings) ? readFileSync(userSettings, 'utf8') : '';
+    if (/"egon@[^"]*"\s*:\s*true/.test(userText)) {
+      add({ area: 'plugin', level: 'error', detail: `egon is enabled in the user scope (${userSettings}); it overrides every pin`, fix: 'claude plugin disable egon --scope user (outside a repository)' });
+    }
+  });
+
+  // --- channels and notifications -------------------------------------------------------
+  await guard('channels', async () => {
+    if (local?.operation === 'autonomous' && !local.localChannel && !local.channels['telegram'] && !local.channels['command']) {
+      add({ area: 'channels', level: 'error', detail: 'autonomous operation needs at least one channel besides the terminal (ADR-008)', fix: `channels in ${LOCAL_PATH}` });
+    }
+    if (!local?.localChannel && !local?.telegram) {
+      add({ area: 'channels', level: 'warn', detail: 'only the terminal: questions show there, but cannot be answered', fix: `channels:\\n  local: {} in ${LOCAL_PATH}` });
+      return;
+    }
+    if (local.telegram) await telegramChecks(ctx, r, local.telegram, options, add);
+    if (!local.localChannel) return;
+    const notifier = resolveNotifier(ctx, local.localChannel.notify, { group: 'egon', url: () => 'http://127.0.0.1/' });
+    const better = notifier.description === 'osascript';
+    add({
+      area: 'notifications',
+      level: better ? 'warn' : 'ok',
+      detail: `${notifier.description}, and the bell`,
+      ...(better ? { fix: 'brew install terminal-notifier (own icon, opens the page on a click); try it with egon notify-test' } : {}),
+    });
+  });
+
+  // --- base protection, when the core is to merge ----------------------------------------
+  if (profile?.merge === 'auto') {
+    const p = profile;
+    await guard('base protection', async () => {
+      const gh = await (options.connect ?? ((x: Profile) => connect(ctx, r, x)))(p);
+      const protection = await baseProtection(gh, p.base);
+      const ok = protection.protected && protection.requiredChecks.length > 0;
+      add({
+        area: 'base protection',
+        level: ok ? 'ok' : 'warn',
+        detail: ok ? `${p.base} is protected; required: ${protection.requiredChecks.join(', ')}` : `${p.base} is not protected with a required check; the core waits for a person to merge (ADR-006)`,
+        ...(ok ? {} : { fix: `protect ${p.base} with at least one required check, or set merge: manual` }),
+      });
+      if (protection.codeOwnerReview && protection.dismissStale === false) {
+        add({
+          area: 'base protection',
+          level: 'error',
+          detail: `${p.base} requires a code owner's review but keeps approvals after a push: egon's own pushes (a conflict resolution) would slip changes past an approval; run refuses merge: auto`,
+          fix: 'turn on "Dismiss stale pull request approvals when new commits are pushed" (ruleset: dismiss_stale_reviews_on_push: true); /egon:setup shows the command',
+        });
+      } else if (protection.dismissStale === undefined) {
+        add({
+          area: 'base protection',
+          level: 'warn',
+          detail: `the review settings of the classic protection of ${p.base} are not readable with egon's identity; whether a push dismisses approvals is unknown`,
+          fix: 'check "Dismiss stale pull request approvals" yourself, or move the rules into a ruleset',
+        });
+      }
+    });
+  }
+
+  // --- run state -------------------------------------------------------------------------
+  await guard('run state', async () => {
+    const lock = readLock(r);
+    const halt = readHalt(r);
+    const states = frStates(r);
+    const failed = states.filter((s) => s.status === 'failed');
+    if (halt) add({ area: 'run state', level: 'warn', detail: `the queue is halted: ${halt.reason}`, fix: 'after fixing it: egon resume' });
+    for (const s of failed) add({ area: 'run state', level: 'warn', detail: `FR ${s.id} is Failed: ${s.failure?.message ?? ''}`, fix: `after fixing it: egon resume ${s.id}` });
+    if (lock) add({ area: 'run state', level: 'ok', detail: `lock held by '${lock.command}', pid ${lock.pid}, since ${lock.since}` });
+    const unexpected = [...new Set(states.flatMap((s) => s.sessions.flatMap((x) => x.loaded?.unexpected ?? [])))];
+    if (unexpected.length > 0) {
+      add({ area: 'sessions', level: 'warn', detail: `sessions loaded more than egon and Claude Code's built-ins: ${unexpected.join(', ')}`, fix: 'see ADR-002 2.5; find where it comes from (project settings, plugin dir)' });
+    }
+    if (!halt && failed.length === 0 && unexpected.length === 0) add({ area: 'run state', level: 'ok', detail: `no halt, nothing Failed${lock ? '' : ', no lock'}` });
+  });
+
+  // --- one real session -------------------------------------------------------------------
+  if (options.live && local?.claudeToken && profile) {
+    const p = profile;
+    const l = local;
+    await guard('live session', async () => {
+      const token = await readClaudeToken(options.keychain ?? new Keychain(ctx.config.env), l, ctx.config.env['USER'] ?? '');
+      const configDir = sessionConfigDir(r);
+      mkdirSync(configDir, { recursive: true });
+      const settingsFile = join(r.stateDir, 'doctor-settings.json');
+      mkdirSync(r.stateDir, { recursive: true });
+      writeFileSync(settingsFile, JSON.stringify(sessionSettings(realpathSync(configDir), ctx.config.pluginRoot)));
+      const env = claudeEnv(ctx.config, p.envPass, await isolation(ctx, r), { token, configDir }, { EGON_SESSION: 'doctor' });
+      const schema = { type: 'object', properties: { status: { enum: ['done'] } }, required: ['status'], additionalProperties: false };
+      const args = claudeArgs('Reply with the final status done. Use no tool.', { kind: 'start', sessionId: randomUUID() }, {
+        pluginDirs: [ctx.config.pluginRoot],
+        settingsFile,
+        permissionMode: 'dontAsk',
+        model: 'haiku',
+        effort: 'low',
+        schema,
+      });
+      const result = await ctx.claude.run(args, { cwd: r.main, env, timeoutMs: 180_000 });
+      const out = parseStream(result.stdout);
+      const unexpected = out.init ? unexpectedLoad(out.init) : ['no init event'];
+      if (!out.result || out.result.isError) {
+        add({ area: 'live session', level: 'error', detail: `the session failed: ${out.result?.text.slice(0, 200) ?? result.stderr.trim().slice(0, 200)}`, fix: 'check the token (claude setup-token) and the login' });
+        return;
+      }
+      add({
+        area: 'live session',
+        level: unexpected.length === 0 ? 'ok' : 'warn',
+        detail: `answered; apiKeySource ${out.init?.apiKeySource ?? '?'}, plugins ${out.init?.plugins.map((x) => x.source).join(', ') ?? '?'}${out.result.costUsd === undefined ? '' : `, ${out.result.costUsd.toFixed(3)} USD`}${unexpected.length > 0 ? `; beyond egon: ${unexpected.join(', ')}` : ''}`,
+      });
+    });
+  }
+  return checks;
+}
+
+/** The paths of the agent configuration CODEOWNERS does not cover at any depth. */
+export function codeownersGaps(text: string): string[] {
+  const rules = text
+    .split('\n')
+    .map((line) => line.replace(/#.*$/, '').trim().split(/\s+/))
+    .filter((parts) => parts.length >= 2 && (parts[0] ?? '') !== '')
+    .map((parts) => (parts[0] ?? '').replace(/^\*\*\//, '').replace(/\/\*\*$/, '/'));
+  const wanted: [string, string[]][] = [
+    ['.claude/', ['.claude/', '.claude']],
+    ['CLAUDE.md', ['CLAUDE.md']],
+    ['AGENTS.md', ['AGENTS.md']],
+    ['.mcp.json', ['.mcp.json']],
+  ];
+  return wanted.filter(([, forms]) => !rules.some((rule) => forms.includes(rule))).map(([name]) => name);
+}
+
+export function formatChecks(checks: readonly Check[]): string {
+  const width = Math.max(...checks.map((c) => c.area.length));
+  const lines = checks.flatMap((c) => [`${c.level.padEnd(5)}  ${c.area.padEnd(width)}  ${c.detail}`, ...(c.fix ? [`${' '.repeat(7 + width)}  fix: ${c.fix}`] : [])]);
+  const errors = checks.filter((c) => c.level === 'error').length;
+  const warnings = checks.filter((c) => c.level === 'warn').length;
+  return [...lines, '', `${errors} error(s), ${warnings} warning(s)`].join('\n');
+}
+
+/** channels.telegram: the token, the bot it belongs to, no webhook (getUpdates needs none). */
+async function telegramChecks(ctx: Ctx, repo: Repo, settings: TelegramSettings, options: DoctorOptions, add: (c: Check) => void): Promise<void> {
+  const name = options.repoName ?? (await originRepoName(ctx, repo));
+  const account = telegramAccount(name);
+  let api: BotApi;
+  try {
+    api = await botApi(ctx, repo, options.keychain ?? new Keychain(ctx.config.env), name);
+  } catch (error) {
+    add({ area: 'telegram', level: 'error', detail: (error as Error).message.split(';')[0] ?? '', fix: `security add-generic-password -U -a ${account} -s ${TELEGRAM_TOKEN_SERVICE} -w` });
+    return;
+  }
+  const me = await api.getMe();
+  const wrong = settings.bot !== undefined && settings.bot !== me.username;
+  add({
+    area: 'telegram',
+    level: wrong ? 'error' : 'ok',
+    detail: wrong ? `the token belongs to @${me.username}, not to @${settings.bot}` : `bot @${me.username} (token in the Keychain, not shown); answers only from user ${settings.userId}, in a private chat`,
+    ...(wrong ? { fix: `one bot per repository and machine: store the token of @${settings.bot} for ${account}, or correct bot in ${LOCAL_PATH}` } : {}),
+  });
+  const hook = await api.getWebhookInfo();
+  if (hook.url !== '') {
+    add({ area: 'telegram', level: 'error', detail: 'the bot has a webhook; getUpdates does not work while one is set', fix: 'delete it with the Bot API method deleteWebhook (the bot belongs to this repository alone)' });
+  }
+}

@@ -1,0 +1,195 @@
+# ADR-003: Feature request as a file, storage and profile
+
+**Status:** Accepted\
+**Date:** 2026-11-30\
+**Updated:** 2026-12-01, after the concept review;
+2026-12-01, decisions for the start of phase 1 (`docs/whats-next.md`)\
+**Author:** Boris, with Claude\
+**Decision maker:** Boris\
+**Scope:** egon, every project\
+**Origin:** folder structure adapted from an earlier project (2026-11-30); FR format from the
+first client project
+
+## 1. Context
+
+- An earlier project orders its documentation by purpose: `docs/architecture`, `docs/design`,
+  `docs/features`, `docs/builds`, `docs/reviews`.
+- Boris: `docs/features` is the default, configurable per project.
+- The client project has a worked-out FR format with four drafts, in English, with front matter
+  and numbered requirements, and reads the files in CI with `yaml@2.9.1`.
+
+## 2. Decision
+
+### 2.1 Storage (default)
+
+| Path                      | Content                                                           |
+| ------------------------- | ----------------------------------------------------------------- |
+| `docs/architecture/`      | ADRs: status, context, decision, consequences                     |
+| `docs/design/`            | design system rules (DS), sources, confirmation status            |
+| `docs/features/<status>/` | FRs, status per ADR-001: `draft`, `ready`, `done`, `blocked`      |
+| `docs/builds/`            | evidence from the build, `<id>.md` per FR; **default `off`**      |
+| `docs/reviews/`           | findings from review and UAT, `<id>.md` per FR; **default `off`** |
+
+`builds/` and `reviews/` lie outside every `touches` and are therefore off until a project
+wants them. Without them, evidence goes in the PR description, in the review comment on the PR
+and in the FR's notes.
+
+### 2.2 Profile
+
+`.claude/egon.md` in the repo: YAML front matter for the values, text for project-specific
+instructions to the sessions. **The core reads the profile as of `origin/<base>`, never from
+the FR branch.** Next to it, `.claude/egon.local.md` (ignored through `info/exclude`) for
+values per machine: the operation mode (`operation: attended | autonomous`), the language in
+which the core talks to the human (`language`, otherwise the profile's), channels and
+`notify_repeat` (ADR-008), the GitHub App (`app_id`, `app_key: keychain`)
+(ADR-006), the token for the sessions (required: `claude_token: keychain` with
+`claude_token_created`, ADR-002 2.5) and, only to make it stricter, the permission mode. The
+core reads it once at the start of `run` (ADR-004 2.3).
+
+```yaml
+base: main
+paths:
+  features: docs/features      # e.g. fr
+  builds: off                  # or a path
+  reviews: off                 # or a path
+test_env: none                 # none | local | remote (ADR-004)
+commands:                      # ADR-004; a command may be named before an FR builds it
+  setup: ""                    # e.g. pnpm tools:install && pnpm install --frozen-lockfile
+  verify: ""                   # e.g. pnpm check && pnpm selftest:gates
+  pr: ""                       # checks with PR data (title, base, author)
+  up: ""                       # with local
+  down: ""                     # with local
+  env_url: ""                  # with remote: waits for CI, prints the URL
+  uat: ""
+  post_merge: ""               # ADR-006
+  report: ""                   # after every merged FR of the owner (e.g. pnpm report:requests)
+lockfiles: []                  # also allowed when new_dependencies names something (e.g. [pnpm-lock.yaml])
+weakening_patterns: []         # patterns that switch off a gate (biome-ignore, @ts-expect-error, …), ADR-004
+env_pass: []                   # machine variables for profile commands and sessions (NODE_OPTIONS, …), ADR-002 2.5
+merge: auto                    # auto | manual (ADR-006)
+identity: user                 # user | app (ADR-006)
+language: en                   # language of everything egon writes to the repo and on GitHub
+permission_mode: auto          # auto | acceptEdits | dontAsk | bypassPermissions
+sessions:                      # model and effort per role; the core passes both at the start
+  pick:   { model: sonnet, effort: medium }
+  build:  { model: opus, effort: high }
+  review: { model: opus, effort: high }
+  build_allowed:               # what an FR may choose with the front matter field `build`
+    model: []
+    effort: []
+review:                        # level of /code-review (ADR-004 2.6)
+  code_review: auto            # auto | low | medium | high
+  low_max: 50                  # with auto: low up to here
+  medium_max: 400              # with auto: medium up to here, high above
+limits:
+  fix_rounds: 2
+  session_minutes: 120
+  command_minutes: 30
+  ci_minutes: 60
+  post_merge_minutes: 30
+  answer_hours: 24             # ADR-008
+```
+
+- `identity: user` means no preset: attended uses the user's login, autonomous uses the app.
+  `identity: app` means the app, attended too.
+- `merge: auto` is the default; for a project's first FRs, one sets `manual` by hand. Without
+  a protected `main`, the core does not merge by itself anyway (ADR-006).
+- `permission_mode` applies to all sessions. From loose to strict: `bypassPermissions`,
+  `auto`, `acceptEdits`, `dontAsk`. `egon.local.md` may only set a stricter value. The core
+  refuses `bypassPermissions` in attended operation, from either file. Deny rules apply in
+  every mode (ADR-002).
+- `sessions`: model and effort per role are in the profile, not per machine (Boris,
+  2026-12-01). With the front matter field `build`, an FR may override only the model and
+  effort of the build session, and only with values from `build_allowed`; an empty list
+  allows nothing. `pick` and `review` never come from the FR; an FR with `origin: agent`
+  overrides nothing at all.
+- `env_pass` names variables that profile commands and sessions get from the machine's env in
+  addition to the base variables (ADR-002 2.5). `validate` refuses names that bring back a
+  credential or override a value of the core (tokens, `SSH_AUTH_SOCK`, `GIT_CONFIG_*`,
+  `KUBECONFIG`, `AWS_*`, `CLAUDE_*` …).
+- The output of `report` goes to the human over the channels, after every merged FR with
+  `origin: owner` and when a limit stops one of egon's own FRs (ADR-009).
+- Project-specific instructions (so that every repo can add its own rules) are in the
+  profile's text and in `CLAUDE.md`. They add to egon's rules; they never relax them.
+- The profile is a guardrail under CODEOWNERS (ADR-006). It grows with the FRs: a command that
+  only an FR builds is entered by the owner before that FR starts.
+
+### 2.3 Format of an FR
+
+One file `NNNN-title-in-kebab-case.md`, a four-digit number, unique across all status folders.
+The text is in the language set by `language`; **headings and keys stay English**, whatever
+the language, because the core reads them. egon also writes notes, blocking reasons, PR titles
+and descriptions in `language`. The PR description gives the reason for choosing the FR and
+maps every acceptance requirement to its evidence.
+
+Front matter (read with `yaml`, IDs as strings):
+
+| Field              | Required     | Content                                                                         |
+| ------------------ | ------------ | ------------------------------------------------------------------------------- |
+| `id`               | yes          | equal to the number in the file name                                            |
+| `title`            | yes          | title                                                                           |
+| `origin`           | yes          | `owner` or `agent`                                                              |
+| `caused_by`        | with `agent` | the FR this one came from (ADR-009)                                             |
+| `depends_on`       | yes          | list of FR IDs, empty allowed                                                   |
+| `touches`          | yes          | paths in the syntax below                                                       |
+| `new_dependencies` | yes          | what is added (packages, binaries, Actions, secrets); empty = nothing           |
+| `design`           | with UI      | confirmed DS rules and screen references (ADR-007)                              |
+| `contracts`        | no           | affected contracts or references                                                |
+| `build`            | no           | `model`, `effort` of the build session from `build_allowed`; never with `agent` |
+
+**IDs are quoted:** `id: "0001"`, `depends_on: ["0001", "0002"]`, `caused_by: "0003"`. Without
+quotes, YAML with the default schema reads an ID as a number (`0003` as 3, `0010` as 8 under
+YAML 1.1), and every reader except the core then compares numbers. `egon validate` refuses an
+unquoted ID with this hint and never converts silently (Boris, 2026-12-01).
+
+**Syntax of `touches`**: paths relative to the root. An entry ending in `/` covers the
+directory and its contents; any other entry covers exactly that file. Case matters. Invalid:
+empty, a leading `/`, `..`, a backslash, `*`, `?`, `[`. `egon validate` rejects invalid
+entries. For FRs in `draft/` and `ready/` it also rejects what cannot match anything on
+`origin/<base>`: an entry without `/` that is a directory there, and one with `/` that is a
+file there (Boris, 2026-12-01).
+
+**Only a human changes the agent configuration.** An FR whose `touches` hits `.claude/`,
+`CLAUDE.md`, `AGENTS.md` or `.mcp.json` is not taken, and it is reported. This holds at any
+depth (Claude Code also loads `CLAUDE.md` from subfolders) and regardless of case (the macOS
+file system does not distinguish it): every path segment `.claude`, every file name
+`CLAUDE.md`, `AGENTS.md`, `.mcp.json`.
+
+Sections, in this order, headings verbatim:
+
+1. `## Goal`
+2. `## Context`
+3. `## Scope`
+4. `## Out of scope`
+5. `## Acceptance requirements`: numbered 1..N, each one testable. The last one requires the
+   PR description to map every requirement to its evidence.
+6. `## Test requirements`: `T1`..`Tn`, with input and expected result, edge cases included.
+7. `## Affected contracts` (optional)
+8. `## Stop conditions`: in addition to the general ones (ADR-005).
+9. `## Owner checklist`: what a human must do by hand before or after the merge. After the
+   merge, egon reports this section over the channels; it does not wait for it. Whoever wants
+   to enforce an order moves the next FR to `ready/` only afterwards.
+10. `## Review record`: the review in conversation; removed before `ready/`.
+11. `## Implementation notes`: only by the core, appended in the `finalize` commit (ADR-004).
+    Starts with a `metrics` block: `duration_minutes`, `fix_rounds`, `tokens` (sum of
+    `modelUsage` over all sessions of the FR, `pick` included; `modelUsage` counts the forked
+    `/code-review`, `usage` does not), `cost_usd` (list price from the same source, a rough
+    guide; Boris, 2026-12-01), `session_seconds` (sum of `duration_ms` of every call: the
+    sessions' own time), `answer_wait_minutes` (from sending a question to the answer, a
+    metric of its own; Boris, 2026-12-01), `stopped`; all values optional. The breakdown by
+    session and kind (input, cache read, cache write, output) is in the run state and as a
+    table in the PR description. The values explicitly reach only up to the last `finalize`:
+    the review runs afterwards on exactly that commit and is therefore missing from the block,
+    for small FRs about half of `cost_usd` (comparison run 2026-12-01; Boris: leave it so,
+    option 2). The complete values are in the run state and in the table in the PR. Also the
+    questions and answers (ADR-008).
+12. `## Blocked`: only by the core, appended when moving to `blocked/` (ADR-005).
+
+Everything before `## Implementation notes` and `## Blocked` stays byte-for-byte unchanged from
+`ready/` on.
+
+## 3. Consequences
+
+- The client project: `paths.features: fr`, `identity: app`, `language: en`,
+  `lockfiles: [pnpm-lock.yaml]`; the owner enters the commands FR by FR.
+- ADR-009 governs FRs from the agent (`origin: agent`), before phase 2.

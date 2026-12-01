@@ -1,0 +1,191 @@
+// The environment of everything the core starts that is not the core: profile commands and
+// Claude sessions (ADR-002 §2.5, Boris, 01.12.2026). It is built anew, never copied and
+// trimmed: a short base, the names the profile lists in `env_pass`, and the core's own values
+// that keep GitHub, git hosts, cloud and registry logins of the machine out of reach. Sessions get the
+// Claude values on top. The core itself keeps its full environment.
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Config } from './config.ts';
+import type { Ctx } from './context.ts';
+import { UsageError } from './errors.ts';
+import type { Repo } from './repo.ts';
+
+/** Taken from the core's environment as they are. `LC_*` as well. */
+export const BASE_VARS = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TERM', 'TMPDIR'] as const;
+
+/**
+ * ssh for git without the user's ssh config, agent or keys: with `UseKeychain`, macOS ssh gets
+ * a key's passphrase from the Keychain without any agent (test/live/probes.ts, probe 7).
+ */
+export const GIT_SSH_COMMAND = 'ssh -F /dev/null -o BatchMode=yes -o IdentityAgent=none -o IdentitiesOnly=yes -o IdentityFile=/dev/null';
+
+/** Directories the core owns for the tools' state; empty before every start. */
+export interface IsolatedPlaces {
+  /** GH_CONFIG_DIR: `gh` finds no login. */
+  readonly ghConfigDir: string;
+  /** CLOUDSDK_CONFIG: `gcloud` finds no account. */
+  readonly cloudsdkConfigDir: string;
+  /**
+   * DOCKER_CONFIG: a config.json that names the core's credential helper. Without one, docker
+   * detects the machine's helper (desktop, osxkeychain) on PATH and finds its logins.
+   */
+  readonly dockerConfigDir: string;
+  /** AZURE_CONFIG_DIR: `az` finds no account. */
+  readonly azureConfigDir: string;
+  /** Goes first on PATH: holds docker-credential-egon-none. */
+  readonly binDir: string;
+}
+
+/** The docker credential helper of the core: it knows no registry, so pulls go anonymous. */
+export const DOCKER_HELPER = 'egon-none';
+const DOCKER_HELPER_SCRIPT = `#!/bin/sh
+# Credential helper of egon: knows no registry, so docker goes on anonymously.
+case "$1" in
+  get) cat >/dev/null; echo "credentials not found in native keychain"; exit 1 ;;
+  list) echo "{}" ;;
+  *) cat >/dev/null; echo "egon stores no registry credentials" >&2; exit 1 ;;
+esac
+`;
+
+/** Author and committer of commits; the global git config is out of reach. */
+export interface GitIdentity {
+  readonly name: string;
+  readonly email: string;
+}
+
+export interface Isolation {
+  readonly places: IsolatedPlaces;
+  readonly author: GitIdentity;
+  /** The person's ignore patterns (core.excludesFile), the one git setting carried over. */
+  readonly excludesFile?: string;
+}
+
+/** Values the core sets; `env_pass` may not name them. */
+function fixedValues(iso: Isolation): Record<string, string> {
+  return {
+    GH_CONFIG_DIR: iso.places.ghConfigDir,
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_SSH_COMMAND,
+    KUBECONFIG: '/dev/null',
+    CLOUDSDK_CONFIG: iso.places.cloudsdkConfigDir,
+    AWS_CONFIG_FILE: '/dev/null',
+    AWS_SHARED_CREDENTIALS_FILE: '/dev/null',
+    DOCKER_CONFIG: iso.places.dockerConfigDir,
+    AZURE_CONFIG_DIR: iso.places.azureConfigDir,
+    // No registry token from ~/.npmrc; private packages get a read-only way of their own.
+    NPM_CONFIG_USERCONFIG: '/dev/null',
+    GIT_AUTHOR_NAME: iso.author.name,
+    GIT_AUTHOR_EMAIL: iso.author.email,
+    GIT_COMMITTER_NAME: iso.author.name,
+    GIT_COMMITTER_EMAIL: iso.author.email,
+    // macOS leaves .DS_Store files in worktrees; the person's ignore file keeps them out of
+    // `git add -A` and of what counts as a change. It decides nothing about push or fetch.
+    ...(iso.excludesFile ? { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.excludesFile', GIT_CONFIG_VALUE_0: iso.excludesFile } : {}),
+  };
+}
+
+const CLAUDE_VALUES = ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY'];
+
+/**
+ * Names `env_pass` may not list: the core's own values, the Claude values, and variables that
+ * bring a credential or a config with one back (tokens, agents, askpass, git config through
+ * the env, Claude's other ways to log in).
+ */
+export function reservedName(name: string): string | undefined {
+  const fixed = Object.keys(
+    fixedValues({ places: { ghConfigDir: '', cloudsdkConfigDir: '', dockerConfigDir: '', azureConfigDir: '', binDir: '' }, author: { name: '', email: '' } }),
+  );
+  // Tools read some names in either case (npm: npm_config_userconfig), so compare in one.
+  name = name.toUpperCase();
+  if (fixed.includes(name) || CLAUDE_VALUES.includes(name)) return 'is set by the core';
+  if (/^EGON_/.test(name)) return 'is set by the core';
+  if (/^GIT_CONFIG_/.test(name) || /^GIT_(ASKPASS|SSH|SSH_VARIANT|PROXY_COMMAND)$/.test(name)) return 'would bring git config or credentials back';
+  if (/^(SSH_AUTH_SOCK|SSH_ASKPASS|GH_|GITHUB_|GH_ENTERPRISE_|GITHUB_ENTERPRISE_)/.test(name)) return 'would bring a GitHub or SSH credential back';
+  if (/^(ANTHROPIC_|CLAUDE_)/.test(name)) return 'would change how Claude Code logs in';
+  if (/^(AWS_|CLOUDSDK_|GOOGLE_APPLICATION_CREDENTIALS$|KUBECONFIG$|AZURE_)/.test(name)) return 'would bring a cloud credential back';
+  if (/^(NPM_CONFIG_|NPM_TOKEN$|NODE_AUTH_TOKEN$|DOCKER_|NETRC$)/.test(name)) return 'would bring a registry credential back';
+  return undefined;
+}
+
+/** The environment of a profile command (ADR-004 §2.1). */
+export function commandEnv(
+  config: Config,
+  envPass: readonly string[],
+  iso: Isolation,
+  extra: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries(config.env)) {
+    if ((BASE_VARS as readonly string[]).includes(name) || name.startsWith('LC_') || envPass.includes(name)) env[name] = value;
+  }
+  // The core's values last: neither the machine nor `extra` overrides them.
+  const merged = { ...env, ...extra, ...fixedValues(iso) };
+  return { ...merged, PATH: `${iso.places.binDir}:${merged['PATH'] ?? ''}` };
+}
+
+/** The environment of a Claude session: a profile command's, plus the Claude values. */
+export function claudeEnv(
+  config: Config,
+  envPass: readonly string[],
+  iso: Isolation,
+  claude: { readonly token: string; readonly configDir: string },
+  extra: Readonly<Record<string, string>>,
+): Record<string, string> {
+  return {
+    ...commandEnv(config, envPass, iso, extra),
+    CLAUDE_CODE_OAUTH_TOKEN: claude.token,
+    // Claude Code's own directory for the project's sessions (ADR-002 §2.5).
+    CLAUDE_CONFIG_DIR: claude.configDir,
+    // Neither the owner's memory of the repository nor one the sessions build among themselves.
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+  };
+}
+
+/** Creates the directories in the run state, empty, before every start. */
+export function prepareIsolatedPlaces(repo: Repo): IsolatedPlaces {
+  return makeIsolatedPlaces(join(repo.stateDir, 'isolated'));
+}
+
+/** The places under `root`, made anew: empty, but for docker's config and helper. */
+export function makeIsolatedPlaces(root: string): IsolatedPlaces {
+  const dir = (name: string) => join(root, name);
+  const places = {
+    ghConfigDir: dir('gh'),
+    cloudsdkConfigDir: dir('gcloud'),
+    dockerConfigDir: dir('docker'),
+    azureConfigDir: dir('azure'),
+    binDir: dir('bin'),
+  };
+  for (const path of Object.values(places)) {
+    rmSync(path, { recursive: true, force: true });
+    mkdirSync(path, { recursive: true });
+  }
+  writeFileSync(join(places.dockerConfigDir, 'config.json'), `${JSON.stringify({ auths: {}, credsStore: DOCKER_HELPER })}\n`);
+  const helper = join(places.binDir, `docker-credential-${DOCKER_HELPER}`);
+  writeFileSync(helper, DOCKER_HELPER_SCRIPT);
+  chmodSync(helper, 0o755);
+  return places;
+}
+
+/**
+ * Author and committer: from GIT_AUTHOR_* when the core already set them (a profile command
+ * started from inside a session), else user.name and user.email of the main checkout.
+ */
+export async function gitIdentity(ctx: Ctx, repo: Repo): Promise<GitIdentity> {
+  const fromEnv = { name: ctx.config.env['GIT_AUTHOR_NAME'] ?? '', email: ctx.config.env['GIT_AUTHOR_EMAIL'] ?? '' };
+  if (fromEnv.name !== '' && fromEnv.email !== '') return fromEnv;
+  const name = await ctx.git.userConfig('user.name', repo.main);
+  const email = await ctx.git.userConfig('user.email', repo.main);
+  if (name === '' || email === '') {
+    throw new UsageError('git user.name and user.email must be set for the main checkout: sessions and profile commands commit under them');
+  }
+  return { name, email };
+}
+
+/** Places and author for one start. */
+export async function isolation(ctx: Ctx, repo: Repo): Promise<Isolation> {
+  const excludesFile = await ctx.git.userConfig('core.excludesFile', repo.main, 'path');
+  return { places: prepareIsolatedPlaces(repo), author: await gitIdentity(ctx, repo), ...(excludesFile ? { excludesFile } : {}) };
+}

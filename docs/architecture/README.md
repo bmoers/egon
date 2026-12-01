@@ -1,0 +1,28 @@
+# Architecture Decision Records
+
+Decisions about egon: how it takes feature requests from a repository, builds, checks and
+merges them. What concerns only one project (for example when it ships to prod) lives in that
+project's repository.
+
+| ADR                                                 | Topic                                          | Status                 |
+| --------------------------------------------------- | ---------------------------------------------- | ---------------------- |
+| [ADR-001](ADR-001-file-based-workflow.md)           | Workflow with stages and statuses, file-based  | Accepted               |
+| [ADR-002](ADR-002-local-orchestration.md)           | Orchestration: the core drives, sessions judge | Accepted               |
+| [ADR-003](ADR-003-feature-request-and-storage.md)   | Feature request as a file, storage and profile | Accepted               |
+| [ADR-004](ADR-004-autonomous-testing-and-review.md) | Autonomous testing and independent review      | Accepted               |
+| [ADR-005](ADR-005-stop-conditions.md)               | Stop conditions, status and cleanup            | Accepted               |
+| [ADR-006](ADR-006-merge-release-permissions.md)     | Merge, release and permissions                 | Accepted               |
+| [ADR-007](ADR-007-design.md)                        | Design in egon                                 | Proposed, from phase 4 |
+| [ADR-008](ADR-008-questions-and-channels.md)        | Questions and channels                         | Accepted               |
+
+ADR-001 and ADR-002 are adapted from the ADRs of an earlier project and fit them to the
+decisions of 2026-11-30: files instead of issues, a board only as a view, deploy means
+"in `main`", only Claude Code. On 2026-12-01 all ADRs were updated after the concept review
+and, except ADR-007, accepted.
+
+New ADRs get the next free three-digit number, file name `ADR-NNN-short-title.md`, with
+status, scope, context, decision and consequences. A superseded ADR keeps its number and
+points to its successor.
+
+Still to write: **ADR-009 FRs from the agent**, before phase 2; an ADR on the Docker image
+when a Linux or cloud host comes up.

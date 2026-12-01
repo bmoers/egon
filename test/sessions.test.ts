@@ -1,0 +1,167 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { commands } from '../core/cli.ts';
+import {
+  claudeArgs,
+  DENY_RULES,
+  parseStream,
+  sessionConfigDir,
+  sessionSettings,
+  unexpectedLoad,
+  WRITING_COMMANDS,
+  type SessionInit,
+} from '../core/sessions.ts';
+
+const flags = {
+  pluginDirs: ['/plugins/egon'],
+  settingsFile: '/state/settings.json',
+  permissionMode: 'auto' as const,
+  model: 'opus',
+  effort: 'high' as const,
+  schema: { type: 'object' },
+};
+
+test('arguments: prompt first, every flag on start and on resume, isolated from the user', () => {
+  const start = claudeArgs('/egon:build 0001', { kind: 'start', sessionId: 'u-1' }, flags);
+  assert.deepEqual(start.slice(0, 4), ['-p', '/egon:build 0001', '--session-id', 'u-1']);
+  const resume = claudeArgs('> the answer', { kind: 'resume', sessionId: 'u-1' }, flags);
+  assert.deepEqual(resume.slice(2, 4), ['--resume', 'u-1']);
+  for (const args of [start, resume]) {
+    const value = (flag: string) => args[args.indexOf(flag) + 1];
+    assert.equal(value('--output-format'), 'stream-json');
+    assert.ok(args.includes('--verbose'));
+    assert.equal(value('--setting-sources'), 'project');
+    assert.ok(args.includes('--strict-mcp-config'));
+    assert.equal(value('--settings'), '/state/settings.json');
+    assert.equal(value('--plugin-dir'), '/plugins/egon');
+    assert.equal(value('--permission-mode'), 'auto');
+    assert.equal(value('--model'), 'opus');
+    assert.equal(value('--effort'), 'high');
+    assert.equal(value('--json-schema'), '{"type":"object"}');
+    assert.ok(!args.includes('--bare'));
+  }
+});
+
+test('settings: deny rules for GitHub, the core\'s writing commands, and the config dir', () => {
+  assert.equal(sessionConfigDir({ main: '/repo' } as Parameters<typeof sessionConfigDir>[0]), '/repo/.egon/claude');
+  const deny = sessionSettings('/repo/.egon/claude/', '/plugins/egon/').permissions.deny;
+  assert.deepEqual(deny.slice(0, DENY_RULES.length), [...DENY_RULES]);
+  assert.ok(deny.includes('Bash(/plugins/egon/bin/egon merge *)'));
+  assert.ok(deny.includes('Bash(egon merge *)'));
+  assert.deepEqual(deny.slice(-2), ['Read(//repo/.egon/claude/**)', 'Edit(//repo/.egon/claude/**)']);
+  // Exactly the commands that write.
+  assert.deepEqual([...WRITING_COMMANDS].sort(), commands.filter((c) => c.writes).map((c) => c.name).sort());
+});
+
+const lines = (...events: unknown[]) => events.map((e) => JSON.stringify(e)).join('\n');
+
+test('stream: init, tool calls and the result', () => {
+  const out = parseStream(
+    lines(
+      {
+        type: 'system',
+        subtype: 'init',
+        claude_code_version: '2.1.333',
+        model: 'claude-opus-5-5',
+        permissionMode: 'auto',
+        apiKeySource: 'none',
+        plugins: [{ name: 'egon', path: '/p', source: 'egon@inline' }],
+        mcp_servers: [],
+        skills: ['egon:build', 'code-review'],
+        agents: ['Explore'],
+        slash_commands: ['code-review', 'security-review'],
+      },
+      { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'git push' } }] } },
+      { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', is_error: true, content: 'Permission to use Bash has been denied.' }] } },
+      { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't2', name: 'Read', input: { file_path: '/w/a.ts' } }] } },
+      {
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        session_id: 'u-1',
+        result: 'done',
+        structured_output: { status: 'done' },
+        total_cost_usd: 0.5,
+        usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 100, cache_creation_input_tokens: 1 },
+        permission_denials: [{ tool_name: 'Bash', tool_input: { command: 'git push' } }],
+      },
+    ),
+  );
+  assert.equal(out.init?.cliVersion, '2.1.333');
+  assert.deepEqual(out.init?.plugins, [{ name: 'egon', source: 'egon@inline' }]);
+  assert.equal(out.init?.autoMemory, undefined);
+  assert.deepEqual(
+    out.tools.map((t) => [t.tool, t.target, t.error]),
+    [
+      ['Bash', 'git push', true],
+      ['Read', '/w/a.ts', false],
+    ],
+  );
+  assert.deepEqual(out.result?.structured, { status: 'done' });
+  assert.equal(out.result?.isError, false);
+  assert.equal(out.result?.tokens, 116);
+  assert.deepEqual(out.result?.denials, [{ tool: 'Bash', input: { command: 'git push' } }]);
+});
+
+test('stream: a missing is_error is an error; garbage and a missing result are no result', () => {
+  assert.equal(parseStream(lines({ type: 'result', session_id: 'u', subtype: 'success' })).result?.isError, true);
+  // A 401 reports subtype success: is_error decides.
+  assert.equal(parseStream(lines({ type: 'result', session_id: 'u', subtype: 'success', is_error: true })).result?.isError, true);
+  const broken = parseStream('Error: something died\n{"type":"system","subtype":"init"');
+  assert.equal(broken.result, undefined);
+  assert.equal(broken.init, undefined);
+});
+
+test('unexpected load: other plugins, prefixed skills and agents, MCP servers', () => {
+  const init: SessionInit = {
+    cliVersion: '2.1.333',
+    model: 'm',
+    permissionMode: 'auto',
+    apiKeySource: 'none',
+    plugins: [
+      { name: 'egon', source: 'egon@inline' },
+      { name: 'cc-plugin-verbs', source: 'cc-plugin-verbs@builtin' },
+      { name: 'hookify', source: 'hookify@claude-plugins' },
+    ],
+    mcpServers: ['context7'],
+    skills: ['code-review', 'egon:build', 'hookify:writing-rules'],
+    agents: ['Explore', 'pr-review-toolkit:code-reviewer'],
+    slashCommands: [],
+    autoMemory: undefined,
+  };
+  assert.deepEqual(unexpectedLoad(init), [
+    'plugin hookify@claude-plugins',
+    'skill hookify:writing-rules',
+    'agent pr-review-toolkit:code-reviewer',
+    'MCP server context7',
+  ]);
+});
+
+
+test('usage: modelUsage counts forked skills, summed over models; usage only as a fallback', () => {
+  const both = parseStream(
+    JSON.stringify({
+      type: 'result',
+      session_id: 'u',
+      is_error: false,
+      usage: { input_tokens: 10, cache_read_input_tokens: 86_721, cache_creation_input_tokens: 18_666, output_tokens: 2_695 },
+      total_cost_usd: 0.1,
+      modelUsage: {
+        'claude-sonnet-5-5': { inputTokens: 16, cacheReadInputTokens: 126_255, cacheCreationInputTokens: 41_169, outputTokens: 4_420, costUSD: 0.18 },
+        'claude-haiku-5-5': { inputTokens: 4, cacheReadInputTokens: 5, cacheCreationInputTokens: 6, outputTokens: 7, costUSD: 0.01 },
+      },
+    }),
+  ).result;
+  assert.deepEqual(both?.usage, { input: 20, cacheRead: 126_260, cacheWrite: 41_175, output: 4_427 });
+  assert.equal(both?.tokens, 20 + 126_260 + 41_175 + 4_427);
+  assert.equal(both?.costUsd?.toFixed(2), '0.19');
+  const old = parseStream(JSON.stringify({ type: 'result', session_id: 'u', is_error: false, usage: { input_tokens: 1, output_tokens: 2 }, total_cost_usd: 0.5 })).result;
+  assert.deepEqual(old?.usage, { input: 1, cacheRead: 0, cacheWrite: 0, output: 2 });
+  assert.equal(old?.costUsd, 0.5);
+});
+
+test('a call reports its own time in duration_ms; a session sums it, the wait for an answer is not in it', () => {
+  const lines = (o: object) => `${JSON.stringify(o)}\n`;
+  assert.equal(parseStream(lines({ type: 'result', session_id: 'u', is_error: false, duration_ms: 11270 })).result?.durationMs, 11270);
+  assert.equal(parseStream(lines({ type: 'result', session_id: 'u', is_error: false })).result?.durationMs, undefined);
+});

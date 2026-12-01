@@ -1,0 +1,16 @@
+{
+  "name": "egon",
+  "version": "0.1.1",
+  "private": true,
+  "description": "Claude Code plugin: builds feature requests from a repository, tests, reviews and merges them",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck:install": "npm ci --prefix dev",
+    "typecheck": "dev/node_modules/.bin/tsc -p tsconfig.json"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,1057 @@
+{
+ "$description": "egon design tokens, W3C Design Tokens format. Semantic colour and shadow tokens carry the dark value in $value and both themes in $extensions['works.egon.themes'].",
+ "color": {
+  "primitive": {
+   "ink-975": {
+    "$value": "#07050d",
+    "$type": "color",
+    "$description": "Deepest ground: code and terminal blocks in dark, the sky behind the sunset."
+   },
+   "ink-950": {
+    "$value": "#0c0816",
+    "$type": "color",
+    "$description": "Dark page ground. Tile of the mark."
+   },
+   "ink-900": {
+    "$value": "#130e21",
+    "$type": "color",
+    "$description": "Dark card surface."
+   },
+   "ink-850": {
+    "$value": "#1b152e",
+    "$type": "color",
+    "$description": "Dark raised surface: inputs, hovered rows."
+   },
+   "ink-800": {
+    "$value": "#241d3b",
+    "$type": "color",
+    "$description": "Neutral tint in dark: idle and draft badges."
+   },
+   "ink-700": {
+    "$value": "#342b52",
+    "$type": "color",
+    "$description": "Dark hairline borders."
+   },
+   "ink-600": {
+    "$value": "#4d4372",
+    "$type": "color",
+    "$description": "Muted text in light."
+   },
+   "ink-500": {
+    "$value": "#6e6496",
+    "$type": "color",
+    "$description": "Control borders in both themes (3:1 on every surface)."
+   },
+   "ink-400": {
+    "$value": "#9087b5",
+    "$type": "color",
+    "$description": "Disabled text in dark, decorative grid lines."
+   },
+   "ink-300": {
+    "$value": "#b4acd1",
+    "$type": "color",
+    "$description": "Muted text in dark."
+   },
+   "ink-200": {
+    "$value": "#d3cde6",
+    "$type": "color",
+    "$description": "Light hairline borders."
+   },
+   "ink-100": {
+    "$value": "#ebe7f5",
+    "$type": "color",
+    "$description": "Light sunken surface: code blocks, neutral tint."
+   },
+   "ink-50": {
+    "$value": "#f5f3fa",
+    "$type": "color",
+    "$description": "Light page ground, text in dark."
+   },
+   "white": {
+    "$value": "#ffffff",
+    "$type": "color",
+    "$description": "Light card surface."
+   },
+   "magenta-300": {
+    "$value": "#ff7ae0",
+    "$type": "color",
+    "$description": "Hover of brand magenta in dark."
+   },
+   "magenta-400": {
+    "$value": "#ff4fd4",
+    "$type": "color",
+    "$description": "Brand magenta. Neon tube of the illustration. Show register and the wordmark accent only."
+   },
+   "magenta-700": {
+    "$value": "#b0128c",
+    "$type": "color",
+    "$description": "Brand magenta as text on light grounds."
+   },
+   "cyan-300": {
+    "$value": "#67e8ff",
+    "$type": "color",
+    "$description": "Links, focus ring and running status in dark."
+   },
+   "cyan-400": {
+    "$value": "#22d6f5",
+    "$type": "color",
+    "$description": "Brand cyan and the primary action fill."
+   },
+   "cyan-700": {
+    "$value": "#006c80",
+    "$type": "color",
+    "$description": "Cyan as text, link, focus and primary fill in light."
+   },
+   "cyan-950": {
+    "$value": "#0a2a36",
+    "$type": "color",
+    "$description": "Running tint in dark."
+   },
+   "cyan-50": {
+    "$value": "#e1f7fb",
+    "$type": "color",
+    "$description": "Running tint in light."
+   },
+   "orange-300": {
+    "$value": "#ffb84d",
+    "$type": "color",
+    "$description": "Waiting-for-input text in dark."
+   },
+   "orange-400": {
+    "$value": "#ff9d1f",
+    "$type": "color",
+    "$description": "Brand orange and the attention fill: waiting for input."
+   },
+   "orange-700": {
+    "$value": "#964b00",
+    "$type": "color",
+    "$description": "Orange as text on light grounds."
+   },
+   "orange-950": {
+    "$value": "#35230a",
+    "$type": "color",
+    "$description": "Attention tint in dark."
+   },
+   "orange-50": {
+    "$value": "#fff0d9",
+    "$type": "color",
+    "$description": "Attention tint in light."
+   },
+   "yellow-300": {
+    "$value": "#ffe066",
+    "$type": "color",
+    "$description": "Waiting-for-approval fill and text in dark."
+   },
+   "yellow-700": {
+    "$value": "#735600",
+    "$type": "color",
+    "$description": "Yellow as text on light grounds."
+   },
+   "yellow-950": {
+    "$value": "#322b0b",
+    "$type": "color",
+    "$description": "Approval tint in dark."
+   },
+   "yellow-50": {
+    "$value": "#fff6c7",
+    "$type": "color",
+    "$description": "Approval tint in light."
+   },
+   "violet-300": {
+    "$value": "#c4adff",
+    "$type": "color",
+    "$description": "Blocked and halted text in dark."
+   },
+   "violet-500": {
+    "$value": "#8b5cf6",
+    "$type": "color",
+    "$description": "Brand violet: grid floor, sunset foot."
+   },
+   "violet-700": {
+    "$value": "#5b34c4",
+    "$type": "color",
+    "$description": "Violet as text on light grounds."
+   },
+   "violet-950": {
+    "$value": "#231a42",
+    "$type": "color",
+    "$description": "Blocked tint in dark."
+   },
+   "violet-50": {
+    "$value": "#efe9ff",
+    "$type": "color",
+    "$description": "Blocked tint in light."
+   },
+   "red-300": {
+    "$value": "#ff8a7a",
+    "$type": "color",
+    "$description": "Failed text in dark. A warm vermilion, far from magenta."
+   },
+   "red-400": {
+    "$value": "#ff6352",
+    "$type": "color",
+    "$description": "Danger fill in dark."
+   },
+   "red-700": {
+    "$value": "#b3261a",
+    "$type": "color",
+    "$description": "Failed text and danger fill in light."
+   },
+   "red-950": {
+    "$value": "#3b1613",
+    "$type": "color",
+    "$description": "Failed tint in dark."
+   },
+   "red-50": {
+    "$value": "#ffe8e4",
+    "$type": "color",
+    "$description": "Failed tint in light."
+   },
+   "green-300": {
+    "$value": "#4ee39b",
+    "$type": "color",
+    "$description": "Complete, merged and verified text in dark."
+   },
+   "green-700": {
+    "$value": "#0b6b43",
+    "$type": "color",
+    "$description": "Complete text in light."
+   },
+   "green-950": {
+    "$value": "#0d2f21",
+    "$type": "color",
+    "$description": "Complete tint in dark."
+   },
+   "green-50": {
+    "$value": "#def7e9",
+    "$type": "color",
+    "$description": "Complete tint in light."
+   }
+  },
+  "semantic": {
+   "bg": {
+    "$value": "{color.primitive.ink-950}",
+    "$type": "color",
+    "$description": "Page background.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.ink-950}",
+      "light": "{color.primitive.ink-50}"
+     }
+    }
+   },
+   "surface": {
+    "$value": "{color.primitive.ink-900}",
+    "$type": "color",
+    "$description": "Cards, header, panels on bg.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.ink-900}",
+      "light": "{color.primitive.white}"
+     }
+    }
+   },
+   "surface-raised": {
+    "$value": "{color.primitive.ink-850}",
+    "$type": "color",
+    "$description": "Inputs, choice rows and hovered rows on surface.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.ink-850}",
+      "light": "{color.primitive.white}"
+     }
+    }
+   },
+   "surface-sunken": {
+    "$value": "{color.primitive.ink-975}",
+    "$type": "color",
+    "$description": "Preformatted context, code and terminal blocks.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.ink-975}",
+      "light": "{color.primitive.ink-100}"
+     }
+    }
+   },
+   "border": {
+    "$value": "{color.primitive.ink-700}",
+    "$type": "color",
+    "$description": "Decorative hairlines and card outlines. Carries no meaning.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.ink-700}",
+      "light": "{color.primitive.ink-200}"
+     }
+    }
+   },
+   "border-strong": {
+    "$value": "{color.primitive.ink-500}",
+    "$type": "color",
+    "$description": "Borders of inputs, radios and secondary buttons; 3:1 on bg, surface and surface-raised.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.ink-500}",
+      "light": "{color.primitive.ink-500}"
+     }
+    }
+   },
+   "text": {
+    "$value": "{color.primitive.ink-50}",
+    "$type": "color",
+    "$description": "Body copy and headings on bg, surface, surface-raised and surface-sunken.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.ink-50}",
+      "light": "{color.primitive.ink-950}"
+     }
+    }
+   },
+   "text-muted": {
+    "$value": "{color.primitive.ink-300}",
+    "$type": "color",
+    "$description": "Secondary copy, metadata and labels on bg, surface, surface-raised and surface-sunken.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.ink-300}",
+      "light": "{color.primitive.ink-600}"
+     }
+    }
+   },
+   "accent": {
+    "$value": "{color.primitive.cyan-400}",
+    "$type": "color",
+    "$description": "Primary button fill, checked radio, active stepper step. Text on it is on-accent.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.cyan-400}",
+      "light": "{color.primitive.cyan-700}"
+     }
+    }
+   },
+   "accent-hover": {
+    "$value": "{color.primitive.cyan-300}",
+    "$type": "color",
+    "$description": "Hover fill of the primary button. Text on it is on-accent.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.cyan-300}",
+      "light": "{color.primitive.ink-950}"
+     }
+    }
+   },
+   "on-accent": {
+    "$value": "{color.primitive.ink-950}",
+    "$type": "color",
+    "$description": "Text and icons on accent and accent-hover.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.ink-950}",
+      "light": "{color.primitive.white}"
+     }
+    }
+   },
+   "link": {
+    "$value": "{color.primitive.cyan-300}",
+    "$type": "color",
+    "$description": "Links and FR ids that navigate, on bg, surface, surface-raised and surface-sunken.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.cyan-300}",
+      "light": "{color.primitive.cyan-700}"
+     }
+    }
+   },
+   "focus": {
+    "$value": "{color.primitive.cyan-300}",
+    "$type": "color",
+    "$description": "Focus ring: 2px solid, 2px offset; 3:1 on every surface.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.cyan-300}",
+      "light": "{color.primitive.cyan-700}"
+     }
+    }
+   },
+   "brand": {
+    "$value": "{color.primitive.magenta-400}",
+    "$type": "color",
+    "$description": "Brand accent: the .works of the lockup, headline highlights on the website. Never a status, never on the dashboard body.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.magenta-400}",
+      "light": "{color.primitive.magenta-700}"
+     }
+    }
+   },
+   "danger": {
+    "$value": "{color.primitive.red-400}",
+    "$type": "color",
+    "$description": "Destructive button fill. Text on it is on-danger.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.red-400}",
+      "light": "{color.primitive.red-700}"
+     }
+    }
+   },
+   "on-danger": {
+    "$value": "{color.primitive.ink-950}",
+    "$type": "color",
+    "$description": "Text on danger.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.ink-950}",
+      "light": "{color.primitive.white}"
+     }
+    }
+   },
+   "status-running": {
+    "$value": "{color.primitive.cyan-300}",
+    "$type": "color",
+    "$description": "Running: text and icon on bg, surface and status-running-bg.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.cyan-300}",
+      "light": "{color.primitive.cyan-700}"
+     }
+    }
+   },
+   "status-running-bg": {
+    "$value": "{color.primitive.cyan-950}",
+    "$type": "color",
+    "$description": "Running badge tint.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.cyan-950}",
+      "light": "{color.primitive.cyan-50}"
+     }
+    }
+   },
+   "status-waiting-input": {
+    "$value": "{color.primitive.orange-300}",
+    "$type": "color",
+    "$description": "Waiting for input: text, icon and card outline on bg, surface and status-waiting-input-bg.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.orange-300}",
+      "light": "{color.primitive.orange-700}"
+     }
+    }
+   },
+   "status-waiting-input-bg": {
+    "$value": "{color.primitive.orange-950}",
+    "$type": "color",
+    "$description": "Waiting-for-input tint: question card header.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.orange-950}",
+      "light": "{color.primitive.orange-50}"
+     }
+    }
+   },
+   "status-waiting-input-fill": {
+    "$value": "{color.primitive.orange-400}",
+    "$type": "color",
+    "$description": "Solid badge fill for waiting_input, the loudest thing on the dashboard. Text on it is on-status-fill.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.orange-400}",
+      "light": "{color.primitive.orange-400}"
+     }
+    }
+   },
+   "status-waiting-approval": {
+    "$value": "{color.primitive.yellow-300}",
+    "$type": "color",
+    "$description": "Waiting for approval: text, icon and outline on bg, surface and status-waiting-approval-bg.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.yellow-300}",
+      "light": "{color.primitive.yellow-700}"
+     }
+    }
+   },
+   "status-waiting-approval-bg": {
+    "$value": "{color.primitive.yellow-950}",
+    "$type": "color",
+    "$description": "Waiting-for-approval tint.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.yellow-950}",
+      "light": "{color.primitive.yellow-50}"
+     }
+    }
+   },
+   "status-waiting-approval-fill": {
+    "$value": "{color.primitive.yellow-300}",
+    "$type": "color",
+    "$description": "Solid badge fill for waiting_approval. Text on it is on-status-fill.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.yellow-300}",
+      "light": "{color.primitive.yellow-300}"
+     }
+    }
+   },
+   "on-status-fill": {
+    "$value": "{color.primitive.ink-950}",
+    "$type": "color",
+    "$description": "Text and icons on the two solid waiting fills, in both themes.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.ink-950}",
+      "light": "{color.primitive.ink-950}"
+     }
+    }
+   },
+   "status-blocked": {
+    "$value": "{color.primitive.violet-300}",
+    "$type": "color",
+    "$description": "Blocked and halted: text and icon on bg, surface and status-blocked-bg.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.violet-300}",
+      "light": "{color.primitive.violet-700}"
+     }
+    }
+   },
+   "status-blocked-bg": {
+    "$value": "{color.primitive.violet-950}",
+    "$type": "color",
+    "$description": "Blocked tint.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.violet-950}",
+      "light": "{color.primitive.violet-50}"
+     }
+    }
+   },
+   "status-failed": {
+    "$value": "{color.primitive.red-300}",
+    "$type": "color",
+    "$description": "Failed and expired: text and icon on bg, surface and status-failed-bg.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.red-300}",
+      "light": "{color.primitive.red-700}"
+     }
+    }
+   },
+   "status-failed-bg": {
+    "$value": "{color.primitive.red-950}",
+    "$type": "color",
+    "$description": "Failed tint.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.red-950}",
+      "light": "{color.primitive.red-50}"
+     }
+    }
+   },
+   "status-complete": {
+    "$value": "{color.primitive.green-300}",
+    "$type": "color",
+    "$description": "Complete, merged, done, verify green: text and icon on bg, surface and status-complete-bg.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.green-300}",
+      "light": "{color.primitive.green-700}"
+     }
+    }
+   },
+   "status-complete-bg": {
+    "$value": "{color.primitive.green-950}",
+    "$type": "color",
+    "$description": "Complete tint.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.green-950}",
+      "light": "{color.primitive.green-50}"
+     }
+    }
+   },
+   "status-neutral": {
+    "$value": "{color.primitive.ink-300}",
+    "$type": "color",
+    "$description": "Idle, draft, ready, stopped, info: text and icon on bg, surface and status-neutral-bg.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.ink-300}",
+      "light": "{color.primitive.ink-600}"
+     }
+    }
+   },
+   "status-neutral-bg": {
+    "$value": "{color.primitive.ink-800}",
+    "$type": "color",
+    "$description": "Neutral tint.",
+    "$extensions": {
+     "works.egon.themes": {
+      "dark": "{color.primitive.ink-800}",
+      "light": "{color.primitive.ink-100}"
+     }
+    }
+   }
+  }
+ },
+ "shadow": {
+  "elevation-1": {
+   "$value": "0 1px 2px rgba(0,0,0,0.5)",
+   "$description": "Cards at rest.",
+   "$extensions": {
+    "works.egon.themes": {
+     "dark": "0 1px 2px rgba(0,0,0,0.5)",
+     "light": "0 1px 2px rgba(12,8,22,0.08)"
+    },
+    "works.egon.css": "box-shadow or text-shadow string"
+   }
+  },
+  "elevation-2": {
+   "$value": "0 8px 24px rgba(0,0,0,0.55)",
+   "$description": "Website feature cards, popovers.",
+   "$extensions": {
+    "works.egon.themes": {
+     "dark": "0 8px 24px rgba(0,0,0,0.55)",
+     "light": "0 8px 24px rgba(12,8,22,0.12)"
+    },
+    "works.egon.css": "box-shadow or text-shadow string"
+   }
+  },
+  "glow-attention": {
+   "$value": "0 0 0 1px #ff9d1f, 0 0 24px rgba(255,157,31,0.22)",
+   "$description": "The one dashboard glow: an open question card. In light it is only the outline.",
+   "$extensions": {
+    "works.egon.themes": {
+     "dark": "0 0 0 1px #ff9d1f, 0 0 24px rgba(255,157,31,0.22)",
+     "light": "0 0 0 1px #964b00"
+    },
+    "works.egon.css": "box-shadow or text-shadow string"
+   }
+  },
+  "glow-magenta": {
+   "$value": "0 0 10px rgba(255,79,212,0.65), 0 0 36px rgba(255,79,212,0.35)",
+   "$description": "Show register only: wordmark and hero headline (as text-shadow), hero frames.",
+   "$extensions": {
+    "works.egon.themes": {
+     "dark": "0 0 10px rgba(255,79,212,0.65), 0 0 36px rgba(255,79,212,0.35)",
+     "light": "none"
+    },
+    "works.egon.css": "box-shadow or text-shadow string"
+   }
+  },
+  "glow-cyan": {
+   "$value": "0 0 10px rgba(34,214,245,0.6), 0 0 36px rgba(34,214,245,0.3)",
+   "$description": "Show register only: primary call to action on the landing page, horizon line.",
+   "$extensions": {
+    "works.egon.themes": {
+     "dark": "0 0 10px rgba(34,214,245,0.6), 0 0 36px rgba(34,214,245,0.3)",
+     "light": "none"
+    },
+    "works.egon.css": "box-shadow or text-shadow string"
+   }
+  },
+  "glow-orange": {
+   "$value": "0 0 10px rgba(255,157,31,0.6), 0 0 36px rgba(255,157,31,0.3)",
+   "$description": "Show register only: stop-condition highlights.",
+   "$extensions": {
+    "works.egon.themes": {
+     "dark": "0 0 10px rgba(255,157,31,0.6), 0 0 36px rgba(255,157,31,0.3)",
+     "light": "none"
+    },
+    "works.egon.css": "box-shadow or text-shadow string"
+   }
+  }
+ },
+ "spacing": {
+  "space-1": {
+   "$value": "4px",
+   "$type": "dimension",
+   "$description": "Icon to label gap."
+  },
+  "space-2": {
+   "$value": "8px",
+   "$type": "dimension",
+   "$description": "Gap inside badges and between inline items."
+  },
+  "space-3": {
+   "$value": "12px",
+   "$type": "dimension",
+   "$description": "Gap between form rows, card header padding block."
+  },
+  "space-4": {
+   "$value": "16px",
+   "$type": "dimension",
+   "$description": "Card padding, page gutter on phones."
+  },
+  "space-5": {
+   "$value": "20px",
+   "$type": "dimension",
+   "$description": "Card padding on wide screens."
+  },
+  "space-6": {
+   "$value": "24px",
+   "$type": "dimension",
+   "$description": "Gap between cards, page gutter."
+  },
+  "space-8": {
+   "$value": "32px",
+   "$type": "dimension",
+   "$description": "Gap between page sections on the dashboard."
+  },
+  "space-12": {
+   "$value": "48px",
+   "$type": "dimension",
+   "$description": "Section rhythm in docs."
+  },
+  "space-16": {
+   "$value": "64px",
+   "$type": "dimension",
+   "$description": "Section rhythm on the landing page."
+  },
+  "space-24": {
+   "$value": "96px",
+   "$type": "dimension",
+   "$description": "Hero padding on the landing page."
+  }
+ },
+ "radius": {
+  "radius-sm": {
+   "$value": "4px",
+   "$type": "dimension",
+   "$description": "Badges, inline code, the favicon tile corner unit."
+  },
+  "radius-md": {
+   "$value": "8px",
+   "$type": "dimension",
+   "$description": "Buttons, inputs, choice rows, pre blocks."
+  },
+  "radius-lg": {
+   "$value": "12px",
+   "$type": "dimension",
+   "$description": "Cards."
+  },
+  "radius-xl": {
+   "$value": "20px",
+   "$type": "dimension",
+   "$description": "Website feature panels and the illustration frame."
+  },
+  "radius-pill": {
+   "$value": "999px",
+   "$type": "dimension",
+   "$description": "Stepper dots, the counter in the header."
+  }
+ },
+ "borderWidth": {
+  "border-thin": {
+   "$value": "1px",
+   "$type": "dimension",
+   "$description": "Every hairline and control border."
+  },
+  "border-thick": {
+   "$value": "2px",
+   "$type": "dimension",
+   "$description": "Outline of a card that waits for a person; checked radio ring."
+  },
+  "focus-width": {
+   "$value": "2px",
+   "$type": "dimension",
+   "$description": "Focus ring width."
+  },
+  "focus-offset": {
+   "$value": "2px",
+   "$type": "dimension",
+   "$description": "Gap between element and focus ring."
+  }
+ },
+ "size": {
+  "control-h": {
+   "$value": "36px",
+   "$type": "dimension",
+   "$description": "Height of buttons and single-line inputs."
+  },
+  "control-h-sm": {
+   "$value": "28px",
+   "$type": "dimension",
+   "$description": "Compact buttons in card footers."
+  },
+  "icon": {
+   "$value": "16px",
+   "$type": "dimension",
+   "$description": "Status and UI icons."
+  },
+  "page-max": {
+   "$value": "1120px",
+   "$type": "dimension",
+   "$description": "Dashboard and landing content width."
+  },
+  "prose-max": {
+   "$value": "720px",
+   "$type": "dimension",
+   "$description": "Docs text column, about 68 characters."
+  }
+ },
+ "fontSize": {
+  "fs-xs": {
+   "$value": "12px",
+   "$type": "dimension",
+   "$description": "Labels, badges, metadata."
+  },
+  "fs-sm": {
+   "$value": "13px",
+   "$type": "dimension",
+   "$description": "Secondary text, mono text, table cells."
+  },
+  "fs-md": {
+   "$value": "15px",
+   "$type": "dimension",
+   "$description": "Dashboard body."
+  },
+  "fs-lg": {
+   "$value": "18px",
+   "$type": "dimension",
+   "$description": "Card titles, question text."
+  },
+  "fs-xl": {
+   "$value": "24px",
+   "$type": "dimension",
+   "$description": "Page titles on the dashboard, docs h2."
+  },
+  "fs-2xl": {
+   "$value": "32px",
+   "$type": "dimension",
+   "$description": "Docs h1, landing section headlines."
+  },
+  "fs-3xl": {
+   "$value": "48px",
+   "$type": "dimension",
+   "$description": "Landing headline on phones."
+  },
+  "fs-4xl": {
+   "$value": "72px",
+   "$type": "dimension",
+   "$description": "Landing hero headline."
+  }
+ },
+ "duration": {
+  "duration-fast": {
+   "$value": "120ms",
+   "$type": "duration",
+   "$description": "Hover and focus colour changes."
+  },
+  "duration-base": {
+   "$value": "200ms",
+   "$type": "duration",
+   "$description": "Disclosure, website reveals."
+  },
+  "duration-pulse": {
+   "$value": "1600ms",
+   "$type": "duration",
+   "$description": "The running indicator, the only motion on the dashboard."
+  }
+ },
+ "easing": {
+  "ease-out": {
+   "$value": [
+    0.2,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "$type": "cubicBezier",
+   "$description": "Everything that enters or changes colour."
+  },
+  "ease-in-out": {
+   "$value": [
+    0.4,
+    0.0,
+    0.2,
+    1.0
+   ],
+   "$type": "cubicBezier",
+   "$description": "The running pulse."
+  }
+ },
+ "gradient": {
+  "gradient-sunset": {
+   "$value": "linear-gradient(180deg, #ffb84d 0%, #ff4fd4 55%, #8b5cf6 100%)",
+   "$description": "The striped sun. Show register only.",
+   "$extensions": {
+    "works.egon.css": "background-image string"
+   }
+  },
+  "gradient-horizon": {
+   "$value": "linear-gradient(90deg, #22d6f5 0%, #ff4fd4 50%, #ff9d1f 100%)",
+   "$description": "1px brand rule under the dashboard header and above the site footer.",
+   "$extensions": {
+    "works.egon.css": "background-image string"
+   }
+  }
+ },
+ "fontFamily": {
+  "display": {
+   "$value": [
+    "Tilt Neon",
+    "Arial Rounded MT Bold",
+    "Trebuchet MS",
+    "system-ui",
+    "sans-serif"
+   ],
+   "$type": "fontFamily"
+  },
+  "sans": {
+   "$value": [
+    "IBM Plex Sans",
+    "system-ui",
+    "-apple-system",
+    "Segoe UI",
+    "sans-serif"
+   ],
+   "$type": "fontFamily"
+  },
+  "mono": {
+   "$value": [
+    "IBM Plex Mono",
+    "ui-monospace",
+    "SF Mono",
+    "Menlo",
+    "Consolas",
+    "monospace"
+   ],
+   "$type": "fontFamily"
+  }
+ },
+ "typography": {
+  "display-hero": {
+   "$type": "typography",
+   "$description": "Landing hero headline. Website only.",
+   "$value": {
+    "fontFamily": "{fontFamily.display}",
+    "fontSize": "72px",
+    "fontWeight": 400,
+    "lineHeight": 1.0,
+    "letterSpacing": "0.01em"
+   }
+  },
+  "display-section": {
+   "$type": "typography",
+   "$description": "Landing section headlines, docs h1.",
+   "$value": {
+    "fontFamily": "{fontFamily.display}",
+    "fontSize": "32px",
+    "fontWeight": 400,
+    "lineHeight": 1.15,
+    "letterSpacing": "0.01em"
+   }
+  },
+  "display-wordmark": {
+   "$type": "typography",
+   "$description": "The wordmark as live text in the dashboard and site header.",
+   "$value": {
+    "fontFamily": "{fontFamily.display}",
+    "fontSize": "24px",
+    "fontWeight": 400,
+    "lineHeight": 1,
+    "letterSpacing": "0.02em"
+   }
+  },
+  "text-title": {
+   "$type": "typography",
+   "$description": "Dashboard section titles, docs h2.",
+   "$value": {
+    "fontFamily": "{fontFamily.sans}",
+    "fontSize": "24px",
+    "fontWeight": 600,
+    "lineHeight": 1.333,
+    "letterSpacing": "0em"
+   }
+  },
+  "text-heading": {
+   "$type": "typography",
+   "$description": "Card titles and the question text.",
+   "$value": {
+    "fontFamily": "{fontFamily.sans}",
+    "fontSize": "18px",
+    "fontWeight": 600,
+    "lineHeight": 1.444,
+    "letterSpacing": "0em"
+   }
+  },
+  "text-body": {
+   "$type": "typography",
+   "$description": "Dashboard body copy.",
+   "$value": {
+    "fontFamily": "{fontFamily.sans}",
+    "fontSize": "15px",
+    "fontWeight": 400,
+    "lineHeight": 1.6,
+    "letterSpacing": "0em"
+   }
+  },
+  "text-prose": {
+   "$type": "typography",
+   "$description": "Docs running text, landing paragraphs.",
+   "$value": {
+    "fontFamily": "{fontFamily.sans}",
+    "fontSize": "17px",
+    "fontWeight": 400,
+    "lineHeight": 1.647,
+    "letterSpacing": "0em"
+   }
+  },
+  "text-small": {
+   "$type": "typography",
+   "$description": "Metadata, hints, table cells.",
+   "$value": {
+    "fontFamily": "{fontFamily.sans}",
+    "fontSize": "13px",
+    "fontWeight": 400,
+    "lineHeight": 1.538,
+    "letterSpacing": "0em"
+   }
+  },
+  "text-label": {
+   "$type": "typography",
+   "$description": "Badges and field labels. Uppercase only in badges.",
+   "$value": {
+    "fontFamily": "{fontFamily.sans}",
+    "fontSize": "12px",
+    "fontWeight": 600,
+    "lineHeight": 1.333,
+    "letterSpacing": "0.04em"
+   }
+  },
+  "text-metric": {
+   "$type": "typography",
+   "$description": "Metric values. Figures are tabular.",
+   "$value": {
+    "fontFamily": "{fontFamily.sans}",
+    "fontSize": "18px",
+    "fontWeight": 500,
+    "lineHeight": 1.333,
+    "letterSpacing": "0em"
+   }
+  },
+  "mono-body": {
+   "$type": "typography",
+   "$description": "FR ids, commit SHAs, commands, logs, preformatted context.",
+   "$value": {
+    "fontFamily": "{fontFamily.mono}",
+    "fontSize": "13px",
+    "fontWeight": 400,
+    "lineHeight": 1.538,
+    "letterSpacing": "0em"
+   }
+  },
+  "mono-strong": {
+   "$type": "typography",
+   "$description": "FR ids in card headers and notices.",
+   "$value": {
+    "fontFamily": "{fontFamily.mono}",
+    "fontSize": "13px",
+    "fontWeight": 500,
+    "lineHeight": 1.538,
+    "letterSpacing": "0em"
+   }
+  }
+ }
+}

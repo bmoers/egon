@@ -1,0 +1,93 @@
+# ADR-005: Stop conditions, status and cleanup
+
+**Status:** Accepted\
+**Date:** 2026-11-30\
+**Updated:** 2026-12-01, after the concept review\
+**Author:** Boris, with Claude\
+**Decision maker:** Boris\
+**Scope:** egon, every project\
+**Origin:** the build process of the first client project (chosen by Boris); adapted from the
+ADRs of an earlier project
+
+## 1. Context
+
+egon merges on its own and halts only on stop conditions. The list must be narrow enough that
+it does not halt all the time, and complete enough that it never reads a requirement in its
+own favor. Questions are not a stop as long as they are answered (ADR-008).
+
+## 2. Decision
+
+### 2.1 General stop conditions
+
+They apply to every FR; an FR can name more in `## Stop conditions`. A session reports a stop
+condition with its number and evidence; the core carries it out.
+
+1. The FR is ambiguous, and a question does not resolve it.
+2. A test or acceptance requirement of the FR would have to change, even if the answer to a
+   question suggests it.
+3. A contract or decision of the project (for example `docs/contracts/`, `docs/architecture/`)
+   would have to change without the FR naming it in `touches`. If the FR names it, it is not a
+   stop: the PR waits for the owner's review (ADR-006).
+4. A dependency, a binary, an Action, a secret or a permission would be needed that is not
+   listed in `new_dependencies`.
+5. A dependency, including an indirect one, has a license outside the project's allowed list.
+6. A path outside `touches` would have to change, or the branch has changed the agent's
+   configuration (ADR-004 2.3).
+7. The fix loop is exhausted (ADR-004).
+8. A secret is in the diff that the FR does not require as test data, or the security review
+   has a finding that survives triage against the FR and cannot be fixed within the FR
+   (ADR-004 2.6).
+9. The check after the merge fails, or a run on `main` after the merge is red (ADR-006). Then
+   no next FR starts.
+10. A UI would need a component, a token or a screen that is not confirmed in the design
+    system (ADR-007).
+11. A question stays unanswered for `limits.answer_hours` (ADR-008).
+
+### 2.2 What a stop triggers
+
+| Where                   | Action                                                                                                                                                                 |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| before the first push   | FR to `blocked/` with an appended `## Blocked` (reason, finding, what it takes to go on), as a PR of its own without code; delete the remote branch of the reservation |
+| with an open PR         | close the PR with the reason as a comment (the commits stay reachable through the PR), delete the remote branch `fr/<id>`, FR to `blocked/` as above                   |
+| after the merge (no. 9) | move nothing; record the halt of the queue as a file in the run state, report                                                                                          |
+
+Always: a notice over the channels (ADR-008), an entry in the run state, no further attempts
+at this FR.
+
+- A human brings an FR back from `blocked/` to `ready/` after changing it. egon never does.
+  Back in `ready/`, the FR starts anew from `main`: a new reservation, a new tests commit,
+  counters at zero. The old local branch stays as `fr/<id>-blocked-<n>` until a human deletes
+  it.
+- Only a human lifts the halt after no. 9: `egon resume`. The merged FR that triggered it is
+  then completed with `finish`, without repeating `post_merge`.
+- A human lifts an FR's `Failed` after fixing the cause: `egon resume <id>`. The counters
+  stay. As long as an FR is `Failed`, `run` refuses and says how to go on; in autonomous
+  operation, this keeps every launchd tick from trying again (Boris, 2026-12-01).
+
+### 2.3 Not a stop, but a status
+
+| Case                                                                   | Status                                                                                           |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| A session asks a question                                              | Waiting for Input; the question goes over the channels, the answer resumes the session (ADR-008) |
+| The PR waits for a code owner's review                                 | Waiting for Approval; after the approval the merge gate again, then the merge                    |
+| `merge: manual`, or `main` without protection (ADR-006)                | Waiting for Approval; the human merges                                                           |
+| Session crashed, tool missing, network down                            | Failed; restart once, then report                                                                |
+| Session or command over the time limit                                 | Failed; the core stops its own session and reports                                               |
+| The account's usage limit reached                                      | wait until the reset, report once; no restart, no fix                                            |
+| A check ends without a result (cancelled, time limit, startup failure) | Failed; report, no fix round; the human restarts it                                              |
+| `env_url` gets no deployment from the CI                               | Failed; report, no fix attempt                                                                   |
+| The run state is missing for a started FR                              | Failed; report, set nothing to zero (ADR-001)                                                    |
+
+### 2.4 After the merge: `finish`
+
+Tear down the instance (with `test_env: local`), remove the worktree (never with uncommitted
+changes), delete the local and the remote branch. Then the core reports the FR's
+`## Owner checklist`, if there is one (ADR-003).
+
+## 3. Consequences
+
+- egon never answers a session's question, and never one of its own.
+- The client project: a blocking PR changes only `fr/`, which its scope gate allows for PRs
+  without an FR. Whether such a PR also triggers a release is the client project's decision.
+- What happens to an FR from the agent when a limit applies (the client project moves it to
+  `draft/`) is settled in ADR-009.

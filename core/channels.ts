@@ -1,0 +1,212 @@
+// Channels (ADR-008): the core is the postman. Sessions never talk to a messenger; the core
+// sends notices and questions to every channel and takes the first valid answer. This is the
+// interface and the waiting; the adapters are console, local and telegram.
+import { createHash } from 'node:crypto';
+import type { Ctx } from './context.ts';
+import { MESSAGES, type Messages } from './i18n.ts';
+import type { Repo } from './repo.ts';
+import { appendEvent } from './runstate.ts';
+import { readFrState, updateFrState, type QuestionRecord, type Stage } from './state.ts';
+
+/** ADR-008 §2.3. */
+export type NoticeEvent = 'question' | 'stopped' | 'waiting_approval' | 'failed' | 'merged' | 'halted' | 'report' | 'info';
+
+export interface Notice {
+  readonly event: NoticeEvent;
+  readonly fr?: string;
+  /** One line: what happened. */
+  readonly line: string;
+  /** One line: how to go on (answer in the channel, a link, `egon resume`). */
+  readonly next: string;
+  /** Path of a report or block reason, when there is one. */
+  readonly path?: string;
+  /** More text, e.g. the owner checklist or the output of `report`. */
+  readonly detail?: string;
+  /** The PR, when there is one; a channel that leaves the machine sends only this and the FR. */
+  readonly link?: string;
+}
+
+export interface AskedQuestion {
+  /** Short and stable across runs: from FR, session and the time it was asked. */
+  readonly id: string;
+  /** Per channel, the message the question went out as. */
+  readonly refs: Readonly<Record<string, string>>;
+  readonly fr: string;
+  readonly stage: Stage;
+  readonly text: string;
+  readonly context: string;
+  readonly options: readonly string[];
+  readonly askedAt: string;
+  readonly deadline: string;
+}
+
+export interface ChannelAnswer {
+  readonly text: string;
+  /** The registered sender ID the answer came from; others never count. */
+  readonly sender: string;
+  readonly at: string;
+}
+
+export interface Channel {
+  readonly name: string;
+  /**
+   * Whether an answer needs the message the question went out as (a reply to it): the core
+   * keeps the reference in the run state and asks again while there is none.
+   */
+  readonly tracksMessages?: boolean;
+  /**
+   * `poll` waits for news itself (Long Polling); then the core adds no pause of its own, or an
+   * answer would reach it late (a Telegram button press can only be confirmed for a short while).
+   */
+  readonly longPolls?: boolean;
+  notify(notice: Notice): Promise<void>;
+  /** Sends the question; returns a reference to the message when the channel has one. */
+  ask(question: AskedQuestion): Promise<string | void>;
+  /** The first valid answer from a registered sender, or undefined. */
+  poll(question: AskedQuestion): Promise<ChannelAnswer | undefined>;
+  /** The answer this channel gave is in the run state now; the channel may let it go. */
+  accepted?(question: AskedQuestion): Promise<void>;
+  /** Tells the other channels that the question is answered. */
+  answered(question: AskedQuestion, by: string): Promise<void>;
+}
+
+/** The ID of a question in a channel: eight hex characters, the same in every run. */
+export function questionId(fr: string, session: string, askedAt: string): string {
+  return createHash('sha256').update(`${fr}\n${session}\n${askedAt}`).digest('hex').slice(0, 8);
+}
+
+/** Notices on the terminal of the person who started `run`; it cannot answer. */
+export class ConsoleChannel implements Channel {
+  readonly name = 'console';
+  readonly #ctx: Ctx;
+  readonly #m: Messages;
+
+  constructor(ctx: Ctx, m: Messages = MESSAGES.en) {
+    this.#ctx = ctx;
+    this.#m = m;
+  }
+
+  async notify(n: Notice): Promise<void> {
+    const m = this.#m;
+    this.#ctx.out.print(
+      [`[${n.event}]${n.fr ? ` FR ${n.fr}:` : ''} ${n.line}`, `  ${m.next}: ${n.next}`, ...(n.path ? [`  ${m.see}: ${n.path}`] : []), ...(n.detail ? [n.detail] : [])].join('\n'),
+    );
+  }
+
+  async ask(q: AskedQuestion): Promise<void> {
+    const m = this.#m;
+    this.#ctx.out.print(
+      [`[question] FR ${q.fr} (${q.stage}): ${q.text}`, ...(q.context ? [`  ${m.context}: ${q.context}`] : []), ...(q.options.length > 0 ? [`  ${m.options}: ${q.options.join(' | ')}`] : []), `  ${m.answerBefore(q.deadline)}`].join('\n'),
+    );
+  }
+
+  async poll(): Promise<ChannelAnswer | undefined> {
+    return undefined;
+  }
+
+  async answered(): Promise<void> {}
+}
+
+/** Sends a notice to every channel; a channel that fails is logged, the others still get it. */
+export async function notifyAll(ctx: Ctx, repo: Repo, channels: readonly Channel[], given: Notice): Promise<void> {
+  // The PR of the FR goes with every notice about it; channels that leave the machine send it.
+  const pr = given.fr && !given.link ? readFrState(repo, given.fr)?.pr?.url : undefined;
+  const notice: Notice = pr ? { ...given, link: pr } : given;
+  appendEvent(repo, ctx.now(), { event: `notice:${notice.event}`, ...(notice.fr ? { fr: notice.fr } : {}), detail: notice.line });
+  for (const channel of channels) {
+    try {
+      await channel.notify(notice);
+    } catch (error) {
+      appendEvent(repo, ctx.now(), { event: 'channel-failed', detail: `${channel.name}: ${(error as Error).message}` });
+    }
+  }
+}
+
+export interface WaitForAnswer {
+  readonly sleep: (ms: number) => Promise<void>;
+  readonly pollSeconds: number;
+  /** Minutes between reminders while the question is open (notify_repeat). */
+  readonly repeatMinutes: number;
+  readonly m?: Messages;
+}
+
+export type AnswerOutcome = { readonly answered: true; readonly answer: ChannelAnswer; readonly channel: string } | { readonly answered: false };
+
+/**
+ * Asks the open question of an FR (once: a new run waits on, it does not ask again) and waits
+ * until an answer comes or the deadline passes, which counts from the first asking
+ * (ADR-008 §2.1). Only the core waits; no session runs meanwhile.
+ */
+export async function awaitAnswer(
+  ctx: Ctx,
+  repo: Repo,
+  channels: readonly Channel[],
+  question: QuestionRecord & { readonly fr: string },
+  answerHours: number,
+  wait: WaitForAnswer,
+): Promise<AnswerOutcome> {
+  let refs: Record<string, string> = { ...(question.refs ?? {}) };
+  const asked = (): AskedQuestion => ({
+    id: questionId(question.fr, question.session, question.askedAt),
+    refs,
+    fr: question.fr,
+    stage: question.stage,
+    text: question.text,
+    context: question.context,
+    options: question.options,
+    askedAt: question.askedAt,
+    deadline: new Date(Date.parse(question.askedAt) + answerHours * 3_600_000).toISOString(),
+  });
+  const deadline = Date.parse(asked().deadline);
+  const send = async (channel: Channel) => {
+    try {
+      const ref = await channel.ask(asked());
+      if (typeof ref === 'string') {
+        refs = { ...refs, [channel.name]: ref };
+        setQuestion(repo, question, (q) => ({ ...q, refs }));
+      }
+    } catch (error) {
+      appendEvent(repo, ctx.now(), { event: 'channel-failed', detail: `${channel.name}: ${(error as Error).message}` });
+    }
+  };
+  if (!question.sentAt) {
+    for (const channel of channels) await send(channel);
+    setQuestion(repo, question, (q) => ({ ...q, sentAt: ctx.now().toISOString() }));
+  }
+  let reminded = ctx.now().getTime();
+  const longPolling = channels.some((c) => c.longPolls);
+  for (;;) {
+    // A channel that answers by reply needs its message; a failed send is tried again.
+    for (const channel of channels) if (channel.tracksMessages && refs[channel.name] === undefined) await send(channel);
+    const q = asked();
+    // Every channel at once: a quick one does not wait behind a long poll, nor the other way.
+    const polled = await Promise.all(channels.map(async (channel) => ({ channel, answer: await channel.poll(q) })));
+    const first = polled.find((p) => p.answer !== undefined);
+    if (first?.answer) {
+      const { channel, answer } = first;
+      setQuestion(repo, question, (r) => ({ ...r, answer: { text: answer.text, sender: answer.sender, channel: channel.name, at: answer.at } }));
+      appendEvent(repo, ctx.now(), { event: 'answered', fr: question.fr, detail: `${channel.name}, ${answer.sender}` });
+      // Only now, with the answer in the run state, may a channel let it go (telegram: offset);
+      // a second answer in the same round is let go too, the question is closed.
+      for (const p of polled) if (p.answer) await p.channel.accepted?.(q);
+      for (const other of channels) if (other !== channel) await other.answered(q, channel.name).catch(() => undefined);
+      return { answered: true, answer, channel: channel.name };
+    }
+    const now = ctx.now().getTime();
+    if (now >= deadline) return { answered: false };
+    if (now - reminded >= wait.repeatMinutes * 60_000) {
+      reminded = now;
+      const m = wait.m ?? MESSAGES.en;
+      await notifyAll(ctx, repo, channels, { event: 'question', fr: question.fr, line: m.stillOpen(question.text), next: m.answerInChannelBefore(asked().deadline) });
+    }
+    if (!longPolling) await wait.sleep(wait.pollSeconds * 1000);
+  }
+}
+
+function setQuestion(repo: Repo, question: QuestionRecord & { readonly fr: string }, change: (q: QuestionRecord) => QuestionRecord): void {
+  if (!readFrState(repo, question.fr)) return;
+  updateFrState(repo, question.fr, (s) => ({
+    ...s,
+    questions: s.questions.map((q) => (q.session === question.session && q.askedAt === question.askedAt ? change(q) : q)),
+  }));
+}

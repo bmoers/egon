@@ -1,0 +1,9 @@
+{
+  "name": "egon",
+  "version": "0.1.1",
+  "description": "Builds feature requests from a repository, tests them itself, has them reviewed independently and merges them; stops only on a stop condition.",
+  "author": {
+    "name": "Boris Moers"
+  },
+  "license": "MIT"
+}

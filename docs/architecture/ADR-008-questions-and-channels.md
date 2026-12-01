@@ -1,0 +1,217 @@
+# ADR-008: Questions and channels
+
+**Status:** Accepted\
+**Date:** 2026-12-01\
+**Author:** Boris, with Claude\
+**Decision maker:** Boris\
+**Scope:** egon\
+**Origin:** decisions by Boris of 2026-11-30 and 2026-12-01; `notify_command` from
+`claude-fr-workflow` 0.7
+
+## 1. Context
+
+- Under ADR-002, sessions run headless as `claude -p` child processes of the core. A session
+  can no longer ask the human directly.
+- Boris (2026-11-30): A session with a question must reach him and get his answer, over a
+  messenger; not just put the FR into `blocked/`.
+- Boris (2026-12-01): As an alternative to messengers, a small local dashboard with
+  desktop notifications. The messaging component must be replaceable.
+- Claude Code comes with "Channels" (docs, 2026-11-30): only Telegram, Discord and iMessage,
+  as a research preview, messages only while the session is open; whether a session can ask
+  freely there is not documented.
+- Documented: `claude -p --output-format json` returns a `session_id`;
+  `claude -p --resume <id> "<text>"` continues the session with full context; plugins,
+  settings and permissions must be passed again on every call. `--json-schema`
+  returns a validated result in `structured_output`.
+- The predecessor learned: a stop nobody sees stalls the factory.
+
+## 2. Decision
+
+### 2.1 The core is the mail carrier
+
+Sessions never talk to a messenger themselves. Every session ends with a status per
+`--json-schema`:
+
+| Status     | Content                                             | The core …                   |
+| ---------- | --------------------------------------------------- | ---------------------------- |
+| `done`     | result (for `review`: result file, title, evidence) | goes on                      |
+| `question` | question, context, optional answer options          | asks over the channels (2.2) |
+| `stop`     | number of the stop condition (ADR-005), evidence    | carries out the stop         |
+
+If `structured_output` is missing, that is `Failed`.
+
+**Flow of a question:**
+
+1. The core sends the question with FR, stage and options to all channels (`ask`). Status
+   Waiting for Input; the queue halts (ADR-002).
+2. The first valid answer counts. An answer is valid only from a registered sender ID of the
+   channel; the other channels show "already answered".
+3. The core continues **the same session**: `claude -p --resume <id>` with the answer as a
+   marked quote, with all flags passed again (ADR-002).
+4. Question and answer go into the PR description and into `## Implementation notes`.
+5. If the question stays unanswered until `limits.answer_hours` (default 24): stop condition 11,
+   the FR goes to `blocked/` with the open question.
+
+`run` waits in the process for the answer and then goes on working. The open question is in
+the run state with its time: a new `run` keeps waiting instead of asking again, and the deadline
+counts from the first question (Boris, 2026-12-01).
+
+**An answer clarifies; it does not change a requirement.** If a changed test or acceptance
+requirement were needed, the session reports stop condition 2; the human changes the FR.
+
+Waiting costs no quota: the session has ended, only the core waits.
+
+### 2.2 Channels: one interface, replaceable adapters
+
+The core knows two tasks:
+
+| Task     | The core passes                                | Back                         |
+| -------- | ---------------------------------------------- | ---------------------------- |
+| `notify` | an event (2.3)                                 | nothing                      |
+| `ask`    | a question with FR, context, options, deadline | an answer with its sender ID |
+
+A channel is an adapter that fulfills both. Which ones run is set in
+`.claude/egon.local.md` under `channels`; there may be several. A notice goes to
+all, and so does a question; the first valid answer counts.
+
+| Adapter    | What                                                                                                                                                                                           | Sender                                                                     |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `local`    | small page on `127.0.0.1`, served by the core: queue, stage and status per FR, fix rounds, PR, metrics, open questions with an answer field; desktop notifications through macOS (`osascript`) | the local macOS user                                                       |
+| `telegram` | bot with a token; question as a message, answer by long polling, without a public URL                                                                                                          | registered Telegram user ID                                                |
+| `command`  | own script: event or question as JSON on stdin; for `ask`, the answer as JSON on stdout; exit code 0 answer, 2 deadline passed, otherwise error                                                | what the script reports as sender, checked against the list in the profile |
+
+Slack, Google Chat, Signal or others come in as a `command` adapter, without touching the
+core.
+
+**Trust depends on the channel.** Telegram brings an identity that a session cannot
+forge. With the channel `local`, a session runs under the same macOS user and could
+call the page itself; a session talked into it could thus answer its own question. That is the
+same residual gap (H1) as in ADR-002 2.5. Hence:
+
+| Operation mode | Fitting channel | Why                                                             |
+| -------------- | --------------- | --------------------------------------------------------------- |
+| attended       | `local`         | the human sits at the computer; no setup; residual gap accepted |
+| autonomous     | `telegram`      | the human is not at the Mac mini; the sender cannot be forged   |
+
+The `local` page binds only to `127.0.0.1`, checks the Host header and requires a
+random token per run in the URL. It cannot be reached from elsewhere; that is what
+Telegram is for.
+
+Implementation (Boris, 2026-12-01):
+
+- **Port:** free per run (port 0); fixed only with `channels.local.port` in
+  `egon.local.md`. So two repositories never collide.
+- **Key:** a random token per run, only in a URL that `run` shows in the terminal
+  (at the start and again with every question) and opens once in the browser through
+  `osascript` on **stdin** (`open location`). The page exchanges it for a cookie (`HttpOnly`,
+  `SameSite=Strict`, a name with the port, because cookies are not separated by port, `Max-Age`
+  instead of the browser session's lifetime, valid only against the secret in the memory of
+  the running `run`) and redirects to `/`. After that, GET and POST require the cookie, POST
+  also `Origin`: the page itself or `null`, because under `no-referrer` browsers send
+  `Origin: null` with a form (found in the first live run). Because `SameSite` treats all
+  ports of `127.0.0.1` as one site, every answer also requires a random form key per run from
+  the page itself; another local page has the cookie and `Origin: null`, but not this key
+  (security review). Without the cookie, `/` answers 403 with the hint
+  to open the link from the terminal. The token is never in the run state, in a log or event,
+  in a notification or in process arguments (`ps` shows them).
+- **Notification:** `channels.local.notify: auto | terminal-notifier | terminal |
+  osascript | off`, default `auto`; with `auto`, first `terminal-notifier` if installed
+  (absolute path, resolved at the start), then OSC 9 if `TERM_PROGRAM` is `ghostty`,
+  `iTerm.app` or `WezTerm`, otherwise `osascript`. BEL always. `terminal-notifier` gets
+  fixed arguments without a shell: `-title`, `-message` (text from the core's catalog and an
+  FR ID, never text from a session), `-group egon-<repo>` (the new notice replaces the
+  old one), `-open http://127.0.0.1:<port>/` without the token. `egon notify-test` tries the
+  path out; `doctor` shows which one is active.
+- **Language:** page, notices, notifications and terminal in the person's language
+  (`language` in `egon.local.md`, otherwise the profile's), from an `en`/`de` catalog.
+  Technical details and texts from sessions stay as they are.
+- **Headers:** `Content-Security-Policy: default-src 'self'` (plus `form-action 'self'`,
+  `frame-ancestors 'none'`), `Referrer-Policy: no-referrer`, `Cache-Control: no-store`; no
+  external resources, no inline code; the page's small script (tab title with the number
+  of open questions) is in a file of its own. Everything from sessions and FRs is escaped.
+- **Answer:** counts only for an open question and only once; the sender is the local
+  macOS user.
+- The page lives only while `run` runs.
+
+Implementation of `telegram` (Boris, 2026-12-01):
+
+- **One bot per repository and machine.** `getUpdates` allows only one poller per token; two
+  runs from two repositories with the same bot knock each other off (409). A 409 becomes a
+  clear notice; the run goes on. No webhook: `doctor` checks `getMe` (does the token
+  belong to the bot in `bot`?) and that `getWebhookInfo` has no URL.
+- **Token** in the Keychain (service `egon-telegram-token`, account `<owner>/<repo>`), stored
+  there by the person themselves. It is in every API URL (`/bot<token>/…`): never in arguments,
+  logs, run state or error texts; the HTTP wrapper blacks it out of every text before passing
+  it on, and the adapter does so once more.
+- **Sender:** only `from.id` equal to `user_id` in the private chat counts, also for
+  button clicks (`callback_query`). Everything else is discarded without a reply.
+- **Mapping:** an answer counts for exactly one question: a button with the question ID
+  (`q:<8 Hex>:<Index>`, from FR, session and time, the same in every run) or a reply to
+  the question's message. Its `message_id` is in the question in the run state, so that a
+  new run can map it; if it is missing because sending failed, the core asks again. A
+  loose message gets a hint back and is not mapped; `/start` gets nothing.
+- **Offset:** a single counter; whoever confirms update n confirms all before it. It moves
+  at most to just before the first answer the core has not yet taken over (`accepted`,
+  after the entry in the run state). Until then, `getUpdates` delivers seen updates again;
+  the channel skips them by their `update_id`. If a run breaks off in between, the
+  next run gets the answer again (Telegram keeps unconfirmed updates for 24 hours).
+- **What goes out leaves the machine:** notices only from the catalog, with FR ID and
+  PR link; error and stop details stay local (`egon status`). Questions with text,
+  options and context, shortened. Never a diff, logs or command output. No `parse_mode`:
+  plain text.
+- **Long polling** through `core/wrap/http.ts`, only `api.telegram.org`, 25 seconds per request.
+  Network errors with a pause of 5 seconds, doubled up to 5 minutes, without ending the run.
+  If a channel has long polling, the core polls all channels at once, without a pause of its
+  own: with a pause of `pollSeconds`, a button press reached the core up to 30 seconds late,
+  and `answerCallbackQuery` failed with "query is too old" (run with the target models,
+  2026-12-01). If the confirmation fails anyway, the channel sends "Antwort erhalten" as a
+  normal message.
+- **Setup:** `/egon:setup` guides through it. The person creates the bot with BotFather,
+  stores the token in the Keychain and sends the bot `/start`; `egon telegram link` shows
+  name and ID for confirmation, without confirming updates. `egon notify-test` sends
+  a real message.
+
+### 2.3 Events and notices
+
+| Event              | When                                                              |
+| ------------------ | ----------------------------------------------------------------- |
+| `question`         | a session asks (through `ask`, not `notify`)                      |
+| `stopped`          | stop condition carried out                                        |
+| `waiting_approval` | a code owner's review, `merge: manual`, `main` without protection |
+| `failed`           | `Failed` per ADR-005 2.3                                          |
+| `merged`           | an FR is merged; with `## Owner checklist`, if there is one       |
+| `halted`           | halt of the queue after stop condition 9                          |
+| `report`           | output of the project's `report`                                  |
+
+Every notice carries FR, event, repository, one line on how to go on (answer in the channel,
+link to the PR, `egon resume`), and the path to the report or the blocking reason. As long as
+the state lasts, the core repeats the notice every `notify_repeat` minutes.
+
+**In autonomous mode, at least one channel is required:** `egon doctor` fails without one,
+`egon run` does not start.
+
+### 2.4 Order
+
+Phase 1: first `local`, then `telegram` (Boris, 2026-12-01). `command` with the first
+project that needs another messenger.
+
+## 3. Alternatives
+
+- **Claude Code's channels:** research preview, only Telegram, Discord and iMessage,
+  messages only while the session is open; free questions not documented. Deferred;
+  an adapter on top of it is possible once it is stable.
+- **The session chats itself:** it could not check the sender reliably, and the
+  messenger would become a way in for foreign instructions. Rejected.
+- **Only `blocked/` instead of a question:** safe, but every small ambiguity costs a
+  detour through the FR. Stays as the fallback after the deadline.
+- **Slack first:** Boris's app quota is used up. **Google Chat first:**
+  receiving needs a Chat app with Pub/Sub in a GCP project.
+
+## 4. Consequences
+
+- `notify_command` from the predecessor is absorbed into the `command` adapter.
+- The channel `local` is also the informative progress display the team asked for
+  (ADR-001); it writes nothing back except answers.
+- Telegram needs a bot of its own per repository and machine (one poller per token): the
+  token in the Keychain, the human's user ID in `.claude/egon.local.md`; `/egon:setup`
+  guides through it.

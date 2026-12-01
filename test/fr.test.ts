@@ -1,0 +1,197 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { checkFr, readFr, sectionText, type Fr } from '../core/fr.ts';
+import { parseProfile, type Profile } from '../core/profile.ts';
+import { frText, profileText, VALID_BODY } from './helpers/fr.ts';
+
+const profile: Profile = parseProfile(
+  profileText('sessions:\n  build_allowed:\n    model: [fable]\n    effort: [xhigh]'),
+);
+
+function read(text: string, path = 'docs/features/ready/0001-a-small-feature.md') {
+  return readFr(path, Buffer.from(text), 'docs/features');
+}
+
+function problemsOf(text: string, path?: string): string[] {
+  const { fr, problems } = read(text, path);
+  return [...problems, ...(fr ? checkFr(fr, profile) : [])];
+}
+
+function only(problems: string[], pattern: RegExp): void {
+  assert.equal(problems.length, 1, problems.join('\n'));
+  assert.match(problems[0] ?? '', pattern);
+}
+
+test('a valid FR in ready/ has no problems', () => {
+  const { fr, problems } = read(frText());
+  assert.deepEqual(problems, []);
+  assert.ok(fr);
+  assert.deepEqual(checkFr(fr, profile), []);
+  assert.equal(fr.id, '0001');
+  assert.equal(fr.status, 'ready');
+  assert.deepEqual(fr.meta.touches, ['src/', 'README.md']);
+  assert.equal(fr.meta.hasNewDependencies, false);
+});
+
+test('headings inside code fences and ### headings are not sections', () => {
+  const { fr } = read(frText());
+  assert.ok(fr);
+  assert.deepEqual(
+    fr.sections.map((s) => s.title),
+    [
+      'Goal',
+      'Context',
+      'Scope',
+      'Out of scope',
+      'Acceptance requirements',
+      'Test requirements',
+      'Stop conditions',
+      'Owner checklist',
+    ],
+  );
+  assert.match(sectionText(fr, 'Scope') ?? '', /## not a section, inside a fence/);
+});
+
+test('not an FR file name or folder', () => {
+  only(problemsOf(frText(), 'docs/features/ready/1-x.md'), /not an FR file/);
+  only(problemsOf(frText(), 'docs/features/later/0001-x.md'), /not an FR file/);
+  only(problemsOf(frText(), 'docs/features/ready/sub/0001-x.md'), /not an FR file/);
+});
+
+test('the id must match the file name and IDs are strings', () => {
+  only(problemsOf(frText({ id: '1' })), /id '1' does not match the number in the file name \(0001\)/);
+});
+
+test('IDs must be quoted; unquoted ones are refused with a hint, never converted', () => {
+  only(problemsOf(frText({ rawFrontmatter: 'id: 0001\ntitle: x\norigin: owner\ndepends_on: []\ntouches: [a]\nnew_dependencies: {}' })), /id 0001 must be in quotes \("0001"\): unquoted, YAML reads it as a number/);
+  only(problemsOf(frText({ dependsOn: '["0002", 0010]' })), /depends_on\[1\] 0010 must be in quotes/);
+  only(problemsOf(frText({ dependsOn: "\n  - '0002'\n  - 0003" })), /depends_on\[1\] 0003 must be in quotes/);
+  const agent = frText({ rawFrontmatter: 'id: "0001"\ntitle: x\norigin: agent\ncaused_by: 0002\ndepends_on: []\ntouches: [a]\nnew_dependencies: {}' });
+  only(problemsOf(agent, 'docs/features/draft/0001-x.md'), /caused_by 0002 must be in quotes/);
+});
+
+test('missing and unknown frontmatter keys', () => {
+  const problems = problemsOf(
+    frText({ rawFrontmatter: 'id: "0001"\ntitle: x\norigin: owner\ntouches: [a]\nnew_dependencies: {}\npriority: high' }),
+  );
+  assert.ok(problems.some((p) => /depends_on is missing/.test(p)), problems.join('\n'));
+  assert.ok(problems.some((p) => /priority is not a known key/.test(p)), problems.join('\n'));
+});
+
+test('touches: the syntax of ADR-003', () => {
+  for (const [entry, why] of [
+    ['repository root', /./],
+    ['/abs', /starts with \//],
+    ['a/../b', /contains \.\./],
+    ['a\\\\b', /backslash/],
+    ['src/*.ts', /wildcard/],
+    ['"a//b"', /empty segment/],
+    ['./a', /\. segment/],
+    ['""', /is empty/],
+  ] as const) {
+    const problems = problemsOf(frText({ touches: `[${entry}]` }));
+    if (entry === 'repository root') {
+      // A plain path with a space is valid syntax; it just never matches anything real.
+      assert.deepEqual(problems, []);
+      continue;
+    }
+    assert.equal(problems.length, 1, `${entry}: ${problems.join('\n')}`);
+    assert.match(problems[0] ?? '', why, entry);
+  }
+});
+
+test('touches: agent configuration is refused, at any depth and in any case', () => {
+  for (const entry of ['.claude/', '.claude/egon.md', 'CLAUDE.md', 'AGENTS.md', '.mcp.json', 'packages/x/claude.md', 'tools/.Claude/']) {
+    only(problemsOf(frText({ touches: `[${entry}]` })), /agent configuration, which only a human changes/);
+  }
+});
+
+test('an empty touches list is a problem', () => {
+  only(problemsOf(frText({ touches: '[]' })), /touches is empty/);
+});
+
+test('depends_on must be four-digit IDs and not the FR itself', () => {
+  only(problemsOf(frText({ dependsOn: '[1]' })), /entry '1' is not a four-digit ID/);
+  only(problemsOf(frText({ dependsOn: '["0001"]' })), /names the FR itself/);
+});
+
+test('origin: agent needs caused_by and is not taken before ADR-009', () => {
+  const text = frText({ rawFrontmatter: 'id: "0001"\ntitle: x\norigin: agent\ndepends_on: []\ntouches: [a]\nnew_dependencies: {}' });
+  const problems = problemsOf(text);
+  assert.ok(problems.some((p) => /caused_by is required/.test(p)), problems.join('\n'));
+  assert.ok(problems.some((p) => /ADR-009/.test(p)), problems.join('\n'));
+});
+
+test('sections: missing, unknown, twice and out of order', () => {
+  only(problemsOf(frText({ body: VALID_BODY.replace('## Owner checklist\n\nNone.\n', '') })), /'## Owner checklist' is missing/);
+  only(problemsOf(frText({ append: '\n## Notes\n\nx\n' })), /unknown section '## Notes'/);
+  only(problemsOf(frText({ append: '\n## Goal\n\nx\n' })), /'## Goal' appears twice/);
+  const swapped = VALID_BODY.replace('## Goal\n\nDo the thing.\n\n## Context\n\nWhy.\n', '## Context\n\nWhy.\n\n## Goal\n\nDo the thing.\n');
+  only(problemsOf(frText({ body: swapped })), /'## Goal' is out of order/);
+});
+
+test('an unclosed code fence is a problem', () => {
+  const problems = problemsOf(frText({ append: '\n```\nopen\n' }));
+  assert.ok(problems.some((p) => /code fence is not closed/.test(p)), problems.join('\n'));
+});
+
+test('acceptance requirements must be numbered 1..N without gaps', () => {
+  const body = VALID_BODY.replace('2. The pull request', '3. The pull request');
+  only(problemsOf(frText({ body })), /numbered 1\.\.N without gaps, found 1, 3/);
+});
+
+test('test requirements: T1..Tn from headings or list items, without gaps', () => {
+  const asList = VALID_BODY.replace('### T1. Works', '- **T1** works').replace('### T2. Edge', '- T2: edge');
+  assert.deepEqual(problemsOf(frText({ body: asList })), []);
+  const gap = VALID_BODY.replace('### T2. Edge', '### T3. Edge');
+  only(problemsOf(frText({ body: gap })), /T1\.\.Tn without gaps, found T1, T3/);
+});
+
+test('ready/ refuses sections written by people in review or by the core', () => {
+  only(problemsOf(frText({ append: '\n## Review record\n\nx\n' })), /must be removed before the FR moves to ready/);
+  only(problemsOf(frText({ append: '\n## Implementation notes\n\nx\n' })), /written only by the core/);
+  only(problemsOf(frText({ append: '\n## Blocked\n\nx\n' })), /written only by the core; remove it/);
+});
+
+test('blocked/ needs a Blocked section; done/ may have implementation notes', () => {
+  only(problemsOf(frText(), 'docs/features/blocked/0001-x.md'), /needs a '## Blocked' section/);
+  assert.deepEqual(problemsOf(frText({ append: '\n## Blocked\n\nWhy.\n' }), 'docs/features/blocked/0001-x.md'), []);
+  assert.deepEqual(problemsOf(frText({ append: '\n## Implementation notes\n\nx\n' }), 'docs/features/done/0001-x.md'), []);
+});
+
+test('draft/ may still have its review record', () => {
+  assert.deepEqual(problemsOf(frText({ append: '\n## Review record\n\nx\n' }), 'docs/features/draft/0001-x.md'), []);
+});
+
+test('build: only values from build_allowed, never for origin: agent', () => {
+  assert.deepEqual(problemsOf(frText({ frontmatter: 'build: { model: fable, effort: xhigh }' })), []);
+  only(problemsOf(frText({ frontmatter: 'build: { model: opus }' })), /build\.model 'opus' is not in sessions\.build_allowed\.model/);
+  only(problemsOf(frText({ frontmatter: 'build: { effort: max }' })), /build\.effort 'max' is not in/);
+  only(problemsOf(frText({ frontmatter: 'build: { effort: huge }' })), /build\.effort must be one of/);
+  const agent = frText({ rawFrontmatter: 'id: "0001"\ntitle: x\norigin: agent\ncaused_by: "0002"\ndepends_on: []\ntouches: [a]\nnew_dependencies: {}\nbuild: { effort: xhigh }' });
+  const problems = problemsOf(agent, 'docs/features/draft/0001-x.md');
+  only(problems, /origin: agent may not choose model or effort/);
+});
+
+test('design FRs are not taken before Phase 4', () => {
+  only(problemsOf(frText({ frontmatter: 'design: [DS-001]' })), /ADR-007/);
+});
+
+test('new_dependencies in the shape a client project uses', () => {
+  const empty = frText({ rawFrontmatter: 'id: "0001"\ntitle: x\norigin: owner\ndepends_on: []\ntouches: [a]\nnew_dependencies:\n  npm: []\n  binaries: []\n  github_actions: []' });
+  const some = frText({ rawFrontmatter: 'id: "0001"\ntitle: x\norigin: owner\ndepends_on: []\ntouches: [a]\nnew_dependencies:\n  npm:\n    - yaml@2.9.1\n  binaries: []' });
+  assert.equal(read(empty).fr?.meta.hasNewDependencies, false);
+  assert.equal(read(some).fr?.meta.hasNewDependencies, true);
+});
+
+test('CRLF line endings and a missing frontmatter are problems, not crashes', () => {
+  only(problemsOf(frText().replaceAll('\n', '\r\n')), /LF, not CRLF/);
+  only(problemsOf('# no frontmatter\n'), /must start with a --- line/);
+  only(problemsOf('---\nid: [\n---\n'), /0001-a-small-feature\.md:\d+:\d+: /);
+});
+
+test('the bytes of the file are kept as read', () => {
+  const text = frText();
+  const fr = read(text).fr as Fr;
+  assert.ok(fr.bytes.equals(Buffer.from(text)));
+});

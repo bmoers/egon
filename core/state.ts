@@ -1,0 +1,282 @@
+// The run state under <git common dir>/egon/ (ADR-001 §2). For folders, branches and PRs
+// it is a log; for four values it is the only source: fix rounds, the reviewed commit with
+// its result, tests_commit, and the halt of the queue. Nothing here is ever reset to zero.
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Failure } from './errors.ts';
+import type { Repo } from './repo.ts';
+
+export const STATE_VERSION = 1;
+
+/** One record of a profile command run through `exec`. */
+export interface CommandRecord {
+  readonly name: string;
+  /** HEAD of the worktree when the command ran. */
+  readonly sha: string;
+  /** Whether the worktree had no changes when the command started. */
+  readonly clean: boolean;
+  readonly exitCode: number | null;
+  readonly timedOut: boolean;
+  readonly at: string;
+  readonly log: string;
+}
+
+/** Agent configuration in untracked and ignored files: path → sha256, after setup. */
+export type AgentConfigBaseline = Readonly<Record<string, string>>;
+
+/** Stages and statuses of ADR-001 §2.3. Failed and Waiting… exist only here, never as folders. */
+export type Stage = 'build' | 'review' | 'deploy';
+export type Status = 'running' | 'waiting_input' | 'waiting_approval' | 'failed' | 'blocked' | 'complete';
+
+export type SessionKind = 'pick' | 'build' | 'review';
+
+/** Tokens by kind, summed over the models of a session (modelUsage, forked skills included). */
+export interface TokenUsage {
+  readonly input: number;
+  readonly cacheRead: number;
+  readonly cacheWrite: number;
+  readonly output: number;
+}
+
+/** What a session loaded, from its init event (ADR-002 §2.5); doctor shows it. */
+export interface SessionLoaded {
+  readonly cliVersion: string;
+  readonly model: string;
+  readonly permissionMode: string;
+  /** Plugin sources: `egon@inline`, `<name>@builtin`, … */
+  readonly plugins: readonly string[];
+  readonly skills: readonly string[];
+  readonly agents: readonly string[];
+  readonly mcpServers: readonly string[];
+  /** Anything beyond egon and Claude Code's built-ins. */
+  readonly unexpected: readonly string[];
+}
+
+export interface SessionRecord {
+  readonly kind: SessionKind;
+  /** The session ID the core chose; a resume keeps it. */
+  readonly id: string;
+  /** Fix round the session belongs to; 0 for the first build. */
+  readonly round: number;
+  readonly startedAt: string;
+  readonly endedAt?: string;
+  /** Starts and resumes of this session. */
+  readonly runs?: number;
+  /** done, question or stop as the session reported it; failed when it gave no result. */
+  readonly outcome?: 'done' | 'question' | 'stop' | 'failed';
+  /** Why it failed, when it did. */
+  readonly failure?: string;
+  /** Tokens from the result of claude -p, over all runs (ADR-003 §2.3 no. 11). */
+  readonly tokens?: number;
+  /** The same by kind, over all runs. */
+  readonly usage?: TokenUsage;
+  /** Cost at list price over all runs, a guide only (on a subscription nothing is billed). */
+  readonly costUsd?: number;
+  /** Sum of `duration_ms` of every call: the session's own time, without the wait for an answer. */
+  readonly durationMs?: number;
+  readonly brief?: string;
+  /** The stream-json output of every run, appended. */
+  readonly log?: string;
+  readonly loaded?: SessionLoaded;
+}
+
+export interface QuestionRecord {
+  readonly session: string;
+  readonly stage: Stage;
+  /** When the session asked; answer_hours count from here, also across runs. */
+  readonly askedAt: string;
+  /** When the core sent it to the channels; a new run does not send it again. */
+  readonly sentAt?: string;
+  /** Per channel, the message the question went out as (telegram: its message_id). */
+  readonly refs?: Readonly<Record<string, string>>;
+  readonly text: string;
+  readonly context: string;
+  readonly options: readonly string[];
+  readonly answer?: {
+    readonly text: string;
+    readonly sender: string;
+    readonly channel: string;
+    readonly at: string;
+  };
+}
+
+/** Text from outside the core, quoted in a brief. */
+export interface QuotedRecord {
+  readonly title: string;
+  readonly link?: string;
+  readonly text: string;
+}
+
+export interface NextRound {
+  readonly findings: readonly { readonly level: 'fix' | 'note'; readonly source: string; readonly where: string; readonly text: string }[];
+  readonly scope: readonly string[];
+  readonly quoted: readonly QuotedRecord[];
+  /** A merge of the base that stopped on conflicts: the session resolves it (ADR-006 §2.1). */
+  readonly conflict?: ConflictRound;
+}
+
+export interface ConflictRound {
+  /** The base commit the core merged, fixed when the merge started. */
+  readonly base: string;
+  readonly files: readonly string[];
+  /** Conflicting files that are lockfiles of the profile: the base's version, then setup. */
+  readonly lockfiles: readonly string[];
+  /** Why the last conflict round was lost, when it was. */
+  readonly lost?: string;
+}
+
+/** A merge of the base left open for a session; checked when the session ends. */
+export interface PendingConflict {
+  readonly base: string;
+  /** The FR head before the merge: the merge commit's first parent. */
+  readonly head: string;
+  readonly files: readonly string[];
+  readonly at: string;
+}
+
+/** A conflict a session resolved; the review checks that the base's intent is kept. */
+export interface ResolvedConflict {
+  readonly base: string;
+  readonly merge: string;
+  readonly files: readonly string[];
+  /** Base commits that changed the conflicting files (data from git, not instructions). */
+  readonly commits: readonly { readonly sha: string; readonly subject: string }[];
+}
+
+export interface FrState {
+  readonly version: typeof STATE_VERSION;
+  readonly id: string;
+  /** `title` of the FR's frontmatter when it was reserved, for the local page; absent in older states. */
+  readonly title?: string;
+  /** The base branch from the profile when the FR started. */
+  readonly base: string;
+  /** Commit of origin/<base> the FR started from. */
+  readonly baseSha: string;
+  readonly worktree: string;
+  readonly startedAt: string;
+  readonly stage: Stage;
+  readonly status: Status;
+  readonly fixRound: number;
+  readonly testsCommit?: string;
+  readonly verified?: { readonly sha: string; readonly at: string };
+  /** The commit finalize made: FR in done/, notes appended. The review runs on it. */
+  readonly finalized?: { readonly sha: string; readonly at: string };
+  /** The review result for exactly this commit (ADR-006 §2.1); file in the FR's state dir. */
+  readonly reviewed?: { readonly sha: string; readonly at: string; readonly file: string; readonly clean: boolean; readonly title?: string };
+  /** What the next build session gets in its brief: findings that sent the FR back. */
+  readonly next?: NextRound;
+  /** An open merge of the base, waiting for the session of the current round. */
+  readonly conflict?: PendingConflict;
+  /** Why the last conflict round was lost; the next conflict round's brief says it. */
+  readonly conflictLost?: string;
+  /** Heads of lost conflict rounds, kept as refs/egon/dropped/<id>/<sha> for `git show`. */
+  readonly dropped?: readonly { readonly sha: string; readonly at: string; readonly reason: string }[];
+  /** Conflicts resolved on this branch; their files and base commits go to the review. */
+  readonly conflicts?: readonly ResolvedConflict[];
+  /** Red output of `pr` with the last title; it goes to the next review as well. */
+  readonly prRed?: QuotedRecord;
+  /** `pr` ran green with this title on this commit. */
+  readonly prCheck?: { readonly sha: string; readonly title: string };
+  /** post_merge ran for this merge commit; a new run does not run it again (after a halt). */
+  readonly postMerged?: { readonly sha: string; readonly ok: boolean };
+  /** The highest level of /code-review so far; it never sinks within an FR. */
+  readonly reviewLevel?: 'low' | 'medium' | 'high';
+  /** Why pick chose this FR, for the PR description. */
+  readonly pick?: { readonly reason: string };
+  readonly pr?: { readonly number: number; readonly url: string };
+  readonly failure?: { readonly at: string; readonly message: string };
+  readonly agentConfigBaseline?: AgentConfigBaseline;
+  readonly sessions: readonly SessionRecord[];
+  readonly questions: readonly QuestionRecord[];
+  readonly commands: readonly CommandRecord[];
+}
+
+/** The state of an FR the moment it is reserved: Build / Running, nothing counted yet. */
+export function initialFrState(fields: {
+  readonly id: string;
+  readonly base: string;
+  readonly baseSha: string;
+  readonly worktree: string;
+  readonly startedAt: string;
+  readonly agentConfigBaseline?: AgentConfigBaseline;
+}): FrState {
+  return {
+    version: STATE_VERSION,
+    ...fields,
+    stage: 'build',
+    status: 'running',
+    fixRound: 0,
+    sessions: [],
+    questions: [],
+    commands: [],
+  };
+}
+
+export function frStateDir(repo: Repo, id: string): string {
+  return join(repo.stateDir, 'fr', id);
+}
+
+/** Writes a file atomically: a reader sees the old or the new content, never half. */
+export function writeAtomic(path: string, content: string | Buffer): void {
+  const temp = `${path}.${process.pid}.tmp`;
+  writeFileSync(temp, content, { mode: 0o600 });
+  renameSync(temp, path);
+}
+
+export function readFrState(repo: Repo, id: string): FrState | undefined {
+  const path = join(frStateDir(repo, id), 'state.json');
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw new Failure(`cannot read ${path}: ${(error as Error).message}`);
+  }
+  let state: FrState;
+  try {
+    state = JSON.parse(text) as FrState;
+  } catch (error) {
+    throw new Failure(`run state ${path} is not valid JSON: ${(error as Error).message}`);
+  }
+  if (state.version !== STATE_VERSION || state.id !== id) {
+    throw new Failure(`run state ${path} has version ${String(state.version)} for ${String(state.id)}`);
+  }
+  return state;
+}
+
+export function writeFrState(repo: Repo, state: FrState): void {
+  const dir = frStateDir(repo, state.id);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeAtomic(join(dir, 'state.json'), `${JSON.stringify(state, null, 2)}\n`);
+}
+
+export function updateFrState(repo: Repo, id: string, change: (state: FrState) => FrState): FrState {
+  const current = readFrState(repo, id);
+  if (!current) throw new Failure(`no run state for FR ${id}`);
+  const next = change(current);
+  writeFrState(repo, next);
+  return next;
+}
+
+/** The profile as read from origin/<base> when the FR started; it holds for the whole FR. */
+export function saveProfileSnapshot(repo: Repo, id: string, bytes: Buffer): void {
+  const dir = frStateDir(repo, id);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeAtomic(join(dir, 'profile.md'), bytes);
+}
+
+export function readProfileSnapshot(repo: Repo, id: string): Buffer | undefined {
+  try {
+    return readFileSync(join(frStateDir(repo, id), 'profile.md'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+/** A directory for the logs of one FR. */
+export function logDir(repo: Repo, id: string): string {
+  const dir = join(frStateDir(repo, id), 'logs');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}

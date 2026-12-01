@@ -1,0 +1,51 @@
+// egon status [--json]
+//
+// Where egon stands in this repository, from the run state only (no fetch, no
+// GitHub): lock, halt, verify on the base, every FR with its stage and status, what it waits
+// for and how to go on. Read-only.
+import { parse } from '../args.ts';
+import { readBaseVerify } from '../base-verify.ts';
+import type { Command } from '../cli.ts';
+import { EXIT } from '../errors.ts';
+import { locateRepo } from '../repo.ts';
+import { frStates } from '../run.ts';
+import { readHalt, readLock } from '../runstate.ts';
+import type { FrState } from '../state.ts';
+
+function frLines(s: FrState): string[] {
+  const lines = [`FR ${s.id}: ${s.stage} / ${s.status}, fix round ${s.fixRound}${s.pr ? `, PR #${s.pr.number} ${s.pr.url}` : ''}`];
+  if (s.status === 'failed') lines.push(`  failed: ${s.failure?.message ?? ''}`, `  next: fix the cause, then egon resume ${s.id}`);
+  const open = s.questions.find((q) => !q.answer);
+  if (open) lines.push(`  question since ${open.askedAt}: ${open.text}`, '  next: answer in a channel; egon run waits for it');
+  if (s.status === 'waiting_approval') lines.push('  next: approve or merge the PR, then egon run');
+  const last = s.sessions.at(-1);
+  if (last) lines.push(`  last session: ${last.kind} ${last.id}, round ${last.round}, ${last.outcome ?? 'running or interrupted'}`);
+  return lines;
+}
+
+export const status: Command = {
+  name: 'status',
+  usage: 'status [--json]',
+  summary: 'show lock, halt, verify on the base and every FR in progress',
+  writes: false,
+  async run(ctx, args) {
+    const { flags } = parse('status', args, { json: { type: 'boolean' } }, { min: 0, max: 0 });
+    const repo = await locateRepo(ctx);
+    const lock = readLock(repo);
+    const halt = readHalt(repo);
+    const base = readBaseVerify(repo);
+    const frs = frStates(repo).filter((s) => s.status !== 'complete');
+    if (flags['json'] === true) {
+      ctx.out.print(JSON.stringify({ lock, halt, baseVerify: base, frs }, null, 2));
+      return EXIT.ok;
+    }
+    const lines = [
+      `lock: ${lock ? `'${lock.command}', pid ${lock.pid}, since ${lock.since}` : 'free'}`,
+      `halt: ${halt ? `since ${halt.at}: ${halt.reason} (egon resume)` : 'none'}`,
+      `verify on the base: ${base ? `${base.sha.slice(0, 7)} ${base.ok ? 'green' : `red (${base.ended}), ${base.log}`}` : 'not run yet'}`,
+      ...(frs.length === 0 ? ['no FR in progress'] : frs.flatMap(frLines)),
+    ];
+    ctx.out.print(lines.join('\n'));
+    return EXIT.ok;
+  },
+};

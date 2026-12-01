@@ -1,0 +1,180 @@
+// Blocking an FR (ADR-005 §2.2): a pull request of its own from origin/<base> that moves the FR
+// from ready/ to blocked/ under the same name and appends `## Blocked` with the reason, the
+// evidence and what it takes to go on; nothing else (ADR-005 §2.2). An open code PR is
+// closed with the reason as a comment (its commits stay reachable); the reservation fr/<id>
+// is deleted on origin; the local branch stays as fr/<id>-blocked-<n> until a person deletes it.
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { uncommitted } from '../checks/range.ts';
+import type { Ctx } from '../context.ts';
+import { Failure } from '../errors.ts';
+import { SECTION, type Fr } from '../fr.ts';
+import type { GitHub } from '../github/client.ts';
+import type { Profile } from '../profile.ts';
+import { fetchOrigin, type Repo } from '../repo.ts';
+import { appendEvent } from '../runstate.ts';
+import { frStateDir, readFrState, updateFrState } from '../state.ts';
+import { blockingStop } from '../stops.ts';
+import { appendSection, moveFile, quote, stageExact } from './files.ts';
+import { blockedPath } from './gate.ts';
+import type { PrRef } from './publish.ts';
+
+export interface BlockReason {
+  /** 1 to 11 (not 9), or fr-<n>. */
+  readonly condition: string;
+  /** What the session saw, in its words; quoted in the FR. */
+  readonly evidence: string;
+  /** What it takes to go on. */
+  readonly needed: string;
+}
+
+export interface BlockResult {
+  readonly pr: PrRef;
+  /** Head of the blocking PR. */
+  readonly sha: string;
+  readonly branch: string;
+  /** Local branch the FR's work stays on, if there was one. */
+  readonly keptBranch?: string;
+}
+
+export function blockedSection(reason: BlockReason): string {
+  return [
+    `## ${SECTION.blocked}`,
+    '',
+    `Stop condition ${reason.condition}: ${blockingStop(reason.condition)}.`,
+    '',
+    'Evidence:',
+    '',
+    quote(reason.evidence),
+    '',
+    'To go on:',
+    '',
+    quote(reason.needed),
+    '',
+  ].join('\n');
+}
+
+/** The next free number n for fr/<id>-blocked-<n>. */
+async function nextBlockedNumber(ctx: Ctx, repo: Repo, id: string): Promise<number> {
+  const out = await ctx.git.out(['for-each-ref', '--format=%(refname:short)', `refs/heads/fr/${id}-blocked-*`], { cwd: repo.main });
+  const used = out.split('\n').map((b) => Number(/-blocked-([0-9]+)$/.exec(b)?.[1] ?? 0));
+  return Math.max(0, ...used) + 1;
+}
+
+export async function block(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, fr: Fr, reason: BlockReason): Promise<BlockResult> {
+  const id = fr.id;
+  const section = blockedSection(reason); // refuses unknown conditions before anything changes
+  const state = readFrState(repo, id);
+  const now = ctx.now();
+
+  if (state?.pr) {
+    await gh.call('POST', gh.path(`issues/${state.pr.number}/comments`), { body: `Blocked.\n\n${section}` }, [201]);
+    await gh.call('PATCH', gh.path(`pulls/${state.pr.number}`), { state: 'closed' });
+  }
+  const deleted = await gh.request('DELETE', gh.path(`git/refs/heads/fr/${id}`));
+  if (![204, 404, 422].includes(deleted.status)) throw new Failure(`deleting fr/${id} on origin: HTTP ${deleted.status}`);
+
+  // The FR's own work: the worktree goes when clean, the branch stays under another name.
+  let keptBranch: string | undefined;
+  const worktree = state?.worktree ?? join(repo.worktreesDir, id);
+  if (existsSync(worktree) && (await uncommitted(ctx, worktree)).length === 0) {
+    await ctx.git.out(['worktree', 'remove', worktree], { cwd: repo.main });
+  }
+  if (await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/fr/${id}`], { cwd: repo.main })) {
+    keptBranch = `fr/${id}-blocked-${await nextBlockedNumber(ctx, repo, id)}`;
+    if (existsSync(worktree)) {
+      await ctx.git.out(['branch', '-m', `fr/${id}`, keptBranch], { cwd: worktree });
+    } else {
+      await ctx.git.out(['branch', '-m', `fr/${id}`, keptBranch], { cwd: repo.main });
+    }
+  }
+
+  // The blocking PR, from the base.
+  await fetchOrigin(ctx, repo, await gh.gitEnv());
+  const branch = `fr/${id}-block`;
+  const blockTree = join(repo.worktreesDir, `${id}-block`);
+  if (existsSync(blockTree)) throw new Failure(`the worktree ${blockTree} exists already`);
+  await ctx.git.out(['worktree', 'add', '--quiet', '-B', branch, blockTree, `origin/${profile.base}`], { cwd: repo.main });
+  const target = blockedPath(fr, profile);
+  await moveFile(ctx, blockTree, fr.path, target);
+  await stageExact(ctx, blockTree, target, appendSection(fr.bytes, section));
+  await ctx.git.out(['commit', '--quiet', '--no-verify', '-m', `chore(fr): block ${id}`], { cwd: blockTree });
+  const sha = await ctx.git.out(['rev-parse', 'HEAD'], { cwd: blockTree });
+  // Never a force push: a leftover branch of that name on origin is for a person to look at.
+  const pushed = await ctx.git.run(['push', '--quiet', '--no-follow-tags', 'origin', `HEAD:refs/heads/${branch}`], {
+    cwd: blockTree,
+    env: await gh.gitEnv(),
+    timeoutMs: 300_000,
+  });
+  if (pushed.code !== 0) throw new Failure(`push of ${branch} failed: ${pushed.stderr.trim()}`);
+  const created = await gh.call<{ number: number; html_url: string }>(
+    'POST',
+    gh.path('pulls'),
+    { title: `chore(fr): block ${id}`, head: branch, base: profile.base, body: section },
+    [201],
+  );
+  const pr = { number: created.number, url: created.html_url };
+
+  if (state) {
+    updateFrState(repo, id, (s) => ({
+      ...s,
+      status: 'blocked',
+      failure: { at: now.toISOString(), message: `stop condition ${reason.condition}` },
+    }));
+  }
+  writeBlockState(repo, id, { pr, sha, branch, worktree: blockTree, condition: reason.condition, ...(keptBranch ? { keptBranch } : {}) });
+  appendEvent(repo, now, { event: 'blocked', fr: id, detail: `stop condition ${reason.condition}; ${pr.url}` });
+  return { pr, sha, branch, ...(keptBranch ? { keptBranch } : {}) };
+}
+
+/** What the core needs to merge and clean up the blocking PR; next to the FR's state. */
+export interface BlockState {
+  readonly pr: PrRef;
+  readonly sha: string;
+  readonly branch: string;
+  readonly worktree: string;
+  readonly condition: string;
+  readonly keptBranch?: string;
+}
+
+
+export function writeBlockState(repo: Repo, id: string, block: BlockState): void {
+  const dir = frStateDir(repo, id);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(dir, 'block.json'), `${JSON.stringify(block, null, 2)}\n`, { mode: 0o600 });
+}
+
+export function readBlockState(repo: Repo, id: string): BlockState | undefined {
+  try {
+    return JSON.parse(readFileSync(join(frStateDir(repo, id), 'block.json'), 'utf8')) as BlockState;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw new Failure(`block state of FR ${id} cannot be read: ${(error as Error).message}`);
+  }
+}
+
+/**
+ * After the blocking PR is merged: remove its worktree and branches, and move the FR's run
+ * state aside, so that the FR starts afresh when a person moves it back to ready/ (ADR-005 §2.2).
+ */
+export async function finishBlock(ctx: Ctx, repo: Repo, gh: GitHub, id: string): Promise<void> {
+  const b = readBlockState(repo, id);
+  if (!b) throw new Failure(`FR ${id} has no blocking PR in the run state`);
+  if (existsSync(b.worktree)) {
+    if ((await uncommitted(ctx, b.worktree)).length > 0) throw new Failure(`worktree ${b.worktree} has uncommitted changes; not removed`);
+    await ctx.git.out(['worktree', 'remove', b.worktree], { cwd: repo.main });
+  }
+  if (await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/${b.branch}`], { cwd: repo.main })) {
+    await ctx.git.out(['branch', '-D', b.branch], { cwd: repo.main });
+  }
+  const deleted = await gh.request('DELETE', gh.path(`git/refs/heads/${b.branch}`));
+  if (![204, 404, 422].includes(deleted.status)) throw new Failure(`deleting ${b.branch} on origin: HTTP ${deleted.status}`);
+  // Same number as the kept branch, so state and work belong together; else the next free one.
+  const dir = frStateDir(repo, id);
+  const taken = readdirSync(join(dir, '..')).filter((name) => name.startsWith(`${id}-blocked-`));
+  const n = b.keptBranch ? (/-blocked-([0-9]+)$/.exec(b.keptBranch)?.[1] ?? '') : String(taken.length + 1);
+  const archive = `${dir}-blocked-${n}`;
+  if (existsSync(archive)) throw new Failure(`cannot archive the run state of FR ${id}: ${archive} exists`);
+  renameSync(dir, archive);
+  appendEvent(repo, ctx.now(), { event: 'block_finished', fr: id, detail: archive });
+}

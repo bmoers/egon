@@ -1,0 +1,155 @@
+# What's next
+
+As of 2026-12-02. egon is at the end of phase 1 (attended, serial); v0.1.1 is the first public
+release. The concept, its review and the decisions up to 2026-12-01 were worked out in an
+earlier private history; the decisions themselves are in the [ADRs](architecture/README.md), the
+facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
+
+---
+
+## 1. Where things stand
+
+### What v0.1.1 does
+
+- **The core** (`bin/egon`, TypeScript on Node ≥ 22.18, no build step, one vendored dependency):
+  `run` (the loop without a model), `status`, `resume`, `doctor`, and the steps it is made of:
+  `validate`, `next`, `reserve`, `block`, `finish`, `brief`, `exec`, `scope`, `weakening`,
+  `verify`, `finalize`, `merge-gate`, `merge`; `notify-test`, `telegram link`,
+  `app-key import`.
+- **FRs as files** in `docs/features/<status>/` (ADR-001, ADR-003): the profile and the FRs are
+  read from `origin/<base>`, never from a branch; reservation by creating `fr/<id>` on GitHub;
+  run state, lock, halt and `events.jsonl` under `<git common dir>/egon/`; worktrees under
+  `.egon/worktrees/`.
+- **Sessions** `pick`, `build`, `review` as `claude -p` with a JSON schema (ADR-002): deny rules
+  for `gh`, `git push`, `git tag`, `git remote`; isolated from the owner's Claude Code setup
+  (`--setting-sources project`, `--strict-mcp-config`, an own `CLAUDE_CONFIG_DIR`, no auto
+  memory); an environment the core builds anew, without a way to GitHub or a cloud; the core
+  checks the `init` event for foreign plugins, skills, agents and MCP servers.
+- **Testing and review** (ADR-004): the project's commands instead of frameworks; tests before
+  code; `verify` on the base once per base commit; review before the first push with
+  `/code-review` (level from the size of the diff) and `/security-review`, triaged against the
+  FR; fix rounds up to the limit.
+- **Merge** (ADR-006): the merge gate with code PRs and blocking PRs; squash with
+  `--match-head-commit`, never `--admin`; `merge: auto` only on a protected base with a required
+  check and the dismissal of stale approvals; `merge: manual` stops before the merge; a conflict
+  when catching up with the base is a fix round with a strict check of the merge commit; paths
+  under CODEOWNERS wait for a code owner's approval, which egon requests again after a dismissal.
+- **Identity** `user` (the owner's `gh` login) or `app` (a GitHub App: JWT in memory,
+  installation token per repository; `doctor` checks app, key fingerprint, installation,
+  permissions and the CI logs).
+- **Questions and channels** (ADR-008): a session asks, the core reaches the person and resumes
+  the same session with the answer. Channels `local` (a page on 127.0.0.1 on the design system,
+  with desktop notifications) and `telegram` (one bot per repository and machine, answers only
+  from the registered user).
+- **Metrics** per session from `modelUsage` (tokens, list price, duration), in the FR's
+  implementation notes and in the PR.
+- **Setup:** `/egon:setup` guides through `doctor`'s findings and acts only after a yes;
+  `/egon:status`, `/egon:run`; templates for `.claude/egon.md` and `.claude/egon.local.md`.
+
+### Checked live
+
+In the private sandbox `bmoers/egon-sandbox` (five small FRs: the normal path, a dependency, a
+question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md:
+
+- The live probes of the session flags, deny rules and isolation (`test/live/probes.ts`), last
+  63/63, also with the plugin pinned in the project settings.
+- Runs with `identity: user` and `identity: app`, questions over `local` and `telegram`, a
+  conflict round in a path under CODEOWNERS, an approval dismissed by a catch-up and requested
+  again.
+- A run with the target models (Sonnet for `pick`, Opus for `build` and `review`): all five FRs
+  as expected, 3.79 USD in total; single runs, not a general statement.
+- The release installed from its tag into the plugin cache: `doctor` without an error or a
+  warning, one FR built, reviewed and merged from the cache.
+
+### Not yet
+
+- **macOS only:** the Keychain and the notifications are macOS; no Linux, no Docker image.
+- **Attended only:** autonomous operation under its own macOS user is phase 3.
+- `test_env` is `none` only; `local`, `remote`, `up`, `down`, `env_url` and `uat` are refused.
+  The paths `builds` and `reviews` are `off` only.
+- No FRs written by egon itself (ADR-009 is not written), no design session (ADR-007 is
+  proposed), no parallel builds, no adapter for the `command` channel.
+- **The residual gap (H1):** in attended operation a session runs as the owner's macOS user. The
+  deny rules and the rebuilt environment close the direct ways to GitHub and the clouds, but
+  `git -C <dir> push`, `bash -c '…'` and plain `ssh` with `UseKeychain` get through, and a
+  session can reach whatever the owner's user can reach, on that whole machine. Only a separate
+  user closes it (ADR-002 §2.5).
+- The update of a project to a new tag (`claude plugin marketplace update`,
+  `claude plugin update`) is checked live with the next release.
+
+### Open on the dashboard
+
+The local page leaves out what the run state does not hold yet. Four FRs describe the next
+steps; they stay in `docs/features/draft/` until egon has built FRs on its first real project:
+
+| Missing                               | Today                                        | Way                                                       |
+| ------------------------------------- | -------------------------------------------- | --------------------------------------------------------- |
+| Next step of a `blocked` FR           | only the badge and the PR; the notice has it | FR 0001: `stop` with `needed` and the PR in `FrState`     |
+| Link of the FR ID to its file         | the ID without a link                        | FR 0002: `path` in `FrState`, a link to `blob/<baseSha>/` |
+| Notices of earlier runs               | only those of this run                       | FR 0003: read from `events.jsonl` at the start            |
+| A question's context as one long line | the `pre` scrolls sideways                   | FR 0004: an egon-specific rule after `bundle.css`         |
+
+Closed without an FR (Boris, 2026-12-01): a run state "waiting" (the page lives only while
+`egon run` runs, so "Running" is right) and a hint per option (it would need the sessions'
+schema, the `build` skill and Telegram, so a decision on ADR-008). There is deliberately no
+approve or reject on the page: egon never approves.
+
+---
+
+## 2. Decisions
+
+| ADR | Topic                                          | Core                                                                                                                        | Status                 |
+| --- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| 001 | File-based workflow with stages and status     | folder = versioned status, branch `fr/<id>` = reservation, merge = deploy and complete; four values only in the run state   | Accepted               |
+| 002 | Orchestration: the core drives, sessions judge | `egon run` as a loop without a model; sessions `pick`, `build`, `review` as `claude -p`; deny rules; attended or autonomous | Accepted               |
+| 003 | Feature request as a file, storage and profile | `docs/features/<status>/NNNN-x.md`, syntax of `touches`, profile from `origin/<base>`, limits                               | Accepted               |
+| 004 | Autonomous testing and independent review      | commands instead of frameworks, review before the first push, triage against the FR, the core checks, the session judges    | Accepted               |
+| 005 | Stop conditions, status and cleanup            | eleven general stops; status instead of a stop; `finish`, `resume`                                                          | Accepted               |
+| 006 | Merge, release and permissions                 | merge gate with three kinds of PR, `merge: auto` only with a protected base; GitHub App with "Workflows"                    | Accepted               |
+| 007 | Design in egon                                 | design system in `docs/design/`, Figma only in conversation, `design` replaces `build`                                      | Proposed, from phase 4 |
+| 008 | Questions and channels                         | the core as the messenger, `--resume` with the answer; adapters `local`, `telegram`, `command`                              | Accepted               |
+
+---
+
+## 3. Roadmap
+
+Each phase is usable on its own.
+
+### Phase 1: attended, serial (done with v0.1.1)
+
+The core, the three sessions, the channels `local` and `telegram`, `identity: user` and `app`,
+`doctor` and the setup skill; checked in the sandbox with the target models.
+
+### Phase 2: the first real projects
+
+- **egon.works first**, the website of egon (Astro): a required check in CI (build, drift
+  against egon's tag, internal links), a ruleset on `main` like the sandbox's (pull request, code
+  owner review, the required check strict, squash only, `dismiss_stale_reviews_on_push: true`, a
+  bypass only for the owner in the mode "pull requests only"), CODEOWNERS for the agent
+  configuration and the gates, the GitHub App, a profile through `/egon:setup`, and a test runner
+  so that FRs can have tests first. The first FRs there calibrate with `merge: manual`.
+- **Then the first client project:** `identity: app`, because waiting for a code owner's
+  approval needs a pull request that is not the owner's own (GitHub does not let anyone approve
+  their own); the ruleset with `dismiss_stale_reviews_on_push: true`, without which egon refuses
+  `merge: auto`; `merge: manual` for the first FRs.
+- Evaluate the metrics of the first FRs (cost, review findings); adjust limits and stop
+  conditions.
+- **ADR-009, FRs written by the agent**, and the command `report`.
+- The four draft FRs of the local page, built by egon on egon itself.
+
+### Phase 3: autonomous
+
+- **Prerequisite:** sessions run under their own macOS user; only the core reads the app's key
+  (ADR-002 §2.5). Key and Claude token as `file:<path>` with mode 0600, because the autonomous
+  user has no unlocked Keychain (ADR-006 §2.4).
+- `/egon:setup` on a dedicated Mac mini: user `egon`, Claude login (a token from
+  `claude setup-token` made under that user), launchd, the same GitHub App, the channel
+  Telegram; its own clone.
+
+### Phase 4: extensions
+
+- `test_env: local` and `remote`, `up`, `down`, `env_url`, `uat`.
+- A design session and a review against references (ADR-007).
+- Build in parallel, merge serially (ADR-002 §2.3).
+- A manifest flow for the GitHub App, if the checklist gets in the way.
+- A Docker image with its own ADR, when a Linux or cloud host comes up.

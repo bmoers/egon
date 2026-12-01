@@ -1,0 +1,166 @@
+// Where things are in the repository the core works on, and reading files at a ref.
+// The core reads the profile and FRs from origin/<base>, never from the working tree or an
+// FR branch (ADR-003 §2.2, ADR-004 §2.6).
+import { basename, dirname, join } from 'node:path';
+import type { Ctx } from './context.ts';
+import { Failure, UsageError } from './errors.ts';
+import { parseProfile, PROFILE_PATH, type Profile } from './profile.ts';
+
+export interface Repo {
+  /** Top of the worktree the command runs in. */
+  readonly top: string;
+  /** The git common dir, shared by all worktrees. */
+  readonly commonDir: string;
+  /** The main checkout: the directory holding the common .git. */
+  readonly main: string;
+  /** Run state of egon (ADR-001 §2). */
+  readonly stateDir: string;
+  /** Worktrees of egon (not under .claude/worktrees/, which Claude Code cleans up). */
+  readonly worktreesDir: string;
+}
+
+export async function locateRepo(ctx: Ctx, cwd: string = ctx.config.cwd): Promise<Repo> {
+  const result = await ctx.git.run(
+    ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'],
+    { cwd },
+  );
+  if (result.code !== 0) throw new UsageError(`not inside a git repository: ${cwd}`);
+  const [commonDir = '', top = ''] = result.stdout.trim().split('\n');
+  if (basename(commonDir) !== '.git') {
+    throw new UsageError(`a bare repository is not supported: ${commonDir}`);
+  }
+  const main = dirname(commonDir);
+  // The core's git runs without the global config; author and committer of its own commits are
+  // the person's, read once from their settings for the main checkout.
+  const name = await ctx.git.userConfig('user.name', main);
+  const email = await ctx.git.userConfig('user.email', main);
+  if (name !== '' && email !== '') ctx.git.setIdentity({ name, email });
+  // The one setting carried over: the person's ignore patterns (macOS leaves .DS_Store files
+  // in worktrees). It changes what counts as untracked, never what is pushed or fetched.
+  const excludes = await ctx.git.userConfig('core.excludesFile', main, 'path');
+  if (excludes !== '') ctx.git.addConfig('core.excludesFile', excludes);
+  return {
+    top,
+    commonDir,
+    main,
+    stateDir: join(commonDir, 'egon'),
+    worktreesDir: join(main, '.egon', 'worktrees'),
+  };
+}
+
+/** Brings origin's branches up to date; prunes branches deleted there. */
+export async function fetchOrigin(ctx: Ctx, repo: Repo, env: Readonly<Record<string, string>> = {}): Promise<void> {
+  // Only origin, only branches: no tags (a person's fetch.pruneTags or fetch.all never applies).
+  const result = await ctx.git.run(['fetch', '--quiet', '--prune', '--no-tags', 'origin'], {
+    cwd: repo.main,
+    env,
+    timeoutMs: 120_000,
+  });
+  if (result.code !== 0) throw new Failure(`git fetch origin failed: ${result.stderr.trim()}`);
+}
+
+/** The branch origin's HEAD points to, asked from origin itself. */
+export async function originDefaultBranch(ctx: Ctx, repo: Repo): Promise<string> {
+  const out = await ctx.git.out(['ls-remote', '--symref', 'origin', 'HEAD'], {
+    cwd: repo.main,
+    timeoutMs: 60_000,
+  });
+  const branch = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(out)?.[1];
+  if (!branch) throw new Failure('origin does not say which branch its HEAD is');
+  return branch;
+}
+
+/**
+ * Reads files at refs in one git process. Keys are `<ref>:<path>`; a missing file maps to
+ * undefined.
+ */
+export async function readBlobs(
+  ctx: Ctx,
+  repo: Repo,
+  specs: readonly string[],
+): Promise<Map<string, Buffer | undefined>> {
+  const found = new Map<string, Buffer | undefined>();
+  if (specs.length === 0) return found;
+  for (const spec of specs) {
+    if (spec.includes('\n')) throw new Failure(`invalid object name: ${JSON.stringify(spec)}`);
+  }
+  const out = await ctx.git.bytes(['cat-file', '--batch'], {
+    cwd: repo.main,
+    input: `${specs.join('\n')}\n`,
+  });
+  let offset = 0;
+  for (const spec of specs) {
+    const end = out.indexOf(0x0a, offset);
+    if (end === -1) throw new Failure('git cat-file --batch: output ended early');
+    const header = out.subarray(offset, end).toString('utf8');
+    offset = end + 1;
+    if (header.endsWith(' missing') || header.endsWith(' ambiguous')) {
+      found.set(spec, undefined);
+      continue;
+    }
+    const match = /^[0-9a-f]+ (\w+) ([0-9]+)$/.exec(header);
+    if (!match) throw new Failure(`git cat-file --batch: unexpected header '${header}'`);
+    const size = Number(match[2]);
+    found.set(spec, match[1] === 'blob' ? Buffer.from(out.subarray(offset, offset + size)) : undefined);
+    offset += size + 1; // content and its trailing newline
+  }
+  return found;
+}
+
+export async function readAtRef(
+  ctx: Ctx,
+  repo: Repo,
+  ref: string,
+  path: string,
+): Promise<Buffer | undefined> {
+  return (await readBlobs(ctx, repo, [`${ref}:${path}`])).get(`${ref}:${path}`);
+}
+
+export interface BaseProfile {
+  readonly profile: Profile;
+  /** The ref everything is read from: `origin/<base>`. */
+  readonly ref: string;
+}
+
+async function profileAt(ctx: Ctx, repo: Repo, branch: string): Promise<Profile> {
+  const bytes = await readAtRef(ctx, repo, `origin/${branch}`, PROFILE_PATH);
+  if (!bytes) {
+    throw new UsageError(
+      `no ${PROFILE_PATH} on origin/${branch}; /egon:setup creates one from the template`,
+    );
+  }
+  return parseProfile(bytes.toString('utf8'), `origin/${branch}:${PROFILE_PATH}`);
+}
+
+/**
+ * Reads the profile from origin's default branch; if it names another base, from that
+ * branch, which must name itself (otherwise two branches disagree about the base).
+ */
+export async function loadBaseProfile(ctx: Ctx, repo: Repo): Promise<BaseProfile> {
+  const head = await originDefaultBranch(ctx, repo);
+  let profile = await profileAt(ctx, repo, head);
+  if (profile.base !== head) {
+    const named = profile.base;
+    profile = await profileAt(ctx, repo, named);
+    if (profile.base !== named) {
+      throw new UsageError(
+        `the profile on origin/${head} names base '${named}', but the profile there names '${profile.base}'`,
+      );
+    }
+  }
+  return { profile, ref: `origin/${profile.base}` };
+}
+
+/** Branches `fr/<id>` that exist on origin right now (the reservations, ADR-002 §2.3). */
+export async function remoteFrBranches(ctx: Ctx, repo: Repo): Promise<Set<string>> {
+  const out = await ctx.git.out(['ls-remote', '--heads', 'origin', 'refs/heads/fr/*'], {
+    cwd: repo.main,
+    timeoutMs: 60_000,
+  });
+  const ids = new Set<string>();
+  for (const line of out.split('\n')) {
+    const id = /\trefs\/heads\/fr\/([0-9]{4})$/.exec(line)?.[1];
+    if (id) ids.add(id);
+  }
+  return ids;
+}

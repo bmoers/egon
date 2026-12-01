@@ -1,0 +1,67 @@
+// egon run
+//
+// The loop of the core (ADR-002): works the queue until nothing can be taken or a state waits
+// for a person. Holds the lock of the repository the whole time; a lock whose process is gone
+// is taken over with a notice. Started by a person, or by launchd when autonomous (Phase 3).
+// The channels come from .claude/egon.local.md; the terminal always gets every notice,
+// in the language of the person (egon.local.md, else the profile).
+import { parse } from '../args.ts';
+import { ConsoleChannel, type Channel } from '../channels.ts';
+import type { Command } from '../cli.ts';
+import type { Ctx } from '../context.ts';
+import { EXIT } from '../errors.ts';
+import { connect } from '../github/identity.ts';
+import { messages, type Messages } from '../i18n.ts';
+import { loadLocal, type LocalSettings } from '../local.ts';
+import { LocalChannel } from '../local-channel.ts';
+import { loadBaseProfile, type Repo, locateRepo } from '../repo.ts';
+import { defaultDeps, runQueue, staleLock } from '../run.ts';
+import { processAlive, withLock } from '../runstate.ts';
+import { openTelegram } from '../telegram.ts';
+import { Keychain } from '../wrap/keychain.ts';
+
+/** The person's language: egon.local.md, else the profile on the base as it is now. */
+export async function personMessages(ctx: Ctx, repo: Repo, settings: LocalSettings): Promise<Messages> {
+  if (settings.language) return messages(settings.language);
+  try {
+    return messages((await loadBaseProfile(ctx, repo)).profile.language);
+  } catch {
+    return messages('en');
+  }
+}
+
+export const run: Command = {
+  name: 'run',
+  usage: 'run',
+  summary: 'work the queue: build, review, publish and merge FR by FR',
+  writes: true,
+  async run(ctx, args) {
+    parse('run', args, {}, { min: 0, max: 0 });
+    const repo = await locateRepo(ctx);
+    const stale = staleLock(repo, processAlive);
+    const settings = loadLocal(repo).settings;
+    const m = await personMessages(ctx, repo, settings);
+    const channels: Channel[] = [new ConsoleChannel(ctx, m)];
+    let local: LocalChannel | undefined;
+    if (settings.localChannel) {
+      local = new LocalChannel(ctx, repo, { ...(settings.localChannel.port === undefined ? {} : { port: settings.localChannel.port }), notify: settings.localChannel.notify, m });
+      channels.push(local);
+    }
+    // A missing token or a wrong bot stops the run before it starts, not at the first question.
+    if (settings.telegram) channels.push(await openTelegram(ctx, repo, settings.telegram, m, new Keychain(ctx.config.env)));
+    try {
+      const result = await withLock(repo, 'run', ctx.now(), async () => {
+        if (local) {
+          // The URL holds the key: the terminal and the one `open location` on stdin get it.
+          ctx.out.print(`${m.localPage}: ${await local.start()}`);
+          await local.openPage().catch(() => undefined);
+        }
+        return runQueue(ctx, repo, defaultDeps(ctx, repo, channels, (profile) => connect(ctx, repo, profile), m), stale);
+      });
+      ctx.out.print(`run ended: ${result.end}: ${result.message}`);
+      return result.end === 'idle' || result.end === 'waiting_approval' ? EXIT.ok : result.end === 'refused' ? EXIT.refused : EXIT.failed;
+    } finally {
+      await local?.close();
+    }
+  },
+};

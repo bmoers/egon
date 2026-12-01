@@ -1,0 +1,210 @@
+// GitHub part 2: merge-gate, merge, post_merge, finish, on the fake GitHub.
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { verifyFr } from '../core/checks/verify.ts';
+import { Failure } from '../core/errors.ts';
+import { openFr, type FrContext } from '../core/frctx.ts';
+import { GitHub } from '../core/github/client.ts';
+import { parseProfile } from '../core/profile.ts';
+import { locateRepo } from '../core/repo.ts';
+import { readHalt } from '../core/runstate.ts';
+import { readFrState, updateFrState } from '../core/state.ts';
+import { finalize } from '../core/steps/finalize.ts';
+import { finish } from '../core/steps/finish.ts';
+import { mergeGate } from '../core/steps/gate.ts';
+import { merge } from '../core/steps/merge.ts';
+import { postMerge } from '../core/steps/post-merge.ts';
+import { publish } from '../core/steps/publish.ts';
+import { reserve } from '../core/steps/reserve.ts';
+import { testCtx } from './helpers/ctx.ts';
+import { FakeGitHub } from './helpers/fake-github.ts';
+import { frText, profileText } from './helpers/fr.ts';
+import { makeRepo } from './helpers/repo.ts';
+
+const FR = frText({ append: '' }).replace('## Owner checklist\n\nNone.\n', '## Owner checklist\n\nAfter the merge: protect main.\n');
+const PROFILE = profileText('commands:\n  setup: "true"\n  verify: test -f src/a.ts\n  post_merge: test -n "$EGON_MERGE_SHA"');
+
+/** Up to a published PR with a clean review and green CI on a protected base. */
+async function published(t: TestContext, profileSource = PROFILE) {
+  const repo = await makeRepo(t);
+  repo.write({ '.claude/egon.md': profileSource, 'docs/features/ready/0001-a-small-feature.md': FR });
+  await repo.commit('docs: profile and FR');
+  await repo.push();
+  appendFileSync(join(repo.work, '.git', 'info', 'exclude'), '.egon/\n');
+  const fake = new FakeGitHub(repo.origin, repo.env);
+  fake.protection = { protected: true, requiredChecks: ['quality'] };
+  const ctx = testCtx({ cwd: repo.work, env: repo.env, gh: fake.runner });
+  const r = await locateRepo(ctx);
+  const gh = new GitHub(ctx, { owner: 'o', name: 'r' }, async () => undefined);
+  const profile = parseProfile(profileSource);
+
+  const reserved = await reserve(ctx, r, gh, profile, '0001');
+  assert.ok(reserved.reserved);
+  const wt = reserved.frc.worktree;
+  const commit = async (files: Record<string, string>, message: string) => {
+    for (const [p, c] of Object.entries(files)) {
+      const full = join(wt, p);
+      await repo.git.out(['-C', wt, 'status'], { cwd: wt });
+      const { mkdirSync } = await import('node:fs');
+      mkdirSync(join(full, '..'), { recursive: true });
+      writeFileSync(full, c);
+    }
+    await repo.git.out(['add', '--all'], { cwd: wt });
+    await repo.git.out(['commit', '--quiet', '-m', message], { cwd: wt });
+  };
+  await commit({ 'src/a.test.ts': 'x\n' }, 'test: add tests');
+  await commit({ 'src/a.ts': 'export const a = 1;\n' }, 'feat: add a');
+  assert.deepEqual((await verifyFr(ctx, await openFr(ctx, '0001', r))).findings, []);
+  const fin = await finalize(ctx, await openFr(ctx, '0001', r));
+  updateFrState(r, '0001', (s) => ({ ...s, reviewed: { sha: fin.sha, at: 'x', file: 'review-1.json', clean: true } }));
+  const frc = await openFr(ctx, '0001', r);
+  const pr = await publish(ctx, frc, gh, { title: 'feat: a small feature', body: '1 → src/a.test.ts', comment: 'no findings' });
+  fake.checks.set(fin.sha, [{ name: 'quality' }, { name: 'security' }]);
+  const input = { kind: 'code' as const, number: pr.number, head: fin.sha, fr: frc.fr, profile, state: readFrState(r, '0001') };
+  return { repo, fake, ctx, r, gh, profile, frc, pr, head: fin.sha, input, commit };
+}
+
+const quick = { sleep: async () => {}, pollSeconds: 0 };
+
+test('the whole way: gate ok, squash merge with the core message, post_merge, finish', async (t) => {
+  const w = await published(t);
+  const outcome = await merge(w.ctx, w.r, w.gh, w.input, 'Completes feature request 0001.');
+  assert.equal(outcome.merged, true);
+  assert.ok(outcome.merged);
+  const main = await w.fake.refSha('refs/heads/main');
+  assert.equal(main, outcome.sha);
+  const message = await w.fake.git.out(['log', '-1', '--format=%B', 'main'], { cwd: w.repo.origin });
+  assert.equal(message, 'feat: a small feature (#1)\n\nCompletes feature request 0001.');
+  const mergeCall = w.fake.calls.find((c) => c.args[1] === 'merge');
+  assert.ok(mergeCall?.args.includes('--match-head-commit'));
+  assert.ok(!mergeCall?.args.includes('--admin'));
+
+  w.fake.checks.set(outcome.sha, [{ name: 'quality' }, { name: 'release' }]);
+  const frc = await openFr(w.ctx, '0001', w.r);
+  assert.deepEqual(await postMerge(w.ctx, frc, w.gh, outcome.sha, quick), { ok: true });
+
+  const done = await finish(w.ctx, w.r, w.gh, w.profile, '0001');
+  assert.equal(done.ownerChecklist, 'After the merge: protect main.');
+  assert.equal(existsSync(frc.worktree), false);
+  assert.equal(await w.fake.refSha('refs/heads/fr/0001'), undefined);
+  assert.equal(await w.repo.git.ok(['rev-parse', '--verify', '--quiet', 'refs/heads/fr/0001'], { cwd: w.repo.work }), false);
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+});
+
+test('merge: manual, or an unprotected base, means waiting for a person, after a passing gate', async (t) => {
+  const w = await published(t, PROFILE.replace('commands:', 'merge: manual\ncommands:'));
+  const manual = await merge(w.ctx, w.r, w.gh, w.input, 'b');
+  assert.equal(manual.merged, false);
+  assert.ok(!manual.merged && manual.waitingApproval);
+  assert.match(manual.reason, /merge: manual/);
+
+  const v = await published(t);
+  v.fake.protection = { protected: true, requiredChecks: [] };
+  const unprotected = await merge(v.ctx, v.r, v.gh, v.input, 'b');
+  assert.ok(!unprotected.merged && unprotected.waitingApproval);
+  assert.match(unprotected.reason, /not protected with at least one required check/);
+  assert.equal(v.fake.prs[0]?.state, 'OPEN');
+});
+
+test('gate: red, pending, missing required check, no result', async (t) => {
+  const w = await published(t);
+  const gate = (required: string[] = ['quality']) => mergeGate(w.ctx, w.r, w.gh, { ...w.input, requiredChecks: required });
+  w.fake.checks.set(w.head, [{ name: 'quality' }, { name: 'security', conclusion: 'failure' }]);
+  assert.equal((await gate()).verdict, 'red');
+  w.fake.checks.set(w.head, [{ name: 'quality', status: 'in_progress', conclusion: null }]);
+  assert.equal((await gate()).verdict, 'wait_checks');
+  w.fake.checks.set(w.head, [{ name: 'security' }]);
+  assert.equal((await gate()).verdict, 'wait_checks');
+  w.fake.checks.set(w.head, [{ name: 'quality', conclusion: 'cancelled' }]);
+  assert.equal((await gate()).verdict, 'no_result');
+  w.fake.checks.set(w.head, [{ name: 'quality' }]);
+  assert.equal((await gate()).verdict, 'ok');
+});
+
+test('gate: code owner pending, conflict, draft, wrong head, bad title, no review', async (t) => {
+  const w = await published(t);
+  const gate = (input = w.input) => mergeGate(w.ctx, w.r, w.gh, { ...input, requiredChecks: [] });
+  const pr = w.fake.prs[0];
+  assert.ok(pr);
+  pr.reviewDecision = 'REVIEW_REQUIRED';
+  assert.equal((await gate()).verdict, 'wait_approval');
+  pr.reviewDecision = '';
+  pr.mergeable = 'CONFLICTING';
+  assert.equal((await gate()).verdict, 'refused');
+  pr.mergeable = 'MERGEABLE';
+  pr.isDraft = true;
+  assert.equal((await gate()).verdict, 'refused');
+  pr.isDraft = false;
+  pr.title = 'Add a feature';
+  assert.match((await gate()).reasons.map((r) => r.message).join('\n'), /not a Conventional Commit/);
+  pr.title = 'feat: a small feature';
+  const unknown = await gate({ ...w.input, head: 'f'.repeat(40) });
+  assert.equal(unknown.verdict, 'refused');
+  assert.match(unknown.reasons.map((r) => r.message).join('\n'), /is not the checked commit[\s\S]*is not in this repository/);
+  const unreviewed = { ...w.input, state: { ...w.input.state!, reviewed: { sha: w.head, at: 'x', file: 'f', clean: false } } };
+  assert.match((await gate(unreviewed)).reasons.map((r) => r.message).join('\n'), /no review result without open findings/);
+  assert.equal((await gate()).verdict, 'ok');
+});
+
+test('gate: a base that moved on is "behind"; a path outside touches is refused', async (t) => {
+  const w = await published(t);
+  const gate = () => mergeGate(w.ctx, w.r, w.gh, { ...w.input, requiredChecks: [] });
+  w.repo.write({ 'NEWS.md': 'someone else\n' });
+  await w.repo.commit('docs: news');
+  await w.repo.push();
+  assert.equal((await gate()).verdict, 'behind');
+
+  const v = await published(t);
+  await v.commit({ 'lib/x.ts': 'y\n' }, 'feat: sneak');
+  const head = await v.repo.git.out(['rev-parse', 'HEAD'], { cwd: v.frc.worktree });
+  await v.repo.git.out(['push', '--quiet', 'origin', 'HEAD:refs/heads/fr/0001'], { cwd: v.frc.worktree });
+  v.fake.checks.set(head, [{ name: 'quality' }]);
+  const r = await mergeGate(v.ctx, v.r, v.gh, {
+    ...v.input,
+    head,
+    state: { ...v.input.state!, reviewed: { sha: head, at: 'x', file: 'f', clean: true } },
+    requiredChecks: [],
+  });
+  assert.equal(r.verdict, 'refused');
+  assert.match(r.reasons.map((x) => x.message).join('\n'), /lib\/x\.ts: outside touches/);
+});
+
+test('post_merge: red on the base halts the queue (stop condition 9); so does a red post_merge', async (t) => {
+  const w = await published(t);
+  const outcome = await merge(w.ctx, w.r, w.gh, w.input, 'b');
+  assert.ok(outcome.merged);
+  w.fake.checks.set(outcome.sha, [{ name: 'release', conclusion: 'failure' }]);
+  const frc = await openFr(w.ctx, '0001', w.r);
+  const red = await postMerge(w.ctx, frc, w.gh, outcome.sha, quick);
+  assert.equal(red.ok, false);
+  assert.match(readHalt(w.r)?.reason ?? '', /stop condition 9: red on main after the merge: release/);
+
+  const v = await published(t, PROFILE.replace('test -n "$EGON_MERGE_SHA"', 'exit 3'));
+  const o2 = await merge(v.ctx, v.r, v.gh, v.input, 'b');
+  assert.ok(o2.merged);
+  v.fake.checks.set(o2.sha, [{ name: 'quality' }]);
+  const r2 = await postMerge(v.ctx, await openFr(v.ctx, '0001', v.r), v.gh, o2.sha, quick);
+  assert.equal(r2.ok, false);
+  assert.match(readHalt(v.r)?.reason ?? '', /post_merge failed \(exit code 3\)/);
+});
+
+test('post_merge: a check without result is Failed, not a halt', async (t) => {
+  const w = await published(t);
+  const outcome = await merge(w.ctx, w.r, w.gh, w.input, 'b');
+  assert.ok(outcome.merged);
+  w.fake.checks.set(outcome.sha, [{ name: 'quality', conclusion: 'timed_out' }]);
+  await assert.rejects(postMerge(w.ctx, await openFr(w.ctx, '0001', w.r), w.gh, outcome.sha, quick), Failure);
+  assert.equal(readHalt(w.r), undefined);
+  assert.equal(readFrState(w.r, '0001')?.status, 'failed');
+});
+
+test('finish never removes a worktree with uncommitted changes', async (t) => {
+  const w = await published(t);
+  writeFileSync(join(w.frc.worktree, 'scratch.txt'), 'mine\n');
+  await assert.rejects(finish(w.ctx, w.r, w.gh, w.profile, '0001'), /uncommitted changes; not removed: \?\? scratch\.txt/);
+  assert.ok(existsSync(w.frc.worktree));
+});
+
+export type { FrContext };

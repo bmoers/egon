@@ -1,0 +1,293 @@
+// A GitHub stand-in for tests: answers the gh calls the core makes, from memory, and writes refs
+// and squash merges into the bare `origin` of a test repository, so git sees real branches.
+import { Git } from '../../core/wrap/git.ts';
+import type { RunResult, Runner } from '../../core/wrap/proc.ts';
+import { result } from './ctx.ts';
+
+export interface FakeCheck {
+  id?: number;
+  name: string;
+  status?: string;
+  conclusion?: string | null;
+  app?: string;
+}
+
+export interface FakePr {
+  number: number;
+  title: string;
+  body: string;
+  head: string;
+  base: string;
+  state: 'OPEN' | 'CLOSED' | 'MERGED';
+  isDraft: boolean;
+  mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
+  reviewDecision: '' | 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED';
+  mergeCommit: string | null;
+  comments: string[];
+  /** GitHub's merge state; derived when unset (BLOCKED while REVIEW_REQUIRED, else CLEAN). */
+  mergeStateStatus?: string;
+  /** Logins with an open review request. */
+  reviewRequests: string[];
+  latestReviews: { login: string; state: string }[];
+  /** How many more views answer UNKNOWN, as GitHub does while it computes. */
+  unknownViews: number;
+}
+
+export interface FakeCall {
+  readonly args: readonly string[];
+  readonly input?: string;
+  readonly token?: string;
+}
+
+export class FakeGitHub {
+  readonly origin: string;
+  readonly git: Git;
+  readonly prs: FakePr[] = [];
+  /** Check runs and statuses by commit sha. */
+  readonly checks = new Map<string, FakeCheck[]>();
+  /** The review decision a new PR starts with (REVIEW_REQUIRED: a code owner must approve). */
+  newPrReview: FakePr['reviewDecision'] = '';
+  /** Fields a new PR starts with, as a ruleset with code owners would set them. */
+  newPr: Partial<Pick<FakePr, 'mergeStateStatus' | 'reviewRequests' | 'latestReviews' | 'unknownViews'>> = {};
+  /** Throws for a gh call it matches: an unexpected error in that step. */
+  failOn: ((args: readonly string[]) => boolean) | undefined;
+  /** Check runs of a commit that has none of its own in `checks`. */
+  defaultChecks: FakeCheck[] = [];
+  readonly statuses = new Map<string, { context: string; state: string }[]>();
+  readonly jobLogs = new Map<number, string>();
+  protection: { protected: boolean; requiredChecks: string[] } = { protected: false, requiredChecks: [] };
+  rules: { type: string; parameters?: unknown }[] | 'not-found' = [];
+  /** Review settings of the classic protection; undefined: none (404), 'forbidden': 403. */
+  reviewProtection: { require_code_owner_reviews?: boolean; dismiss_stale_reviews?: boolean } | 'forbidden' | undefined;
+  /** Status to answer for POST git/refs regardless of state, to simulate errors. */
+  forceRefStatus: number | undefined;
+  readonly calls: FakeCall[] = [];
+  /** Called before each answer to check runs; tests use it to let CI "finish". */
+  onChecksRead: ((sha: string, reads: number) => void) | undefined;
+  #checkReads = 0;
+
+  constructor(origin: string, env: Record<string, string>) {
+    this.origin = origin;
+    this.git = new Git('git', env);
+  }
+
+  readonly runner: Runner = async (_command, args, options = {}) => {
+    const token = options.env?.['GH_TOKEN'];
+    this.calls.push({ args, ...(options.input === undefined ? {} : { input: options.input }), ...(token ? { token } : {}) });
+    if (this.failOn?.(args)) throw new Error(`fake gh: injected failure in ${args.slice(0, 5).join(' ')}`);
+    if (args[0] === 'api') return this.#api(args, options.input);
+    if (args[0] === 'pr' && args[1] === 'view') return this.#prView(Number(args[2]));
+    if (args[0] === 'pr' && args[1] === 'merge') return this.#prMerge(args, options.input ?? '');
+    throw new Error(`fake gh: unsupported call ${args.join(' ')}`);
+  };
+
+  /** All REST calls as "METHOD path". */
+  restCalls(): string[] {
+    return this.calls.filter((c) => c.args[0] === 'api').map((c) => `${c.args[3]} ${c.args[4]}`);
+  }
+
+  async refSha(ref: string): Promise<string | undefined> {
+    const r = await this.git.run(['rev-parse', '--verify', '--quiet', ref], { cwd: this.origin });
+    return r.code === 0 ? r.stdout.trim() : undefined;
+  }
+
+  #answer(status: number, body: unknown): RunResult {
+    const text = typeof body === 'string' ? body : JSON.stringify(body);
+    const reason = status < 300 ? 'OK' : 'Error';
+    return result(`HTTP/2.0 ${status} ${reason}\nContent-Type: application/json\n\n${text}`, status < 400 ? 0 : 1);
+  }
+
+  async #api(args: readonly string[], input: string | undefined): Promise<RunResult> {
+    const method = args[3] ?? 'GET';
+    const full = args[4] ?? '';
+    const [path = '', query = ''] = full.split('?');
+    const params = new URLSearchParams(query);
+    const body = input ? (JSON.parse(input) as Record<string, unknown>) : {};
+    const page = Number(params.get('page') ?? '1');
+    if (method === 'GET' && path === 'user') return this.#answer(200, { login: 'owner' });
+    const m = /^repos\/[^/]+\/[^/]+\/(.*)$/.exec(path);
+    if (!m) return this.#answer(404, { message: 'Not Found' });
+    const rest = m[1] ?? '';
+
+    if (method === 'POST' && rest === 'git/refs') {
+      if (this.forceRefStatus !== undefined) return this.#answer(this.forceRefStatus, { message: 'forced' });
+      const ref = String(body['ref']);
+      if (await this.refSha(ref)) return this.#answer(422, { message: 'Reference already exists' });
+      await this.git.out(['update-ref', ref, String(body['sha'])], { cwd: this.origin });
+      return this.#answer(201, { ref });
+    }
+    const delRef = /^git\/refs\/(heads\/.+)$/.exec(rest);
+    if (method === 'DELETE' && delRef) {
+      const ref = `refs/${delRef[1]}`;
+      if (!(await this.refSha(ref))) return this.#answer(422, { message: 'Reference does not exist' });
+      await this.git.out(['update-ref', '-d', ref], { cwd: this.origin });
+      return this.#answer(204, '');
+    }
+    if (method === 'POST' && rest === 'pulls') {
+      const head = String(body['head']);
+      if (this.prs.some((p) => p.head === head && p.state === 'OPEN')) {
+        return this.#answer(422, { message: 'A pull request already exists' });
+      }
+      const pr: FakePr = {
+        number: this.prs.length + 1,
+        title: String(body['title']),
+        body: String(body['body'] ?? ''),
+        head,
+        base: String(body['base']),
+        state: 'OPEN',
+        isDraft: false,
+        mergeable: 'MERGEABLE',
+        reviewDecision: this.newPrReview,
+        mergeCommit: null,
+        comments: [],
+        reviewRequests: [],
+        latestReviews: [],
+        unknownViews: 0,
+        ...this.newPr,
+      };
+      this.prs.push(pr);
+      return this.#answer(201, { number: pr.number, html_url: this.#url(pr.number) });
+    }
+    if (method === 'GET' && rest === 'pulls') {
+      const head = (params.get('head') ?? '').split(':')[1];
+      const open = this.prs.filter((p) => p.state === 'OPEN' && p.head === head);
+      return this.#answer(200, open.map((p) => ({ number: p.number, html_url: this.#url(p.number) })));
+    }
+    const pull = /^pulls\/([0-9]+)$/.exec(rest);
+    if (method === 'PATCH' && pull) {
+      const pr = this.prs[Number(pull[1]) - 1];
+      if (!pr) return this.#answer(404, { message: 'Not Found' });
+      if (typeof body['title'] === 'string') pr.title = body['title'];
+      if (typeof body['body'] === 'string') pr.body = body['body'];
+      if (body['state'] === 'closed') pr.state = 'CLOSED';
+      return this.#answer(200, { number: pr.number });
+    }
+    const comment = /^issues\/([0-9]+)\/comments$/.exec(rest);
+    if (method === 'POST' && comment) {
+      const pr = this.prs[Number(comment[1]) - 1];
+      if (!pr) return this.#answer(404, { message: 'Not Found' });
+      pr.comments.push(String(body['body']));
+      return this.#answer(201, { id: pr.comments.length });
+    }
+    const runs = /^commits\/([0-9a-f]+)\/check-runs$/.exec(rest);
+    if (method === 'GET' && runs) {
+      const sha = runs[1] ?? '';
+      this.#checkReads += 1;
+      this.onChecksRead?.(sha, this.#checkReads);
+      const list = page > 1 ? [] : (this.checks.get(sha) ?? this.defaultChecks);
+      return this.#answer(200, {
+        total_count: list.length,
+        check_runs: list.map((c, i) => ({
+          id: c.id ?? 1000 + i,
+          name: c.name,
+          status: c.status ?? 'completed',
+          conclusion: c.conclusion === undefined ? 'success' : c.conclusion,
+          html_url: `https://github.test/runs/${c.id ?? 1000 + i}`,
+          app: { slug: c.app ?? 'github-actions' },
+        })),
+      });
+    }
+    const statuses = /^commits\/([0-9a-f]+)\/statuses$/.exec(rest);
+    if (method === 'GET' && statuses) {
+      const list = page > 1 ? [] : (this.statuses.get(statuses[1] ?? '') ?? []);
+      return this.#answer(200, list.map((s) => ({ ...s, target_url: 'https://ci.test' })));
+    }
+    const job = /^actions\/jobs\/([0-9]+)\/logs$/.exec(rest);
+    if (method === 'GET' && job) {
+      const log = this.jobLogs.get(Number(job[1]));
+      return log === undefined ? this.#answer(404, { message: 'Not Found' }) : this.#answer(200, log);
+    }
+    if (method === 'GET' && /^branches\/[^/]+\/protection\/required_pull_request_reviews$/.test(rest)) {
+      if (this.reviewProtection === 'forbidden') return this.#answer(403, { message: 'Resource not accessible by integration' });
+      return this.reviewProtection ? this.#answer(200, this.reviewProtection) : this.#answer(404, { message: 'Branch not protected' });
+    }
+    const reviewers = /^pulls\/([0-9]+)\/requested_reviewers$/.exec(rest);
+    if (method === 'POST' && reviewers) {
+      const pr = this.prs[Number(reviewers[1]) - 1];
+      if (!pr) return this.#answer(404, { message: 'Not Found' });
+      for (const login of (body['reviewers'] as string[] | undefined) ?? []) if (!pr.reviewRequests.includes(login)) pr.reviewRequests.push(login);
+      return this.#answer(201, { number: pr.number });
+    }
+    if (method === 'GET' && /^branches\/[^/]+$/.test(rest)) {
+      return this.#answer(200, {
+        protected: this.protection.protected,
+        ...(this.protection.protected
+          ? { protection: { enabled: true, required_status_checks: { contexts: this.protection.requiredChecks, checks: [] } } }
+          : { protection: { enabled: false } }),
+      });
+    }
+    if (method === 'GET' && /^rules\/branches\/[^/]+$/.test(rest)) {
+      return this.rules === 'not-found' ? this.#answer(404, { message: 'Not Found' }) : this.#answer(200, this.rules);
+    }
+    throw new Error(`fake gh: unsupported REST call ${method} ${full}`);
+  }
+
+  #url(n: number): string {
+    return `https://github.test/o/r/pull/${n}`;
+  }
+
+  async #prView(n: number): Promise<RunResult> {
+    const pr = this.prs[n - 1];
+    if (!pr) return result('', 1, `no pull requests found for ${n}`);
+    const headRefOid = (await this.refSha(`refs/heads/${pr.head}`)) ?? '';
+    const unknown = pr.unknownViews > 0;
+    if (unknown) pr.unknownViews -= 1;
+    return result(
+      JSON.stringify({
+        number: pr.number,
+        url: this.#url(pr.number),
+        state: pr.state,
+        isDraft: pr.isDraft,
+        title: pr.title,
+        body: pr.body,
+        baseRefName: pr.base,
+        headRefName: pr.head,
+        headRefOid,
+        mergeable: unknown ? 'UNKNOWN' : pr.mergeable,
+        reviewDecision: pr.reviewDecision,
+        mergeStateStatus: unknown ? 'UNKNOWN' : this.mergeState(pr),
+        reviewRequests: pr.reviewRequests.map((login) => ({ __typename: 'User', login })),
+        latestReviews: pr.latestReviews.map((r) => ({ author: { login: r.login }, state: r.state })),
+        mergeCommit: pr.mergeCommit ? { oid: pr.mergeCommit } : null,
+      }),
+    );
+  }
+
+  mergeState(pr: FakePr): string {
+    if (pr.state !== 'OPEN') return 'UNKNOWN';
+    return pr.mergeStateStatus ?? (pr.reviewDecision === 'REVIEW_REQUIRED' || pr.reviewDecision === 'CHANGES_REQUESTED' ? 'BLOCKED' : 'CLEAN');
+  }
+
+  /** A code owner approves: the request goes, GitHub no longer blocks. */
+  approve(n: number, login = 'owner'): void {
+    const pr = this.prs[n - 1];
+    if (!pr) throw new Error(`fake gh: no PR ${n}`);
+    pr.reviewRequests = pr.reviewRequests.filter((r) => r !== login);
+    pr.latestReviews = [...pr.latestReviews.filter((r) => r.login !== login), { login, state: 'APPROVED' }];
+    if (pr.reviewDecision !== '') pr.reviewDecision = 'APPROVED';
+    pr.mergeStateStatus = 'CLEAN';
+  }
+
+  /** Squash: the head's tree on top of the base, with the subject and body the core set. */
+  async #prMerge(args: readonly string[], body: string): Promise<RunResult> {
+    const pr = this.prs[Number(args[2]) - 1];
+    const flag = (name: string) => args[args.indexOf(name) + 1] ?? '';
+    if (!pr || pr.state !== 'OPEN') return result('', 1, 'pull request is not open');
+    if (!args.includes('--squash')) return result('', 1, 'fake: only squash');
+    if (this.mergeState(pr) === 'BLOCKED' && !args.includes('--admin')) {
+      return result('', 1, `X Pull request o/r#${pr.number} is not mergeable: the base branch policy prohibits the merge.`);
+    }
+    const headSha = await this.refSha(`refs/heads/${pr.head}`);
+    if (headSha !== flag('--match-head-commit')) return result('', 1, 'Head branch was modified');
+    const baseSha = (await this.refSha(`refs/heads/${pr.base}`)) ?? '';
+    const tree = await this.git.out(['rev-parse', `${headSha}^{tree}`], { cwd: this.origin });
+    const merged = await this.git.out(['commit-tree', tree, '-p', baseSha, '-F', '-'], {
+      cwd: this.origin,
+      input: `${flag('--subject')}\n\n${body}`,
+    });
+    await this.git.out(['update-ref', `refs/heads/${pr.base}`, merged, baseSha], { cwd: this.origin });
+    pr.state = 'MERGED';
+    pr.mergeCommit = merged;
+    return result('');
+  }
+}

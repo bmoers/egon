@@ -1,0 +1,320 @@
+// The project profile `.claude/egon.md` (ADR-003 §2.2). The core reads it from
+// origin/<base>, never from an FR branch or the working tree (see repo.ts).
+import { BASE_VARS, reservedName } from './env.ts';
+import { UsageError } from './errors.ts';
+import { splitFrontmatter } from './frontmatter.ts';
+import { touchesEntryProblem } from './touches.ts';
+import { isMap, parseYaml, type YamlValue } from './yaml.ts';
+
+export const PROFILE_PATH = '.claude/egon.md';
+
+/** From loose to strict (ADR-003 §2.2). */
+export const PERMISSION_MODES = ['bypassPermissions', 'auto', 'acceptEdits', 'dontAsk'] as const;
+export type PermissionMode = (typeof PERMISSION_MODES)[number];
+
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type Effort = (typeof EFFORTS)[number];
+
+export const ROLES = ['pick', 'build', 'review'] as const;
+export type Role = (typeof ROLES)[number];
+
+export const COMMAND_NAMES = [
+  'setup',
+  'verify',
+  'pr',
+  'up',
+  'down',
+  'env_url',
+  'uat',
+  'post_merge',
+  'report',
+] as const;
+export type CommandName = (typeof COMMAND_NAMES)[number];
+
+/** Commands that only make sense with a test environment (Phase 4). */
+const TEST_ENV_COMMANDS: readonly CommandName[] = ['up', 'down', 'env_url', 'uat'];
+
+export interface RoleSettings {
+  readonly model: string;
+  readonly effort: Effort;
+}
+
+/** Levels of /code-review the core may choose; never max or ultra (ADR-004 §2.6). */
+export const CODE_REVIEW_LEVELS = ['low', 'medium', 'high'] as const;
+export type CodeReviewLevel = (typeof CODE_REVIEW_LEVELS)[number];
+
+/**
+ * The level of /code-review: fixed, or `auto` by the size of the diff, counted without the
+ * features path and the lockfiles: up to lowMax lines low, up to mediumMax medium, above
+ * high (Boris, 01.12.2026).
+ */
+export interface ReviewSettings {
+  readonly codeReview: 'auto' | CodeReviewLevel;
+  readonly lowMax: number;
+  readonly mediumMax: number;
+}
+
+export interface Limits {
+  readonly fixRounds: number;
+  readonly sessionMinutes: number;
+  readonly commandMinutes: number;
+  readonly ciMinutes: number;
+  readonly postMergeMinutes: number;
+  readonly answerHours: number;
+}
+
+export interface Profile {
+  readonly base: string;
+  readonly paths: { readonly features: string; readonly builds: 'off'; readonly reviews: 'off' };
+  readonly testEnv: 'none';
+  readonly commands: Readonly<Record<CommandName, string>>;
+  readonly lockfiles: readonly string[];
+  readonly weakeningPatterns: readonly string[];
+  /** Names of variables profile commands and sessions get from the machine (env.ts). */
+  readonly envPass: readonly string[];
+  readonly merge: 'auto' | 'manual';
+  readonly identity: 'user' | 'app';
+  readonly language: string;
+  readonly permissionMode: PermissionMode;
+  readonly sessions: Readonly<Record<Role, RoleSettings>> & {
+    readonly buildAllowed: { readonly model: readonly string[]; readonly effort: readonly Effort[] };
+  };
+  readonly limits: Limits;
+  readonly review: ReviewSettings;
+  /** The text after the frontmatter: project instructions for the sessions. */
+  readonly instructions: string;
+}
+
+export const DEFAULT_SESSIONS: Readonly<Record<Role, RoleSettings>> = {
+  pick: { model: 'sonnet', effort: 'medium' },
+  build: { model: 'opus', effort: 'high' },
+  review: { model: 'opus', effort: 'high' },
+};
+
+const DEFAULT_LIMITS: Limits = {
+  fixRounds: 2,
+  sessionMinutes: 120,
+  commandMinutes: 30,
+  ciMinutes: 60,
+  postMergeMinutes: 30,
+  answerHours: 24,
+};
+
+/** Model names go to `claude --model` as one argument; never something that reads as a flag. */
+const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._[\]-]*$/;
+const BRANCH_NAME = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*\/$)[A-Za-z0-9._/-]+$/;
+
+/**
+ * Reads typed values out of a parsed YAML map and collects every problem, so one run of
+ * `validate` or `doctor` names all of them.
+ */
+export class Fields {
+  readonly problems: string[] = [];
+  readonly #source: string;
+
+  constructor(source: string) {
+    this.#source = source;
+  }
+
+  problem(key: string, message: string): void {
+    this.problems.push(`${this.#source}: ${key} ${message}`);
+  }
+
+  map(value: YamlValue | undefined, key: string, known: readonly string[]): Record<string, YamlValue> {
+    if (value === undefined || value === '') return {};
+    if (!isMap(value)) {
+      this.problem(key, 'must be a map');
+      return {};
+    }
+    for (const name of Object.keys(value)) {
+      if (!known.includes(name)) this.problem(key === '' ? name : `${key}.${name}`, 'is not a known key');
+    }
+    return value;
+  }
+
+  string(value: YamlValue | undefined, key: string, fallback: string): string {
+    if (value === undefined) return fallback;
+    if (typeof value !== 'string') {
+      this.problem(key, 'must be a string');
+      return fallback;
+    }
+    return value;
+  }
+
+  oneOf<T extends string>(
+    value: YamlValue | undefined,
+    key: string,
+    allowed: readonly T[],
+    fallback: T,
+  ): T {
+    if (value === undefined || value === '') return fallback;
+    if (typeof value === 'string' && (allowed as readonly string[]).includes(value)) return value as T;
+    this.problem(key, `must be one of ${allowed.join(', ')}`);
+    return fallback;
+  }
+
+  positiveInt(value: YamlValue | undefined, key: string, fallback: number): number {
+    if (value === undefined || value === '') return fallback;
+    if (typeof value === 'string' && /^[1-9][0-9]{0,5}$/.test(value)) return Number(value);
+    this.problem(key, 'must be a positive whole number');
+    return fallback;
+  }
+
+  stringList(value: YamlValue | undefined, key: string): string[] {
+    if (value === undefined || value === '') return [];
+    if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+      this.problem(key, 'must be a list of strings');
+      return [];
+    }
+    return value as string[];
+  }
+}
+
+export function parseProfile(text: string, source: string = PROFILE_PATH): Profile {
+  const { frontmatter, body } = splitFrontmatter(text, source);
+  const raw = parseYaml(frontmatter, source);
+  const f = new Fields(source);
+  const top = f.map(raw, '', [
+    'base',
+    'paths',
+    'test_env',
+    'commands',
+    'lockfiles',
+    'weakening_patterns',
+    'env_pass',
+    'merge',
+    'identity',
+    'language',
+    'permission_mode',
+    'sessions',
+    'limits',
+    'review',
+  ]);
+
+  const base = f.string(top['base'], 'base', 'main');
+  if (!BRANCH_NAME.test(base)) f.problem('base', 'is not a valid branch name');
+
+  const paths = f.map(top['paths'], 'paths', ['features', 'builds', 'reviews']);
+  const features = f.string(paths['features'], 'paths.features', 'docs/features');
+  const featuresProblem = touchesEntryProblem(features);
+  if (featuresProblem || features.endsWith('/')) {
+    f.problem('paths.features', featuresProblem ?? 'must not end with /');
+  }
+  for (const key of ['builds', 'reviews'] as const) {
+    const value = f.string(paths[key], `paths.${key}`, 'off');
+    if (value !== 'off') f.problem(`paths.${key}`, 'must be off: own evidence files come later');
+  }
+
+  const testEnv = f.string(top['test_env'], 'test_env', 'none');
+  if (testEnv !== 'none') {
+    f.problem('test_env', `${testEnv} is not built yet: only none (local and remote come in Phase 4)`);
+  }
+
+  const rawCommands = f.map(top['commands'], 'commands', COMMAND_NAMES);
+  const commands = {} as Record<CommandName, string>;
+  for (const name of COMMAND_NAMES) {
+    commands[name] = f.string(rawCommands[name], `commands.${name}`, '').trim();
+  }
+  for (const name of TEST_ENV_COMMANDS) {
+    if (commands[name] !== '') f.problem(`commands.${name}`, 'needs test_env local or remote (Phase 4)');
+  }
+
+  const lockfiles = f.stringList(top['lockfiles'], 'lockfiles');
+  for (const entry of lockfiles) {
+    const problem = touchesEntryProblem(entry) ?? (entry.endsWith('/') ? 'must be a file' : undefined);
+    if (problem) f.problem('lockfiles', `entry '${entry}' ${problem}`);
+  }
+
+  const weakeningPatterns = f.stringList(top['weakening_patterns'], 'weakening_patterns');
+  if (weakeningPatterns.some((p) => p.trim() === '')) {
+    f.problem('weakening_patterns', 'must not contain an empty pattern');
+  }
+
+  const envPass = f.stringList(top['env_pass'], 'env_pass');
+  for (const name of envPass) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) f.problem('env_pass', `'${name}' is not a variable name`);
+    else if ((BASE_VARS as readonly string[]).includes(name) || name.startsWith('LC_')) f.problem('env_pass', `${name} is passed anyway`);
+    else {
+      const reserved = reservedName(name);
+      if (reserved) f.problem('env_pass', `${name} ${reserved}`);
+    }
+  }
+
+  const merge = f.oneOf(top['merge'], 'merge', ['auto', 'manual'] as const, 'auto');
+  const identity = f.oneOf(top['identity'], 'identity', ['user', 'app'] as const, 'user');
+  const language = f.string(top['language'], 'language', 'en');
+  if (!/^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(language)) {
+    f.problem('language', 'must be a language code such as en or de-CH');
+  }
+  const permissionMode = f.oneOf(top['permission_mode'], 'permission_mode', PERMISSION_MODES, 'auto');
+
+  const rawSessions = f.map(top['sessions'], 'sessions', [...ROLES, 'build_allowed']);
+  const roleSettings = (role: Role): RoleSettings => {
+    const raw = f.map(rawSessions[role], `sessions.${role}`, ['model', 'effort']);
+    const fallback = DEFAULT_SESSIONS[role];
+    const model = f.string(raw['model'], `sessions.${role}.model`, fallback.model);
+    if (!MODEL_NAME.test(model)) f.problem(`sessions.${role}.model`, 'is not a model name');
+    return { model, effort: f.oneOf(raw['effort'], `sessions.${role}.effort`, EFFORTS, fallback.effort) };
+  };
+  const allowed = f.map(rawSessions['build_allowed'], 'sessions.build_allowed', ['model', 'effort']);
+  const allowedModels = f.stringList(allowed['model'], 'sessions.build_allowed.model');
+  for (const model of allowedModels) {
+    if (!MODEL_NAME.test(model)) f.problem('sessions.build_allowed.model', `'${model}' is not a model name`);
+  }
+  const allowedEfforts = f.stringList(allowed['effort'], 'sessions.build_allowed.effort');
+  for (const effort of allowedEfforts) {
+    if (!(EFFORTS as readonly string[]).includes(effort)) {
+      f.problem('sessions.build_allowed.effort', `'${effort}' is not one of ${EFFORTS.join(', ')}`);
+    }
+  }
+
+  const rawLimits = f.map(top['limits'], 'limits', [
+    'fix_rounds',
+    'session_minutes',
+    'command_minutes',
+    'ci_minutes',
+    'post_merge_minutes',
+    'answer_hours',
+  ]);
+  const limits: Limits = {
+    fixRounds: f.positiveInt(rawLimits['fix_rounds'], 'limits.fix_rounds', DEFAULT_LIMITS.fixRounds),
+    sessionMinutes: f.positiveInt(rawLimits['session_minutes'], 'limits.session_minutes', DEFAULT_LIMITS.sessionMinutes),
+    commandMinutes: f.positiveInt(rawLimits['command_minutes'], 'limits.command_minutes', DEFAULT_LIMITS.commandMinutes),
+    ciMinutes: f.positiveInt(rawLimits['ci_minutes'], 'limits.ci_minutes', DEFAULT_LIMITS.ciMinutes),
+    postMergeMinutes: f.positiveInt(rawLimits['post_merge_minutes'], 'limits.post_merge_minutes', DEFAULT_LIMITS.postMergeMinutes),
+    answerHours: f.positiveInt(rawLimits['answer_hours'], 'limits.answer_hours', DEFAULT_LIMITS.answerHours),
+  };
+
+  const rawReview = f.map(top['review'], 'review', ['code_review', 'low_max', 'medium_max']);
+  const review: ReviewSettings = {
+    codeReview: f.oneOf(rawReview['code_review'], 'review.code_review', ['auto', ...CODE_REVIEW_LEVELS] as const, 'auto'),
+    lowMax: f.positiveInt(rawReview['low_max'], 'review.low_max', 50),
+    mediumMax: f.positiveInt(rawReview['medium_max'], 'review.medium_max', 400),
+  };
+  if (review.lowMax >= review.mediumMax) f.problem('review.medium_max', 'must be greater than review.low_max');
+
+  const profile: Profile = {
+    base,
+    paths: { features, builds: 'off', reviews: 'off' },
+    testEnv: 'none',
+    commands,
+    lockfiles,
+    weakeningPatterns,
+    envPass,
+    merge,
+    identity,
+    language,
+    permissionMode,
+    sessions: {
+      pick: roleSettings('pick'),
+      build: roleSettings('build'),
+      review: roleSettings('review'),
+      buildAllowed: { model: allowedModels, effort: allowedEfforts as Effort[] },
+    },
+    limits,
+    review,
+    instructions: body.trim(),
+  };
+  if (f.problems.length > 0) throw new UsageError(f.problems.join('\n'));
+  return profile;
+}
