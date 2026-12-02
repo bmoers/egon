@@ -54,7 +54,7 @@ export async function reserve(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile
   writeFrState(repo, initialFrState({ id, base: profile.base, baseSha, worktree, startedAt: now.toISOString() }));
 
   const frc = await openFr(ctx, id, repo);
-  updateFrState(repo, id, (s) => ({ ...s, title: frc.fr.meta.title }));
+  updateFrState(repo, id, (s) => ({ ...s, title: frc.fr.meta.title, path: frc.fr.path }));
   const setup = await execProfileCommand(ctx, frc, 'setup');
   if (!setup.ok) {
     const message = `setup failed (${setup.ended}); log: ${setup.log}\n${tail(setup.output, 50)}`;

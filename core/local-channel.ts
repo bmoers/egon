@@ -17,7 +17,7 @@
 // else OSC 9 in a terminal that shows it (ghostty, iTerm, WezTerm), else osascript; the bell
 // always. A notification holds text from the core's catalog and an FR ID, never text from a
 // session; terminal-notifier opens the page without the token.
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -25,7 +25,7 @@ import { basename, join } from 'node:path';
 import { readBaseVerify } from './base-verify.ts';
 import type { AskedQuestion, Channel, ChannelAnswer, Notice } from './channels.ts';
 import type { Ctx } from './context.ts';
-import { dashboardPage, hintPage, notFoundPage, openQuestions, type PageFr, type PageNotice, type PageQuestion } from './dashboard.ts';
+import { dashboardPage, frFileUrl, hintPage, notFoundPage, openQuestions, type PageFr, type PageNotice, type PageQuestion, type PageSession } from './dashboard.ts';
 import { Failure } from './errors.ts';
 import { originRepoName } from './github/client.ts';
 import { MESSAGES, type Messages } from './i18n.ts';
@@ -33,8 +33,9 @@ import type { NotifyMethod } from './local.ts';
 import type { Repo } from './repo.ts';
 import { frStates } from './run.ts';
 import { parseProfile } from './profile.ts';
-import { readHalt } from './runstate.ts';
-import { readFrState, readProfileSnapshot } from './state.ts';
+import { readHalt, readWatch } from './runstate.ts';
+import { lastAction, runningSession } from './session-log.ts';
+import { readFrState, readProfileSnapshot, type FrState } from './state.ts';
 import { run as defaultRun, type RunResult, type Runner } from './wrap/proc.ts';
 
 /** Every answer of the page carries these (ADR-008 §2.2; Boris, 01.12.2026). */
@@ -379,7 +380,7 @@ export class LocalChannel implements Channel {
     if (req.method === 'GET' && path === '/') return this.#send(res, 200, 'text/html; charset=utf-8', this.#page());
     if (req.method === 'GET' && path === '/count') {
       const open = this.#openQuestions().length;
-      return this.#send(res, 200, 'application/json', JSON.stringify({ open, title: this.#m.page.title(open, this.#repoName), events: this.#events }));
+      return this.#send(res, 200, 'application/json', JSON.stringify({ open, title: this.#m.page.title(open, this.#repoName), events: this.#events, state: this.#stateVersion() }));
     }
     if (req.method === 'POST' && path === '/answer') {
       // Under `Referrer-Policy: no-referrer` a browser sends `Origin: null` with a form, so null
@@ -408,18 +409,61 @@ export class LocalChannel implements Channel {
 
   #questions(): PageQuestion[] {
     return [...this.#open.values()].map((o) => {
-      const title = this.#title(o.question.fr);
-      return { question: o.question, ...(title ? { title } : {}), ...(o.answer ? { answer: o.answer } : {}), ...(o.closed ? { answeredIn: o.closed } : {}) };
+      const state = this.#state(o.question.fr);
+      const frUrl = state ? frFileUrl(this.#repoUrl, state) : undefined;
+      return {
+        question: o.question,
+        ...(state?.title ? { title: state.title } : {}),
+        ...(frUrl ? { frUrl } : {}),
+        ...(o.answer ? { answer: o.answer } : {}),
+        ...(o.closed ? { answeredIn: o.closed } : {}),
+      };
     });
   }
 
-  /** The FR title reserve kept; none for an older run state or one that cannot be read. */
-  #title(id: string): string | undefined {
+  /** The run state of an FR; none when it cannot be read (an older or a broken one). */
+  #state(id: string): FrState | undefined {
     try {
-      return readFrState(this.#repo, id)?.title;
+      return readFrState(this.#repo, id);
     } catch {
       return undefined;
     }
+  }
+
+  /**
+   * Changes whenever something the page shows changes: stage, status, fix round, sessions and
+   * their last action, the halt, the watch, verify on the base. app.js reloads on a change, so a
+   * move from build to review shows without a notice (live, 2026-12-02: the page stood still).
+   */
+  #stateVersion(): string {
+    const frs = frStates(this.#repo).map((s) => {
+      const running = runningSession(s);
+      return [s.id, s.stage, s.status, s.fixRound, s.sessions.length, s.pr?.number, running?.id, running?.log ? lastAction(running.log) : undefined];
+    });
+    const base = readBaseVerify(this.#repo);
+    const text = JSON.stringify([frs, readHalt(this.#repo)?.at, readWatch(this.#repo)?.next, base?.sha, base?.ok]);
+    return createHash('sha256').update(text).digest('hex').slice(0, 16);
+  }
+
+  /** The running session of an FR for its card: model and effort from the frozen profile. */
+  #session(state: FrState): PageSession | undefined {
+    const running = runningSession(state);
+    if (!running) return undefined;
+    let model: string | undefined;
+    let effort: string | undefined;
+    try {
+      const bytes = readProfileSnapshot(this.#repo, state.id);
+      if (bytes) {
+        const sessions = parseProfile(bytes.toString('utf8')).sessions;
+        const kind = running.kind === 'pick' ? 'pick' : running.kind;
+        model = running.loaded?.model ?? sessions[kind].model;
+        effort = sessions[kind].effort;
+      }
+    } catch {
+      // Without the frozen profile the card shows the session without model and effort.
+    }
+    const action = running.log ? lastAction(running.log) : undefined;
+    return { kind: running.kind, startedAt: running.startedAt, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(action ? { action } : {}) };
   }
 
   /** Open: not answered, and the deadline not passed (then the core stops the FR). */
@@ -432,15 +476,20 @@ export class LocalChannel implements Channel {
       .filter((s) => s.status !== 'complete')
       .map((state) => {
         const fixRounds = this.#fixRounds(state.id);
-        return { state, ...(fixRounds === undefined ? {} : { fixRounds }) };
+        const frUrl = frFileUrl(this.#repoUrl, state);
+        const session = this.#session(state);
+        return { state, ...(fixRounds === undefined ? {} : { fixRounds }), ...(frUrl ? { frUrl } : {}), ...(session ? { session } : {}) };
       });
     const halt = readHalt(this.#repo);
+    // Only while this run holds the lock; the page lives no longer anyway.
+    const watch = readWatch(this.#repo);
     const base = readBaseVerify(this.#repo);
     return dashboardPage(
       {
         repo: this.#repoName,
         ...(this.#repoUrl ? { repoUrl: this.#repoUrl } : {}),
         ...(halt ? { halt } : {}),
+        ...(watch ? { watch } : {}),
         ...(base ? { base } : {}),
         questions: this.#questions(),
         frs,

@@ -106,6 +106,38 @@ export function clearHalt(repo: Repo): Halt | undefined {
   return halt;
 }
 
+/**
+ * While run watches (ADR-002 §2.3): why it waits and when it looks again. The local page shows
+ * it; nothing decides on it. Gone when the run goes on or ends.
+ */
+export interface Watch {
+  readonly since: string;
+  readonly next: string;
+  readonly end: string;
+  readonly message: string;
+}
+
+export function readWatch(repo: Repo): Watch | undefined {
+  try {
+    return JSON.parse(readFileSync(join(repo.stateDir, 'watch.json'), 'utf8')) as Watch;
+  } catch {
+    return undefined;
+  }
+}
+
+export function setWatch(repo: Repo, watch: Watch): void {
+  ensureStateDir(repo);
+  writeAtomic(join(repo.stateDir, 'watch.json'), `${JSON.stringify(watch, null, 2)}\n`);
+}
+
+export function clearWatch(repo: Repo): void {
+  try {
+    unlinkSync(join(repo.stateDir, 'watch.json'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+}
+
 export interface EventEntry {
   readonly event: string;
   readonly fr?: string;

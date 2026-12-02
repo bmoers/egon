@@ -74,11 +74,11 @@ A channel is an adapter that fulfills both. Which ones run is set in
 `.claude/egon.local.md` under `channels`; there may be several. A notice goes to
 all, and so does a question; the first valid answer counts.
 
-| Adapter    | What                                                                                                                                                                                           | Sender                                                                     |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `local`    | small page on `127.0.0.1`, served by the core: queue, stage and status per FR, fix rounds, PR, metrics, open questions with an answer field; desktop notifications through macOS (`osascript`) | the local macOS user                                                       |
-| `telegram` | bot with a token; question as a message, answer by long polling, without a public URL                                                                                                          | registered Telegram user ID                                                |
-| `command`  | own script: event or question as JSON on stdin; for `ask`, the answer as JSON on stdout; exit code 0 answer, 2 deadline passed, otherwise error                                                | what the script reports as sender, checked against the list in the profile |
+| Adapter    | What                                                                                                                                                                                                                                                                                                     | Sender                                                                     |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `local`    | small page on `127.0.0.1`, served by the core: queue, stage and status per FR, the FR's file on GitHub, fix rounds, PR, metrics, the session that runs now (model, effort, last action), whether the run watches, open questions with an answer field; desktop notifications through macOS (`osascript`) | the local macOS user                                                       |
+| `telegram` | bot with a token; question as a message, answer by long polling, without a public URL                                                                                                                                                                                                                    | registered Telegram user ID                                                |
+| `command`  | own script: event or question as JSON on stdin; for `ask`, the answer as JSON on stdout; exit code 0 answer, 2 deadline passed, otherwise error                                                                                                                                                          | what the script reports as sender, checked against the list in the profile |
 
 Slack, Google Chat, Signal or others come in as a `command` adapter, without touching the
 core.
@@ -131,7 +131,8 @@ Implementation (Boris, 2026-12-01):
   of open questions) is in a file of its own. Everything from sessions and FRs is escaped.
 - **Answer:** counts only for an open question and only once; the sender is the local
   macOS user.
-- The page lives only while `run` runs.
+- The page lives only while `run` runs; with watching (ADR-002 §2.3) that is as long as the run
+  waits for the next thing to do. It reloads when the run state changes (2026-12-02).
 
 Implementation of `telegram` (Boris, 2026-12-01):
 

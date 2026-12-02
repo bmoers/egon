@@ -27,7 +27,12 @@ export interface Messages {
   readonly seeStatus: string;
   readonly nothingToTake: string;
   readonly nothingToTakeWaiting: (waiting: string) => string;
+  /** FRs in ready/ that egon does not take, with why (egon next shows the same). */
+  readonly notTaken: (refused: string) => string;
+  readonly fixRefused: string;
   readonly moveToReady: string;
+  /** While run watches: what the person can do, and that egon takes it on its own. */
+  readonly watchingNext: string;
   readonly baseRed: (ref: string, sha: string, ended: string) => string;
   readonly fixBase: (base: string) => string;
   readonly seeStatusRunAgain: string;
@@ -76,7 +81,7 @@ export interface Messages {
 }
 
 /** A label for every status the page shows; never a status without one (docs/design/README.md). */
-export type PageStatus = Status | 'halted' | 'passing' | 'failing' | 'answered' | 'expired';
+export type PageStatus = Status | 'halted' | 'idle' | 'passing' | 'failing' | 'answered' | 'expired';
 
 export interface PageMessages {
   readonly title: (open: number, repo: string) => string;
@@ -100,6 +105,17 @@ export interface PageMessages {
   readonly verifyOn: string;
   readonly notRunYet: string;
   readonly haltedSince: string;
+  /** While run watches (ADR-002 §2.3). */
+  readonly watchingSince: string;
+  readonly nextLook: string;
+  /** The session that runs now on an FR card. */
+  readonly session: (kind: string) => string;
+  readonly effort: string;
+  readonly since: string;
+  readonly lastAction: string;
+  readonly follow: string;
+  /** Title of the link from the FR ID to its file on GitHub. */
+  readonly frFile: string;
   readonly haltNext: string;
   readonly answerBefore: string;
   /** Minutes from now, already rounded up: "in 38 min", "in 1 h 58 min". */
@@ -167,6 +183,7 @@ const PAGE_EN: PageMessages = {
   locale: 'en-GB',
   status: {
     running: 'Running',
+    idle: 'Watching',
     waiting_input: 'Waiting for input',
     waiting_approval: 'Waiting for approval',
     failed: 'Failed',
@@ -195,6 +212,14 @@ const PAGE_EN: PageMessages = {
   verifyOn: 'verify on',
   notRunYet: 'not run yet',
   haltedSince: 'Halted since',
+  watchingSince: 'Watching since',
+  nextLook: 'next look at GitHub',
+  session: (kind) => `${kind} session`,
+  effort: 'effort',
+  since: 'since',
+  lastAction: 'last',
+  follow: 'follow it in a terminal:',
+  frFile: 'the FR on GitHub',
   haltNext: 'Fix the base, then run egon resume.',
   answerBefore: 'Answer before',
   inTime: (m) => `in ${inParts(m, 'h', 'min')}`,
@@ -245,6 +270,7 @@ const PAGE_DE: PageMessages = {
   locale: 'de-CH',
   status: {
     running: 'Läuft',
+    idle: 'Wartet',
     waiting_input: 'Wartet auf Eingabe',
     waiting_approval: 'Wartet auf Freigabe',
     failed: 'Fehlgeschlagen',
@@ -273,6 +299,14 @@ const PAGE_DE: PageMessages = {
   verifyOn: 'verify auf',
   notRunYet: 'noch nicht gelaufen',
   haltedSince: 'Angehalten seit',
+  watchingSince: 'Wartet seit',
+  nextLook: 'nächster Blick auf GitHub',
+  session: (kind) => `Session ${kind}`,
+  effort: 'Effort',
+  since: 'seit',
+  lastAction: 'zuletzt',
+  follow: 'im Terminal mitlesen:',
+  frFile: 'der FR auf GitHub',
   haltNext: 'Die Basis reparieren, dann egon resume.',
   answerBefore: 'Antworten bis',
   inTime: (m) => `in ${inParts(m, 'Std.', 'Min.')}`,
@@ -339,7 +373,10 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     seeStatus: 'see egon status',
     nothingToTake: 'nothing to take',
     nothingToTakeWaiting: (w) => `nothing to take; waiting: ${w}`,
+    notTaken: (r) => `not taken: ${r}`,
+    fixRefused: 'fix the FR and merge the fix; egon validate shows why',
     moveToReady: 'move an FR to ready/ and start egon run again',
+    watchingNext: 'move an FR to ready/; egon is watching and takes it within a few minutes',
     baseRed: (ref, sha, ended) => `verify is red on ${ref} at ${sha} (${ended}); no FR starts`,
     fixBase: (base) => `fix ${base}; a new commit there runs verify again`,
     seeStatusRunAgain: 'see egon status; start egon run again',
@@ -414,7 +451,10 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     seeStatus: 'siehe egon status',
     nothingToTake: 'nichts zu nehmen',
     nothingToTakeWaiting: (w) => `nichts zu nehmen; wartet: ${w}`,
+    notTaken: (r) => `nicht genommen: ${r}`,
+    fixRefused: 'den FR korrigieren und die Korrektur mergen; egon validate zeigt, warum',
     moveToReady: 'einen FR nach ready/ legen und egon run neu starten',
+    watchingNext: 'einen FR nach ready/ legen; egon wartet und nimmt ihn in wenigen Minuten',
     baseRed: (ref, sha, ended) => `verify ist rot auf ${ref} bei ${sha} (${ended}); kein FR startet`,
     fixBase: (base) => `${base} reparieren; ein neuer Commit dort prüft verify neu`,
     seeStatusRunAgain: 'siehe egon status; egon run neu starten',

@@ -12,6 +12,8 @@ export interface RunOptions {
   readonly timeoutMs?: number;
   /** Time between SIGTERM and SIGKILL. */
   readonly killGraceMs?: number;
+  /** Each piece of stdout as it arrives, besides the whole in the result (a session's live log). */
+  readonly onStdout?: (chunk: Buffer) => void;
 }
 
 export interface RunResult {
@@ -76,7 +78,14 @@ export const run: Runner = (command, args, options = {}) =>
       reject(new Failure(`cannot run ${command}: no output pipes`));
       return;
     }
-    stdout.on('data', (chunk: Buffer) => out.push(chunk));
+    stdout.on('data', (chunk: Buffer) => {
+      out.push(chunk);
+      try {
+        options.onStdout?.(chunk);
+      } catch {
+        // A live copy that fails must not end the process; the result keeps everything.
+      }
+    });
     stderr.on('data', (chunk: Buffer) => err.push(chunk));
 
     child.on('error', (error: NodeJS.ErrnoException) => {

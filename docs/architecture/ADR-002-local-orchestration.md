@@ -6,7 +6,8 @@
 2026-12-01, decisions for the start of phase 1 (`docs/whats-next.md`);
 2026-12-01, isolation of the sessions and an env without GitHub access after the live probes
 (`test/live/probes.ts`);
-2026-12-01, the name `egon` (2.6)\
+2026-12-01, the name `egon` (2.6);
+2026-12-02, `run` watches instead of ending when there is nothing to do (2.3 no. 6)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon\
@@ -96,9 +97,14 @@ Decided by Boris for the first client project, here in general form:
 4. **Catching up** means: merging the base into the branch, never a rebase (ADR-006).
 5. **Later, phase 4:** build in parallel, merge serially; a wave contains only FRs whose
    `touches` do not overlap. Until then one instance of egon per repository.
-6. **End of a run** (Boris, 2026-12-01): `run` works through FR after FR until nothing is
-   eligible any more, and ends with a notice on a pending approval, a halt and `Failed`. On a
-   question it does not end but waits for the answer (ADR-008). `run` holds the lock as long
+6. **End of a run** (Boris, 2026-12-01; watching 2026-12-02): `run` works through FR after FR.
+   Where nothing is eligible, an FR waits for an approval or a merge, the base is red or a PR
+   was closed, it **watches**: it says so once, looks at GitHub again every two minutes, and goes
+   on by itself when something changed (a new FR in `ready/`, a merge, an approval, a new base
+   commit). It ends with a notice on a halt, on `Failed` and on a refusal, and with Ctrl-C.
+   Watching is the default; `watch: false` in `egon.local.md` or `egon run --once` ends the run
+   where it would wait, as before. On a question it does not end but waits for the answer
+   (ADR-008). While it watches, the local page says why and when it looks next. `run` holds the lock as long
    as it runs, also during a session, and checks after every session that the lock is still
    its own. A lock whose process is no longer alive is taken over with a notice.
 7. **Restart** (Boris, 2026-12-01): `run` always begins with a reconciliation: first `fetch`,

@@ -7,6 +7,8 @@ export interface ClaudeOptions {
   /** The complete environment of the session (claudeEnv in env.ts). */
   readonly env: Readonly<Record<string, string>>;
   readonly timeoutMs: number;
+  /** Each piece of stdout as it arrives: the session's log, written while it runs. */
+  readonly onStdout?: (chunk: Buffer) => void;
 }
 
 export class Claude {
@@ -23,6 +25,7 @@ export class Claude {
       cwd: options.cwd,
       env: options.env,
       timeoutMs: options.timeoutMs,
+      ...(options.onStdout ? { onStdout: options.onStdout } : {}),
     });
   }
 }

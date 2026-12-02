@@ -187,3 +187,22 @@ test('brief: prints the brief of the current session, also from inside it', asyn
   const none = testCtx({ cwd: s.w.worktree, env: s.w.repo.env });
   assert.equal(await main(['brief', '0002'], none), EXIT.usage);
 });
+
+test('the log grows while the session runs, and holds the output once', async (t) => {
+  let logPath = '';
+  let seenWhileRunning = '';
+  const s = await setup(t, {
+    answer: (call) => {
+      const text = stream(DONE);
+      const cut = text.indexOf('\n') + 1;
+      call.options.onStdout?.(Buffer.from(text.slice(0, cut)));
+      logPath = readFrState(s.w.r, '0001')?.sessions[0]?.log ?? '';
+      seenWhileRunning = readFileSync(logPath, 'utf8');
+      call.options.onStdout?.(Buffer.from(text.slice(cut)));
+      return text;
+    },
+  });
+  await runSession(s.ctx, s.start, { kind: 'build', repo: s.w.r, profile: s.frc.profile, frc: s.frc, round: 0, brief: s.brief, launch: { kind: 'start', sessionId: ID } });
+  assert.match(seenWhileRunning, /"subtype":"init"/, 'the init event is in the log before the session ends');
+  assert.equal(readFileSync(logPath, 'utf8'), stream(DONE), 'the whole output, once');
+});

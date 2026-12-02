@@ -148,6 +148,8 @@ export interface FrState {
   readonly id: string;
   /** `title` of the FR's frontmatter when it was reserved, for the local page; absent in older states. */
   readonly title?: string;
+  /** Path of the FR file on the base at reservation, for its link on the local page. */
+  readonly path?: string;
   /** The base branch from the profile when the FR started. */
   readonly base: string;
   /** Commit of origin/<base> the FR started from. */

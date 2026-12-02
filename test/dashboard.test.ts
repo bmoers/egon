@@ -1,0 +1,63 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { dashboardPage, frFileUrl, type DashboardData, type PageFr } from '../core/dashboard.ts';
+import { MESSAGES } from '../core/i18n.ts';
+import { initialFrState, type FrState } from '../core/state.ts';
+
+const NOW = new Date('2026-12-02T10:00:00Z');
+const SHA = 'abc1234def5678abc1234def5678abc1234def56';
+const state: FrState = {
+  ...initialFrState({ id: '0001', base: 'main', baseSha: SHA, worktree: '/w', startedAt: '2026-12-02T09:00:00Z' }),
+  title: 'Check the pages',
+  path: 'docs/features/ready/0001-check-the-pages.md',
+};
+
+function page(over: Partial<DashboardData> = {}, fr: Partial<PageFr> = {}): string {
+  const data: DashboardData = {
+    repo: 'o/r',
+    repoUrl: 'https://github.com/o/r',
+    questions: [],
+    frs: [{ state, ...fr }],
+    notices: [],
+    formKey: 'k',
+    version: '0.1.3',
+    host: '127.0.0.1:4000',
+    startedAt: '2026-12-02T09:00:00Z',
+    now: NOW,
+    mark: '<svg></svg>',
+    ...over,
+  };
+  return dashboardPage(data, MESSAGES.en);
+}
+
+test('the FR ID links its file on GitHub at the base it started from; without path or repoUrl it is text', () => {
+  const url = frFileUrl('https://github.com/o/r', state);
+  assert.equal(url, `https://github.com/o/r/blob/${SHA}/docs/features/ready/0001-check-the-pages.md`);
+  assert.ok(page({}, { frUrl: url }).includes(`<a class="id" id="fr-0001-id" href="${url}" title="the FR on GitHub">FR 0001</a>`));
+  assert.equal(frFileUrl(undefined, state), undefined);
+  assert.equal(frFileUrl('https://github.com/o/r', { ...state, path: undefined }), undefined);
+  assert.ok(!page().includes('/blob/'), 'no link without a URL');
+  assert.ok(page().includes('<span class="id" id="fr-0001-id">FR 0001</span>'));
+});
+
+test('the running session: kind, model, effort, since when, its last action and how to follow it', () => {
+  const html = page({}, { session: { kind: 'build', model: 'claude-opus-5-5', effort: 'high', startedAt: '2026-12-02T09:55:00Z', action: 'Bash: npm test <x>' } });
+  assert.match(html, /build session/);
+  assert.match(html, /<code>claude-opus-5-5<\/code>/);
+  assert.match(html, /effort high/);
+  assert.match(html, /last: <code>Bash: npm test &lt;x&gt;<\/code>/, 'escaped');
+  assert.match(html, /<code>egon watch 0001<\/code>/);
+  assert.ok(!page().includes('egon watch'), 'nothing without a running session');
+});
+
+test('watching: the header says so, with why and the next look; halted wins', () => {
+  const watch = { since: '2026-12-02T09:58:00Z', next: '2026-12-02T10:00:00Z', end: 'idle', message: 'nothing to take' };
+  const html = page({ watch });
+  assert.match(html, /Watching/);
+  assert.match(html, /Watching since/);
+  assert.match(html, /nothing to take/);
+  assert.match(html, /next look at GitHub/);
+  const halted = page({ watch, halt: { fr: '0001', reason: 'post_merge red', at: '2026-12-02T09:59:00Z' } });
+  assert.match(halted, /Halted since/);
+  assert.ok(!halted.includes('Watching since'));
+});

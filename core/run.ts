@@ -27,7 +27,7 @@ import { fetchOrigin, loadBaseProfile, remoteFrBranches, type Repo } from './rep
 import { changedLines, reviewLevel } from './review-level.ts';
 import { prBody, readReview, reviewComment, saveReview } from './review-result.ts';
 import { dropRound, resolutionProblem, resolved, startMerge } from './steps/conflict.ts';
-import { appendEvent, readHalt, readLock } from './runstate.ts';
+import { appendEvent, clearWatch, readHalt, readLock, setWatch } from './runstate.ts';
 import type { ReviewDone, StopReport } from './schemas.ts';
 import { runSession, settingsLocalPath, type RunStart, type SessionOutcome } from './session-run.ts';
 import { readFrState, updateFrState, type FrState, type NextRound, type PendingConflict, type SessionKind, type SessionRecord } from './state.ts';
@@ -48,6 +48,12 @@ export interface RunDeps {
   readonly m: Messages;
   readonly sleep: (ms: number) => Promise<void>;
   readonly pollSeconds: number;
+  /** Seconds between two looks at GitHub while run watches (ADR-002 §2.3). */
+  readonly watchSeconds: number;
+  /** One pass only, whatever egon.local.md says (egon run --once). */
+  readonly once?: boolean;
+  /** Tests: true ends the watch after a pause, as Ctrl-C does for a person. */
+  readonly stopWatching?: () => boolean;
   readonly newId: () => string;
   readonly connect: (profile: Profile) => Promise<GitHub>;
   readonly readToken: () => Promise<string>;
@@ -59,6 +65,7 @@ export function defaultDeps(ctx: Ctx, repo: Repo, channels: readonly Channel[], 
     m,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     pollSeconds: 30,
+    watchSeconds: 120,
     newId: () => randomUUID(),
     connect,
     readToken: async () => readClaudeToken(new Keychain(ctx.config.env), loadLocal(repo).settings, ctx.config.env['USER'] ?? ''),
@@ -85,6 +92,8 @@ type Driven = { readonly next: true } | { readonly next: false; readonly end: Ru
 const NEXT: Driven = { next: true };
 
 interface Run {
+  /** Every notice of the run goes here; while watching, a repeat of the last look is left out. */
+  readonly notify: (n: Notice) => Promise<void>;
   readonly ctx: Ctx;
   readonly repo: Repo;
   readonly deps: RunDeps;
@@ -132,9 +141,44 @@ interface Where {
   fr?: string;
 }
 
+/** Ends that watching waits out (Boris, 2026-12-02); halt, Failed and refusals still end the run. */
+const WATCHED: ReadonlySet<RunEnd> = new Set(['idle', 'waiting_approval', 'base_red', 'closed']);
+
+/**
+ * Notices while watching: a look at GitHub every few minutes finds the same state again, and the
+ * person hears about it once. A notice the look before sent is left out, until this look has
+ * sent something new: then what follows is news again.
+ */
+class QuietRepeats {
+  #before = new Set<string>();
+  #now = new Set<string>();
+  #changed = false;
+
+  repeated(n: Notice): boolean {
+    const key = `${n.event}|${n.fr ?? ''}|${n.line}`;
+    this.#now.add(key);
+    if (this.#changed || !this.#before.has(key)) {
+      this.#changed = true;
+      return false;
+    }
+    return true;
+  }
+
+  /** A look ended in a pause: its notices are the ones not to repeat in the next. */
+  pause(): void {
+    this.#before = this.#now;
+    this.#now = new Set();
+    this.#changed = false;
+  }
+}
+
 async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOver?: string): Promise<RunResult> {
-  const notify = (n: Notice) => notifyAll(ctx, repo, deps.channels, n);
+  const quiet = new QuietRepeats();
+  const notify = async (n: Notice) => {
+    if (!quiet.repeated(n)) await notifyAll(ctx, repo, deps.channels, n);
+  };
   const m = deps.m;
+  clearWatch(repo);
   if (lockTakenOver) await notify({ event: 'info', line: m.lockTakenOver(lockTakenOver), next: m.nothingToDo });
 
   const refusal = runRefusal(repo);
@@ -154,9 +198,23 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
 
   await fetchOrigin(ctx, repo);
   const { profile } = await loadBaseProfile(ctx, repo);
-  const run: Run = { ctx, repo, deps, start, gh: await deps.connect(profile) };
+  const run: Run = { notify, ctx, repo, deps, start, gh: await deps.connect(profile) };
 
-  for (;;) {
+  // Watching (ADR-002 §2.3): where the run would end with nothing to do now, it waits and looks
+  // again; undefined means go on, a result means end.
+  const watching = !deps.once && start.local.watch;
+  const settle = async (end: RunEnd, message: string): Promise<RunResult | undefined> => {
+    if (!watching || !WATCHED.has(end)) return { end, message };
+    const since = ctx.now();
+    const next = new Date(since.getTime() + deps.watchSeconds * 1000);
+    setWatch(repo, { since: since.toISOString(), next: next.toISOString(), end, message });
+    quiet.pause();
+    await deps.sleep(deps.watchSeconds * 1000);
+    clearWatch(repo);
+    return deps.stopWatching?.() ? { end, message } : undefined;
+  };
+
+  queue: for (;;) {
     await fetchOrigin(ctx, repo, await run.gh.gitEnv());
     const { profile: base, ref } = await loadBaseProfile(ctx, repo);
 
@@ -170,7 +228,11 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
         at.fr = id;
         const driven = await drive(run, id);
         delete at.fr;
-        if (!driven.next) return { end: driven.end, message: driven.message };
+        if (!driven.next) {
+          const ended = await settle(driven.end, driven.message);
+          if (ended) return ended;
+          continue queue;
+        }
       }
       // Merges and blocks changed origin: fetch again before the next choice.
       continue;
@@ -182,9 +244,15 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     const set = await loadFrSet(ctx, repo, ref, base);
     const view = queueView(set, await remoteFrBranches(ctx, repo));
     if (view.eligible.length === 0) {
-      const line = view.waiting.length > 0 ? m.nothingToTakeWaiting(view.waiting.map((w) => `${w.id} -> ${w.on.join(', ')}`).join('; ')) : m.nothingToTake;
-      await notify({ event: 'info', line, next: m.moveToReady });
-      return { end: 'idle', message: line };
+      const waitingLine = view.waiting.length > 0 ? m.nothingToTakeWaiting(view.waiting.map((w) => `${w.id} -> ${w.on.join(', ')}`).join('; ')) : m.nothingToTake;
+      // An FR in ready/ that egon refuses is named with why, not hidden behind nothing to take
+      // (live, 2026-12-02: an FR with design waited without a word).
+      const refused = view.refused.map((x) => `${x.id} (${x.problems.map((p) => p.replace(`${x.path}: `, '')).join('; ')})`).join(', ');
+      const line = refused ? `${waitingLine}; ${m.notTaken(refused)}` : waitingLine;
+      await notify({ event: 'info', line, next: refused ? m.fixRefused : watching ? m.watchingNext : m.moveToReady });
+      const ended = await settle('idle', line);
+      if (ended) return ended;
+      continue;
     }
 
     const baseSha = await ctx.git.out(['rev-parse', ref], { cwd: repo.main });
@@ -192,7 +260,9 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     if (!verified.ok) {
       const line = m.baseRed(ref, baseSha.slice(0, 7), verified.ended);
       await notify({ event: 'failed', line, next: m.fixBase(base.base), path: verified.log });
-      return { end: 'base_red', message: line };
+      const ended = await settle('base_red', line);
+      if (ended) return ended;
+      continue;
     }
 
     const picked = await choose(run, base, ref, view.eligible);
@@ -253,7 +323,7 @@ function setFailed(run: Run, id: string, message: string): Driven {
 
 async function fail(run: Run, id: string, message: string): Promise<Driven> {
   const driven = setFailed(run, id, message);
-  await notifyAll(run.ctx, run.repo, run.deps.channels, { event: 'failed', fr: id, line: message, next: run.deps.m.fixThenResume(id) });
+  await run.notify({ event: 'failed', fr: id, line: message, next: run.deps.m.fixThenResume(id) });
   return driven;
 }
 
@@ -267,7 +337,7 @@ export async function drive(run: Run, id: string): Promise<Driven> {
     if (!state) {
       // A branch on origin without run state (ADR-001 §2): nothing is set to zero.
       const message = run.deps.m.stateMissing(id);
-      await notifyAll(ctx, repo, run.deps.channels, { event: 'failed', fr: id, line: message, next: run.deps.m.restoreOrDelete });
+      await run.notify({ event: 'failed', fr: id, line: message, next: run.deps.m.restoreOrDelete });
       return { next: false, end: 'failed', message };
     }
     if (state.status === 'complete') return NEXT;
@@ -281,7 +351,7 @@ export async function drive(run: Run, id: string): Promise<Driven> {
       if (pr.state === 'MERGED') return afterMerge(run, await openFr(ctx, id, repo, state.baseSha), pr.mergeCommit?.oid ?? '');
       if (pr.state === 'CLOSED') {
         const line = run.deps.m.prClosed(state.pr.number);
-        await notifyAll(ctx, repo, run.deps.channels, { event: 'info', fr: id, line, next: run.deps.m.personDecidesNothing });
+        await run.notify({ event: 'info', fr: id, line, next: run.deps.m.personDecidesNothing });
         return { next: false, end: 'closed', message: line };
       }
     }
@@ -297,7 +367,7 @@ export async function drive(run: Run, id: string): Promise<Driven> {
 async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven | 'again'> {
   const { ctx, repo, gh } = run;
   const id = frc.id;
-  const notify = (n: Notice) => notifyAll(ctx, repo, run.deps.channels, n);
+  const notify = run.notify;
 
   // 2. An open question: wait for the answer, then resume the session that asked.
   const question = state.questions.find((q) => !q.answer);
@@ -666,7 +736,7 @@ async function settleConflict(run: Run, frc: FrContext, pending: PendingConflict
   });
   appendEvent(repo, ctx.now(), { event: 'conflict-round-lost', fr: frc.id, detail: problem });
   const line = run.deps.m.conflictRoundLost(problem, dropped);
-  await notifyAll(ctx, repo, run.deps.channels, { event: 'info', fr: frc.id, line, next: run.deps.m.queueGoesOn });
+  await run.notify({ event: 'info', fr: frc.id, line, next: run.deps.m.queueGoesOn });
   return 'again';
 }
 
@@ -675,7 +745,7 @@ async function stopFr(run: Run, frc: FrContext, stop: StopReport): Promise<Drive
   const { ctx, repo, gh } = run;
   const fr: Fr = await readyFrAt(ctx, repo, frc.baseRef, frc.profile, frc.id);
   const r = await block(ctx, repo, gh, frc.profile, fr, stop);
-  await notifyAll(ctx, repo, run.deps.channels, {
+  await run.notify({
     event: 'stopped',
     fr: frc.id,
     line: run.deps.m.stopped(stop.condition, r.pr.number),
@@ -696,7 +766,7 @@ async function driveBlock(run: Run, id: string): Promise<Driven> {
   }
   if (pr.state === 'CLOSED') {
     const line = run.deps.m.blockingPrClosed(b.pr.number);
-    await notifyAll(ctx, repo, run.deps.channels, { event: 'info', fr: id, line, next: run.deps.m.personDecides });
+    await run.notify({ event: 'info', fr: id, line, next: run.deps.m.personDecides });
     return { next: false, end: 'closed', message: line };
   }
   const { profile } = await loadBaseProfile(ctx, repo);
@@ -704,7 +774,7 @@ async function driveBlock(run: Run, id: string): Promise<Driven> {
   const ci = await waitForChecks(ctx, gh, b.sha, { minutes: profile.limits.ciMinutes, expected: protection.requiredChecks, expectChecks: protection.requiredChecks.length > 0, sleep: run.deps.sleep, pollSeconds: run.deps.pollSeconds });
   if (ci.verdict === 'red' || ci.verdict === 'no_result' || ci.verdict === 'timeout') {
     const message = run.deps.m.blockingCi(b.pr.number, ci.verdict);
-    await notifyAll(ctx, repo, run.deps.channels, { event: 'failed', fr: id, line: message, next: run.deps.m.personLooks(b.pr.url) });
+    await run.notify({ event: 'failed', fr: id, line: message, next: run.deps.m.personLooks(b.pr.url) });
     return { next: false, end: 'failed', message };
   }
   const fr = await readyFrAt(ctx, repo, `origin/${profile.base}`, profile, id);
@@ -714,7 +784,7 @@ async function driveBlock(run: Run, id: string): Promise<Driven> {
     return NEXT;
   }
   const line = outcome.waitingApproval ? outcome.reason : `the gate of the blocking PR says ${outcome.gate.verdict}: ${outcome.gate.reasons.map((r) => r.message).join('; ')}`;
-  await notifyAll(ctx, repo, run.deps.channels, { event: 'waiting_approval', fr: id, line, next: run.deps.m.afterMerge(b.pr.url) });
+  await run.notify({ event: 'waiting_approval', fr: id, line, next: run.deps.m.afterMerge(b.pr.url) });
   return { next: false, end: 'waiting_approval', message: line };
 }
 
@@ -727,12 +797,12 @@ async function afterMerge(run: Run, frc: FrContext, mergeSha: string): Promise<D
     const post = await postMerge(ctx, frc, gh, mergeSha, { sleep: run.deps.sleep, pollSeconds: run.deps.pollSeconds });
     updateFrState(repo, id, (s) => ({ ...s, postMerged: { sha: mergeSha, ok: post.ok } }));
     if (!post.ok) {
-      await notifyAll(ctx, repo, run.deps.channels, { event: 'halted', fr: id, line: post.halt.reason, next: run.deps.m.fixBaseThenResume });
+      await run.notify({ event: 'halted', fr: id, line: post.halt.reason, next: run.deps.m.fixBaseThenResume });
       return { next: false, end: 'halted', message: post.halt.reason };
     }
   }
   const done = await finish(ctx, repo, gh, frc.profile, id);
-  await notifyAll(ctx, repo, run.deps.channels, {
+  await run.notify({
     event: 'merged',
     fr: id,
     line: run.deps.m.merged(id, mergeSha.slice(0, 7)),

@@ -164,8 +164,19 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
   update((s) => ({ ...s, kind, id: sessionId, round: req.round, startedAt: s.startedAt || startedAt, runs: (s.runs ?? 0) + 1, brief: req.brief, log }));
   appendEvent(repo, ctx.now(), { event: 'session-start', ...(id ? { fr: id } : {}), detail: `${kind} ${sessionId} (${req.launch.kind}, ${model}, ${effort}, ${permissionMode})` });
 
-  const result = await ctx.claude.run(args, { cwd: frc?.worktree ?? repo.main, env, timeoutMs: profile.limits.sessionMinutes * 60_000 });
-  appendFileSync(log, result.stdout);
+  // The log grows while the session runs, so egon watch and the local page can follow it; a
+  // runner that hands over no pieces (a stub) leaves the whole output for the end.
+  let streamed = false;
+  const result = await ctx.claude.run(args, {
+    cwd: frc?.worktree ?? repo.main,
+    env,
+    timeoutMs: profile.limits.sessionMinutes * 60_000,
+    onStdout: (chunk) => {
+      streamed = true;
+      appendFileSync(log, chunk);
+    },
+  });
+  if (!streamed) appendFileSync(log, result.stdout);
   const out = parseStream(result.stdout);
   const loaded = loadedOf(out.init);
   if (loaded && loaded.unexpected.length > 0) {

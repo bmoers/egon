@@ -7,7 +7,7 @@ import { readBaseVerify } from '../core/base-verify.ts';
 import { main } from '../core/cli.ts';
 import { EXIT } from '../core/errors.ts';
 import { staleLock } from '../core/run.ts';
-import { processAlive, setHalt } from '../core/runstate.ts';
+import { processAlive, readWatch, setHalt } from '../core/runstate.ts';
 import { frStateDir, readFrState } from '../core/state.ts';
 import { INTERRUPTED } from '../core/session-run.ts';
 import { tempDir, testCtx } from './helpers/ctx.ts';
@@ -399,4 +399,73 @@ test('an FR merged once and back in ready/ starts afresh; its old run state is m
   assert.ok(readdirSync(join(w.r.stateDir, 'fr')).includes('0001-done-1'));
   assert.equal(readFrState(w.r, '0001')?.status, 'complete');
   assert.equal(readFrState(w.r, '0001')?.fixRound, 0);
+});
+
+// Watching (Boris, 2026-12-02): where a run used to end with nothing to do, it waits and looks
+// again every watchSeconds; halt, Failed and refusals still end it. Ctrl-C for a person,
+// stopWatching here.
+test('watch: merge manual waits for the merge, says so once, then finishes and waits again', async (t) => {
+  const w = await makeWorld(t, { profile: profileText(`${VERIFY}\nmerge: manual`) });
+  let pauses = 0;
+  const seen: (string | undefined)[] = [];
+  const r = await w.run(undefined, {
+    once: false,
+    sleep: async (ms) => {
+      w.clock.t += ms;
+      if (ms !== 120_000) return;
+      pauses += 1;
+      seen.push(readWatch(w.r)?.end);
+      if (pauses === 2) await w.mergeByHand(1);
+    },
+    stopWatching: () => pauses >= 4,
+  });
+  assert.equal(r.end, 'idle');
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+  assert.deepEqual(seen, ['waiting_approval', 'waiting_approval', 'idle', 'idle']);
+  assert.equal(readWatch(w.r), undefined, 'gone once the run goes on or ends');
+  const events = w.channel.events();
+  assert.equal(events.filter((e) => e === 'waiting_approval').length, 1, 'said once, though run looked twice');
+  assert.equal(events.filter((e) => e === 'info').length, 1);
+  assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'review']);
+});
+
+test('watch: with nothing to take, run waits and takes an FR that reaches ready/ meanwhile', async (t) => {
+  const w = await makeWorld(t, { frs: {} });
+  let pauses = 0;
+  const r = await w.run(undefined, {
+    once: false,
+    sleep: async (ms) => {
+      w.clock.t += ms;
+      if (ms !== 120_000) return;
+      pauses += 1;
+      if (pauses === 1) await w.pushToBase({ 'docs/features/ready/0001-a-small-feature.md': frText() }, 'docs: 0001 to ready');
+    },
+    stopWatching: () => pauses >= 3,
+  });
+  assert.equal(r.end, 'idle');
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+  const nothing = w.channel.notices.filter((n) => n.event === 'info' && n.line === 'nothing to take');
+  assert.equal(nothing.length, 2, 'before the FR, and again after the merge; not on the look that changed nothing');
+  assert.equal(nothing[0]?.next, 'move an FR to ready/; egon is watching and takes it within a few minutes');
+});
+
+test('watch: a halt still ends the run; --once and watch: false end where watching would wait', async (t) => {
+  const w = await makeWorld(t, { frs: {} });
+  setHalt(w.r, { fr: '0001', reason: 'post_merge red', at: '2026-12-01T09:00:00Z' });
+  assert.equal((await w.run(undefined, { once: false, stopWatching: () => true })).end, 'refused');
+
+  const idle = await makeWorld(t, { frs: {} });
+  idle.repo.write({ '.claude/egon.local.md': '---\nwatch: false\n---\n' });
+  let slept = 0;
+  const r = await idle.run(undefined, { once: false, sleep: async () => void (slept += 1) });
+  assert.equal(r.end, 'idle');
+  assert.equal(slept, 0, 'watch: false in egon.local.md: no wait');
+});
+
+test('an FR in ready/ that egon does not take is named with why, not hidden behind nothing to take', async (t) => {
+  const w = await makeWorld(t, { frs: { 'docs/features/ready/0002-a-page.md': frText({ id: '0002', frontmatter: 'design:\n  - "a page like the others"' }) } });
+  const r = await w.run();
+  assert.equal(r.end, 'idle');
+  assert.equal(r.message, 'nothing to take; not taken: 0002 (design FRs follow ADR-007, which is not built before Phase 4)');
+  assert.equal(w.channel.notices.at(-1)?.next, 'fix the FR and merge the fix; egon validate shows why');
 });

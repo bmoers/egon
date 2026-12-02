@@ -32,11 +32,11 @@ export async function personMessages(ctx: Ctx, repo: Repo, settings: LocalSettin
 
 export const run: Command = {
   name: 'run',
-  usage: 'run',
-  summary: 'work the queue: build, review, publish and merge FR by FR',
+  usage: 'run [--once]',
+  summary: 'work the queue FR by FR, then wait for more (watch: false or --once: end instead)',
   writes: true,
   async run(ctx, args) {
-    parse('run', args, {}, { min: 0, max: 0 });
+    const { flags } = parse('run', args, { once: { type: 'boolean' } }, { min: 0, max: 0 });
     const repo = await locateRepo(ctx);
     const stale = staleLock(repo, processAlive);
     const settings = loadLocal(repo).settings;
@@ -56,7 +56,8 @@ export const run: Command = {
           ctx.out.print(`${m.localPage}: ${await local.start()}`);
           await local.openPage().catch(() => undefined);
         }
-        return runQueue(ctx, repo, defaultDeps(ctx, repo, channels, (profile) => connect(ctx, repo, profile), m), stale);
+        const deps = defaultDeps(ctx, repo, channels, (profile) => connect(ctx, repo, profile), m);
+        return runQueue(ctx, repo, flags['once'] === true ? { ...deps, once: true } : deps, stale);
       });
       ctx.out.print(`run ended: ${result.end}: ${result.message}`);
       return result.end === 'idle' || result.end === 'waiting_approval' ? EXIT.ok : result.end === 'refused' ? EXIT.refused : EXIT.failed;

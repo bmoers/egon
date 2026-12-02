@@ -13,8 +13,14 @@ import { makeRepo } from './helpers/repo.ts';
 
 const local = (yaml: string) => parseLocal(`---\n${yaml}\n---\n`);
 
-test('defaults: attended, no token, notices every 60 minutes', () => {
-  assert.deepEqual(local(''), { operation: 'attended', notifyRepeat: 60, channels: {} });
+test('defaults: attended, no token, notices every 60 minutes, watching', () => {
+  assert.deepEqual(local(''), { operation: 'attended', notifyRepeat: 60, watch: true, channels: {} });
+});
+
+test('watch: true or false, nothing else', () => {
+  assert.equal(local('watch: false').watch, false);
+  assert.equal(local('watch: true').watch, true);
+  assert.throws(() => local('watch: sometimes'), /watch must be true or false/);
 });
 
 test('claude_token needs keychain and the date it was made', () => {

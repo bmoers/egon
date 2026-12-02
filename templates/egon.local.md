@@ -9,6 +9,7 @@ claude_token_created: YYYY-MM-DD
 # app_id: "123456"             # the GitHub App, with identity: app (ADR-006)
 # app_key: keychain            # its key: egon app-key import <file>
 notify_repeat: 60              # minutes between reminders while a question is open
+watch: true                    # run waits for the next thing to do; false: it ends (egon run --once too)
 channels:
   local: {}                    # the page on 127.0.0.1; notify: auto | terminal-notifier | terminal | osascript | off
   # telegram:                  # one bot per repository and machine; token in the Keychain

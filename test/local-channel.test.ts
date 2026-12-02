@@ -112,7 +112,9 @@ test('the key: the token is traded once for a cookie, then the page without it; 
   assert.equal((await call(c.page, { cookie: `${cookie}x` })).status, 403);
   assert.equal((await call(c.page, { cookie, host: 'evil.test' })).status, 421);
   assert.equal((await call(`${c.origin}/egon.css`)).status, 200);
-  assert.deepEqual(JSON.parse((await call(`${c.origin}/count`, { cookie })).body), { open: 0, title: `egon · ${basename(c.r.main)}`, events: 0 });
+  const count = JSON.parse((await call(`${c.origin}/count`, { cookie })).body);
+  assert.deepEqual({ ...count, state: undefined }, { open: 0, title: `egon · ${basename(c.r.main)}`, events: 0, state: undefined });
+  assert.match(count.state, /^[0-9a-f]{16}$/, 'a version of the run state for app.js');
 });
 
 test('a question: escaped on the page, counted in the title, answered once with cookie and Origin', async (t) => {
@@ -486,4 +488,18 @@ test('osascript that fails is reported too, with its exit code when it says noth
   const { runner } = fakeRunner(async () => result('', 1));
   const c = await channel(t, { notify: 'osascript', runner });
   await assert.rejects(c.local.notifyTest(), /osascript failed: exit 1/);
+});
+
+test('/count changes its state version when the run moves on, so the page reloads without a notice', async (t) => {
+  const c = await channel(t);
+  const { cookie } = await login(c.keyUrl);
+  const version = async () => JSON.parse((await call(`${c.origin}/count`, { cookie })).body).state as string;
+  const before = await version();
+  const s = { ...initialFrState({ id: '0001', base: 'main', baseSha: 'abc', worktree: '/w', startedAt: '2026-12-02T09:00:00Z' }) };
+  writeFrState(c.r, s);
+  const building = await version();
+  assert.notEqual(building, before);
+  writeFrState(c.r, { ...s, stage: 'review' });
+  assert.notEqual(await version(), building, 'build to review alone changes it');
+  assert.equal(await version(), await version(), 'nothing changed: the same version');
 });

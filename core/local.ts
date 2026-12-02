@@ -28,6 +28,8 @@ export interface LocalSettings {
   readonly permissionMode?: PermissionMode;
   /** Minutes between repeated notices while a state lasts (ADR-008 §2.3). */
   readonly notifyRepeat: number;
+  /** run waits for the next thing to do instead of ending when there is none (ADR-002 §2.3). */
+  readonly watch: boolean;
   /** The long-lived token; sessions do not start without it (Boris, 01.12.2026). */
   readonly claudeToken?: { readonly source: 'keychain'; readonly created: string };
   /** The channels of this machine (ADR-008 §2.2); telegram and command come later. */
@@ -78,6 +80,7 @@ export function parseLocal(text: string, source: string = LOCAL_PATH): LocalSett
     'language',
     'permission_mode',
     'notify_repeat',
+    'watch',
     'claude_token',
     'claude_token_created',
     'channels',
@@ -88,6 +91,8 @@ export function parseLocal(text: string, source: string = LOCAL_PATH): LocalSett
   const permissionMode =
     top['permission_mode'] === undefined ? undefined : f.oneOf(top['permission_mode'], 'permission_mode', PERMISSION_MODES, 'dontAsk');
   const notifyRepeat = f.positiveInt(top['notify_repeat'], 'notify_repeat', 60);
+  // On by default (Boris, 2026-12-02); egon run --once for a single pass.
+  const watch = top['watch'] === undefined || top['watch'] === 'true' ? true : top['watch'] === 'false' ? false : (f.problem('watch', 'must be true or false'), true);
   const language = top['language'] === undefined ? undefined : f.string(top['language'], 'language', 'en');
   if (language !== undefined && !/^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(language)) f.problem('language', 'must be a language code such as en or de-CH');
 
@@ -134,6 +139,7 @@ export function parseLocal(text: string, source: string = LOCAL_PATH): LocalSett
     ...(language === undefined ? {} : { language }),
     ...(permissionMode === undefined ? {} : { permissionMode }),
     notifyRepeat,
+    watch,
     ...(claudeToken === undefined ? {} : { claudeToken }),
     channels,
     ...(localChannel ? { localChannel } : {}),

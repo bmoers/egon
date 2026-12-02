@@ -51,3 +51,11 @@ test('a time limit ends the whole process group, children included', async () =>
 test('a missing executable is a Failure', async () => {
   await assert.rejects(run('egon-no-such-binary', [], { env }), Failure);
 });
+
+test('onStdout gets the output piece by piece while the process runs; the result keeps it whole', async () => {
+  const pieces: string[] = [];
+  const r = await run('sh', ['-c', 'printf first; sleep 0.2; printf second'], { onStdout: (chunk) => pieces.push(chunk.toString('utf8')) });
+  assert.equal(r.stdout, 'firstsecond');
+  assert.equal(pieces.join(''), 'firstsecond');
+  assert.ok(pieces.length >= 2, 'two writes with a pause between arrive as two pieces');
+});

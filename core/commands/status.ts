@@ -9,7 +9,7 @@ import type { Command } from '../cli.ts';
 import { EXIT } from '../errors.ts';
 import { locateRepo } from '../repo.ts';
 import { frStates } from '../run.ts';
-import { readHalt, readLock } from '../runstate.ts';
+import { readHalt, readLock, readWatch } from '../runstate.ts';
 import type { FrState } from '../state.ts';
 
 function frLines(s: FrState): string[] {
@@ -34,14 +34,17 @@ export const status: Command = {
     const lock = readLock(repo);
     const halt = readHalt(repo);
     const base = readBaseVerify(repo);
+    // A watch file without the lock is left over from a run that was killed: not watching.
+    const watch = lock ? readWatch(repo) : undefined;
     const frs = frStates(repo).filter((s) => s.status !== 'complete');
     if (flags['json'] === true) {
-      ctx.out.print(JSON.stringify({ lock, halt, baseVerify: base, frs }, null, 2));
+      ctx.out.print(JSON.stringify({ lock, halt, watch, baseVerify: base, frs }, null, 2));
       return EXIT.ok;
     }
     const lines = [
       `lock: ${lock ? `'${lock.command}', pid ${lock.pid}, since ${lock.since}` : 'free'}`,
       `halt: ${halt ? `since ${halt.at}: ${halt.reason} (egon resume)` : 'none'}`,
+      ...(watch ? [`watching since ${watch.since}: ${watch.message}; next look ${watch.next}`] : []),
       `verify on the base: ${base ? `${base.sha.slice(0, 7)} ${base.ok ? 'green' : `red (${base.ended}), ${base.log}`}` : 'not run yet'}`,
       ...(frs.length === 0 ? ['no FR in progress'] : frs.flatMap(frLines)),
     ];

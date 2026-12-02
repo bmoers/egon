@@ -48,6 +48,7 @@ test('reserve: 201 creates fr/<id> on origin, a worktree, frozen profile, state,
   const state = readFrState(w.r, '0001');
   assert.equal(state?.baseSha, main);
   assert.equal(state?.title, 'A small feature', 'the title for the local page');
+  assert.match(state?.path ?? '', /^docs\/features\/ready\/0001-[a-z0-9-]+\.md$/, 'the FR file, for its link on the local page');
   assert.equal(state?.stage, 'build');
   assert.deepEqual(state?.agentConfigBaseline, {});
   assert.equal(state?.commands[0]?.name, 'setup');

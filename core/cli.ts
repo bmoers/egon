@@ -16,6 +16,7 @@ import { scope } from './commands/scope.ts';
 import { status } from './commands/status.ts';
 import { validate } from './commands/validate.ts';
 import { verify } from './commands/verify.ts';
+import { watch } from './commands/watch.ts';
 import { weakening } from './commands/weakening.ts';
 import { createContext, type Ctx } from './context.ts';
 import { EgonError, EXIT, type ExitCode } from './errors.ts';
@@ -38,6 +39,7 @@ export const commands: readonly Command[] = [
   // Flow
   run,
   status,
+  watch,
   resume,
   doctor,
   notifyTest,

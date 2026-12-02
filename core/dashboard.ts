@@ -9,7 +9,7 @@
 import type { BaseVerify } from './base-verify.ts';
 import type { AskedQuestion, ChannelAnswer, Notice, NoticeEvent } from './channels.ts';
 import type { Messages, PageStatus } from './i18n.ts';
-import type { Halt } from './runstate.ts';
+import type { Halt, Watch } from './runstate.ts';
 import { metricsOf } from './steps/finalize.ts';
 import type { FrState, Stage } from './state.ts';
 
@@ -32,6 +32,8 @@ export interface PageQuestion {
   readonly question: AskedQuestion;
   /** The title of the FR, when its run state has one. */
   readonly title?: string;
+  /** The FR file on GitHub at the base it started from, when the run state has its path. */
+  readonly frUrl?: string;
   readonly answer?: ChannelAnswer;
   /** The channel that took the answer, when it was not this page. */
   readonly answeredIn?: string;
@@ -41,6 +43,30 @@ export interface PageFr {
   readonly state: FrState;
   /** limits.fix_rounds of the profile the FR started with, when it can be read. */
   readonly fixRounds?: number;
+  /** The FR file on GitHub at the base it started from, when the run state has its path. */
+  readonly frUrl?: string;
+  /** The session that runs now, with model and effort from the FR's frozen profile. */
+  readonly session?: PageSession;
+}
+
+export interface PageSession {
+  readonly kind: string;
+  readonly model?: string;
+  readonly effort?: string;
+  readonly startedAt: string;
+  /** The last tool call in its log (core/session-log.ts), already one clean line. */
+  readonly action?: string;
+}
+
+/** The FR file at the commit the FR started from: what egon builds, as the person wrote it. */
+export function frFileUrl(repoUrl: string | undefined, state: Pick<FrState, 'path' | 'baseSha'>): string | undefined {
+  return repoUrl && state.path && state.baseSha ? `${repoUrl}/blob/${state.baseSha}/${state.path}` : undefined;
+}
+
+/** The FR ID: a link to its file when there is one, else text. */
+function frId(id: string, url: string | undefined, m: Messages, elementId?: string): string {
+  const attr = elementId ? ` id="${e(elementId)}"` : '';
+  return url ? `<a class="id"${attr} href="${e(url)}" title="${e(m.page.frFile)}">FR ${e(id)}</a>` : `<span class="id"${attr}>FR ${e(id)}</span>`;
 }
 
 export interface PageNotice {
@@ -55,6 +81,8 @@ export interface DashboardData {
   /** https://github.com/owner/name, when origin is on GitHub. */
   readonly repoUrl?: string;
   readonly halt?: Halt;
+  /** While run watches for the next thing to do (ADR-002 §2.3). */
+  readonly watch?: Watch;
   readonly base?: BaseVerify;
   readonly questions: readonly PageQuestion[];
   readonly frs: readonly PageFr[];
@@ -76,6 +104,7 @@ const BADGES: Readonly<Record<PageStatus, { readonly tone: string; readonly icon
   waiting_approval: { tone: 'waiting-approval', icon: 'waiting-approval', extra: 'badge--solid' },
   blocked: { tone: 'blocked', icon: 'blocked' },
   halted: { tone: 'blocked', icon: 'halted' },
+  idle: { tone: 'neutral', icon: 'idle' },
   failed: { tone: 'failed', icon: 'failed' },
   failing: { tone: 'failed', icon: 'failed' },
   expired: { tone: 'failed', icon: 'clock' },
@@ -158,7 +187,7 @@ function empty(title: string, text: string, tone: string | undefined, iconName: 
 function questionCard(p: PageQuestion, data: DashboardData, m: Messages): string {
   const q = p.question;
   const qid = `q-${q.id}`;
-  const ref = `<span class="question__ref"><span class="id">FR ${e(q.fr)}</span>${p.title ? ` ${e(p.title)}` : ''}</span>`;
+  const ref = `<span class="question__ref">${frId(q.fr, p.frUrl, m)}${p.title ? ` ${e(p.title)}` : ''}</span>`;
   const text = `<h3 class="question__text" id="${e(qid)}-text">${e(q.text)}</h3>`;
   const answered = p.answer !== undefined || p.answeredIn !== undefined;
   if (answered) {
@@ -233,12 +262,13 @@ function frCard(p: PageFr, data: DashboardData, m: Messages): string {
   const fmt = new Intl.NumberFormat(m.page.locale === 'de-CH' ? 'de-CH' : 'en-US');
   return [
     `<article class="card fr" id="${e(id)}" aria-labelledby="${e(id)}-${s.title ? 't' : 'id'}">`,
-    `<header class="card__head"><span class="id" id="${e(id)}-id">FR ${e(s.id)}</span>${badge(s.status, m)}${s.title ? `<h3 class="card__title" id="${e(id)}-t">${e(s.title)}</h3>` : ''}</header>`,
+    `<header class="card__head">${frId(s.id, p.frUrl, m, `${id}-id`)}${badge(s.status, m)}${s.title ? `<h3 class="card__title" id="${e(id)}-t">${e(s.title)}</h3>` : ''}</header>`,
     '<div class="card__meta">',
     stepper(s.stage, s.status, m),
     `<span>${e(s.fixRound > 0 ? m.page.fixRound(s.fixRound, p.fixRounds) : m.page.noFixRound)}</span>`,
     s.pr ? prLink(s.pr, m) : `<span>${e(m.page.noPr)}</span>`,
     '</div>',
+    ...(p.session ? sessionLines(s.id, p.session, data, m) : []),
     ...(s.status === 'failed' && s.failure
       ? [
           `<div class="alert tone-failed" role="group" aria-label="${e(m.page.status.failed)}">`,
@@ -255,6 +285,16 @@ function frCard(p: PageFr, data: DashboardData, m: Messages): string {
     '</dl>',
     '</article>',
   ].join('\n');
+}
+
+/** The session that runs now: kind, model, effort, since when, its last action, how to follow it. */
+function sessionLines(id: string, s: PageSession, data: DashboardData, m: Messages): string[] {
+  const parts = [`${icon('running')}${e(m.page.session(s.kind))}`, ...(s.model ? [`<code>${e(s.model)}</code>`] : []), ...(s.effort ? [`${e(m.page.effort)} ${e(s.effort)}`] : []), `${e(m.page.since)} ${clock(s.startedAt, m, data.now)}`];
+  return [
+    `<div class="card__meta">${parts.map((x) => `<span>${x}</span>`).join('')}</div>`,
+    ...(s.action ? [`<p class="muted">${e(m.page.lastAction)}: <code>${wrapping(s.action)}</code></p>`] : []),
+    `<p class="muted">${icon('terminal')}${e(m.page.follow)} <code>egon watch ${e(id)}</code></p>`,
+  ];
 }
 
 /** The link of a notice: a pull request by its number, anything else by its address. */
@@ -327,7 +367,7 @@ export function dashboardPage(data: DashboardData, m: Messages): string {
     `<span class="repo mono">${e(data.repo)}</span>`,
     '<ul class="header__state">',
     // The page is served only while `run` holds the lock: running, unless the queue is halted.
-    `<li>${badge(data.halt ? 'halted' : 'running', m)}</li>`,
+    `<li>${badge(data.halt ? 'halted' : data.watch ? 'idle' : 'running', m)}</li>`,
     `<li class="verify">${verify}</li>`,
     `<li>${counter}</li>`,
     '</ul>',
@@ -337,7 +377,11 @@ export function dashboardPage(data: DashboardData, m: Messages): string {
       ? [
           `<div class="banner tone-blocked" role="status">${icon('halted')}<div class="banner__body"><p class="banner__title">${e(m.page.haltedSince)} ${clock(data.halt.at, m, data.now)}</p><p>${wrapping(data.halt.reason)}</p><p>${e(m.page.haltNext)}</p></div></div>`,
         ]
-      : []),
+      : data.watch
+        ? [
+            `<div class="banner tone-neutral" role="status">${icon('idle')}<div class="banner__body"><p class="banner__title">${e(m.page.watchingSince)} ${clock(data.watch.since, m, data.now)}</p><p>${wrapping(data.watch.message)}</p><p>${e(m.page.nextLook)} ${clock(data.watch.next, m, data.now)}</p></div></div>`,
+          ]
+        : []),
     '<main class="page">',
     '<div class="layout">',
     '<div class="stack">',

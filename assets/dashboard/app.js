@@ -1,7 +1,7 @@
 // The local page of egon: an enhancement only (docs/design/shipping.md). Without it the page
 // works the same: an answer is a form POST, the context a <details>. This keeps the title and
-// the favicon in step with the open questions and reloads when something new arrived, but never
-// while an answer is being written or an option is chosen.
+// the favicon in step with the open questions and reloads when something new arrived or the run
+// moved on, but never while an answer is being written or an option is chosen.
 (function () {
   'use strict';
   var last = null;
@@ -30,7 +30,8 @@
         if (!d) return;
         document.title = d.title;
         favicons(d.open);
-        var now = d.open + ':' + d.events;
+        // state changes with every step of the run (stage, session, its last action, the watch).
+        var now = d.open + ':' + d.events + ':' + d.state;
         if (last !== null && now !== last && !busy()) location.reload();
         last = now;
       })

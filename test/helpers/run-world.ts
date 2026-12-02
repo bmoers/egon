@@ -81,7 +81,7 @@ export interface World {
   readonly sessions: SessionCall[];
   readonly clock: { t: number };
   script: Script;
-  run(lockTakenOver?: string): Promise<RunResult>;
+  run(lockTakenOver?: string, extra?: Partial<RunDeps>): Promise<RunResult>;
   /** Commits in a worktree as a build session would. */
   build(cwd: string, files?: Record<string, string>, tests?: Record<string, string>): Promise<void>;
   /** Merges PR n the way a person would on GitHub. */
@@ -125,7 +125,7 @@ export async function makeWorld(t: TestContext, options: WorldOptions = {}): Pro
     sessions,
     clock,
     script: (s) => defaultScript(world, s),
-    async run(lockTakenOver) {
+    async run(lockTakenOver, extra = {}) {
       const deps: RunDeps = {
         channels: world.channels,
         m: MESSAGES.en,
@@ -133,6 +133,10 @@ export async function makeWorld(t: TestContext, options: WorldOptions = {}): Pro
           clock.t += ms;
         },
         pollSeconds: 60,
+        // One pass, as before watching (Boris, 2026-12-02); watch tests turn it off.
+        watchSeconds: 120,
+        once: true,
+        ...extra,
         newId: () => `00000000-0000-4000-8000-${String(sessions.length + 1).padStart(12, '0')}`,
         connect: async () => new GitHub(world.ctx, { owner: 'o', name: 'r' }, async () => undefined),
         readToken: async () => 'tok',
