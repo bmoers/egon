@@ -174,15 +174,15 @@ Implementation of `telegram` (Boris, 2026-12-01):
 
 ### 2.3 Events and notices
 
-| Event              | When                                                              |
-| ------------------ | ----------------------------------------------------------------- |
-| `question`         | a session asks (through `ask`, not `notify`)                      |
-| `stopped`          | stop condition carried out                                        |
-| `waiting_approval` | a code owner's review, `merge: manual`, `main` without protection |
-| `failed`           | `Failed` per ADR-005 2.3                                          |
-| `merged`           | an FR is merged; with `## Owner checklist`, if there is one       |
-| `halted`           | halt of the queue after stop condition 9                          |
-| `report`           | output of the project's `report`                                  |
+| Event              | When                                                                                                          |
+| ------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `question`         | a session asks (through `ask`, not `notify`)                                                                  |
+| `stopped`          | stop condition carried out                                                                                    |
+| `waiting_approval` | a code owner's review, `merge: manual`, `main` without protection; with `## Owner checklist`, if there is one |
+| `failed`           | `Failed` per ADR-005 2.3                                                                                      |
+| `merged`           | an FR is merged; with `## Owner checklist`, if there is one                                                   |
+| `halted`           | halt of the queue after stop condition 9; after red checks, with the commands that re-run them                |
+| `report`           | output of the project's `report`                                                                              |
 
 Every notice carries FR, event, repository, one line on how to go on (answer in the channel,
 link to the PR, `egon resume`), and the path to the report or the blocking reason. As long as

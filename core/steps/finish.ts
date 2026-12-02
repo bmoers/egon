@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import { uncommitted } from '../checks/range.ts';
 import type { Ctx } from '../context.ts';
 import { Failure } from '../errors.ts';
-import { readFr, SECTION, sectionText } from '../fr.ts';
+import { ownerChecklist, readFr } from '../fr.ts';
 import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
 import { fetchOrigin, readAtRef, type Repo } from '../repo.ts';
@@ -43,13 +43,8 @@ export async function finish(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile,
   const done = `${profile.paths.features}/done/`;
   const path = (await listFrPaths(ctx, repo, ref, profile.paths.features)).find((p) => p.startsWith(done) && (p.split('/').pop() ?? '').startsWith(`${id}-`));
   const bytes = path ? await readAtRef(ctx, repo, ref, path) : undefined;
-  let checklist: string | undefined;
-  if (path && bytes) {
-    const fr = readFr(path, bytes, profile.paths.features).fr;
-    if (fr) checklist = sectionText(fr, SECTION.ownerChecklist);
-    // "None." in the section is the FR's way to say there is nothing to do.
-    if (checklist !== undefined && /^(none|nothing)\.?$/i.test(checklist.trim())) checklist = undefined;
-  }
+  const fr = path && bytes ? readFr(path, bytes, profile.paths.features).fr : undefined;
+  const checklist = fr ? ownerChecklist(fr) : undefined;
 
   const now = ctx.now();
   updateFrState(repo, id, (s) => ({ ...s, stage: 'deploy', status: 'complete' }), now);

@@ -402,7 +402,7 @@ export function dashboardPage(data: DashboardData, m: Messages): string {
     '</header>',
     ...(data.halt
       ? [
-          `<div class="banner tone-blocked" role="status">${icon('halted')}<div class="banner__body"><p class="banner__title">${e(m.page.haltedSince)} ${clock(data.halt.at, m, data.now)}</p><p>${wrapping(data.halt.reason)}</p><p>${e(m.page.haltNext)}</p></div></div>`,
+          `<div class="banner tone-blocked" role="status">${icon('halted')}<div class="banner__body"><p class="banner__title">${e(m.page.haltedSince)} ${clock(data.halt.at, m, data.now)}</p><p>${wrapping(data.halt.reason)}</p>${(data.halt.rerun ?? []).map((c) => `<pre class="pre" tabindex="0">${e(c)}</pre>`).join('')}<p>${e(data.halt.rerun?.length ? m.page.haltNextRerun : m.page.haltNext)}</p></div></div>`,
         ]
       : data.watch
         ? [

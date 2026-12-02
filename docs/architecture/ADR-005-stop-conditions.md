@@ -59,7 +59,12 @@ at this FR.
   counters at zero. The old local branch stays as `fr/<id>-blocked-<n>` until a human deletes
   it.
 - Only a human lifts the halt after no. 9: `egon resume`. The merged FR that triggered it is
-  then completed with `finish`, without repeating `post_merge`.
+  then completed with `finish`, without repeating `post_merge`. After red checks, the halt and
+  its notice name the commands that re-run the failed GitHub Actions jobs
+  (`gh run rerun <run> --failed`; a person runs them, egon never does), and `resume` looks at
+  the checks of the merge commit first: while one is red or still running, it refuses and says
+  so. `egon resume --accept-red` lifts the halt anyway, for a red that only a later FR can fix
+  (Boris, 2026-12-02). After a red `post_merge` command, the person's word counts.
 - A human lifts an FR's `Failed` after fixing the cause: `egon resume <id>`. The counters
   stay. As long as an FR is `Failed`, `run` refuses and says how to go on; in autonomous
   operation, this keeps every launchd tick from trying again (Boris, 2026-12-01).

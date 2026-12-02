@@ -87,6 +87,10 @@ export interface Halt {
   readonly reason: string;
   readonly at: string;
   readonly mergeSha?: string;
+  /** checks: red checks on the merge commit, which resume looks at again; post_merge: the command. */
+  readonly cause?: 'checks' | 'post_merge';
+  /** The commands a person runs to re-run the failed GitHub Actions jobs, when there are any. */
+  readonly rerun?: readonly string[];
 }
 
 export function readHalt(repo: Repo): Halt | undefined {

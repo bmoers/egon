@@ -401,6 +401,15 @@ export function sectionText(fr: Fr, title: string): string | undefined {
   return section ? section.raw.join('\n').trim() : undefined;
 }
 
+/**
+ * What a person does by hand before or after the merge (ADR-003 §2.3 no. 9); undefined when
+ * the section says "None." or is missing.
+ */
+export function ownerChecklist(fr: Fr): string | undefined {
+  const text = sectionText(fr, SECTION.ownerChecklist);
+  return text === undefined || text === '' || /^(none|nothing)\.?$/i.test(text) ? undefined : text;
+}
+
 
 /** The acceptance requirements with their first line, for the PR description. */
 export function acceptanceItems(fr: Fr): { readonly n: number; readonly text: string }[] {

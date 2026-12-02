@@ -90,6 +90,19 @@ export async function checksOf(gh: GitHub, sha: string): Promise<CheckInfo[]> {
 }
 
 /**
+ * The commands that re-run the failed jobs of red GitHub Actions checks, one per workflow run.
+ * egon never runs them (it never re-runs workflows); a person does, after fixing the cause.
+ */
+export function rerunCommands(checks: readonly CheckInfo[], repo: { readonly owner: string; readonly name: string }): string[] {
+  const runs = new Set<string>();
+  for (const check of checks) {
+    const run = check.result === 'red' ? /\/actions\/runs\/([0-9]+)(?:\/|$)/.exec(check.url)?.[1] : undefined;
+    if (run) runs.add(run);
+  }
+  return [...runs].map((run) => `gh run rerun ${run} --failed -R ${repo.owner}/${repo.name}`);
+}
+
+/**
  * One verdict over all checks. Without a result beats red (a person must look), red beats
  * pending (it cannot turn green any more). `expected` names checks that must be present
  * (required ones); until they are, the verdict stays pending.

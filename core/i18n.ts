@@ -55,8 +55,12 @@ export interface Messages {
   readonly blockingCi: (n: number, verdict: string) => string;
   readonly personLooks: (url: string) => string;
   readonly fixBaseThenResume: string;
+  /** After red checks on the base: the commands that re-run the failed jobs. */
+  readonly rerunThenResume: (commands: string) => string;
   readonly merged: (id: string, sha: string) => string;
   readonly checklistBelow: string;
+  /** While a PR waits for a person, before the merge. */
+  readonly checklistBeforeMerge: string;
   readonly stillOpen: (text: string) => string;
   /** Telegram (ADR-008): what leaves the machine is catalog text, FR and PR link only. */
   readonly tg: {
@@ -119,6 +123,8 @@ export interface PageMessages {
   /** Read before the area of an FR in a monorepo (ADR-003 §2.3). */
   readonly area: string;
   readonly haltNext: string;
+  /** Below the commands that re-run the failed jobs of red checks. */
+  readonly haltNextRerun: string;
   readonly answerBefore: string;
   /** Minutes from now, already rounded up: "in 38 min", "in 1 h 58 min". */
   readonly inTime: (minutes: number) => string;
@@ -226,6 +232,7 @@ const PAGE_EN: PageMessages = {
   frFile: 'the FR on GitHub',
   area: 'Area',
   haltNext: 'Fix the base, then run egon resume.',
+  haltNextRerun: 'Fix the cause, re-run the failed jobs with the command above, then run egon resume; it looks at the checks again first.',
   answerBefore: 'Answer before',
   inTime: (m) => `in ${inParts(m, 'h', 'min')}`,
   context: 'Context',
@@ -315,6 +322,7 @@ const PAGE_DE: PageMessages = {
   frFile: 'der FR auf GitHub',
   area: 'Bereich',
   haltNext: 'Die Basis reparieren, dann egon resume.',
+  haltNextRerun: 'Ursache beheben, die gescheiterten Jobs mit dem Befehl oben neu starten, dann egon resume; es prüft die Checks vorher noch einmal.',
   answerBefore: 'Antworten bis',
   inTime: (m) => `in ${inParts(m, 'Std.', 'Min.')}`,
   context: 'Kontext',
@@ -407,8 +415,10 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     blockingCi: (n, v) => `CI on the blocking PR #${n} is ${v}`,
     personLooks: (url) => `${url}; a person looks`,
     fixBaseThenResume: 'fix the base, then egon resume',
+    rerunThenResume: (c) => `fix the cause, re-run the failed jobs (${c}), then egon resume`,
     merged: (id, sha) => `FR ${id} is merged (${sha})`,
     checklistBelow: 'the owner checklist below is for a person',
+    checklistBeforeMerge: 'the owner checklist below is for a person: what it names for before the merge comes first',
     stillOpen: (t) => `still open: ${t}`,
     tg: {
       notice: (event, fr) => {
@@ -485,8 +495,10 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     blockingCi: (n, v) => `CI auf dem Blockier-PR #${n} ist ${v}`,
     personLooks: (url) => `${url}; ein Mensch schaut nach`,
     fixBaseThenResume: 'Basis reparieren, dann egon resume',
+    rerunThenResume: (c) => `Ursache beheben, die gescheiterten Jobs neu starten (${c}), dann egon resume`,
     merged: (id, sha) => `FR ${id} ist gemergt (${sha})`,
     checklistBelow: 'die Owner-Checkliste unten ist für einen Menschen',
+    checklistBeforeMerge: 'die Owner-Checkliste unten ist für einen Menschen: was sie vor dem Merge nennt, kommt zuerst',
     stillOpen: (t) => `noch offen: ${t}`,
     tg: {
       notice: (event, fr) => {

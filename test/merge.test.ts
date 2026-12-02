@@ -15,7 +15,7 @@ import { finalize } from '../core/steps/finalize.ts';
 import { finish } from '../core/steps/finish.ts';
 import { mergeGate } from '../core/steps/gate.ts';
 import { merge } from '../core/steps/merge.ts';
-import { postMerge } from '../core/steps/post-merge.ts';
+import { haltStillRed, postMerge } from '../core/steps/post-merge.ts';
 import { publish } from '../core/steps/publish.ts';
 import { reserve } from '../core/steps/reserve.ts';
 import { testCtx } from './helpers/ctx.ts';
@@ -188,6 +188,31 @@ test('post_merge: red on the base halts the queue (stop condition 9); so does a 
   const r2 = await postMerge(v.ctx, await openFr(v.ctx, '0001', v.r), v.gh, o2.sha, quick);
   assert.equal(r2.ok, false);
   assert.match(readHalt(v.r)?.reason ?? '', /post_merge failed \(exit code 3\)/);
+});
+
+test('stop 9 names how to re-run the failed jobs; resume looks at the merge commit first', async (t) => {
+  const w = await published(t);
+  const outcome = await merge(w.ctx, w.r, w.gh, w.input, 'b');
+  assert.ok(outcome.merged);
+  w.fake.checks.set(outcome.sha, [{ name: 'check' }, { name: 'deploy', conclusion: 'failure', run: 4711 }, { name: 'release', conclusion: 'skipped', run: 4711 }]);
+  const red = await postMerge(w.ctx, await openFr(w.ctx, '0001', w.r), w.gh, outcome.sha, quick);
+  assert.equal(red.ok, false);
+  const halt = readHalt(w.r);
+  assert.ok(halt);
+  assert.equal(halt.cause, 'checks');
+  assert.deepEqual(halt.rerun, ['gh run rerun 4711 --failed -R o/r']);
+
+  // Still red: resume refuses and says how to go on; still running: it waits; green: it lifts.
+  assert.match(
+    (await haltStillRed(w.gh, halt, 'main')) ?? '',
+    /^main is still red at [0-9a-f]{7}: deploy \(https:\/\/github\.test\/o\/r\/actions\/runs\/4711\/job\/\d+\); fix the cause, re-run the failed jobs \(gh run rerun 4711 --failed -R o\/r\), then egon resume again; egon resume --accept-red lifts the halt while it is red$/,
+  );
+  w.fake.checks.set(outcome.sha, [{ name: 'check' }, { name: 'deploy', status: 'in_progress', conclusion: null, run: 4711 }]);
+  assert.match((await haltStillRed(w.gh, halt, 'main')) ?? '', /^the checks of [0-9a-f]{7} still run: deploy; egon resume once they are green$/);
+  w.fake.checks.set(outcome.sha, [{ name: 'check' }, { name: 'deploy', run: 4711 }, { name: 'release', run: 4711 }]);
+  assert.equal(await haltStillRed(w.gh, halt, 'main'), undefined);
+  // A red post_merge command is no check on GitHub: the person's word counts.
+  assert.equal(await haltStillRed(w.gh, { ...halt, cause: 'post_merge' }, 'main'), undefined);
 });
 
 test('post_merge: a check without result is Failed, not a halt', async (t) => {

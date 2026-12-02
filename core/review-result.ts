@@ -3,7 +3,7 @@
 // PR description, the findings of the next fix round. Never from the PR.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { acceptanceItems, type Fr } from './fr.ts';
+import { acceptanceItems, ownerChecklist, type Fr } from './fr.ts';
 import type { ReviewDone } from './schemas.ts';
 import { frStateDir, updateFrState, writeAtomic, type FrState } from './state.ts';
 import type { Repo } from './repo.ts';
@@ -63,6 +63,11 @@ export function prBody(fr: Fr, state: FrState, review: ReviewDone): string {
   if (answered.length > 0) {
     lines.push('## Questions and answers', '');
     for (const q of answered) lines.push(quote(q.text), '', `Answer (${q.answer?.channel}):`, '', quote(q.answer?.text ?? ''), '');
+  }
+  // Seen before the merge, not only after it: some steps must come first (ADR-003 §2.3 no. 9).
+  const checklist = ownerChecklist(fr);
+  if (checklist) {
+    lines.push('## Owner checklist', '', 'For a person, from the FR: what it names for before the merge comes before approving or merging.', '', checklist, '');
   }
   lines.push(`Fix rounds: ${state.fixRound}.`, '');
   lines.push(...sessionTable(state));

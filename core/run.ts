@@ -17,7 +17,7 @@ import { verifyFr } from './checks/verify.ts';
 import type { Ctx } from './context.ts';
 import { Failure } from './errors.ts';
 import { execProfileCommand, tail } from './exec.ts';
-import { acceptanceItems, SECTION, testCount, type Fr } from './fr.ts';
+import { acceptanceItems, ownerChecklist, SECTION, testCount, type Fr } from './fr.ts';
 import { openFr, readyFrAt, type FrContext } from './frctx.ts';
 import { failedJobLog, baseProtection, waitForChecks } from './github/ci.ts';
 import type { GitHub } from './github/client.ts';
@@ -115,7 +115,10 @@ export function frStates(repo: Repo): FrState[] {
 /** Refusals before anything happens: halt, and FRs on Failed. */
 export function runRefusal(repo: Repo): string | undefined {
   const halt = readHalt(repo);
-  if (halt) return `the queue is halted since ${halt.at}: ${halt.reason}. After fixing it, run egon resume`;
+  if (halt) {
+    const how = halt.rerun?.length ? `Fix the cause, re-run the failed jobs (${halt.rerun.join('; ')}), then run egon resume` : 'After fixing it, run egon resume';
+    return `the queue is halted since ${halt.at}: ${halt.reason}. ${how}`;
+  }
   const failed = frStates(repo).filter((s) => s.status === 'failed');
   if (failed.length > 0) {
     return failed.map((s) => `FR ${s.id} is Failed since ${s.failure?.at ?? '?'}: ${s.failure?.message ?? ''}. After fixing it, run egon resume ${s.id}`).join('\n');
@@ -502,9 +505,13 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   const fr = await readyFrAt(ctx, repo, frc.baseRef, frc.profile, id);
   const outcome = await merge(ctx, repo, gh, { kind: 'code', number: state.pr.number, head: sha, fr, profile: frc.profile, state, sleep: run.deps.sleep }, `Implements feature request ${id}.`);
   if (outcome.merged) return afterMerge(run, frc, outcome.sha);
+  // While the PR waits for a person, the owner checklist comes along: what it names for before
+  // the merge must reach them before they merge (ADR-003 §2.3 no. 9).
+  const checklist = ownerChecklist(fr);
+  const waitingFor = (next: string) => ({ next: checklist ? `${run.deps.m.checklistBeforeMerge}; ${next}` : next, ...(checklist ? { detail: checklist } : {}) });
   if (outcome.waitingApproval) {
     updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_approval' }), ctx.now());
-    await notify({ event: 'waiting_approval', fr: id, line: outcome.reason, next: run.deps.m.afterApprovalOrMerge(state.pr.url) });
+    await notify({ event: 'waiting_approval', fr: id, line: outcome.reason, ...waitingFor(run.deps.m.afterApprovalOrMerge(state.pr.url)) });
     return { next: false, end: 'waiting_approval', message: outcome.reason };
   }
   const gate = outcome.gate;
@@ -529,7 +536,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
         }
       }
       updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_approval' }), ctx.now());
-      await notify({ event: 'waiting_approval', fr: id, line, next: run.deps.m.afterApproval(state.pr.url) });
+      await notify({ event: 'waiting_approval', fr: id, line, ...waitingFor(run.deps.m.afterApproval(state.pr.url)) });
       return { next: false, end: 'waiting_approval', message: line };
     }
     case 'red':
@@ -816,7 +823,8 @@ async function afterMerge(run: Run, frc: FrContext, mergeSha: string): Promise<D
     const post = await postMerge(ctx, frc, gh, mergeSha, { sleep: run.deps.sleep, pollSeconds: run.deps.pollSeconds });
     updateFrState(repo, id, (s) => ({ ...s, postMerged: { sha: mergeSha, ok: post.ok } }));
     if (!post.ok) {
-      await run.notify({ event: 'halted', fr: id, line: post.halt.reason, next: run.deps.m.fixBaseThenResume });
+      const rerun = post.halt.rerun ?? [];
+      await run.notify({ event: 'halted', fr: id, line: post.halt.reason, next: rerun.length > 0 ? run.deps.m.rerunThenResume(rerun.join('; ')) : run.deps.m.fixBaseThenResume });
       return { next: false, end: 'halted', message: post.halt.reason };
     }
   }

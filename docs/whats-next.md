@@ -94,6 +94,10 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   branch had moved the last FR out of `ready/`, the base had added a new one there, and git took
   the emptied folder as renamed to `done/`. Since v0.1.5 the core leaves that detection out where
   only the FR folder conflicts through it; in the code it stays.
+- An owner checklist that named a secret for before the merge reached the owner only after it;
+  the deploy on `main` went red, and `egon resume` lifted the halt with nothing fixed. Since
+  v0.1.7 the checklist is in the PR and in the notice that waits for the person, the halt names
+  the command that re-runs the failed jobs, and `resume` looks at the checks again first.
 
 ### Not yet
 
@@ -164,8 +168,10 @@ The core, the three sessions, the channels `local` and `telegram`, `identity: us
   `v0.1.1`; profile with the target models), `egon doctor` without an error. The site's pages
   are checked against `v0.1.1`. FR 0001 is merged; FR 0002 failed in review on v0.1.3 (several
   results, see above), went through review on v0.1.4 (PR #9), then failed on the false conflict
-  in the FR folder (see above); resumed on v0.1.5, it caught up with `main` without a conflict
-  and went to review again.
+  in the FR folder (see above); resumed on v0.1.5, it caught up with `main` without a conflict,
+  and the review found two statements egon does not do: stop 7, in `blocked/` until the page
+  or the FR changes. FR 0003 (deploy and release after a green `main`) is merged; its deploy
+  waits for the Cloudflare token in the environment `production` and a re-run.
 - **Then the first client project:** `identity: app`, because waiting for a code owner's
   approval needs a pull request that is not the owner's own (GitHub does not let anyone approve
   their own); the ruleset with `dismiss_stale_reviews_on_push: true`, without which egon refuses

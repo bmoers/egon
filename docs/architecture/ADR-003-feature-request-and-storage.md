@@ -185,9 +185,12 @@ Sections, in this order, headings verbatim:
 6. `## Test requirements`: `T1`..`Tn`, with input and expected result, edge cases included.
 7. `## Affected contracts` (optional)
 8. `## Stop conditions`: in addition to the general ones (ADR-005).
-9. `## Owner checklist`: what a human must do by hand before or after the merge. After the
-   merge, egon reports this section over the channels; it does not wait for it. Whoever wants
-   to enforce an order moves the next FR to `ready/` only afterwards.
+9. `## Owner checklist`: what a human must do by hand before or after the merge. The PR
+   description carries it, and while the PR waits for a person (an approval, `merge: manual`)
+   the notice carries it too, so what comes before the merge reaches them before it (Boris,
+   2026-12-02: a deploy went red on a missing secret the checklist named for before the merge,
+   reported only after it). After the merge, egon reports it again; it does not wait for it.
+   Whoever wants to enforce an order moves the next FR to `ready/` only afterwards.
 10. `## Review record`: the review in conversation; removed before `ready/`.
 11. `## Implementation notes`: only by the core, appended in the `finalize` commit (ADR-004).
     Starts with a `metrics` block: `duration_minutes` (since the start, without the pauses:

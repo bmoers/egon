@@ -297,6 +297,28 @@ test('halt: run refuses until resume', async (t) => {
   assert.equal((await w.run()).end, 'idle');
 });
 
+test('halt from red checks: run names the re-run; resume --accept-red lifts it without looking', async (t) => {
+  const w = await makeWorld(t);
+  setHalt(w.r, { fr: '0000', reason: 'stop condition 9: red on main', at: 'then', mergeSha: 'a'.repeat(40), cause: 'checks', rerun: ['gh run rerun 4711 --failed -R o/r'] });
+  const r = await w.run();
+  assert.match(r.message, /stop condition 9: red on main\. Fix the cause, re-run the failed jobs \(gh run rerun 4711 --failed -R o\/r\), then run egon resume$/);
+  const ctx = testCtx({ cwd: w.repo.work, env: w.repo.env });
+  assert.equal(await main(['resume', '--accept-red'], ctx), EXIT.ok);
+  assert.match(ctx.captured.stdout.join(''), /halt lifted while red \(FR 0000: stop condition 9: red on main/);
+  assert.match(readFileSync(join(w.r.stateDir, 'events.jsonl'), 'utf8'), /"event":"resumed","fr":"0000","detail":"accepted red: stop condition 9/);
+});
+
+test('an owner checklist reaches the person before the merge: in the PR and in the notice that waits for them', async (t) => {
+  const fr = frText().replace('## Owner checklist\n\nNone.\n', '## Owner checklist\n\nBefore the merge: set the secret.\n');
+  const w = await makeWorld(t, { frs: { 'docs/features/ready/0001-a-small-feature.md': fr } });
+  w.fake.newPrReview = 'REVIEW_REQUIRED';
+  assert.equal((await w.run()).end, 'waiting_approval');
+  assert.match(w.fake.prs[0]?.body ?? '', /## Owner checklist\n\n[^\n]+\n\nBefore the merge: set the secret\.\n/);
+  const waiting = w.channel.notices.find((n) => n.event === 'waiting_approval');
+  assert.equal(waiting?.detail, 'Before the merge: set the secret.');
+  assert.match(waiting?.next ?? '', /^the owner checklist below is for a person: what it names for before the merge comes first; https:\/\/github\.test\/o\/r\/pull\/1/);
+});
+
 test('a lock whose process is gone is taken over with a notice', async (t) => {
   const w = await makeWorld(t);
   mkdirSync(w.r.stateDir, { recursive: true });

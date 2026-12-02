@@ -10,6 +10,8 @@ export interface FakeCheck {
   status?: string;
   conclusion?: string | null;
   app?: string;
+  /** The workflow run of a GitHub Actions job; its URL names it as GitHub does. */
+  run?: number;
 }
 
 export interface FakePr {
@@ -182,7 +184,7 @@ export class FakeGitHub {
           name: c.name,
           status: c.status ?? 'completed',
           conclusion: c.conclusion === undefined ? 'success' : c.conclusion,
-          html_url: `https://github.test/runs/${c.id ?? 1000 + i}`,
+          html_url: `https://github.test/o/r/actions/runs/${c.run ?? 500}/job/${c.id ?? 1000 + i}`,
           app: { slug: c.app ?? 'github-actions' },
         })),
       });

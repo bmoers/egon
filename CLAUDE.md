@@ -416,6 +416,22 @@ review, `merge: manual`):
   `Failed`. A conflict round records the rule, so `resolutionProblem` computes the same tree.
   A folder whose files went to several places ("CONFLICT (directory rename split)", seen in a
   test) ends `git merge` with exit 1 and no unmerged path; the core fails that merge as before.
+- On v0.1.5 FR 0002 caught up cleanly, and its review then found two statements in the page
+  that egon does not do; with both fix rounds used, stop 7 blocked it (PR #11). FR 0003
+  (deploy to Cloudflare and release after a green `main`) went through and the owner merged
+  PR #12, whose owner checklist named for before the merge a Cloudflare token as an
+  environment secret. Nobody had set it: `deploy` on `main` failed (wrangler: in a
+  non-interactive environment `CLOUDFLARE_API_TOKEN` is necessary), `release` was skipped, and
+  egon halted with stop 9, correctly. The checklist had reached the owner only after the
+  merge, with `finish`, and `egon resume` lifted the halt without anything fixed, so `main`
+  stayed red. Since v0.1.7 the checklist is in the PR description and in the notice that
+  waits for the person, the halt names `gh run rerun <run> --failed -R <repo>` (from the
+  check's URL `…/actions/runs/<run>/job/<job>`), and `resume` refuses while the merge commit's
+  checks are red or running (`--accept-red` lifts it anyway). The environment `production`
+  existed without a branch rule and without secrets, although the checklist asked to create
+  it. Wrangler has no command that creates an API token (Cloudflare docs, Workers CI/CD:
+  dashboard, Account API tokens, "Edit Cloudflare Workers"); `wrangler whoami` shows the
+  account ID.
 
 Notifications on macOS, checked live on 2026-12-02 (macOS 15.7.4, terminal-notifier 3.1.0 from
 Homebrew, signed ad hoc):
