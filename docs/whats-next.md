@@ -1,7 +1,7 @@
 # What's next
 
 As of 2026-12-02. egon is at the end of phase 1 (attended, serial); v0.1.1 is the first public
-release, v0.1.3 the current one. The concept, its review and the decisions up to 2026-12-01 were
+release, v0.1.4 the current one. The concept, its review and the decisions up to 2026-12-01 were
 worked out in an earlier private history; the decisions themselves are in the [ADRs](architecture/README.md), the
 facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 
@@ -9,7 +9,7 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 
 ## 1. Where things stand
 
-### What v0.1.3 does
+### What v0.1.4 does
 
 - **The core** (`bin/egon`, TypeScript on Node ≥ 22.18, no build step, one vendored dependency):
   `run` (the loop without a model), `status`, `watch`, `resume`, `doctor`, and the steps it is
@@ -24,7 +24,8 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 - **Sessions** `pick`, `build`, `review` as `claude -p` with a JSON schema (ADR-002): deny rules
   for `gh`, `git push`, `git tag`, `git remote`; isolated from the owner's Claude Code setup
   (`--setting-sources project`, `--strict-mcp-config`, an own `CLAUDE_CONFIG_DIR`, no auto
-  memory); an environment the core builds anew, without a way to GitHub or a cloud; the core
+  memory); subagents in the foreground, so a session gives its status after they end
+  (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`, v0.1.4); an environment the core builds anew, without a way to GitHub or a cloud; the core
   checks the `init` event for foreign plugins, skills, agents and MCP servers.
 - **Testing and review** (ADR-004): the project's commands instead of frameworks; tests before
   code; `verify` on the base once per base commit; review before the first push with
@@ -78,6 +79,10 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
 - terminal-notifier from Homebrew on macOS 15.7 ends with exit 3 and shows nothing until macOS
   has asked for its permission; until v0.1.2 the core did not notice. Now `egon notify-test`
   fails and says how to get the permission (`terminal-notifier -diagnose`, launch its app once).
+- A review session's subagent ran in the background by default (Claude Code 2.1.334): the
+  session gave its status before the subagent ended, and `claude -p` went on with further
+  results without one, so FR 0002 on egon.works failed twice in review. Since v0.1.4 sessions
+  run subagents in the foreground, and the core reads several results correctly.
 
 ### Not yet
 
@@ -146,7 +151,8 @@ The core, the three sessions, the channels `local` and `telegram`, `identity: us
   **Set up on 2026-12-02:** all of this is in place (CI job `check` with design system, types,
   build, tests of the built pages and drift against `v0.1.1`; ruleset; the app installed; pin
   `v0.1.1`; profile with the target models), `egon doctor` without an error. The site's pages
-  are checked against `v0.1.1`. Next: the first FRs.
+  are checked against `v0.1.1`. FR 0001 is merged; FR 0002 failed in review on v0.1.3 (several
+  results, see above) and goes on with `egon resume 0002` once the pin is at v0.1.4.
 - **Then the first client project:** `identity: app`, because waiting for a code owner's
   approval needs a pull request that is not the owner's own (GitHub does not let anyone approve
   their own); the ruleset with `dismiss_stale_reviews_on_push: true`, without which egon refuses
