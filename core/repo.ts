@@ -59,6 +59,22 @@ export async function fetchOrigin(ctx: Ctx, repo: Repo, env: Readonly<Record<str
   if (result.code !== 0) throw new Failure(`git fetch origin failed: ${result.stderr.trim()}`);
 }
 
+/**
+ * The person's checkout follows the base after a merge, where that is safe: on the base branch,
+ * no uncommitted change to a tracked file, and a fast-forward. git itself refuses to overwrite
+ * an untracked file. Returns why it stayed, or undefined when it followed (Boris, 2026-12-02:
+ * new FRs start from origin/<base> anyway, but the person's main stood still behind it).
+ */
+export async function followBase(ctx: Ctx, repo: Repo, base: string): Promise<string | undefined> {
+  const branch = await ctx.git.out(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: repo.main });
+  if (branch !== base) return `the checkout is on ${branch}, not on ${base}`;
+  const changed = await ctx.git.out(['status', '--porcelain=v1', '--untracked-files=no'], { cwd: repo.main });
+  if (changed !== '') return 'the checkout has uncommitted changes';
+  const merged = await ctx.git.run(['merge', '--ff-only', '--quiet', `origin/${base}`], { cwd: repo.main });
+  if (merged.code !== 0) return `no fast-forward to origin/${base}: ${merged.stderr.trim().split('\n')[0] ?? ''}`;
+  return undefined;
+}
+
 /** The branch origin's HEAD points to, asked from origin itself. */
 export async function originDefaultBranch(ctx: Ctx, repo: Repo): Promise<string> {
   const out = await ctx.git.out(['ls-remote', '--symref', 'origin', 'HEAD'], {

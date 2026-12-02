@@ -9,6 +9,7 @@ import { parseProfile, PROFILE_PATH, type Profile } from './profile.ts';
 import { loadBaseProfile, locateRepo, readAtRef, type Repo } from './repo.ts';
 import { readFrState, readProfileSnapshot, type FrState } from './state.ts';
 import { listFrPaths } from './store.ts';
+import { isWorktree } from './worktree.ts';
 
 export interface FrContext {
   readonly repo: Repo;
@@ -38,9 +39,17 @@ export async function readyFrAt(ctx: Ctx, repo: Repo, ref: string, profile: Prof
 
 /**
  * `frAt` reads the FR from another commit than the base: `run` uses the commit the FR started
- * from once the PR is merged and the FR lies in done/ on the base.
+ * from once the PR is merged and the FR lies in done/ on the base. `worktree: 'optional'` is for
+ * a merged FR whose post_merge is done: finish needs no worktree, and one that is gone (a
+ * person deleted it, or an earlier finish removed it) does not stop it.
  */
-export async function openFr(ctx: Ctx, id: string, known?: Repo, frAt?: string): Promise<FrContext> {
+export async function openFr(
+  ctx: Ctx,
+  id: string,
+  known?: Repo,
+  frAt?: string,
+  options: { readonly worktree?: 'required' | 'optional' } = {},
+): Promise<FrContext> {
   const repo = known ?? (await locateRepo(ctx));
   const state = readFrState(repo, id);
   let profile: Profile;
@@ -55,10 +64,16 @@ export async function openFr(ctx: Ctx, id: string, known?: Repo, frAt?: string):
     ({ profile, ref: baseRef } = await loadBaseProfile(ctx, repo));
   }
   const worktree = state?.worktree ?? join(repo.worktreesDir, id);
-  if (!existsSync(worktree)) throw new UsageError(`FR ${id} has no worktree at ${worktree}`);
-  const branch = await ctx.git.out(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: worktree });
-  if (branch !== `fr/${id}`) {
-    throw new Failure(`worktree ${worktree} is on '${branch}', not on fr/${id}`);
+  // A folder git no longer lists (what a failed remove left) is no worktree: git would answer
+  // for the main checkout in it.
+  const present = existsSync(worktree) && (options.worktree !== 'optional' || (await isWorktree(ctx, repo, worktree)));
+  if (present) {
+    const branch = await ctx.git.out(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: worktree });
+    if (branch !== `fr/${id}`) {
+      throw new Failure(`worktree ${worktree} is on '${branch}', not on fr/${id}`);
+    }
+  } else if (options.worktree !== 'optional') {
+    throw new UsageError(`FR ${id} has no worktree at ${worktree}`);
   }
   const fr = await readyFrAt(ctx, repo, frAt ?? baseRef, profile, id);
   return { repo, id, worktree, profile, baseRef, fr, ...(state ? { state } : {}) };

@@ -19,6 +19,7 @@ import { haltStillRed, postMerge } from '../core/steps/post-merge.ts';
 import { publish } from '../core/steps/publish.ts';
 import { reserve } from '../core/steps/reserve.ts';
 import { testCtx } from './helpers/ctx.ts';
+import { readEvents } from './helpers/events.ts';
 import { FakeGitHub } from './helpers/fake-github.ts';
 import { frText, profileText } from './helpers/fr.ts';
 import { makeRepo } from './helpers/repo.ts';
@@ -93,6 +94,38 @@ test('the whole way: gate ok, squash merge with the core message, post_merge, fi
   assert.equal(await w.fake.refSha('refs/heads/fr/0001'), undefined);
   assert.equal(await w.repo.git.ok(['rev-parse', '--verify', '--quiet', 'refs/heads/fr/0001'], { cwd: w.repo.work }), false);
   assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+  // The person's checkout, on main and clean, follows the base.
+  assert.equal(await w.repo.git.out(['rev-parse', 'main'], { cwd: w.repo.work }), outcome.sha);
+  assert.equal(readEvents(w.r).at(-1)?.event, 'base-followed');
+});
+
+test('finish leaves the checkout where following the base is not safe, and says why', async (t) => {
+  const w = await published(t);
+  const outcome = await merge(w.ctx, w.r, w.gh, w.input, 'Completes feature request 0001.');
+  assert.ok(outcome.merged);
+  w.fake.checks.set(outcome.sha, [{ name: 'quality' }]);
+  assert.deepEqual(await postMerge(w.ctx, await openFr(w.ctx, '0001', w.r), w.gh, outcome.sha, quick), { ok: true });
+  const before = await w.repo.git.out(['rev-parse', 'main'], { cwd: w.repo.work });
+  writeFileSync(join(w.repo.work, '.claude', 'egon.md'), 'a person edits\n');
+  await finish(w.ctx, w.r, w.gh, w.profile, '0001');
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete', 'the FR is finished all the same');
+  assert.equal(await w.repo.git.out(['rev-parse', 'main'], { cwd: w.repo.work }), before);
+  assert.deepEqual(readEvents(w.r).at(-1), { at: readEvents(w.r).at(-1)?.at, event: 'base-not-followed', fr: '0001', detail: 'the checkout has uncommitted changes' });
+});
+
+test('finish completes the FR when git refuses to follow the base', async (t) => {
+  const w = await published(t);
+  const outcome = await merge(w.ctx, w.r, w.gh, w.input, 'Completes feature request 0001.');
+  assert.ok(outcome.merged);
+  w.fake.checks.set(outcome.sha, [{ name: 'quality' }]);
+  assert.deepEqual(await postMerge(w.ctx, await openFr(w.ctx, '0001', w.r), w.gh, outcome.sha, quick), { ok: true });
+  // Another git process holds the index of the checkout.
+  writeFileSync(join(w.repo.work, '.git', 'index.lock'), '');
+  await finish(w.ctx, w.r, w.gh, w.profile, '0001');
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+  const last = readEvents(w.r).at(-1);
+  assert.equal(last?.event, 'base-not-followed');
+  assert.match(last?.detail ?? '', /index\.lock/);
 });
 
 test('merge: manual, an unprotected base, or an owner checklist means waiting for a person, after a passing gate', async (t) => {

@@ -105,7 +105,7 @@ const events = readFileSync(join(repo.stateDir, 'events.jsonl'), 'utf8').trim().
 for (const ev of events.filter((e) => e.event.startsWith('notice:'))) {
   const event = ev.event.slice('notice:'.length) as NoticeEvent;
   const pr = ev.fr ? readFrState(repo, ev.fr)?.pr?.url : undefined;
-  const next = event === 'waiting_approval' && pr ? m.afterApproval(pr) : event === 'merged' ? m.nothingToDo : '';
+  const next = event === 'waiting_approval' && pr ? m.afterApproval(pr, true) : event === 'merged' ? m.queueGoesOn : '';
   const notice: Notice = { event, ...(ev.fr ? { fr: ev.fr } : {}), line: ev.detail ?? '', next, ...(pr ? { link: pr } : {}) };
   await local.notify(notice);
 }

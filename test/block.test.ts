@@ -1,7 +1,7 @@
 // GitHub part 3: blocking an FR, before and after publishing; merge and clean-up.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { main } from '../core/cli.ts';
 import { EXIT, UsageError } from '../core/errors.ts';
@@ -16,6 +16,7 @@ import { mergeGate } from '../core/steps/gate.ts';
 import { merge } from '../core/steps/merge.ts';
 import { reserve } from '../core/steps/reserve.ts';
 import { testCtx } from './helpers/ctx.ts';
+import { readEvents } from './helpers/events.ts';
 import { FakeGitHub } from './helpers/fake-github.ts';
 import { frText, profileText } from './helpers/fr.ts';
 import { makeRepo } from './helpers/repo.ts';
@@ -86,6 +87,19 @@ test('block before the first push: reservation released, work kept, blocking PR 
   assert.equal(existsSync(frStateDir(w.r, '0001')), false);
   assert.ok(existsSync(`${frStateDir(w.r, '0001')}-blocked-1`));
   assert.equal(await w.fake.refSha('refs/heads/fr/0001-block'), undefined);
+});
+
+test('block goes on when the folder of the FR is no worktree and holds files: the folder stays', async (t) => {
+  // By then the PR is closed and the branch deleted on origin: a throw would leave it half done.
+  const w = await started(t);
+  await w.repo.git.out(['worktree', 'remove', '--force', w.worktree], { cwd: w.repo.work });
+  mkdirSync(w.worktree, { recursive: true });
+  writeFileSync(join(w.worktree, 'notes.md'), 'mine\n');
+  const r = await block(w.ctx, w.r, w.gh, w.profile, w.fr, reason);
+  assert.equal(readFrState(w.r, '0001')?.status, 'blocked');
+  assert.equal(r.keptBranch, 'fr/0001-blocked-1');
+  assert.equal(existsSync(join(w.worktree, 'notes.md')), true);
+  assert.ok(readEvents(w.r).some((e) => e.event === 'worktree-kept' && /notes\.md/.test(e.detail ?? '')));
 });
 
 test('block with an open PR: closed with the reason as a comment', async (t) => {

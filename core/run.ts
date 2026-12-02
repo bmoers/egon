@@ -100,6 +100,8 @@ interface Run {
   readonly deps: RunDeps;
   readonly start: RunStart;
   readonly gh: GitHub;
+  /** The run waits and looks again where it would end (ADR-002 §2.3); not with --once. */
+  readonly watching: boolean;
 }
 
 /** The FRs with run state, by status; ignores the archived states of blocked FRs. */
@@ -202,11 +204,10 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
 
   await fetchOrigin(ctx, repo);
   const { profile } = await loadBaseProfile(ctx, repo);
-  const run: Run = { notify, ctx, repo, deps, start, gh: await deps.connect(profile) };
-
   // Watching (ADR-002 §2.3): where the run would end with nothing to do now, it waits and looks
   // again; undefined means go on, a result means end.
   const watching = !deps.once && start.local.watch;
+  const run: Run = { notify, ctx, repo, deps, start, gh: await deps.connect(profile), watching };
   const settle = async (end: RunEnd, message: string): Promise<RunResult | undefined> => {
     if (!watching || !WATCHED.has(end)) return { end, message };
     const since = ctx.now();
@@ -353,7 +354,12 @@ export async function drive(run: Run, id: string): Promise<Driven> {
     // 1. GitHub: a merged or closed PR decides before anything local.
     if (state.pr) {
       const pr = await run.gh.pr(state.pr.number);
-      if (pr.state === 'MERGED') return afterMerge(run, await openFr(ctx, id, repo, state.baseSha), pr.mergeCommit?.oid ?? '');
+      if (pr.state === 'MERGED') {
+        const mergeSha = pr.mergeCommit?.oid ?? '';
+        // post_merge done: what is left is finish, which needs no worktree.
+        const worktree = state.postMerged?.sha === mergeSha ? 'optional' : 'required';
+        return afterMerge(run, await openFr(ctx, id, repo, state.baseSha, { worktree }), mergeSha);
+      }
       if (pr.state === 'CLOSED') {
         const line = run.deps.m.prClosed(state.pr.number);
         await run.notify({ event: 'info', fr: id, line, next: run.deps.m.personDecidesNothing });
@@ -511,7 +517,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   const waitingFor = (next: string) => ({ next: checklist ? `${run.deps.m.checklistBeforeMerge}; ${next}` : next, ...(checklist ? { detail: checklist } : {}) });
   if (outcome.waitingApproval) {
     updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_approval' }), ctx.now());
-    await notify({ event: 'waiting_approval', fr: id, line: outcome.reason, ...waitingFor(run.deps.m.afterApprovalOrMerge(state.pr.url)) });
+    await notify({ event: 'waiting_approval', fr: id, line: outcome.reason, ...waitingFor(run.deps.m.afterApprovalOrMerge(state.pr.url, run.watching)) });
     return { next: false, end: 'waiting_approval', message: outcome.reason };
   }
   const gate = outcome.gate;
@@ -536,7 +542,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
         }
       }
       updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_approval' }), ctx.now());
-      await notify({ event: 'waiting_approval', fr: id, line, ...waitingFor(run.deps.m.afterApproval(state.pr.url)) });
+      await notify({ event: 'waiting_approval', fr: id, line, ...waitingFor(run.deps.m.afterApproval(state.pr.url, run.watching)) });
       return { next: false, end: 'waiting_approval', message: line };
     }
     case 'red':
@@ -810,7 +816,7 @@ async function driveBlock(run: Run, id: string): Promise<Driven> {
     return NEXT;
   }
   const line = outcome.waitingApproval ? outcome.reason : `the gate of the blocking PR says ${outcome.gate.verdict}: ${outcome.gate.reasons.map((r) => r.message).join('; ')}`;
-  await run.notify({ event: 'waiting_approval', fr: id, line, next: run.deps.m.afterMerge(b.pr.url) });
+  await run.notify({ event: 'waiting_approval', fr: id, line, next: run.deps.m.afterMerge(b.pr.url, run.watching) });
   return { next: false, end: 'waiting_approval', message: line };
 }
 
@@ -833,7 +839,9 @@ async function afterMerge(run: Run, frc: FrContext, mergeSha: string): Promise<D
     event: 'merged',
     fr: id,
     line: run.deps.m.merged(id, mergeSha.slice(0, 7)),
-    next: done.ownerChecklist ? run.deps.m.checklistBelow : run.deps.m.nothingToDo,
+    // After a merge the run goes on with the queue, watching or not; "nothing to do" was wrong
+    // while it took the next FR (egon.works, 2026-12-02).
+    next: done.ownerChecklist ? run.deps.m.checklistBelow : run.deps.m.queueGoesOn,
     ...(done.ownerChecklist ? { detail: done.ownerChecklist } : {}),
   });
   return NEXT;
