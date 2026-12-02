@@ -1,0 +1,87 @@
+// egon id and egon ready (Boris, 2026-12-02; ADR-003 §2.3): the next free ID for a new FR, and
+// the pull request that moves an FR from draft/ to ready/, which a person merges.
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Refused, UsageError } from '../core/errors.ts';
+import { GitHub } from '../core/github/client.ts';
+import { parseProfile } from '../core/profile.ts';
+import { locateRepo } from '../core/repo.ts';
+import { nextId, ready } from '../core/steps/ready.ts';
+import { testCtx } from './helpers/ctx.ts';
+import { FakeGitHub } from './helpers/fake-github.ts';
+import { frText, profileText } from './helpers/fr.ts';
+import { makeRepo } from './helpers/repo.ts';
+
+const REVIEW = '\n## Review record\n\nDecided in the conversation: the short form, because it is read on a phone.\n';
+
+async function world(t: TestContext) {
+  const repo = await makeRepo(t);
+  repo.write({
+    '.claude/egon.md': profileText(''),
+    'docs/features/done/0001-a-small-feature.md': frText({ id: '0001' }).replace('## Owner checklist\n\nNone.\n', '## Owner checklist\n\nNone.\n\n## Implementation notes\n\nx\n'),
+    'docs/features/draft/0002-a-small-feature.md': frText({ id: '0002' }),
+    'docs/features/ready/.gitkeep': '',
+  });
+  await repo.commit('docs: profile and FRs');
+  await repo.push();
+  // A reservation of someone else on origin, and a draft only in this checkout.
+  await repo.git.out(['push', '--quiet', 'origin', 'HEAD:refs/heads/fr/0005'], { cwd: repo.work });
+  const local = (name: string, text: string) => {
+    mkdirSync(join(repo.work, 'docs', 'features', 'draft'), { recursive: true });
+    writeFileSync(join(repo.work, 'docs', 'features', 'draft', name), text);
+  };
+  local('0003-a-small-feature.md', frText({ id: '0003', append: REVIEW }));
+  const fake = new FakeGitHub(repo.origin, repo.env);
+  const ctx = testCtx({ cwd: repo.work, env: repo.env, gh: fake.runner });
+  const r = await locateRepo(ctx);
+  const gh = new GitHub(ctx, { owner: 'o', name: 'r' }, async () => undefined);
+  const profile = parseProfile(profileText(''));
+  return { repo, fake, ctx, r, gh, profile, local };
+}
+
+const show = (w: Awaited<ReturnType<typeof world>>, ref: string, path: string) => w.fake.git.run(['show', `${ref}:${path}`], { cwd: w.repo.origin });
+
+test('egon id: one above every ID on the base, in this checkout and on the branches of origin', async (t) => {
+  const w = await world(t);
+  assert.equal(await nextId(w.ctx, w.r, w.profile), '0006');
+  await w.repo.git.out(['push', '--quiet', 'origin', 'HEAD:refs/heads/docs/fr-0009-ready'], { cwd: w.repo.work });
+  assert.equal(await nextId(w.ctx, w.r, w.profile), '0010');
+});
+
+test('egon ready: a PR that moves the checkout\'s draft to ready/, without its review record; again it names that PR', async (t) => {
+  const w = await world(t);
+  const lines = (await ready(w.ctx, w.r, w.profile, w.gh, '0003')).join('\n');
+  const pr = w.fake.prs[0];
+  assert.ok(pr);
+  assert.equal(pr.title, 'docs(fr): 0003 to ready');
+  assert.equal(pr.head, 'docs/fr-0003-ready');
+  assert.match(pr.body, /A person merges this pull request; egon never does/);
+  const moved = await show(w, 'refs/heads/docs/fr-0003-ready', 'docs/features/ready/0003-a-small-feature.md');
+  assert.equal(moved.code, 0);
+  assert.equal(moved.stdout, frText({ id: '0003' }), 'the review record is gone, nothing else changed');
+  assert.match(lines, /opened https:\/\/github\.test\/o\/r\/pull\/1: FR 0003 to ready/);
+  assert.match(lines, /the draft in this checkout stays; remove it once the pull request is merged/);
+  assert.equal(existsSync(join(w.r.worktreesDir, 'docs-fr-0003-ready')), false, 'no worktree left behind');
+
+  assert.match((await ready(w.ctx, w.r, w.profile, w.gh, '0003')).join('\n'), /the PR for FR 0003 is open: https:\/\/github\.test\/o\/r\/pull\/1/);
+  assert.equal(w.fake.prs.length, 1);
+});
+
+test('egon ready: a draft on the base leaves draft/ in the same PR', async (t) => {
+  const w = await world(t);
+  await ready(w.ctx, w.r, w.profile, w.gh, '0002');
+  assert.equal((await show(w, 'refs/heads/docs/fr-0002-ready', 'docs/features/ready/0002-a-small-feature.md')).code, 0);
+  assert.notEqual((await show(w, 'refs/heads/docs/fr-0002-ready', 'docs/features/draft/0002-a-small-feature.md')).code, 0);
+  assert.equal((await show(w, 'refs/heads/docs/fr-0002-ready', 'docs/features/ready/.gitkeep')).code, 0, 'the keeper stays');
+});
+
+test('egon ready: an FR that would not pass in ready/ is refused with what is wrong; no PR', async (t) => {
+  const w = await world(t);
+  w.local('0004-a-small-feature.md', frText({ id: '0004' }).replace(/## Stop conditions[\s\S]*?## Owner checklist/, '## Owner checklist'));
+  await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0004'), (error: unknown) => error instanceof Refused && /FR 0004 would not pass in ready\/:[\s\S]*Stop conditions/.test(error.message));
+  await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0001'), (error: unknown) => error instanceof Refused && /FR 0001 is not a draft: docs\/features\/done\//.test(error.message));
+  await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0042'), (error: unknown) => error instanceof UsageError && /no FR 0042 in draft\//.test(error.message));
+  assert.equal(w.fake.prs.length, 0);
+});

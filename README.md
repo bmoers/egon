@@ -89,6 +89,14 @@ need the update too. Claude Code installs only a changed `version` from
 `.claude-plugin/plugin.json`, so every tag carries a new version. `egon doctor` reports an
 error while the running version does not match the pin.
 
+## Write an FR
+
+In Claude Code, `/egon:new` writes a feature request with you: it questions your idea in
+rounds, looks up in the repository what it can, and writes the FR to `docs/features/draft/`
+with the next free ID (`egon id`). `/egon:ready <id>` then opens the pull request that moves it
+to `ready/`, checked as it will lie there; you merge it, and a run takes the FR. `draft/` and
+`ready/` keep a `.gitkeep`, so you can also put an FR there by hand.
+
 ## Run
 
 In a terminal of your own, at the root of the repository, not inside Claude Code:

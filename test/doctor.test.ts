@@ -20,6 +20,8 @@ async function setup(t: TestContext, options: { local?: string; profile?: string
   repo.write({
     '.claude/egon.md': options.profile ?? profileText('commands:\n  verify: "true"'),
     '.github/CODEOWNERS': '.claude/ @bo\nCLAUDE.md @bo\nAGENTS.md @bo\n.mcp.json @bo\n',
+    'docs/features/draft/.gitkeep': '',
+    'docs/features/ready/.gitkeep': '',
     ...options.files,
   });
   await repo.commit('docs: profile');
@@ -63,6 +65,17 @@ test('a sound setup: no errors; the missing pin and the missing shortcut are war
   assert.match(find(checks, 'shortcut')[0]?.fix ?? '', /templates\/egon-shim to ~\/\.local\/bin\/egon/);
   assert.ok(!JSON.stringify(checks).includes('sk-ant'), 'the token is never shown');
   assert.match(formatChecks(checks), /0 error\(s\), 2 warning\(s\)$/);
+});
+
+test('fr folders: draft/ and ready/, and their areas, keep a .gitkeep, or they vanish once empty', async (t) => {
+  const s = await setup(t);
+  assert.equal(find(await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect }), 'fr folders')[0]?.level, 'ok');
+
+  const a = await setup(t, { profile: profileText('commands:\n  verify: "true"\nareas: [web, api]'), files: { 'docs/features/ready/web/.gitkeep': '', 'docs/features/draft/web/.gitkeep': '' } });
+  const check = find(await doctor(a.ctx, { keychain: a.keychain, userSettings: a.userSettings, connect: a.connect }), 'fr folders')[0];
+  assert.equal(check?.level, 'warn');
+  assert.match(check?.detail ?? '', /^missing on origin\/main: docs\/features\/draft\/api\/\.gitkeep, docs\/features\/ready\/api\/\.gitkeep; without it a folder vanishes once it is empty/);
+  assert.match(check?.fix ?? '', /add these empty files through a pull request; \/egon:setup does it/);
 });
 
 test('no token, no channel, nothing excluded: an error and warnings, each with its fix', async (t) => {

@@ -34,6 +34,12 @@ first client project
 wants them. Without them, evidence goes in the PR description, in the review comment on the PR
 and in the FR's notes.
 
+The folders people put FRs into, `draft/` and `ready/` and with `areas` their area folders, keep
+an empty `.gitkeep` (Boris, 2026-12-02): git keeps no empty folder, so once egon moved the last
+FR out of `ready/`, the folder would vanish from every checkout and nobody could put an FR into
+it. Only `.md` files are FRs; the core never moves or removes a `.gitkeep`. `/egon:setup`
+creates them, and `egon doctor` warns when one is missing on the base.
+
 ### 2.2 Profile
 
 `.claude/egon.md` in the repo: YAML front matter for the values, text for project-specific
@@ -136,6 +142,17 @@ the area only groups. An area is written like the title in the file name (kebab-
 - `/egon:setup` asks whether the repository is a monorepo, proposes the areas from its
   structure and, after a yes, moves FRs in `draft/` and `ready/` into them; run again, it
   compares `areas` with the areas in use.
+
+**From an idea to `ready/`** (Boris, 2026-12-02). `/egon:new` writes an FR with the person. It
+questions the idea in rounds, asking only what earlier answers make answerable, one question at
+a time with a recommendation, and looks facts up in the repository instead of asking. It is done
+when every requirement is decidable by someone who was not in the conversation. It takes the ID
+from `egon id` (one above every ID on the base, in the checkout and on the branches of origin)
+and writes the FR to `draft/`. `egon ready <id>`, or `/egon:ready`, opens the pull request
+`docs(fr): <id> to ready` that moves the FR to `ready/`, checked as it will lie there and
+without its review record. A person merges it, never egon: which FR egon builds next is the
+owner's call. It takes no run lock, so FRs can be added while a run watches.
+
 The text is in the language set by `language`; **headings and keys stay English**, whatever
 the language, because the core reads them. egon also writes notes, blocking reasons, PR titles
 and descriptions in `language`. The PR description gives the reason for choosing the FR and
@@ -192,7 +209,7 @@ Sections, in this order, headings verbatim:
    reported only after it). With a checklist, a person merges, with `merge: auto` too
    (ADR-006). After the merge, egon reports it again; it does not wait for it.
    Whoever wants to enforce an order moves the next FR to `ready/` only afterwards.
-10. `## Review record`: the review in conversation; removed before `ready/`.
+10. `## Review record`: the review in conversation; removed before `ready/` (`egon ready` does it).
 11. `## Implementation notes`: only by the core, appended in the `finalize` commit (ADR-004).
     Starts with a `metrics` block: `duration_minutes` (since the start, without the pauses:
     `Failed`, waiting for an answer, for an approval or a merge, blocked; Boris, 2026-12-02),

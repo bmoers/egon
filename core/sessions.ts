@@ -29,9 +29,11 @@ export function sessionConfigDir(repo: Repo): string {
  * (EGON_SESSION), and the deny rules block them as well (Boris, 01.12.2026). A test keeps
  * this list equal to the commands with `writes: true`. Both are nets a session can step around
  * (`env -u`, `bash -c`); what holds is the run lock: every writing command takes it, `run`
- * keeps it while a session runs and checks afterwards that it is still its own.
+ * keeps it while a session runs and checks afterwards that it is still its own. `ready` is the
+ * one that does not: it touches no run state, only a branch and pull request of its own, and a
+ * session's environment has no way to GitHub to push it (ADR-002 §2.5).
  */
-export const WRITING_COMMANDS = ['run', 'resume', 'update', 'app-key', 'reserve', 'block', 'finish', 'verify', 'finalize', 'merge'] as const;
+export const WRITING_COMMANDS = ['run', 'resume', 'update', 'ready', 'app-key', 'reserve', 'block', 'finish', 'verify', 'finalize', 'merge'] as const;
 
 /**
  * The content of the file passed with `--settings`. The transcripts in `configDir` hold FR

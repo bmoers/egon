@@ -1,0 +1,94 @@
+// egon id and egon ready (Boris, 2026-12-02; ADR-003 §2.3). A person writes an FR in draft/, alone
+// or with /egon:new; `egon id` gives it the next free ID, and `egon ready` opens the pull request
+// that moves it to ready/, checked as it will lie there. A person merges that pull request, never
+// egon: which FR egon builds next is the owner's call. egon reads FRs only from origin/<base>, so
+// the merge is what puts the FR into the queue.
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Ctx } from '../context.ts';
+import { Failure, Refused, UsageError } from '../errors.ts';
+import { FR_FILE_NAME, frPathIn, readFr, SECTION, withoutSection } from '../fr.ts';
+import type { GitHub } from '../github/client.ts';
+import type { Profile } from '../profile.ts';
+import { fetchOrigin, readAtRef, type Repo } from '../repo.ts';
+import { appendEvent } from '../runstate.ts';
+import { buildFrSet, listFrPaths, loadFrFiles, loadTree } from '../store.ts';
+import { propose } from './propose.ts';
+
+const name = (path: string) => path.split('/').pop() ?? '';
+
+/** The FR files under the features path of this checkout, drafts not yet committed included. */
+function localFrPaths(repo: Repo, features: string): string[] {
+  const root = join(repo.main, features);
+  if (!existsSync(root)) return [];
+  return (readdirSync(root, { recursive: true, encoding: 'utf8' }) as string[])
+    .map((path) => `${features}/${path.split('\\').join('/')}`)
+    .filter((path) => FR_FILE_NAME.test(name(path)));
+}
+
+/**
+ * One above every ID in use: on the base, in this checkout (drafts nobody pushed yet), and on the
+ * branches of origin (`fr/<id>`, a blocking PR's `fr/<id>-block`, an open `docs/fr-<id>-ready`).
+ * In a repository with several authors, two FRs written at once can still meet; `egon validate`
+ * finds that on the base, and `egon ready` refuses it.
+ */
+export async function nextId(ctx: Ctx, repo: Repo, profile: Profile): Promise<string> {
+  const ids = new Set<number>([0]);
+  const add = (id: string | undefined) => {
+    if (id) ids.add(Number(id));
+  };
+  for (const path of await listFrPaths(ctx, repo, `origin/${profile.base}`, profile.paths.features)) add(FR_FILE_NAME.exec(name(path))?.[1]);
+  for (const path of localFrPaths(repo, profile.paths.features)) add(FR_FILE_NAME.exec(name(path))?.[1]);
+  const heads = await ctx.git.out(['ls-remote', '--heads', 'origin'], { cwd: repo.main, timeoutMs: 60_000 });
+  for (const line of heads.split('\n')) {
+    const m = /\trefs\/heads\/(?:fr\/([0-9]{4})(?:-.*)?|docs\/fr-([0-9]{4})-ready)$/.exec(line);
+    add(m?.[1] ?? m?.[2]);
+  }
+  const next = Math.max(...ids) + 1;
+  if (next > 9999) throw new Failure('no four-digit ID is left');
+  return String(next).padStart(4, '0');
+}
+
+/** The pull request that moves FR `id` from draft/ to ready/, or the one that is open already. */
+export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, id: string): Promise<string[]> {
+  await fetchOrigin(ctx, repo, await gh.gitEnv());
+  const features = profile.paths.features;
+  const base = `origin/${profile.base}`;
+  const draft = `${features}/draft/`;
+  const isId = (path: string) => name(path).startsWith(`${id}-`);
+  const onBase = (await listFrPaths(ctx, repo, base, features)).filter(isId);
+  const elsewhere = onBase.find((path) => !path.startsWith(draft));
+  if (elsewhere) throw new Refused(`FR ${id} is not a draft: ${elsewhere} on ${base}`);
+  const basePath = onBase.find((path) => path.startsWith(draft));
+  // The checkout's draft comes first: the person may have written or changed it without a push.
+  const localPath = localFrPaths(repo, features).find((path) => path.startsWith(draft) && isId(path));
+  const source = localPath ?? basePath;
+  if (!source) throw new UsageError(`no FR ${id} in draft/ of this checkout or of ${base}`);
+  const bytes = localPath ? readFileSync(join(repo.main, localPath)) : await readAtRef(ctx, repo, base, source);
+  if (!bytes) throw new Failure(`cannot read ${source}`);
+  const read = readFr(source, bytes, features);
+  if (!read.fr) throw new Refused(`FR ${id} would not pass in ready/:\n${read.problems.join('\n')}`);
+
+  // In ready/ the FR is the measure: the conversation's record goes (ADR-003 §2.3 no. 10).
+  const text = withoutSection(read.fr, SECTION.reviewRecord);
+  const target = frPathIn(read.fr, features, 'ready');
+  const files = await loadFrFiles(ctx, repo, base, features);
+  for (const path of [...files.keys()]) if (name(path) === name(target)) files.delete(path);
+  files.set(target, Buffer.from(text));
+  const problems = buildFrSet(files, profile, await loadTree(ctx, repo, base)).problems.get(target) ?? [];
+  if (problems.length > 0) throw new Refused(`FR ${id} would not pass in ready/:\n${problems.join('\n')}`);
+
+  const changes = new Map<string, string | null>([[target, text]]);
+  if (basePath) changes.set(basePath, null);
+  const body = [
+    `Moves FR ${id} "${read.fr.meta.title}" from \`${source}\` to \`${target}\`, checked as it will lie in ready/ against the FRs on ${base}.${text === bytes.toString('utf8') ? '' : ' Its review record stays behind: in ready/ the FR alone is the measure.'}`,
+    '',
+    'A person merges this pull request; egon never does. Once it is on the base, `egon run` takes the FR when its dependencies are done; a run that watches sees it within two minutes.',
+  ].join('\n');
+  const proposed = await propose(ctx, repo, profile, gh, { branch: `docs/fr-${id}-ready`, changes, title: `docs(fr): ${id} to ready`, body });
+  if (proposed.existed) return [`the PR for FR ${id} is open: ${proposed.url}; merge it, and egon run takes the FR`];
+  appendEvent(repo, ctx.now(), { event: 'ready-proposed', fr: id, detail: proposed.url });
+  const lines = [`opened ${proposed.url}: FR ${id} to ready; a person merges it, and egon run takes the FR`];
+  if (localPath && localPath !== basePath) lines.push(`the draft in this checkout stays; remove it once the pull request is merged (${localPath})`);
+  return lines;
+}

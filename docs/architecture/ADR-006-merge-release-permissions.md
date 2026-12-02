@@ -296,7 +296,8 @@ for the next:
 ### 2.7 Never
 
 Touch prod; trigger or re-run workflows by hand; create releases; push tags (the core pushes
-only `fr/<id>`, the branch of a blocking PR and that of a pin PR, 2.6); push secrets; CI skip markers in commits,
+only `fr/<id>`, the branch of a blocking PR, that of a pin PR, 2.6, and `docs/fr-<id>-ready` of
+`egon ready`, ADR-003 2.3); push secrets; CI skip markers in commits,
 titles or descriptions; force push; `reset --hard`, `clean`, `restore` on someone else's
 changes; change the rules of `main`; answer a session's question.
 

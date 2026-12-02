@@ -14,6 +14,18 @@ export type FrStatus = (typeof STATUSES)[number];
 export const FR_FILE_NAME = /^([0-9]{4})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
 export const FR_ID = /^[0-9]{4}$/;
 
+/**
+ * The folders people put FRs into keep an empty `.gitkeep` (ADR-003 §2.1): git keeps no empty
+ * folder, so `ready/` would vanish from every checkout once egon moved its last FR. Only `.md`
+ * files are FRs, so the core never reads, moves or removes these.
+ */
+export function keeperPaths(profile: Pick<Profile, 'paths' | 'areas'>): string[] {
+  return (['draft', 'ready'] as const).flatMap((status) => [
+    `${profile.paths.features}/${status}/.gitkeep`,
+    ...profile.areas.map((area) => `${profile.paths.features}/${status}/${area}/.gitkeep`),
+  ]);
+}
+
 /** Where an FR lies in `status`: same area, same file name (finalize, the blocking PR). */
 export function frPathIn(fr: Pick<Fr, 'path' | 'area'>, features: string, status: FrStatus): string {
   return `${features}/${status}/${fr.area === undefined ? '' : `${fr.area}/`}${fr.path.split('/').pop() ?? ''}`;
@@ -399,6 +411,16 @@ export function checkFr(fr: Fr, profile: Profile): string[] {
 export function sectionText(fr: Fr, title: string): string | undefined {
   const section = fr.sections.find((s) => s.title === title);
   return section ? section.raw.join('\n').trim() : undefined;
+}
+
+/** The FR's text without the section `title`, heading and body; unchanged when it has none. */
+export function withoutSection(fr: Fr, title: string): string {
+  const text = fr.bytes.toString('utf8');
+  const section = fr.sections.find((s) => s.title === title);
+  if (!section) return text;
+  const lines = text.split('\n');
+  lines.splice(section.line - 1, 1 + section.raw.length);
+  return `${lines.join('\n').replace(/\n+$/, '')}\n`;
 }
 
 /**

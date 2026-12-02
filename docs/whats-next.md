@@ -67,6 +67,11 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   most of the sum (93 % for FR 0002 on egon.works); the notes keep the sum.
 - **Setup:** `/egon:setup` guides through `doctor`'s findings and acts only after a yes;
   `/egon:status`, `/egon:run`; templates for `.claude/egon.md` and `.claude/egon.local.md`.
+- **Writing an FR:** `/egon:new` questions an idea in rounds into an FR in `draft/` (the ideas of
+  grill-me: only what earlier answers make answerable, facts from the repository, done when a
+  stranger could decide every requirement), with the ID from `egon id` and the template
+  `templates/fr.md`; `/egon:ready` and `egon ready <id>` open the pull request that moves it to
+  `ready/`, which a person merges. `draft/` and `ready/` keep a `.gitkeep`.
 - **Updating egon:** `egon update` installs the pinned version in a clone and, for a newer
   release, opens the pull request that raises the pin; a code owner merges it (ADR-006 2.6).
 - **Releases of egon** come from CI: tests, type check and `claude plugin validate` on every
