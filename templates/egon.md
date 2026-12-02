@@ -7,6 +7,7 @@ paths:
   features: docs/features      # FRs in <features>/<status>/NNNN-title.md
   builds: off
   reviews: off
+areas: []                      # monorepo: e.g. [web, api, shared]; FRs in <features>/<status>/<area>/
 test_env: none                 # Phase 1: none only
 commands:                      # run through `egon exec`, never from an FR (ADR-004)
   setup: ""                    # tools and dependencies in the worktree

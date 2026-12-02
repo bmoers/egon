@@ -3,7 +3,7 @@
 // reads them.
 import { UsageError } from './errors.ts';
 import { splitFrontmatter } from './frontmatter.ts';
-import { EFFORTS, Fields, type Effort, type Profile } from './profile.ts';
+import { AREA_NAME, EFFORTS, Fields, type Effort, type Profile } from './profile.ts';
 import { isAgentConfig, touchesEntryProblem } from './touches.ts';
 import { parseYamlDocument, type ParsedYaml, type YamlValue } from './yaml.ts';
 
@@ -13,6 +13,11 @@ export type FrStatus = (typeof STATUSES)[number];
 /** `NNNN-title-in-kebab-case.md`; the number is the ID. */
 export const FR_FILE_NAME = /^([0-9]{4})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
 export const FR_ID = /^[0-9]{4}$/;
+
+/** Where an FR lies in `status`: same area, same file name (finalize, the blocking PR). */
+export function frPathIn(fr: Pick<Fr, 'path' | 'area'>, features: string, status: FrStatus): string {
+  return `${features}/${status}/${fr.area === undefined ? '' : `${fr.area}/`}${fr.path.split('/').pop() ?? ''}`;
+}
 
 export const SECTION = {
   goal: 'Goal',
@@ -88,6 +93,8 @@ export interface Fr {
   /** Repository-relative path, e.g. docs/features/ready/0001-scaffold.md. */
   readonly path: string;
   readonly status: FrStatus;
+  /** The area in a monorepo, the folder below the status (ADR-003 §2.3); absent without one. */
+  readonly area?: string;
   readonly id: string;
   readonly slug: string;
   readonly bytes: Buffer;
@@ -239,12 +246,15 @@ function idList(f: Fields, doc: ParsedYaml, value: YamlValue | undefined, key: s
 export function readFr(path: string, bytes: Buffer, featuresPath: string): FrRead {
   const problems: string[] = [];
   const relative = path.startsWith(`${featuresPath}/`) ? path.slice(featuresPath.length + 1) : '';
-  const [folder, name, ...rest] = relative.split('/');
+  const parts = relative.split('/');
+  const [folder] = parts;
+  const area = parts.length === 3 ? parts[1] : undefined;
+  const name = parts.at(-1);
   const status = STATUSES.find((s) => s === folder);
   const nameMatch = FR_FILE_NAME.exec(name ?? '');
-  if (!status || rest.length > 0 || !nameMatch) {
+  if (!status || parts.length < 2 || parts.length > 3 || (area !== undefined && !AREA_NAME.test(area)) || !nameMatch) {
     return {
-      problems: [`${path}: not an FR file (expected ${featuresPath}/<status>/NNNN-title.md)`],
+      problems: [`${path}: not an FR file (expected ${featuresPath}/<status>/[<area>/]NNNN-title.md)`],
     };
   }
   const [, id = '', slug = ''] = nameMatch;
@@ -314,7 +324,7 @@ export function readFr(path: string, bytes: Buffer, featuresPath: string): FrRea
     ...(build === undefined ? {} : { build }),
   };
   return {
-    fr: { path, status, id, slug, bytes, meta, sections },
+    fr: { path, status, ...(area === undefined ? {} : { area }), id, slug, bytes, meta, sections },
     problems: [...f.problems, ...problems],
   };
 }
@@ -326,6 +336,19 @@ export function checkFr(fr: Fr, profile: Profile): string[] {
   const not = (title: string, why: string) => {
     if (has(title)) problems.push(`${fr.path}: section '## ${title}' ${why}`);
   };
+
+  // Areas (ADR-003 §2.3): checked in draft/ and ready/ only; done/ and blocked/ keep the area an
+  // FR had, because modules change and the history stays valid.
+  if (fr.status === 'draft' || fr.status === 'ready') {
+    const listed = profile.areas.join(', ');
+    if (profile.areas.length === 0 && fr.area !== undefined) {
+      problems.push(`${fr.path}: lies in the area ${fr.area}/, but the profile sets no areas`);
+    } else if (profile.areas.length > 0 && fr.area === undefined) {
+      problems.push(`${fr.path}: lies in no area; with areas in the profile (${listed}), an FR in draft/ and ready/ lies in one of them`);
+    } else if (fr.area !== undefined && !profile.areas.includes(fr.area)) {
+      problems.push(`${fr.path}: area '${fr.area}' is not in areas of the profile (${listed}); add it to areas in .claude/egon.md`);
+    }
+  }
 
   switch (fr.status) {
     case 'draft':

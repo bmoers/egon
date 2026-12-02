@@ -17,7 +17,7 @@ import { commitProblems, hasSkipMarker } from '../checks/commits.ts';
 import { branchCommits, changedPaths } from '../checks/range.ts';
 import { appendedSectionProblem, donePath, scopeViolations } from '../checks/scope.ts';
 import type { Ctx } from '../context.ts';
-import { SECTION, type Fr } from '../fr.ts';
+import { frPathIn, SECTION, type Fr } from '../fr.ts';
 import { checksOf, verdictOf, type CheckInfo } from '../github/ci.ts';
 import type { GitHub, PrInfo } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
@@ -80,9 +80,9 @@ export function pendingReview(pr: PrInfo): { readonly reason: string; readonly r
   return parts.length > 0 ? { reason: parts.join('; '), rerequest: again } : undefined;
 }
 
-/** Path of the FR in blocked/: same file name (ADR-005 §2.2). */
+/** Path of the FR in blocked/: same file name and area (ADR-005 §2.2, ADR-003 §2.3). */
 export function blockedPath(fr: Fr, profile: Profile): string {
-  return `${profile.paths.features}/blocked/${fr.path.split('/').pop() ?? ''}`;
+  return frPathIn(fr, profile.paths.features, 'blocked');
 }
 
 export async function mergeGate(ctx: Ctx, repo: Repo, gh: GitHub, input: GateInput): Promise<GateResult> {

@@ -13,7 +13,7 @@ import { processAlive, readHalt, readLock, readWatch } from '../runstate.ts';
 import type { FrState } from '../state.ts';
 
 function frLines(s: FrState): string[] {
-  const lines = [`FR ${s.id}: ${s.stage} / ${s.status}, fix round ${s.fixRound}${s.pr ? `, PR #${s.pr.number} ${s.pr.url}` : ''}`];
+  const lines = [`FR ${s.id}${s.area ? ` (${s.area})` : ''}: ${s.stage} / ${s.status}, fix round ${s.fixRound}${s.pr ? `, PR #${s.pr.number} ${s.pr.url}` : ''}`];
   if (s.status === 'failed') lines.push(`  failed: ${s.failure?.message ?? ''}`, `  next: fix the cause, then egon resume ${s.id}`);
   const open = s.questions.find((q) => !q.answer);
   if (open) lines.push(`  question since ${open.askedAt}: ${open.text}`, '  next: answer in a channel; egon run waits for it');

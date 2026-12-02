@@ -164,6 +164,22 @@ test('the FR branch moved the last FR out of ready/, the base adds one there: no
   assert.deepEqual(files.filter((f) => f !== ''), ['docs/features/done/0001-a-small-feature.md', 'docs/features/ready/0002-a-small-feature.md']);
 });
 
+test('the same in an area: ready/web/ emptied by the FR branch, a new FR there on the base, no conflict', async (t) => {
+  const w = await makeWorld(t, { profile: profileText(`${VERIFY}\nareas: [web]`), frs: { 'docs/features/ready/web/0001-a-small-feature.md': frText() } });
+  w.fake.newPrReview = 'REVIEW_REQUIRED';
+  assert.equal((await w.run()).end, 'waiting_approval');
+  const next = frText({ id: '0002', frontmatter: 'design: docs/design/x.md' }); // in ready/web/, never taken
+  await w.pushToBase({ 'docs/features/ready/web/0002-a-small-feature.md': next }, 'docs(fr): 0002 to ready');
+  const pr = w.fake.prs[0];
+  assert.ok(pr);
+  pr.reviewDecision = 'APPROVED';
+  const r = await w.run();
+  assert.equal(r.end, 'idle', r.message);
+  assert.equal(pr.state, 'MERGED');
+  const files = (await w.fake.git.out(['ls-tree', '-r', '--name-only', 'main', 'docs/features'], { cwd: w.repo.origin })).split('\n');
+  assert.deepEqual(files.filter((f) => f !== ''), ['docs/features/done/web/0001-a-small-feature.md', 'docs/features/ready/web/0002-a-small-feature.md']);
+});
+
 test('that false conflict in the FR folder and a real one in the code: a conflict round, its merge commit checked under the same rules', async (t) => {
   const next = frText({ id: '0002', frontmatter: 'design: docs/design/x.md' });
   const { w, pr } = await conflicted(t, profileText(VERIFY), { 'src/a.ts': 'export const a = 2;\n', 'docs/features/ready/0002-a-small-feature.md': next });

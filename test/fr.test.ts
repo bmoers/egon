@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkFr, readFr, sectionText, type Fr } from '../core/fr.ts';
 import { parseProfile, type Profile } from '../core/profile.ts';
+import { buildFrSet } from '../core/store.ts';
 import { frText, profileText, VALID_BODY } from './helpers/fr.ts';
 
 const profile: Profile = parseProfile(
@@ -55,7 +56,37 @@ test('headings inside code fences and ### headings are not sections', () => {
 test('not an FR file name or folder', () => {
   only(problemsOf(frText(), 'docs/features/ready/1-x.md'), /not an FR file/);
   only(problemsOf(frText(), 'docs/features/later/0001-x.md'), /not an FR file/);
-  only(problemsOf(frText(), 'docs/features/ready/sub/0001-x.md'), /not an FR file/);
+  only(problemsOf(frText(), 'docs/features/ready/sub/x/0001-x.md'), /not an FR file/);
+});
+
+test('areas: one level below the status; with areas in the profile, draft/ and ready/ lie in one of them', () => {
+  const areas = parseProfile(profileText('areas: [web, api, shared]'));
+  const at = (path: string, p: Profile = areas) => {
+    const { fr, problems } = read(frText(), path);
+    return [...problems, ...(fr ? checkFr(fr, p) : [])];
+  };
+  const { fr } = read(frText(), 'docs/features/ready/web/0001-a-small-feature.md');
+  assert.equal(fr?.area, 'web');
+  assert.equal(fr?.status, 'ready');
+  assert.equal(read(frText()).fr?.area, undefined);
+  assert.deepEqual(at('docs/features/ready/web/0001-a-small-feature.md'), []);
+  only(at('docs/features/ready/0001-a-small-feature.md'), /lies in no area; with areas in the profile \(web, api, shared\), an FR in draft\/ and ready\/ lies in one of them/);
+  only(at('docs/features/draft/billing/0001-a-small-feature.md'), /area 'billing' is not in areas of the profile \(web, api, shared\); add it to areas in \.claude\/egon\.md/);
+  only(at('docs/features/ready/web/0001-a-small-feature.md', profile), /lies in the area web\/, but the profile sets no areas/);
+  // Modules change: done/ and blocked/ keep the area an FR had, listed or not.
+  assert.deepEqual(at('docs/features/done/billing/0001-a-small-feature.md'), []);
+  assert.deepEqual(at('docs/features/done/web/0001-a-small-feature.md', profile), []);
+  only(at('docs/features/ready/Web_App/0001-a-small-feature.md'), /not an FR file \(expected docs\/features\/<status>\/\[<area>\/\]NNNN-title\.md\)/);
+});
+
+test('an ID is unique across areas too: fr/<id>, the run state and depends_on know no area', () => {
+  const areas = parseProfile(profileText('areas: [web, api]'));
+  const files = new Map([
+    ['docs/features/ready/web/0001-a-small-feature.md', Buffer.from(frText())],
+    ['docs/features/ready/api/0001-a-small-feature.md', Buffer.from(frText())],
+  ]);
+  const set = buildFrSet(files, areas);
+  assert.match(set.problems.get('docs/features/ready/web/0001-a-small-feature.md')?.join('\n') ?? '', /ID 0001 is also used by docs\/features\/ready\/api\/0001-a-small-feature\.md/);
 });
 
 test('the id must match the file name and IDs are strings', () => {

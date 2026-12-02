@@ -47,6 +47,22 @@ propose each fix, and you carry out a fix only after the person said yes to exac
      base branch, `paths.features` (where the FRs live, `docs/features` by default),
      `verify`, language. It is agent configuration: leave it in the working tree and tell the
      person to commit it through a pull request. Never commit or push it.
+   - **Areas in a monorepo** (ADR-003 2.3): when you create the profile, ask whether the
+     repository is a monorepo, several apps or modules in one repository. If yes, look at its
+     structure (the folders under `apps/`, `packages/`, `services/` and the like, or the
+     workspaces its build tool names) and propose the areas: kebab-case names, one per module,
+     plus one for FRs across modules (`shared`). The person confirms or changes the list; it
+     goes into `areas` of the profile. FRs then lie in `<features>/<status>/<area>/`. For FRs
+     that lie directly in `<features>/draft/` or `<features>/ready/`, propose an area each and,
+     after a yes, move them with `git mv` in the working tree, for the same pull request as
+     the profile. Leave `done/` and `blocked/` as they are: they keep the area an FR had.
+     When the profile has `areas` already, modules may have changed since: compare the list
+     with the repository's modules and with the areas in use in `draft/` and `ready/`, and
+     propose what changed. A new module is a new entry; a renamed one also moves its folders in
+     `draft/` and `ready/`; a removed one leaves `done/` and `blocked/` alone. The same rules as
+     for the profile apply: working tree only, the person commits through a pull request.
+     Check the result with `${CLAUDE_PLUGIN_ROOT}/bin/egon validate .claude/egon.md` and, for a
+     moved FR, `${CLAUDE_PLUGIN_ROOT}/bin/egon validate <its path>`.
    - **CODEOWNERS:** when doctor reports `codeowners`, propose the lines for the agent
      configuration in `.github/CODEOWNERS` of the working tree, with the owner the person
      names, for the same pull request as the profile:

@@ -117,6 +117,9 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     const loaded = await loadBaseProfile(ctx, r);
     profile = loaded.profile;
     add({ area: 'profile', level: 'ok', detail: `${PROFILE_PATH} on ${loaded.ref}: base ${profile.base}, merge ${profile.merge}, identity ${profile.identity}, language ${profile.language}` });
+    if (profile.areas.length > 0) {
+      add({ area: 'areas', level: 'ok', detail: `${profile.areas.join(', ')}: FRs in draft/ and ready/ lie in one of them; a new module is a line in areas` });
+    }
   });
 
   let local: LocalSettings | undefined;

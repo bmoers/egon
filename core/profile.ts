@@ -13,6 +13,9 @@ export const PERMISSION_MODES = ['bypassPermissions', 'auto', 'acceptEdits', 'do
 export type PermissionMode = (typeof PERMISSION_MODES)[number];
 
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+
+/** An area in a monorepo (ADR-003 §2.3), kebab-case like the title in an FR's file name. */
+export const AREA_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export type Effort = (typeof EFFORTS)[number];
 
 export const ROLES = ['pick', 'build', 'review'] as const;
@@ -66,6 +69,8 @@ export interface Limits {
 export interface Profile {
   readonly base: string;
   readonly paths: { readonly features: string; readonly builds: 'off'; readonly reviews: 'off' };
+  /** The areas of a monorepo (ADR-003 §2.3); empty: the status folders have no subfolders. */
+  readonly areas: readonly string[];
   readonly testEnv: 'none';
   readonly commands: Readonly<Record<CommandName, string>>;
   readonly lockfiles: readonly string[];
@@ -177,6 +182,7 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
   const top = f.map(raw, '', [
     'base',
     'paths',
+    'areas',
     'test_env',
     'commands',
     'lockfiles',
@@ -204,6 +210,12 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
     const value = f.string(paths[key], `paths.${key}`, 'off');
     if (value !== 'off') f.problem(`paths.${key}`, 'must be off: own evidence files come later');
   }
+
+  const areas = f.stringList(top['areas'], 'areas');
+  areas.forEach((area, index) => {
+    if (!AREA_NAME.test(area)) f.problem('areas', `'${area}' is not kebab-case (like the title in an FR's file name)`);
+    else if (areas.indexOf(area) !== index) f.problem('areas', `'${area}' is named twice`);
+  });
 
   const testEnv = f.string(top['test_env'], 'test_env', 'none');
   if (testEnv !== 'none') {
@@ -296,6 +308,7 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
   const profile: Profile = {
     base,
     paths: { features, builds: 'off', reviews: 'off' },
+    areas,
     testEnv: 'none',
     commands,
     lockfiles,

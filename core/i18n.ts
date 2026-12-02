@@ -116,6 +116,8 @@ export interface PageMessages {
   readonly follow: string;
   /** Title of the link from the FR ID to its file on GitHub. */
   readonly frFile: string;
+  /** Read before the area of an FR in a monorepo (ADR-003 §2.3). */
+  readonly area: string;
   readonly haltNext: string;
   readonly answerBefore: string;
   /** Minutes from now, already rounded up: "in 38 min", "in 1 h 58 min". */
@@ -222,6 +224,7 @@ const PAGE_EN: PageMessages = {
   lastAction: 'Last action',
   follow: 'Follow it in a terminal:',
   frFile: 'the FR on GitHub',
+  area: 'Area',
   haltNext: 'Fix the base, then run egon resume.',
   answerBefore: 'Answer before',
   inTime: (m) => `in ${inParts(m, 'h', 'min')}`,
@@ -310,6 +313,7 @@ const PAGE_DE: PageMessages = {
   lastAction: 'Letzte Aktion',
   follow: 'Im Terminal mitlesen:',
   frFile: 'der FR auf GitHub',
+  area: 'Bereich',
   haltNext: 'Die Basis reparieren, dann egon resume.',
   answerBefore: 'Antworten bis',
   inTime: (m) => `in ${inParts(m, 'Std.', 'Min.')}`,

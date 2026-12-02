@@ -152,6 +152,8 @@ export interface FrState {
   readonly title?: string;
   /** Path of the FR file on the base at reservation, for its link on the local page. */
   readonly path?: string;
+  /** The FR's area in a monorepo (ADR-003 §2.3), for the local page and `status`. */
+  readonly area?: string;
   /** The base branch from the profile when the FR started. */
   readonly base: string;
   /** Commit of origin/<base> the FR started from. */

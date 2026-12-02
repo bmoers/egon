@@ -24,9 +24,10 @@ export interface FrContext {
 
 /** The FR file in ready/ on `ref`; a Failure when it is not there (anymore). */
 export async function readyFrAt(ctx: Ctx, repo: Repo, ref: string, profile: Profile, id: string): Promise<Fr> {
+  // By the file name: in a monorepo it lies one level deeper, in its area (ADR-003 §2.3).
   const ready = `${profile.paths.features}/ready/`;
   const path = (await listFrPaths(ctx, repo, ref, profile.paths.features)).find(
-    (p) => p.startsWith(ready) && p.slice(ready.length).startsWith(`${id}-`),
+    (p) => p.startsWith(ready) && (p.split('/').pop() ?? '').startsWith(`${id}-`),
   );
   const bytes = path ? await readAtRef(ctx, repo, ref, path) : undefined;
   if (!path || !bytes) throw new Failure(`FR ${id} is not in ready/ on ${ref}`);

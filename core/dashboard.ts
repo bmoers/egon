@@ -283,7 +283,7 @@ function frCard(p: PageFr, data: DashboardData, m: Messages): string {
   const fmt = new Intl.NumberFormat(m.page.locale === 'de-CH' ? 'de-CH' : 'en-US');
   return [
     `<article class="card fr" id="${e(id)}" aria-labelledby="${e(id)}-${s.title ? 't' : 'id'}">`,
-    `<header class="card__head">${frId(s.id, p.frUrl, m, `${id}-id`)}${badge(s.status, m)}${s.title ? `<h3 class="card__title" id="${e(id)}-t">${e(s.title)}</h3>` : ''}</header>`,
+    `<header class="card__head">${frId(s.id, p.frUrl, m, `${id}-id`)}${s.area ? `<code><span class="sr-only">${e(m.page.area)}: </span>${e(s.area)}</code>` : ''}${badge(s.status, m)}${s.title ? `<h3 class="card__title" id="${e(id)}-t">${e(s.title)}</h3>` : ''}</header>`,
     '<div class="card__meta">',
     stepper(s.stage, s.status, m),
     `<span>${e(s.fixRound > 0 ? m.page.fixRound(s.fixRound, p.fixRounds) : m.page.noFixRound)}</span>`,

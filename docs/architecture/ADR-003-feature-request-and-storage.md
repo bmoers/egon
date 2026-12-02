@@ -22,13 +22,13 @@ first client project
 
 ### 2.1 Storage (default)
 
-| Path                      | Content                                                           |
-| ------------------------- | ----------------------------------------------------------------- |
-| `docs/architecture/`      | ADRs: status, context, decision, consequences                     |
-| `docs/design/`            | design system rules (DS), sources, confirmation status            |
-| `docs/features/<status>/` | FRs, status per ADR-001: `draft`, `ready`, `done`, `blocked`      |
-| `docs/builds/`            | evidence from the build, `<id>.md` per FR; **default `off`**      |
-| `docs/reviews/`           | findings from review and UAT, `<id>.md` per FR; **default `off`** |
+| Path                      | Content                                                                                                    |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `docs/architecture/`      | ADRs: status, context, decision, consequences                                                              |
+| `docs/design/`            | design system rules (DS), sources, confirmation status                                                     |
+| `docs/features/<status>/` | FRs, status per ADR-001: `draft`, `ready`, `done`, `blocked`; in a monorepo one level per area below (2.3) |
+| `docs/builds/`            | evidence from the build, `<id>.md` per FR; **default `off`**                                               |
+| `docs/reviews/`           | findings from review and UAT, `<id>.md` per FR; **default `off`**                                          |
 
 `builds/` and `reviews/` lie outside every `touches` and are therefore off until a project
 wants them. Without them, evidence goes in the PR description, in the review comment on the PR
@@ -52,6 +52,7 @@ paths:
   features: docs/features      # e.g. fr
   builds: off                  # or a path
   reviews: off                 # or a path
+areas: []                      # monorepo: the areas of the FRs, e.g. [web, api, shared] (2.3)
 test_env: none                 # none | local | remote (ADR-004)
 commands:                      # ADR-004; a command may be named before an FR builds it
   setup: ""                    # e.g. pnpm tools:install && pnpm install --frozen-lockfile
@@ -116,7 +117,25 @@ limits:
 
 ### 2.3 Format of an FR
 
-One file `NNNN-title-in-kebab-case.md`, a four-digit number, unique across all status folders.
+One file `NNNN-title-in-kebab-case.md`, a four-digit number, unique across all status folders
+and areas.
+
+**Areas in a monorepo** (Boris, 2026-12-02): with `areas` in the profile, an FR lies one level
+deeper, `<features>/<status>/<area>/NNNN-title.md`; the folder is still the status (ADR-001),
+the area only groups. An area is written like the title in the file name (kebab-case).
+`finalize` and the blocking PR keep the area: `ready/web/0042-x.md` goes to `done/web/` and
+`blocked/web/`. The ID stays unique across the repository, so `fr/<id>`, the run state,
+`depends_on` and the commands keep it as it is. Rules:
+
+- With `areas`, every FR in `draft/` and `ready/` lies in one of them; an FR across modules goes
+  to an area of its own (e.g. `shared`). Without `areas`, the status folders have no
+  subfolders, as before.
+- `done/` and `blocked/` keep the area an FR had, even when it is no longer in the list: modules
+  change, and the history stays valid. Adding a module is a line in `areas`; renaming one moves
+  its folders in `draft/` and `ready/` with the same pull request.
+- `/egon:setup` asks whether the repository is a monorepo, proposes the areas from its
+  structure and, after a yes, moves FRs in `draft/` and `ready/` into them; run again, it
+  compares `areas` with the areas in use.
 The text is in the language set by `language`; **headings and keys stay English**, whatever
 the language, because the core reads them. egon also writes notes, blocking reasons, PR titles
 and descriptions in `language`. The PR description gives the reason for choosing the FR and

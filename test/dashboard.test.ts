@@ -40,6 +40,11 @@ test('the FR ID links its file on GitHub at the base it started from; without pa
   assert.ok(page().includes('<span class="id" id="fr-0001-id">FR 0001</span>'));
 });
 
+test('the area of an FR next to its ID; none without one', () => {
+  assert.match(page({}, { state: { ...state, area: 'web' } }), /FR 0001<\/span><code><span class="sr-only">Area: <\/span>web<\/code>/);
+  assert.doesNotMatch(page(), /Area: /);
+});
+
 test('tokens without cache reads, and the cache reads apart; a session from before usage counts as tokens', () => {
   const usage = { input: 1_000, cacheRead: 19_000_000, cacheWrite: 400_000, output: 100_000 };
   const sessions = [

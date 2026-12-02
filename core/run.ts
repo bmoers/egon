@@ -12,6 +12,7 @@ import { notifyAll, awaitAnswer, type Channel, type Notice } from './channels.ts
 import { hashFile } from './checks/agent-config.ts';
 import { MESSAGES, type Messages } from './i18n.ts';
 import { changedPaths, head, mergeBase } from './checks/range.ts';
+import { donePath } from './checks/scope.ts';
 import { verifyFr } from './checks/verify.ts';
 import type { Ctx } from './context.ts';
 import { Failure } from './errors.ts';
@@ -585,7 +586,7 @@ async function session(run: Run, frc: FrContext, kind: SessionKind, round: numbe
       ? writeBrief(repo, {
           kind: 'review',
           id: frc.id,
-          frPath: `${frc.profile.paths.features}/done/${frc.fr.path.split('/').pop() ?? ''}`,
+          frPath: donePath(frc.fr, frc.profile),
           worktree: frc.worktree,
           base: frc.profile.base,
           branch: `fr/${frc.id}`,

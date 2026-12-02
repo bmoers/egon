@@ -20,7 +20,9 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 - **FRs as files** in `docs/features/<status>/` (ADR-001, ADR-003): the profile and the FRs are
   read from `origin/<base>`, never from a branch; reservation by creating `fr/<id>` on GitHub;
   run state, lock, halt and `events.jsonl` under `<git common dir>/egon/`; worktrees under
-  `.egon/worktrees/`.
+  `.egon/worktrees/`. In a monorepo, `areas` in the profile adds one level per area,
+  `<status>/<area>/`, with IDs unique across the repository; `/egon:setup` asks for it and
+  proposes the areas, and modules may change over time (`done/` keeps an area that is gone).
 - **Sessions** `pick`, `build`, `review` as `claude -p` with a JSON schema (ADR-002): deny rules
   for `gh`, `git push`, `git tag`, `git remote`; isolated from the owner's Claude Code setup
   (`--setting-sources project`, `--strict-mcp-config`, an own `CLAUDE_CONFIG_DIR`, no auto

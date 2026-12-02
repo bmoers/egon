@@ -39,8 +39,9 @@ export async function finish(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile,
 
   await fetchOrigin(ctx, repo, await gh.gitEnv());
   const ref = `origin/${profile.base}`;
-  const donePrefix = `${profile.paths.features}/done/${id}-`;
-  const path = (await listFrPaths(ctx, repo, ref, profile.paths.features)).find((p) => p.startsWith(donePrefix));
+  // By the file name: in a monorepo it lies in its area below done/ (ADR-003 §2.3).
+  const done = `${profile.paths.features}/done/`;
+  const path = (await listFrPaths(ctx, repo, ref, profile.paths.features)).find((p) => p.startsWith(done) && (p.split('/').pop() ?? '').startsWith(`${id}-`));
   const bytes = path ? await readAtRef(ctx, repo, ref, path) : undefined;
   let checklist: string | undefined;
   if (path && bytes) {

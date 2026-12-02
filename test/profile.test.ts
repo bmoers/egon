@@ -100,6 +100,14 @@ test('limits are positive whole numbers', () => {
   fails('limits:\n  ci_minutes: 1.5', /limits\.ci_minutes must be a positive whole number/);
 });
 
+test('areas: kebab-case names, each once; none by default', () => {
+  assert.deepEqual(parseProfile(profileText('')).areas, []);
+  assert.deepEqual(parseProfile(profileText('areas: [web, api-gateway, shared]')).areas, ['web', 'api-gateway', 'shared']);
+  fails('areas: [Web]', /areas 'Web' is not kebab-case/);
+  fails('areas: [web, web]', /areas 'web' is named twice/);
+  fails('areas: web', /areas must be a list of strings/);
+});
+
 test('base and features path must be usable', () => {
   fails('base: -x', /base is not a valid branch name/);
   fails('base: a..b', /base is not a valid branch name/);

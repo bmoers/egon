@@ -36,6 +36,36 @@ test('normal path: build, checks, finalize, review, PR, CI, merge, finish; then 
   assert.equal(w.channel.notices[0]?.detail, undefined);
 });
 
+const IN_WEB = { 'docs/features/ready/web/0001-a-small-feature.md': frText() };
+const featureFiles = (w: Awaited<ReturnType<typeof makeWorld>>) =>
+  w.fake.git.out(['ls-tree', '-r', '--name-only', 'main', 'docs/features'], { cwd: w.repo.origin });
+
+test('an FR in an area: from ready/web/ to done/web/, the area in the run state, the brief and status', async (t) => {
+  const w = await makeWorld(t, { profile: profileText(`${VERIFY}\nareas: [web, api]`), frs: IN_WEB });
+  w.fake.newPrReview = 'REVIEW_REQUIRED';
+  assert.equal((await w.run()).end, 'waiting_approval');
+  assert.equal(readFrState(w.r, '0001')?.area, 'web');
+  const reviewBrief = readFileSync(join(w.r.stateDir, 'fr', '0001', 'briefs', 'review-0.md'), 'utf8');
+  assert.match(reviewBrief, /- FR file: docs\/features\/done\/web\/0001-a-small-feature\.md/);
+  const ctx = testCtx({ cwd: w.repo.work, env: w.repo.env });
+  assert.equal(await main(['status'], ctx), EXIT.ok);
+  assert.match(ctx.captured.stdout.join('\n'), /^FR 0001 \(web\): review \/ waiting_approval/m);
+  const pr = w.fake.prs[0];
+  assert.ok(pr);
+  pr.reviewDecision = 'APPROVED';
+  assert.deepEqual(await w.run(), { end: 'idle', message: 'nothing to take' });
+  assert.equal(pr.state, 'MERGED');
+  assert.equal((await featureFiles(w)).trim(), 'docs/features/done/web/0001-a-small-feature.md');
+});
+
+test('a stop in an area: the blocking PR moves the FR to blocked/web/', async (t) => {
+  const w = await makeWorld(t, { profile: profileText(`${VERIFY}\nareas: [web]`), frs: IN_WEB });
+  w.script = async () => ({ status: 'stop', stop: { condition: '4', evidence: 'needs left-pad', needed: 'Name it in new_dependencies.' } });
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(w.fake.prs[0]?.state, 'MERGED');
+  assert.equal((await featureFiles(w)).trim(), 'docs/features/blocked/web/0001-a-small-feature.md');
+});
+
 const ANSWER = { text: '80 characters', sender: 'boris', at: '2026-12-01T09:30:00Z' };
 const QUESTION = { status: 'question', question: { text: 'Default length?', context: 'T3', options: ['40', '80'] } };
 

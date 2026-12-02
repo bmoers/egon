@@ -2,7 +2,7 @@
 // move of the FR from ready/ to done/, the lockfiles when the FR names a new dependency, and
 // the FR file byte-identical to the base up to the appended `## Implementation notes`.
 import type { Fr } from '../fr.ts';
-import { SECTION } from '../fr.ts';
+import { frPathIn, SECTION } from '../fr.ts';
 import type { Profile } from '../profile.ts';
 import { covers, isAgentConfig } from '../touches.ts';
 import type { Change } from './range.ts';
@@ -12,9 +12,9 @@ export interface ScopeViolation {
   readonly reason: string;
 }
 
-/** Where finalize moves the FR: same file name, folder done/. */
+/** Where finalize moves the FR: same file name and area, folder done/. */
 export function donePath(fr: Fr, profile: Profile): string {
-  return `${profile.paths.features}/done/${fr.path.split('/').pop() ?? ''}`;
+  return frPathIn(fr, profile.paths.features, 'done');
 }
 
 /**
