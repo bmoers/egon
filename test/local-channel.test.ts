@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { chmodSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { basename, join } from 'node:path';
-import type { AskedQuestion } from '../core/channels.ts';
+import { ConsoleChannel, type AskedQuestion } from '../core/channels.ts';
+import { runCatalogs } from '../core/commands/run.ts';
 import { MESSAGES } from '../core/i18n.ts';
 import { LocalChannel, SECURITY_HEADERS, STATIC_FILES, type LocalChannelOptions } from '../core/local-channel.ts';
 import { parseLocal } from '../core/local.ts';
@@ -197,6 +198,28 @@ test('notifications auto: OSC 9 in ghostty, iTerm and WezTerm, else osascript; o
   await off.local.ask(QUESTION);
   assert.deepEqual(off.ctx.captured.raw, ['\u0007']);
   assert.equal(off.calls.length, 0);
+});
+
+test('run with language de: the page in English, the desktop notification in German (FR 0005)', async (t) => {
+  const r = await locateRepo(testCtx({ cwd: (await makeRepo(t)).work }));
+  const catalogs = await runCatalogs(testCtx({ cwd: r.main }), r, parseLocal('---\nlanguage: de\n---\n'));
+  assert.equal(catalogs.page, MESSAGES.en);
+  assert.equal(catalogs.person, MESSAGES.de);
+  const c = await channel(t, { m: catalogs.page, notifyM: catalogs.person });
+  const { cookie } = await login(c.keyUrl);
+  await c.local.ask(QUESTION);
+  const page = (await call(c.page, { cookie })).body;
+  assert.match(page, /<html lang="en">/);
+  assert.match(page, />Open questions<\/h2>/);
+  assert.match(page, />Waiting for input<\/span>/);
+  assert.deepEqual(c.calls.at(-1)?.args.slice(-2), ['egon', 'Frage zu FR 0003 offen'], 'the notification in German');
+  await c.local.notify({ event: 'merged', fr: '0003', line: MESSAGES.en.merged('0003', 'abc1234'), next: MESSAGES.en.queueGoesOn });
+  assert.match((await call(c.page, { cookie })).body, /FR 0003 is merged/, 'the notice on the page in English');
+  assert.equal(c.calls.at(-1)?.args.at(-1), MESSAGES.de.event('merged', '0003'), 'its notification in German');
+  // The terminal channel of the run prints with English labels.
+  const ctx = testCtx({ cwd: r.main });
+  await new ConsoleChannel(ctx, catalogs.page).notify({ event: 'merged', fr: '0003', line: 'x', next: MESSAGES.en.queueGoesOn });
+  assert.match(ctx.captured.stdout.join('\n'), /^\[merged\] FR 0003: x\n  next: the run goes on with the queue$/m);
 });
 
 test('in German: page, title and notification from the catalog', async (t) => {

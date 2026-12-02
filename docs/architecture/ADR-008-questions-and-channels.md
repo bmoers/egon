@@ -122,9 +122,12 @@ Implementation (Boris, 2026-12-01):
   FR ID, never text from a session), `-group egon-<repo>` (the new notice replaces the
   old one), `-open http://127.0.0.1:<port>/` without the token. `egon notify-test` tries the
   path out; `doctor` shows which one is active.
-- **Language:** page, notices, notifications and terminal in the person's language
-  (`language` in `egon.local.md`, otherwise the profile's), from an `en`/`de` catalog.
-  Technical details and texts from sessions stay as they are.
+- **Language:** the page and the terminal in English, with the notices' lines and next steps
+  they show; desktop notifications and Telegram (notices and questions) in the person's language
+  (`language` in `egon.local.md`, otherwise the profile's), from an `en`/`de` catalog (Boris,
+  2026-12-03, built by FR 0005): they reach the person away from the terminal and must be
+  understood at once, while on the page and in the terminal a German frame around English
+  details read badly. Technical details and texts from sessions stay as they are.
 - **Headers:** `Content-Security-Policy: default-src 'self'` (plus `form-action 'self'`,
   `frame-ancestors 'none'`), `Referrer-Policy: no-referrer`, `Cache-Control: no-store`; no
   external resources, no inline code; the page's small script (tab title with the number

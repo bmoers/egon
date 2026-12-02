@@ -11,7 +11,7 @@ import type { Command } from '../cli.ts';
 import type { Ctx } from '../context.ts';
 import { EXIT } from '../errors.ts';
 import { connect } from '../github/identity.ts';
-import { messages, type Messages } from '../i18n.ts';
+import { MESSAGES, messages, type Messages } from '../i18n.ts';
 import { loadLocal, type LocalSettings } from '../local.ts';
 import { LocalChannel } from '../local-channel.ts';
 import { loadBaseProfile, type Repo, locateRepo } from '../repo.ts';
@@ -31,6 +31,15 @@ export async function personMessages(ctx: Ctx, repo: Repo, settings: LocalSettin
   }
 }
 
+/**
+ * The catalogs of a run (ADR-008, FR 0005): the page and the terminal in English, the notices'
+ * lines and next steps included; desktop notifications and Telegram, which reach the person away
+ * from the terminal, in their language.
+ */
+export async function runCatalogs(ctx: Ctx, repo: Repo, settings: LocalSettings): Promise<{ readonly page: Messages; readonly person: Messages }> {
+  return { page: MESSAGES.en, person: await personMessages(ctx, repo, settings) };
+}
+
 export const run: Command = {
   name: 'run',
   usage: 'run [--once]',
@@ -41,15 +50,15 @@ export const run: Command = {
     const repo = await locateRepo(ctx);
     const stale = staleLock(repo, processAlive);
     const settings = loadLocal(repo).settings;
-    const m = await personMessages(ctx, repo, settings);
+    const { page: m, person } = await runCatalogs(ctx, repo, settings);
     const channels: Channel[] = [new ConsoleChannel(ctx, m)];
     let local: LocalChannel | undefined;
     if (settings.localChannel) {
-      local = new LocalChannel(ctx, repo, { ...(settings.localChannel.port === undefined ? {} : { port: settings.localChannel.port }), notify: settings.localChannel.notify, m });
+      local = new LocalChannel(ctx, repo, { ...(settings.localChannel.port === undefined ? {} : { port: settings.localChannel.port }), notify: settings.localChannel.notify, m, notifyM: person });
       channels.push(local);
     }
     // A missing token or a wrong bot stops the run before it starts, not at the first question.
-    if (settings.telegram) channels.push(await openTelegram(ctx, repo, settings.telegram, m, new Keychain(ctx.config.env)));
+    if (settings.telegram) channels.push(await openTelegram(ctx, repo, settings.telegram, person, new Keychain(ctx.config.env)));
     // Ctrl-C is how a watching run ends: no watch and no lock of this process stay behind.
     onShutdown(() => {
       clearWatch(repo);

@@ -192,7 +192,10 @@ interface Open {
 export interface LocalChannelOptions {
   readonly port?: number;
   readonly notify?: NotifyMethod;
+  /** The page and the lines on the terminal: English when run starts it (ADR-008, FR 0005). */
   readonly m?: Messages;
+  /** Desktop notifications, which reach the person away from the terminal: their language. */
+  readonly notifyM?: Messages;
   /** For notifications and `open location`; tests replace it. */
   readonly runner?: Runner;
 }
@@ -203,6 +206,7 @@ export class LocalChannel implements Channel {
   readonly #repo: Repo;
   readonly #options: LocalChannelOptions;
   readonly #m: Messages;
+  readonly #notifyM: Messages;
   readonly #runner: Runner;
   readonly #token = randomBytes(24).toString('base64url');
   readonly #secret = randomBytes(32).toString('base64url');
@@ -232,6 +236,7 @@ export class LocalChannel implements Channel {
     this.#repo = repo;
     this.#options = options;
     this.#m = options.m ?? MESSAGES.en;
+    this.#notifyM = options.notifyM ?? this.#m;
     this.#runner = options.runner ?? defaultRun;
   }
 
@@ -300,7 +305,7 @@ export class LocalChannel implements Channel {
     this.#events += 1;
     this.#notices.length = Math.min(this.#notices.length, 50);
     if (['stopped', 'failed', 'halted', 'waiting_approval', 'merged'].includes(notice.event)) {
-      await this.#signal(this.#m.event(notice.event, notice.fr));
+      await this.#signal(this.#notifyM.event(notice.event, notice.fr));
     }
   }
 
@@ -308,7 +313,7 @@ export class LocalChannel implements Channel {
     this.#open.set(key(q), { question: q });
     // Again on the terminal, with the key: the tab of the start may be gone.
     this.#ctx.out.print(`${this.#m.localPage}: ${this.keyUrl()}`);
-    await this.#signal(this.#m.questionOpen(q.fr));
+    await this.#signal(this.#notifyM.questionOpen(q.fr));
   }
 
   async poll(q: AskedQuestion): Promise<ChannelAnswer | undefined> {
@@ -325,7 +330,7 @@ export class LocalChannel implements Channel {
   /** The bell, then the notifier; a failure goes to the caller, which reports it (notify-test). */
   async notifyTest(): Promise<void> {
     this.#ctx.out.raw('\u0007');
-    await this.#notifier?.send(this.#m.testNotification);
+    await this.#notifier?.send(this.#notifyM.testNotification);
   }
 
   /** Text for a person, from the catalog and an FR ID only: the bell always, then the notifier. */
