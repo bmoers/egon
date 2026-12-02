@@ -54,7 +54,9 @@ condition with its number and evidence; the core carries it out.
 Always: a notice over the channels (ADR-008), an entry in the run state, no further attempts
 at this FR.
 
-- A human brings an FR back from `blocked/` to `ready/` after changing it. egon never does.
+- A human brings an FR back from `blocked/` to `ready/` after changing it. egon never does on
+  its own; `egon ready <id>`, started by that human, opens the pull request that moves it, without
+  its `## Blocked`, and the human merges it (ADR-003 §2.3).
   Back in `ready/`, the FR starts anew from `main`: a new reservation, a new tests commit,
   counters at zero. The old local branch stays as `fr/<id>-blocked-<n>` until a human deletes
   it.

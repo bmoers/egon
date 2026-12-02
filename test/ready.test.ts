@@ -77,11 +77,44 @@ test('egon ready: a draft on the base leaves draft/ in the same PR', async (t) =
   assert.equal((await show(w, 'refs/heads/docs/fr-0002-ready', 'docs/features/ready/.gitkeep')).code, 0, 'the keeper stays');
 });
 
+const BLOCKED = '\n## Blocked\n\nStop condition 7: the fix loop is exhausted.\n';
+
+/** FR 0006 blocked on the base, as a blocking PR leaves it. */
+async function withBlocked(t: TestContext) {
+  const w = await world(t);
+  w.repo.write({ 'docs/features/blocked/0006-a-small-feature.md': frText({ id: '0006', append: BLOCKED }) });
+  await w.repo.commit('chore(fr): block 0006');
+  await w.repo.push();
+  return w;
+}
+
+test('egon ready: a blocked FR a person moved to draft/ and edited goes back to ready/, without its Blocked section', async (t) => {
+  const w = await withBlocked(t);
+  // As with FR 0002 on egon.works: moved to draft/ in the checkout, the text revised.
+  const revised = frText({ id: '0006', append: REVIEW }).replace('Input and expectation.', 'Input and the revised expectation.');
+  w.local('0006-a-small-feature.md', revised);
+  await ready(w.ctx, w.r, w.profile, w.gh, '0006');
+  const branch = 'refs/heads/docs/fr-0006-ready';
+  const moved = await show(w, branch, 'docs/features/ready/0006-a-small-feature.md');
+  assert.equal(moved.stdout, frText({ id: '0006' }).replace('Input and expectation.', 'Input and the revised expectation.'));
+  assert.notEqual((await show(w, branch, 'docs/features/blocked/0006-a-small-feature.md')).code, 0, 'blocked/ is left in the same PR');
+  assert.match(w.fake.prs[0]?.body ?? '', /from `docs\/features\/draft\/0006-a-small-feature\.md`/);
+});
+
+test('egon ready: a blocked FR edited where it lies goes back to ready/; its Blocked section stays behind', async (t) => {
+  const w = await withBlocked(t);
+  await ready(w.ctx, w.r, w.profile, w.gh, '0006');
+  const branch = 'refs/heads/docs/fr-0006-ready';
+  assert.equal((await show(w, branch, 'docs/features/ready/0006-a-small-feature.md')).stdout, frText({ id: '0006' }));
+  assert.notEqual((await show(w, branch, 'docs/features/blocked/0006-a-small-feature.md')).code, 0);
+  assert.match(w.fake.prs[0]?.body ?? '', /Its Blocked section stays behind: in ready\/ the FR alone is the measure\. It leaves `docs\/features\/blocked\/0006-a-small-feature\.md` in the same pull request\./);
+});
+
 test('egon ready: an FR that would not pass in ready/ is refused with what is wrong; no PR', async (t) => {
   const w = await world(t);
   w.local('0004-a-small-feature.md', frText({ id: '0004' }).replace(/## Stop conditions[\s\S]*?## Owner checklist/, '## Owner checklist'));
   await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0004'), (error: unknown) => error instanceof Refused && /FR 0004 would not pass in ready\/:[\s\S]*Stop conditions/.test(error.message));
-  await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0001'), (error: unknown) => error instanceof Refused && /FR 0001 is not a draft: docs\/features\/done\//.test(error.message));
-  await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0042'), (error: unknown) => error instanceof UsageError && /no FR 0042 in draft\//.test(error.message));
+  await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0001'), (error: unknown) => error instanceof Refused && /FR 0001 is neither a draft nor blocked: docs\/features\/done\//.test(error.message));
+  await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0042'), (error: unknown) => error instanceof UsageError && /no FR 0042 in draft\/ or blocked\//.test(error.message));
   assert.equal(w.fake.prs.length, 0);
 });

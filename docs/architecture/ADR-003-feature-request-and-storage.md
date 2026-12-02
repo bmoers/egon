@@ -150,7 +150,8 @@ when every requirement is decidable by someone who was not in the conversation. 
 from `egon id` (one above every ID on the base, in the checkout and on the branches of origin)
 and writes the FR to `draft/`. `egon ready <id>`, or `/egon:ready`, opens the pull request
 `docs(fr): <id> to ready` that moves the FR to `ready/`, checked as it will lie there and
-without its review record. A person merges it, never egon: which FR egon builds next is the
+without its review record. It takes a blocked FR a person edited the same way, from `draft/` or
+from where it lies in `blocked/`, and without its `## Blocked`. A person merges it, never egon: which FR egon builds next is the
 owner's call. It takes no run lock, so FRs can be added while a run watches.
 
 The text is in the language set by `language`; **headings and keys stay English**, whatever

@@ -415,11 +415,17 @@ export function sectionText(fr: Fr, title: string): string | undefined {
 
 /** The FR's text without the section `title`, heading and body; unchanged when it has none. */
 export function withoutSection(fr: Fr, title: string): string {
+  return withoutSections(fr, [title]);
+}
+
+/** The FR's text without the sections `titles`; unchanged when it has none of them. */
+export function withoutSections(fr: Fr, titles: readonly string[]): string {
   const text = fr.bytes.toString('utf8');
-  const section = fr.sections.find((s) => s.title === title);
-  if (!section) return text;
+  const found = fr.sections.filter((s) => titles.includes(s.title));
+  if (found.length === 0) return text;
   const lines = text.split('\n');
-  lines.splice(section.line - 1, 1 + section.raw.length);
+  // From the last one up, so the line numbers of the earlier ones still hold.
+  for (const section of [...found].sort((a, b) => b.line - a.line)) lines.splice(section.line - 1, 1 + section.raw.length);
   return `${lines.join('\n').replace(/\n+$/, '')}\n`;
 }
 
