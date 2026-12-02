@@ -287,13 +287,18 @@ function frCard(p: PageFr, data: DashboardData, m: Messages): string {
   ].join('\n');
 }
 
-/** The session that runs now: kind, model, effort, since when, its last action, how to follow it. */
+/**
+ * The session that runs now: kind, model, effort, since when, its last action, how to follow it.
+ * Both lines with an icon are `card__meta` rows, so icon, size and centre match. The last action
+ * is a command or a log line: a `pre` of the design system, one line that scrolls sideways instead
+ * of wrapping (the core keeps it to one line of at most 160 characters).
+ */
 function sessionLines(id: string, s: PageSession, data: DashboardData, m: Messages): string[] {
   const parts = [`${icon('running')}${e(m.page.session(s.kind))}`, ...(s.model ? [`<code>${e(s.model)}</code>`] : []), ...(s.effort ? [`${e(m.page.effort)} ${e(s.effort)}`] : []), `${e(m.page.since)} ${clock(s.startedAt, m, data.now)}`];
   return [
     `<div class="card__meta">${parts.map((x) => `<span>${x}</span>`).join('')}</div>`,
-    ...(s.action ? [`<p class="muted">${e(m.page.lastAction)}: <code>${wrapping(s.action)}</code></p>`] : []),
-    `<p class="muted">${icon('terminal')}${e(m.page.follow)} <code>egon watch ${e(id)}</code></p>`,
+    ...(s.action ? [`<pre class="pre" tabindex="0" role="group" aria-label="${e(m.page.lastAction)}">${e(s.action)}</pre>`] : []),
+    `<div class="card__meta"><span>${icon('terminal')}${e(m.page.follow)}</span><code>egon watch ${e(id)}</code></div>`,
   ];
 }
 

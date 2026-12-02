@@ -45,8 +45,8 @@ test('the running session: kind, model, effort, since when, its last action and 
   assert.match(html, /build session/);
   assert.match(html, /<code>claude-opus-5-5<\/code>/);
   assert.match(html, /effort high/);
-  assert.match(html, /last: <code>Bash: npm test &lt;x&gt;<\/code>/, 'escaped');
-  assert.match(html, /<code>egon watch 0001<\/code>/);
+  assert.match(html, /<pre class="pre" tabindex="0" role="group" aria-label="Last action">Bash: npm test &lt;x&gt;<\/pre>/, 'a block of its own, escaped');
+  assert.match(html, /<div class="card__meta"><span><svg[^]*?<\/svg>Follow it in a terminal:<\/span><code>egon watch 0001<\/code><\/div>/, 'a meta row like the session line');
   assert.ok(!page().includes('egon watch'), 'nothing without a running session');
 });
 
