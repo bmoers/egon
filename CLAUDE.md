@@ -18,6 +18,9 @@ person or Claude: the rules, conventions and pitfalls the code does not show.
   then build.
 - Never commit unless asked; never push unless asked; never create GitHub resources unless
   asked.
+- Changes to egon go on a branch and through a pull request, never straight to `main` (Boris,
+  2026-12-02): CI checks the pull request, and every `feat` or `fix` on `main` is a release at
+  once.
 - The smallest correct, secure, automatable solution wins. Boring over clever.
 - Verify uncertain facts (Claude Code CLI behaviour, GitHub API, plugin format) against
   current documentation, and say what was verified.
