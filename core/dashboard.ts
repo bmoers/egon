@@ -254,10 +254,31 @@ function questionCard(p: PageQuestion, data: DashboardData, m: Messages): string
   ].join('\n');
 }
 
+/**
+ * The tokens of the FR's sessions without cache reads, and the cache reads apart. Each call of
+ * a session reads its whole context from the cache again, so cache reads are most of the sum
+ * (FR 0002 on egon.works: 93 %) and cost a fraction of the rest. A session from before `usage`
+ * counts with all its tokens. The implementation notes keep the sum (ADR-003 §2.3 no. 11).
+ */
+function tokenSplit(s: FrState): { readonly fresh?: number; readonly cacheReads?: number } {
+  let fresh: number | undefined;
+  let cacheReads: number | undefined;
+  for (const x of s.sessions) {
+    if (x.usage) {
+      fresh = (fresh ?? 0) + x.usage.input + x.usage.cacheWrite + x.usage.output;
+      cacheReads = (cacheReads ?? 0) + x.usage.cacheRead;
+    } else if (x.tokens !== undefined) {
+      fresh = (fresh ?? 0) + x.tokens;
+    }
+  }
+  return { ...(fresh === undefined ? {} : { fresh }), ...(cacheReads === undefined ? {} : { cacheReads }) };
+}
+
 function frCard(p: PageFr, data: DashboardData, m: Messages): string {
   const s = p.state;
   const id = `fr-${s.id}`;
   const metrics = metricsOf(s, data.now);
+  const tokens = tokenSplit(s);
   const seconds = activeSeconds(s, data.now);
   const fmt = new Intl.NumberFormat(m.page.locale === 'de-CH' ? 'de-CH' : 'en-US');
   return [
@@ -279,7 +300,8 @@ function frCard(p: PageFr, data: DashboardData, m: Messages): string {
         ]
       : []),
     '<dl class="metrics">',
-    ...(metrics.tokens === undefined ? [] : [`<div><dt>${e(m.page.tokens)}</dt><dd>${e(fmt.format(metrics.tokens))}</dd></div>`]),
+    ...(tokens.fresh === undefined ? [] : [`<div><dt>${e(m.page.tokens)}</dt><dd>${e(fmt.format(tokens.fresh))}</dd></div>`]),
+    ...(tokens.cacheReads === undefined ? [] : [`<div><dt>${e(m.page.cacheReads)}</dt><dd>${e(fmt.format(tokens.cacheReads))}</dd></div>`]),
     ...(metrics.costUsd === undefined ? [] : [`<div><dt>${e(m.page.cost)}</dt><dd>${e(m.page.costValue(metrics.costUsd.toFixed(2)))}</dd></div>`]),
     `<div><dt>${e(m.page.duration)}</dt><dd>${e(m.page.durationValue(seconds))}</dd></div>`,
     '</dl>',

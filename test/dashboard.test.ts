@@ -40,6 +40,19 @@ test('the FR ID links its file on GitHub at the base it started from; without pa
   assert.ok(page().includes('<span class="id" id="fr-0001-id">FR 0001</span>'));
 });
 
+test('tokens without cache reads, and the cache reads apart; a session from before usage counts as tokens', () => {
+  const usage = { input: 1_000, cacheRead: 19_000_000, cacheWrite: 400_000, output: 100_000 };
+  const sessions = [
+    { kind: 'review' as const, id: 'a', round: 0, startedAt: '', tokens: 19_501_000, usage },
+    { kind: 'build' as const, id: 'b', round: 0, startedAt: '', tokens: 2_000 },
+  ];
+  const html = page({}, { state: { ...state, sessions } });
+  assert.match(html, /<div><dt>Tokens<\/dt><dd>503,000<\/dd><\/div>\n<div><dt>Cache reads<\/dt><dd>19,000,000<\/dd><\/div>/);
+  const older = page({}, { state: { ...state, sessions: [sessions[1] as FrState['sessions'][number]] } });
+  assert.match(older, /<div><dt>Tokens<\/dt><dd>2,000<\/dd><\/div>/);
+  assert.doesNotMatch(older, /Cache reads/, 'nothing to split without usage');
+});
+
 test('the running session: kind, model, effort, since when, its last action and how to follow it', () => {
   const html = page({}, { session: { kind: 'build', model: 'claude-opus-5-5', effort: 'high', startedAt: '2026-12-02T09:55:00Z', action: 'Bash: npm test <x>' } });
   assert.match(html, /build session/);

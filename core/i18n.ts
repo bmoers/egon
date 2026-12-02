@@ -139,6 +139,8 @@ export interface PageMessages {
   readonly noPr: string;
   readonly pr: (n: number) => string;
   readonly tokens: string;
+  /** Tokens a session read from the prompt cache, apart from the others. */
+  readonly cacheReads: string;
   readonly cost: string;
   readonly costValue: (usd: string) => string;
   readonly duration: string;
@@ -242,6 +244,7 @@ const PAGE_EN: PageMessages = {
   noPr: 'No pull request yet',
   pr: (n) => `Pull request #${n}`,
   tokens: 'Tokens',
+  cacheReads: 'Cache reads',
   cost: 'Cost',
   costValue: (usd) => `$${usd}`,
   duration: 'Duration',
@@ -329,6 +332,7 @@ const PAGE_DE: PageMessages = {
   noPr: 'Noch kein Pull Request',
   pr: (n) => `Pull Request #${n}`,
   tokens: 'Tokens',
+  cacheReads: 'Cache-Reads',
   cost: 'Kosten',
   costValue: (usd) => `${usd} USD`,
   duration: 'Dauer',
