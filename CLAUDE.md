@@ -340,7 +340,9 @@ CLI reference):
   `post_merge` green; build 17 s and 0.13 USD, review 19 s and 0.20 USD, reserve to finish
   about 2.5 minutes.
 - `claude plugin validate .` warns only about `CLAUDE.md` at the root (not loaded, on purpose);
-  its plugin-directory checks wanted a licence until `LICENSE` (MIT) came with v0.1.1.
+  its plugin-directory checks wanted a licence until `LICENSE` (MIT) came with v0.1.1. In
+  2.1.334 (v0.1.5, 2026-12-02) they also name a missing icon and every `.DS_Store` on disk
+  (none is tracked, so none ships); they do not change the result.
 - `v0.1.0` was a tag of the earlier private history; the public history starts at `v0.1.1`
   (2026-12-02), so a new tag name for different content, never the old one again.
 - The update to a new tag, checked live on 2026-12-02 (sandbox, `v0.1.0` to `v0.1.1`):
