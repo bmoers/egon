@@ -354,6 +354,11 @@ CLI reference):
   `doctor` 0 errors, 0 warnings (`pinned: v0.1.1`). A run with FR 0001 from the 0.1.1 cache:
   merged by the app (PR #32), build 18 s and 0.08 USD, review 19 s and 0.14 USD, reserve to
   finish about 2 minutes.
+- The registration of a marketplace is per machine, not per project (2026-12-02, `v0.1.1` to
+  `v0.1.2`, sandbox and egon.works on one machine): one `marketplace add …@v0.1.2 --scope
+  project` in egon.works re-pointed it for both ("now points at …@v0.1.2"); then
+  `plugin update egon@egon --scope project` ran once per project. Two projects on one machine
+  that pin different tags fight over that one registration.
 
 Notifications on macOS, checked live on 2026-12-02 (macOS 15.7.4, terminal-notifier 3.1.0 from
 Homebrew, signed ad hoc):
