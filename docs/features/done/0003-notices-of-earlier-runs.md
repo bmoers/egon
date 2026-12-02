@@ -77,3 +77,7 @@ None.
 ## Owner checklist
 
 None.
+
+## Review record
+
+Built by hand in this repository on request (Boris, 2026-12-03), not by a run of egon; checked with `npm test`, the type check and `/code-review`.

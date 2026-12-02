@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { main } from '../core/cli.ts';
 import { EXIT, Failure, Refused } from '../core/errors.ts';
 import { locateRepo } from '../core/repo.ts';
-import { acquireLock, readHalt, readLock, setHalt, withLock } from '../core/runstate.ts';
+import { notifyAll } from '../core/channels.ts';
+import { acquireLock, appendEvent, readHalt, readLock, readNoticeEvents, setHalt, withLock } from '../core/runstate.ts';
 import { testCtx } from './helpers/ctx.ts';
 import { makeRepo } from './helpers/repo.ts';
 
@@ -64,4 +65,18 @@ test('an unreadable halt file is a failure, never "no halt"', async (t) => {
   mkdirSync(r.stateDir, { recursive: true });
   writeFileSync(join(r.stateDir, 'halt.json'), '{ broken');
   assert.throws(() => readHalt(r), Failure);
+});
+
+test('notifyAll writes a notice with its next step and link; readNoticeEvents reads them back (FR 0003)', async (t) => {
+  const repo = await makeRepo(t);
+  const ctx = testCtx({ cwd: repo.work, env: repo.env });
+  const r = await locateRepo(ctx);
+  await notifyAll(ctx, r, [], { event: 'merged', fr: '0001', line: 'x', next: 'y', link: 'https://github.com/o/r/pull/3' });
+  const last = JSON.parse(readFileSync(join(r.stateDir, 'events.jsonl'), 'utf8').trim().split('\n').at(-1) ?? '{}') as Record<string, unknown>;
+  assert.equal(last['event'], 'notice:merged');
+  assert.equal(last['detail'], 'x');
+  assert.equal(last['next'], 'y');
+  assert.equal(last['link'], 'https://github.com/o/r/pull/3');
+  appendEvent(r, new Date(), { event: 'blocked', fr: '0001' });
+  assert.deepEqual(readNoticeEvents(r, 50).map((e) => e.event), ['notice:merged'], 'only notices');
 });

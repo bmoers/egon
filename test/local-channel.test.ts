@@ -1,6 +1,6 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { basename, join } from 'node:path';
 import { ConsoleChannel, type AskedQuestion } from '../core/channels.ts';
@@ -253,6 +253,55 @@ test('without watching: no Look again now, and POST /look answers 409 (FR 0007)'
   assert.ok(!page.includes('action="/look"'));
   const formKey = /name="key" value="([^"]+)"/.exec(page)?.[1] ?? '';
   assert.equal((await call(`${c.origin}/look`, { method: 'POST', origin: 'null', cookie, body: `key=${formKey}` })).status, 409);
+});
+
+/** A channel started on a repository whose events.jsonl holds `lines` (FR 0003). */
+async function channelAfter(t: TestContext, lines: readonly string[]) {
+  const repo = await makeRepo(t);
+  const r = await locateRepo(testCtx({ cwd: repo.work, env: repo.env }));
+  mkdirSync(r.stateDir, { recursive: true });
+  writeFileSync(join(r.stateDir, 'events.jsonl'), `${lines.join('\n')}\n`);
+  const { runner } = fakeRunner(async () => result(''));
+  const local = new LocalChannel(testCtx({ cwd: repo.work, env: { ...repo.env, USER: 'boris' } }), r, { notify: 'off', runner });
+  const keyUrl = await local.start();
+  t.after(() => local.close());
+  const { cookie } = await login(keyUrl);
+  const origin = new URL(keyUrl).origin;
+  return { local, page: async () => (await call(`${origin}/`, { cookie })).body, count: async () => JSON.parse((await call(`${origin}/count`, { cookie })).body) as { events: number } };
+}
+
+const ev = (at: string, event: string, extra: Record<string, string> = {}) => JSON.stringify({ at, event, ...extra });
+const noticesOf = (html: string) => html.match(/<li class="notice /g)?.length ?? 0;
+
+test('the notices of earlier runs: with their time, line, next step and link, the newer on top; other events left out (FR 0003)', async (t) => {
+  const c = await channelAfter(t, [
+    ev('2026-12-01T08:00:00.000Z', 'notice:stopped', { fr: '0002', detail: 'stop condition 6', next: 'move it back', link: 'https://github.com/o/r/pull/4' }),
+    ev('2026-12-01T09:00:00.000Z', 'notice:stopped', { fr: '0003', detail: 'stop condition 7' }),
+    ev('2026-12-01T09:30:00.000Z', 'blocked', { fr: '0003' }),
+  ]);
+  const page = await c.page();
+  assert.equal(noticesOf(page), 2);
+  assert.ok(page.indexOf('stop condition 7') < page.indexOf('stop condition 6'), 'the newer on top');
+  assert.equal(page.match(/class="next__label"/g)?.length, 1, 'only the one with a next step shows one');
+  assert.match(page, /move it back/);
+  assert.match(page, /Pull request #4/);
+  assert.match(page, /<time datetime="2026-12-01T08:00:00\.000Z">/);
+  // New notices of this run go on top of them.
+  await c.local.notify({ event: 'merged', fr: '0001', line: 'now', next: '' });
+  const after = await c.page();
+  assert.ok(after.indexOf('now') < after.indexOf('stop condition 7'));
+});
+
+test('earlier notices: at most 50 on the page, newest on top; a broken line skipped; escaped; /count counts none (FR 0003)', async (t) => {
+  const lines = Array.from({ length: 60 }, (_, i) => ev(`2026-12-01T08:${String(i).padStart(2, '0')}:00.000Z`, 'notice:info', { detail: `notice ${i} <b>` }));
+  lines.splice(30, 0, '{kaputt');
+  const c = await channelAfter(t, lines);
+  const page = await c.page();
+  assert.equal(noticesOf(page), 50);
+  assert.ok(page.indexOf('notice 59') < page.indexOf('notice 58'), 'newest on top');
+  assert.ok(!page.includes('notice 9 '), 'the oldest ten are not there');
+  assert.ok(page.includes('notice 59 &lt;b&gt;') && !page.includes('<b>'), 'escaped');
+  assert.equal((await c.count()).events, 0, 'loaded notices are no new events');
 });
 
 test('in German: page, title and notification from the catalog', async (t) => {

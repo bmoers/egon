@@ -151,6 +151,40 @@ export interface EventEntry {
   readonly event: string;
   readonly fr?: string;
   readonly detail?: string;
+  /** A notice's next step and link, so the page can show it after a restart (FR 0003). */
+  readonly next?: string;
+  readonly link?: string;
+}
+
+/** How far back the page looks in events.jsonl for the notices of earlier runs (FR 0003). */
+const NOTICE_TAIL = 512 * 1024;
+
+/**
+ * The last `limit` notices in events.jsonl (`notice:<event>`), oldest first, from its end only.
+ * A line that is no JSON, or a line cut at the start of the end read, is left out.
+ */
+export function readNoticeEvents(repo: Repo, limit: number): (EventEntry & { readonly at: string })[] {
+  let text: string;
+  try {
+    const all = readFileSync(join(repo.stateDir, 'events.jsonl'));
+    const start = Math.max(0, all.length - NOTICE_TAIL);
+    text = all.subarray(start).toString('utf8');
+    if (start > 0) text = text.slice(text.indexOf('\n') + 1);
+  } catch {
+    return [];
+  }
+  const found: (EventEntry & { readonly at: string })[] = [];
+  for (const line of text.split('\n')) {
+    try {
+      const entry = JSON.parse(line) as Partial<EventEntry & { at: string }>;
+      if (typeof entry.event === 'string' && entry.event.startsWith('notice:') && typeof entry.at === 'string') {
+        found.push(entry as EventEntry & { at: string });
+      }
+    } catch {
+      // A broken line: the page starts anyway.
+    }
+  }
+  return found.slice(-limit);
 }
 
 /** Appends one line to events.jsonl: the log of everything the core did. */

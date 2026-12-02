@@ -23,7 +23,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { basename, join } from 'node:path';
 import { readBaseVerify } from './base-verify.ts';
-import type { AskedQuestion, Channel, ChannelAnswer, Notice } from './channels.ts';
+import type { AskedQuestion, Channel, ChannelAnswer, Notice, NoticeEvent } from './channels.ts';
 import type { Ctx } from './context.ts';
 import { dashboardPage, frFileUrl, hintPage, notFoundPage, openQuestions, type PageFr, type PageNotice, type PageQuestion, type PageSession } from './dashboard.ts';
 import { Failure } from './errors.ts';
@@ -34,7 +34,7 @@ import type { LookAgain } from './look.ts';
 import type { Repo } from './repo.ts';
 import { frStates } from './run.ts';
 import { parseProfile } from './profile.ts';
-import { readHalt, readWatch } from './runstate.ts';
+import { readHalt, readNoticeEvents, readWatch } from './runstate.ts';
 import { lastSteps, runningSession } from './session-log.ts';
 import { readFrState, readProfileSnapshot, type FrState } from './state.ts';
 import { run as defaultRun, type RunResult, type Runner } from './wrap/proc.ts';
@@ -190,6 +190,9 @@ interface Open {
   closed?: string;
 }
 
+/** Notices on the page, this run's and earlier ones, newest first. */
+const MAX_NOTICES = 50;
+
 export interface LocalChannelOptions {
   readonly port?: number;
   readonly notify?: NotifyMethod;
@@ -221,6 +224,8 @@ export class LocalChannel implements Channel {
   readonly #formKey = randomBytes(24).toString('base64url');
   readonly #open = new Map<string, Open>();
   readonly #notices: PageNotice[] = [];
+  /** The notices of earlier runs, newest first, read once at the start (FR 0003). */
+  #earlier: PageNotice[] = [];
   /** Notices received in this run; the script reloads when it changes. */
   #events = 0;
   #server: Server | undefined;
@@ -249,6 +254,20 @@ export class LocalChannel implements Channel {
     this.#static = loaded.files;
     this.#mark = loaded.mark;
     this.#startedAt = this.#ctx.now().toISOString();
+    // Why the last run ended, after a restart: its notices from events.jsonl. They are no new
+    // events of this run, so the page's script does not reload for them.
+    this.#earlier = readNoticeEvents(this.#repo, MAX_NOTICES)
+      .reverse()
+      .map((entry) => ({
+        at: entry.at,
+        notice: {
+          event: entry.event.slice('notice:'.length) as NoticeEvent,
+          ...(entry.fr ? { fr: entry.fr } : {}),
+          line: entry.detail ?? '',
+          next: entry.next ?? '',
+          ...(entry.link ? { link: entry.link } : {}),
+        },
+      }));
     try {
       this.#version = (JSON.parse(readFileSync(join(this.#ctx.config.pluginRoot, '.claude-plugin', 'plugin.json'), 'utf8')) as { version?: string }).version ?? '?';
     } catch {
@@ -306,7 +325,7 @@ export class LocalChannel implements Channel {
   async notify(notice: Notice): Promise<void> {
     this.#notices.unshift({ notice, at: this.#ctx.now().toISOString() });
     this.#events += 1;
-    this.#notices.length = Math.min(this.#notices.length, 50);
+    this.#notices.length = Math.min(this.#notices.length, MAX_NOTICES);
     if (['stopped', 'failed', 'halted', 'waiting_approval', 'merged'].includes(notice.event)) {
       await this.#signal(this.#notifyM.event(notice.event, notice.fr));
     }
@@ -526,7 +545,7 @@ export class LocalChannel implements Channel {
         ...(base ? { base } : {}),
         questions: this.#questions(),
         frs,
-        notices: this.#notices,
+        notices: [...this.#notices, ...this.#earlier].slice(0, MAX_NOTICES),
         formKey: this.#formKey,
         look: this.#options.look !== undefined,
         version: this.#version,
