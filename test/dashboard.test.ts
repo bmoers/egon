@@ -86,6 +86,21 @@ test('the running session: kind, model, effort, since when, its last action and 
   assert.ok(!page().includes('egon watch'), 'nothing without a running session');
 });
 
+test('long lines (context, last action, a halt\'s command) sit in pre blocks the wrap rule of egon.css matches', () => {
+  // FR 0004: egon.css wraps `.context>pre` and `.pre`; every such block must be one of them.
+  const long = 'x'.repeat(400);
+  const question = { id: 'q1', refs: {}, fr: '0001', stage: 'build' as const, text: 'Which?', context: long, options: [], askedAt: '2026-12-02T09:50:00Z', deadline: '2026-12-02T11:00:00Z' };
+  const html = page(
+    { questions: [{ question }], halt: { fr: '0001', reason: 'red', at: '2026-12-02T09:59:00Z', rerun: [`gh run rerun 1 --failed -R o/r ${'y'.repeat(160)}`] } },
+    { session: { kind: 'build', startedAt: '2026-12-02T09:55:00Z', action: `Bash: ${'z'.repeat(160)}` } },
+  );
+  assert.match(html, new RegExp(`<details class="context"[^>]*>[^]*?<pre tabindex="0">${long}</pre>`), 'the context: .context>pre');
+  assert.match(html, new RegExp(`<pre class="pre"[^>]*>Bash: ${'z'.repeat(160)}</pre>`), 'the last action: .pre');
+  assert.match(html, new RegExp(`<pre class="pre"[^>]*>gh run rerun 1 --failed -R o/r ${'y'.repeat(160)}</pre>`), 'the halt\'s command: .pre');
+  // No other kind of pre on the page.
+  for (const pre of html.match(/<pre[^>]*>/g) ?? []) assert.match(pre, /^<pre (class="pre" |tabindex="0">)/, pre);
+});
+
 test('watching: the header says so, with why and the next look; halted wins', () => {
   const watch = { since: '2026-12-02T09:58:00Z', next: '2026-12-02T10:00:00Z', end: 'idle', message: 'nothing to take' };
   const html = page({ watch });

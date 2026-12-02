@@ -318,11 +318,18 @@ test('anything off the list: the hint without the cookie, the 404 page with it; 
   }
 });
 
-test('egon.css is the font block plus docs/design/bundle.css, within the budgets of shipping.md', () => {
+/** egon's own addition after bundle.css (FR 0004): long lines wrap instead of scrolling sideways. */
+const WRAP = '.context>pre,.pre{white-space:pre-wrap;overflow-wrap:anywhere}\n';
+
+test('egon.css is the font block plus docs/design/bundle.css plus the wrap rule, within the budgets of shipping.md', () => {
   const css = readFileSync(join(ASSETS, 'egon.css'), 'utf8');
   const bundle = readFileSync(join(import.meta.dirname, '..', 'docs', 'design', 'bundle.css'), 'utf8');
-  const block = css.slice(0, css.length - bundle.length);
-  assert.ok(css.endsWith(bundle), 'bundle.css unchanged at the end');
+  assert.ok(css.endsWith(bundle + WRAP), 'bundle.css unchanged, then exactly the wrap rule at the end');
+  const block = css.slice(0, css.length - bundle.length - WRAP.length);
+  // The rule wraps and matches nothing but the two selectors.
+  assert.match(WRAP, /white-space:pre-wrap/);
+  assert.match(WRAP, /overflow-wrap:anywhere/);
+  assert.equal(WRAP.slice(0, WRAP.indexOf('{')), '.context>pre,.pre');
   assert.equal(block.split('\n').filter((l) => l !== '').length, 6);
   for (const [path, f] of Object.entries(STATIC_FILES).filter(([, f]) => f.type === 'font/woff2')) {
     assert.ok(block.includes(`url(${path.slice(1)})`), `${f.file} in the font block`);

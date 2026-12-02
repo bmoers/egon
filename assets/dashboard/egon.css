@@ -212,3 +212,4 @@ textarea.input{min-height:88px;resize:vertical}
 
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 @media (forced-colors:active){.badge,.notice__icon,.counter__n{border:1px solid}}
+.context>pre,.pre{white-space:pre-wrap;overflow-wrap:anywhere}

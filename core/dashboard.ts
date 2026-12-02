@@ -324,8 +324,8 @@ function frCard(p: PageFr, data: DashboardData, m: Messages): string {
 /**
  * The session that runs now: kind, model, effort, since when, its last action, how to follow it.
  * Both lines with an icon are `card__meta` rows, so icon, size and centre match. The last action
- * is a command or a log line: a `pre` of the design system, one line that scrolls sideways instead
- * of wrapping (the core keeps it to one line of at most 160 characters).
+ * is a command or a log line: a `pre` of the design system that wraps (FR 0004, egon.css), so a
+ * phone does not scroll sideways (the core keeps it to one line of at most 160 characters).
  */
 function sessionLines(id: string, s: PageSession, data: DashboardData, m: Messages): string[] {
   const parts = [`${icon('running')}${e(m.page.session(s.kind))}`, ...(s.model ? [`<code>${e(s.model)}</code>`] : []), ...(s.effort ? [`${e(m.page.effort)} ${e(s.effort)}`] : []), `${e(m.page.since)} ${clock(s.startedAt, m, data.now)}`];
