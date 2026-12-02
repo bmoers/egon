@@ -1,6 +1,6 @@
 {
   "name": "egon",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Builds feature requests from a repository, tests them itself, has them reviewed independently and merges them; stops only on a stop condition.",
   "author": {
     "name": "Boris Moers"
