@@ -197,18 +197,24 @@ The core, the three sessions, the channels `local` and `telegram`, `identity: us
 
 Designed in ADR-010 (proposed, 2026-12-02): several projects side by side on one Mac, each with
 a pair of hidden, marked macOS users (`_egon_<project>` for the core, `…_agent` for sessions and
-profile commands, started through `sudo`), its own clone under `/var/egon/<project>/`, the
-secrets as files with mode 0600, and a LaunchDaemon that keeps `egon run` alive; Telegram as
-the channel. `sudo egon host install`, `egon host list` and `sudo egon host absent` set a project
-up and remove it again, so nobody maintains accounts by hand. In this order, each a pull
-request:
+profile commands, started through `sudo`), the core's repository and the agent's own clones
+under `/var/egon/<project>/`, the secrets as files with mode 0600, and a LaunchDaemon that keeps
+`egon run` alive; Telegram as the channel. `sudo egon host install`, `egon host list` and
+`sudo egon host absent` set a project up and remove it again, so nobody maintains accounts by
+hand.
 
-1. Check the facts of ADR-010 §2.8 live on the owner's Mac.
-2. Secrets as `file:<path>`.
-3. Sessions and profile commands under the agent user.
-4. `egon host` and the LaunchDaemon.
-5. `/egon:setup` for the autonomous way.
-6. A live run with the sandbox on the owner's Mac, then the Mac mini.
+Checked live on the owner's Mac on 2026-12-02 (`test/live/host-probe.sh`, ADR-010 §2.9): users,
+sudo, secrets and launchd hold as designed, and `claude -p` ran as the agent under launchd
+without a login session. The first draft's shared `.git` did not hold: the agent could run
+commands as the core through `.git/config` and a worktree's `commondir`; the agent now works in
+clones of its own and the core fetches from them. People's homes must be closed to others, and
+`claude` and `node` come from Homebrew. In this order, each a pull request:
+
+1. Secrets as `file:<path>`.
+2. Sessions and profile commands under the agent user, in clones of its own.
+3. `egon host` and the LaunchDaemon.
+4. `/egon:setup` for the autonomous way.
+5. A live run with the sandbox on the owner's Mac, then the Mac mini.
 
 ### Phase 4: extensions
 

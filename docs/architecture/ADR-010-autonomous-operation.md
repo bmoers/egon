@@ -7,7 +7,7 @@
 **Scope:** egon\
 **Origin:** phase 3 of the roadmap; ADR-002 §2.5 (the prerequisite: sessions under a user of
 their own, only the core reads the app's key); ADR-006 §2.4 (keys as files); decisions by Boris
-of 2026-12-02
+of 2026-12-02; checked live on the owner's Mac on 2026-12-02 (§2.9)
 
 ## 1. Context
 
@@ -28,6 +28,9 @@ of 2026-12-02
 - What was learned live on 2026-12-02 and shapes this: the registration of the marketplace is
   per user, not per project, so two projects under one user fight over their pins; `egon
   update` installs a release per clone.
+- The first draft of this ADR let the agent share the core's `.git` with the group's write
+  access. Checked live, the agent could then run commands as the core (§2.4); the agent now
+  works in clones of its own.
 
 ## 2. Decision
 
@@ -35,15 +38,15 @@ of 2026-12-02
 
 Every project that runs autonomously gets a pair of macOS users of its own:
 
-| User                    | Runs                                  | Has                                                                                                                            |
-| ----------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `_egon_<project>`       | the core: `egon run` under launchd    | the project's clone, the secrets as files (2.3), its own Claude Code configuration and with it its own pin and `egon update`   |
-| `_egon_<project>_agent` | the sessions and the profile commands | no secret but the Claude token of the session it runs, passed in its environment; no login; write access to the worktrees only |
+| User                    | Runs                                  | Has                                                                                                                                                                  |
+| ----------------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `_egon_<project>`       | the core: `egon run` under launchd    | the project's repository, the secrets as files (2.3), its own Claude Code configuration and with it its own pin, `egon update` and the plugin copy the sessions read |
+| `_egon_<project>_agent` | the sessions and the profile commands | the clones it works in (2.4); no secret but the Claude token of the session it runs, passed in its environment; no login; no write access to anything of the core    |
 
 - `<project>` is derived from the repository (`owner-name`, lower case, at most 20 characters;
   a collision is refused and asks for a name).
-- Projects do not see each other: a session of one project cannot read another project's clone
-  or worktrees (live to check: the modes of 2.4).
+- Projects do not see each other: `/var/egon/<project>/` belongs to root and the project's group
+  with mode 0750; another user cannot enter it (checked, D3).
 - The core starts every session and every profile command as the agent user, through
   `sudo -n -u _egon_<project>_agent`, with a sudoers rule that allows exactly that and nothing
   as root (2.5).
@@ -56,100 +59,160 @@ and the core user would hold the secrets of every project.
 
 - **Marking:** the names begin with `_egon_`, like macOS's own service accounts (`_www`), and
   the directory service carries a marker, `Comment` = `egon:<owner>/<repo>:core` or `…:agent`.
-  egon lists, changes or removes only accounts that carry both, never another account, and not
-  on request either.
-- **Hidden, without login:** a user ID and a group ID from 450 to 499 (macOS hides IDs below
-  500 from the login window; on 2026-12-02 Apple's own used 200 to 307 and 441 on the owner's
-  Mac), the first one free in both; shell `/usr/bin/false`, no password. With the range
-  exhausted, `install` refuses.
-- **One group per project,** `_egon_<project>`, with both users: it shares the worktrees.
+  egon lists (`dscl . -list /Users Comment`), changes or removes only accounts that carry both,
+  never another account, and not on request either.
+- **Hidden, without login,** made with `dscl` (`sysadminctl -addUser` wants a password and a
+  home under `/Users`): `UniqueID` and `PrimaryGroupID` from 450 to 499 (macOS hides IDs below
+  500 from the login window; on 2026-12-02 Apple's own used 200 to 307, 400 and 441 on the
+  owner's Mac), the first one free in users and groups; `UserShell` `/usr/bin/false`,
+  `Password` `*`, `IsHidden` 1, the home under `/var/egon/<project>/home/`. With the range
+  exhausted, `install` refuses. Checked: both users stay out of System Settings, a password
+  check fails (`eDSAuthMethodNotSupported`), `sudo -i` ends in `/usr/bin/false`.
+- **One group per project,** `_egon_<project>`, the primary group of both users.
+- **Removing:** `absent` ends the users' processes (2.5), then `dscl . -delete`, the tool that
+  made them. `sysadminctl -deleteUser` works too, without a prompt, but knows no `-keepHome` on
+  macOS 15.7, keeps a home outside `/Users` anyway and prints warnings about FileVault.
 - **`egon host`**, run by a person with `sudo` in a terminal, because it needs root. The skills
   show the command; no session ever runs it.
 
-| Command                  | Does                                                                                                                                                                                                                                                                                      |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sudo egon host install` | for the repository it is run in: the two users, the group, `/var/egon/<project>/` (the clone, `secrets/` with mode 0700 for the core user, `logs/`, the agent's home), the sudoers file, the LaunchDaemon; then the core user's `egon doctor`. Idempotent: what exists and is right stays |
-| `egon host list`         | every egon project on this Mac: users, daemon loaded or not, last run, pin                                                                                                                                                                                                                |
-| `sudo egon host absent`  | stops and removes the LaunchDaemon, the sudoers file, both users, the group and `/var/egon/<project>/`, after a list of what goes and a confirmation; the clone's unpushed work is named first                                                                                            |
+| Command                  | Does                                                                                                                                                                                                                                                                                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sudo egon host install` | for the repository it is run in: the two users, the group, `/var/egon/<project>/` (the core's repository, `work/` for the agent's clones, `secrets/` with mode 0700 for the core user, `logs/`, the users' homes), the sudoers file, the LaunchDaemon; then the core user's `egon doctor`. Idempotent: what exists and is right stays |
+| `egon host list`         | every egon project on this Mac: users, daemon loaded or not, last run, pin                                                                                                                                                                                                                                                            |
+| `sudo egon host absent`  | stops and removes the LaunchDaemon, the sudoers file, both users with their processes, the group and `/var/egon/<project>/`, after a list of what goes and a confirmation; unpushed work in the repository and the clones is named first                                                                                              |
 
 ### 2.3 Secrets as files
 
 The core user has no unlocked Keychain under launchd (ADR-006 §2.4). In
-`.claude/egon.local.md` of the clone the values take the form `file:<path>`, for `claude_token`,
-`app_key` and the Telegram token. The core reads such a file only when it belongs to the core
-user and has mode 0600 in a directory with mode 0700; otherwise `doctor` and `run` refuse.
-`egon host install` creates `secrets/` and says which file goes where; the person copies the
-app's key there (the same key as the machine's other projects: one key per machine, ADR-006
-§2.4) and stores the Claude token from `claude setup-token`. The agent user can read none of
-them (`doctor` checks it by trying, as the agent).
+`.claude/egon.local.md` of the core's repository the values take the form `file:<path>`, for
+`claude_token`, `app_key` and the Telegram token. The core reads such a file only when it
+belongs to the core user and has mode 0600 in a directory with mode 0700; otherwise `doctor` and
+`run` refuse. `egon host install` creates `secrets/` and says which file goes where; the person
+copies the app's key there (the same key as the machine's other projects: one key per machine,
+ADR-006 §2.4) and stores the Claude token from `claude setup-token`. The agent user can read none
+of them (checked, D2; `doctor` checks it by trying, as the agent).
 
-### 2.4 The worktrees
+### 2.4 The agent's own clones, no shared repository
 
-- The clone belongs to the core user and the group, directories with mode 2770 (setgid, so new
-  files keep the group), `umask 007` for both users; the worktrees under `.egon/worktrees/` are
-  where the agent writes. Run state, lock and `events.jsonl` under `.git/egon/` stay the core
-  user's alone (mode 0700): a session does not change the core's state.
-- git refuses a repository that belongs to another user ("dubious ownership"); the agent's git
-  gets the worktree as `safe.directory` through `GIT_CONFIG_*` in the env the core builds, never
-  through a global configuration.
+Checked live (§2.9, A): with the first draft's shared `.git` (directories 2770, `umask 007`),
+the agent
+
+- could write `.git/config`; a `core.fsmonitor` it set there ran as the core at the core's next
+  `git status`;
+- could move `refs/remotes/origin/main`, the ref the core reads the profile from;
+- could point `.git/worktrees/<id>/commondir` at a repository of its own; the core's
+  `git status` in that worktree then ran the command from that repository's config as the core.
+
+Modes do not close this: to commit at all, the agent must write objects, refs and the worktree's
+own directory under `.git/worktrees/`. Hence:
+
+- The core's repository belongs to the core user, with `umask 027` for everything the core
+  writes: the group reads, never writes (checked, C9).
+- The agent works in clones of its own, `/var/egon/<project>/work/<id>`, made by itself with
+  `git clone --no-local <core's repository>`. `--no-local` goes through `upload-pack` like a
+  fetch: no ownership check and no hardlinks to the core's files (C3b, C3c; a plain local clone
+  refuses another user's repository, C1). The agent updates its clone from the core with
+  `git fetch origin` (C10b), and the core's own commits (finalize, catching up with the base)
+  reach it that way.
+- The core takes the result with `git fetch --no-tags <clone> +refs/heads/fr/<id>:<ref of its
+  own>`. `upload-pack` runs no command from the agent's config (checked with `core.fsmonitor`
+  and `uploadpack.packObjectsHook`, C8) and needs no `safe.directory` (C5). The core checks and
+  pushes from its own repository and never runs git inside the agent's clone.
+- No `safe.directory` on this path. Where one is needed: `<repository>/.git` for clone and
+  fetch, the work tree for commands in it; git matches `/var/…` to `/private/var/…` (A2, A3, C2).
+- The core removes a clone as the agent, through sudo (N3). The agent's npm works there with
+  its cache in its own home (N1).
 - Claude Code's configuration for the sessions (`CLAUDE_CONFIG_DIR`, ADR-002 §2.5) lies under
-  the agent's home, not in the clone, so the transcripts are the agent's and the core does not
-  need them (the core reads a session's output from its stdout).
+  the agent's home, so the transcripts are the agent's; the core reads a session's output from
+  its stdout.
+- Attended operation keeps its worktrees for now: one user, nothing between them to protect.
+  Whether both take one way is decided when this is built.
 
 ### 2.5 sudo
 
-- `/etc/sudoers.d/egon-<project>`, written with `visudo -c` checked first:
-  `_egon_<project> ALL=(_egon_<project>_agent) NOPASSWD: ALL` and an `env_keep` that lets
-  through exactly the variables of a session's env (ADR-002 §2.5), so the Claude token travels
-  in the environment and never as an argument (`ps` shows arguments to every user).
-- The core user may run anything as the agent, and nothing as root or as any other user: the
-  agent has less than the core.
+- `/etc/sudoers.d/egon-<project>`, installed only after `visudo -cf` passed (a broken file there
+  breaks sudo for everyone), one rule: `_egon_<project> ALL=(_egon_<project>_agent) NOPASSWD:
+  ALL`. No `env_keep`: the rule `ALL` implies `SETENV`, so the core passes exactly the names of
+  a session's env with `--preserve-env=<names>`, also names no list knows (E2, E3), and a
+  profile's `env_pass` needs no change to the sudoers file. The names are on the command line,
+  the values in the env: `ps` shows the names only.
+- macOS's sudo keeps the caller's `HOME` (E1): the core sets `HOME` and `TMPDIR` to the agent's
+  own and passes them; sudo sets `USER`, `LOGNAME` and `SHELL`.
+- The core may run anything as the agent and nothing as root, the owner or any other user; the
+  agent may run nothing through sudo (S3 to S6).
+- Nobody but root reads the environment of a process the core starts through sudo, not the core,
+  not the owner, not even the agent's own processes (V1, V2, V3, V5): a profile command cannot
+  read a session's token with `ps`.
+- The core cannot signal the agent's processes (V4). It stops a session through its sudo: TERM
+  to sudo's process group, which sudo passes on (L, three runs). After every session the core
+  ends whatever the agent left: `sudo -n -u <agent> /bin/kill -KILL -1` (K1; exit 137, because
+  `kill` ends itself too). Apple's per-user agents (`distnoted`, `cfprefsd`, `lsd`, `trustd`,
+  `secd`) end with it, and launchd starts them again on demand; they are not the session's.
 
 ### 2.6 launchd
 
 - One LaunchDaemon per project, `/Library/LaunchDaemons/works.egon.<project>.plist`, with
-  `UserName` and `GroupName` of the core user, `WorkingDirectory` the clone, `ProgramArguments`
-  the shortcut `egon run` (the pinned version), `KeepAlive` and a `ThrottleInterval` of five
+  `UserName` and `GroupName` of the core user, `WorkingDirectory` the core's repository,
+  `ProgramArguments` the shortcut `egon run` (the pinned version), `EnvironmentVariables` with
+  `PATH`, `Umask` `"027"` (a string, read as octal), `KeepAlive` and a `ThrottleInterval` of five
   minutes: a run that ends on `Failed` or a halt is refused again at once and does not spin
   (ADR-005 §2.3). Standard output and errors go to `logs/`.
+- launchd sets `HOME`, `USER`, `SHELL` and `TMPDIR` of the core user, and `PATH` to
+  `/usr/bin:/bin:/usr/sbin:/sbin` only, hence `EnvironmentVariables` (checked).
+  `ThrottleInterval` counts from the previous start: a job that ended after 2 s started again
+  10 s after its start (L8).
+- `launchctl bootout` returns at once; launchd sends TERM, the core passes it to its sessions
+  (2.5), and nothing of a session is left (L6).
+- `claude -p` as the agent, started by the core under launchd with the token from the core's
+  file, without any login session, Keychain or `~/.claude`: answered in 2 s (L3).
 - It runs from boot, without anyone logged in.
-- `operation: autonomous` in the clone's `egon.local.md`: at least one channel besides the
+- `operation: autonomous` in the core's `egon.local.md`: at least one channel besides the
   terminal (ADR-008), in practice `telegram`; no local page, no macOS notifications; `run` opens
   no browser.
 
-### 2.7 Several projects on one Mac
+### 2.7 Binaries and the people's homes
+
+- Checked (H1): the owner's home had mode 755; the agent could read `~/Apps` (every project's
+  code), `~/.gitconfig` and `~/.docker/config.json`, and ran `claude` from `~/.local`. A user of
+  its own closes H1 only where people's homes are closed to others.
+- `egon host install` refuses while a home under `/Users` can be read by others, and names
+  `chmod o-rx <home>`; the core's `doctor` says the same.
+- `claude` and `node` come from outside any person's home, for both users: Homebrew
+  (`brew install node`, `brew install --cask claude-code`, `/opt/homebrew/bin`). The cask
+  follows the native install by a few versions (2.1.330 against 2.1.334 on 2026-12-02).
+  `DISABLE_AUTOUPDATER=1` for both users; a person updates with brew.
+- The plugin: the core user installs it, `claude plugin marketplace add` and
+  `claude plugin install` without a login (P1, P2); its files have mode 0640, the agent reads
+  them for `--plugin-dir` and cannot change them (P4, P5).
+
+### 2.8 Several projects on one Mac
 
 - Each project is a pair of users, a daemon and a directory; they share nothing but the Mac, the
-  app's key (one per machine) and the Claude subscription.
+  app's key (one per machine), Homebrew's binaries and the Claude subscription.
 - The subscription's limits are shared: several sessions at once may hit them. A limit across
   the Mac's projects is a later step, when it shows up.
 
-### 2.8 To check live before it is built
+### 2.9 Checked live
 
-On macOS 15.7, with Claude Code 2.1.x, on the owner's Mac with a test project (Boris: first
-there, then the Mac mini):
-
-- `sysadminctl -addUser` or `dscl` for a hidden user without shell and password, the attribute
-  `Comment`, and `sysadminctl -deleteUser` without the secure-token prompts of a human account.
-- `sudo -n -u … --preserve-env=…` with the `env_keep` of 2.5: the token reaches `claude -p`, and
-  is not in the arguments.
-- `claude -p` with the token under a user without login, Keychain or `~/.claude`.
-- git in a worktree of the group with `safe.directory` from the env; `npm` and the project's
-  commands under `umask 007`.
-- A LaunchDaemon with `UserName`: `egon run` starts at boot, `KeepAlive` and
-  `ThrottleInterval` behave as in 2.6, `launchctl bootout` stops it and the sessions it started.
+On 2026-12-02 on the owner's Mac (macOS 15.7.4, sudo 1.9.13p2, git 2.56.0, Claude Code
+2.1.334), three runs of `test/live/host-probe.sh` as root with a test pair `_egon_probe` and
+`_egon_probe_agent`; the IDs above (U, D, S, E, V, H, A, C, N, K, P, L) are the probe's. Every
+run removed what it made. Not checked: the start at boot; two projects side by side; an FR from
+start to merge under the two users, which is the live run with the sandbox at the end of phase 3.
 
 ## 3. Consequences
 
 - The residual gap H1 closes for these projects: a session runs as a user without the owner's
-  login, keys or other projects. What remains is what any process of that user can do on the
-  machine (read world-readable files, use the network); egon does not sandbox the network.
+  login, keys or other projects, provided people's homes are closed to others (2.7). What
+  remains is what any process of that user can do on the machine (read world-readable files,
+  use the network); egon does not sandbox the network.
 - Setting up a project for autonomous operation takes admin rights once (`sudo egon host
   install`), and removing it once (`sudo egon host absent`); nobody edits users, sudoers or
   plists by hand.
-- The core changes in three places: secrets from files (2.3), sessions and profile commands
-  under another user (2.1, 2.5), and a run without a person (2.6). Attended operation stays as
-  it is.
+- The core changes in four places: secrets from files (2.3); sessions and profile commands under
+  the agent, in clones of its own, with the core fetching their result (2.4, 2.5); the agent's
+  processes ended after every session (2.5); a run without a person (2.6). Attended operation
+  stays as it is.
 - `egon update` runs as the core user, per project, because each pair has its own registration
   of the marketplace.
 - ADR-002 §2.5 keeps its table; this ADR is how its line "autonomous" is built.
