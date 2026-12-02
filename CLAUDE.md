@@ -363,8 +363,11 @@ Homebrew, signed ad hoc):
   allowed for this application", nothing shows, and it is missing from System Settings >
   Notifications. `terminal-notifier -diagnose` only reads (`authorization  not requested yet`,
   `alert style  none`, `bundle path …`) and itself ends with exit 3 when it finds a problem.
-  Launching the bundled app once (`open -n '<bundle path>' --args -message '…'`) makes macOS
-  ask (Boris's finding); then allow it and set the alert style to Banners.
+  Launching the bundled app once (`open -n '<bundle path>' --args -message '…'`) is meant to
+  make macOS ask (terminal-notifier's README: macOS asks once, the first time). Here it did not:
+  the app read its notification settings and quit without a request (system log), twice. Its
+  README says LaunchServices looks for the app in `/Applications` or `~/Applications`; the
+  Homebrew Cellar is neither (not checked further). The way out is `notify: osascript`.
 - `osascript` with `display notification` showed at once, without a prompt.
 - Until v0.1.2 the core read no exit code of a notifier, so `notify-test` named
   terminal-notifier while nothing showed. Now a failing notifier is reported, `auto` falls back

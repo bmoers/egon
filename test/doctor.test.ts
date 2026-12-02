@@ -197,7 +197,7 @@ test('notifications: terminal-notifier macOS never asked about is a warning with
   assert.equal(n.check?.detail, `terminal-notifier (${n.tn}): macOS has never asked for its permission, so nothing shows; run falls back to osascript`);
   assert.equal(
     n.check?.fix,
-    "launch its app once and allow notifications: open -n '/opt/homebrew/Cellar/terminal-notifier/3.1.0/terminal-notifier.app' --args -message 'Permission test'; then set its alert style to Banners in System Settings > Notifications > terminal-notifier (/egon:setup launches it after a yes)",
+    "launch its app once and allow notifications: open -n '/opt/homebrew/Cellar/terminal-notifier/3.1.0/terminal-notifier.app' --args -message 'Permission test'; then set its alert style to Banners in System Settings > Notifications > terminal-notifier (/egon:setup launches it after a yes); if macOS still does not ask, notify: osascript in .claude/egon.local.md",
   );
 });
 

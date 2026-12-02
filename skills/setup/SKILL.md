@@ -25,7 +25,9 @@ propose each fix, and you carry out a fix only after the person said yes to exac
      launch its app once: macOS asks for the permission only after the app has run. Run that
      `open -n …` command after a yes; macOS shows its prompt. The person allows notifications
      and sets the alert style to Banners in System Settings > Notifications > terminal-notifier.
-     Then run doctor again and offer `${CLAUDE_PLUGIN_ROOT}/bin/egon notify-test`.
+     Then run doctor again and offer `${CLAUDE_PLUGIN_ROOT}/bin/egon notify-test`. If macOS
+     still does not ask (it did not on macOS 15.7 with the app in the Homebrew Cellar), offer
+     `notify: osascript` in `.claude/egon.local.md`.
    - **Ignore the local files:** append `.egon/` and `.claude/egon.local.md` to
      `.git/info/exclude` of the repository (the path doctor names), never to `.gitignore`.
    - **Local settings:** create `.claude/egon.local.md` from

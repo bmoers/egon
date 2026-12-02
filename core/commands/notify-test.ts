@@ -20,6 +20,7 @@ export const TERMINAL_NOTIFIER_HELP = [
   'If installed with Homebrew and it does not appear in System Settings > Notifications, launch the bundled app once:',
   '`open -n "$(brew --prefix terminal-notifier)/terminal-notifier.app" --args -message "Permission test"`',
   'Then allow notifications in System Settings.',
+  `If macOS still does not ask, set channels.local.notify: osascript in ${LOCAL_PATH}.`,
 ].join('\n');
 
 export const notifyTest: Command = {

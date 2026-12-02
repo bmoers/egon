@@ -460,7 +460,7 @@ async function notifierPermission(tn: string, method: NotifyMethod, runner: Runn
       area: 'notifications',
       level: 'warn',
       detail: `${way}: macOS has never asked for its permission, so nothing shows${fallback}`,
-      fix: `launch its app once and allow notifications: open -n ${app} --args -message 'Permission test'; then ${banners} (/egon:setup launches it after a yes)`,
+      fix: `launch its app once and allow notifications: open -n ${app} --args -message 'Permission test'; then ${banners} (/egon:setup launches it after a yes); if macOS still does not ask, notify: osascript in ${LOCAL_PATH}`,
     };
   }
   if (d.authorization !== 'authorized') {
