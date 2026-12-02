@@ -31,7 +31,7 @@ export function sessionConfigDir(repo: Repo): string {
  * (`env -u`, `bash -c`); what holds is the run lock: every writing command takes it, `run`
  * keeps it while a session runs and checks afterwards that it is still its own.
  */
-export const WRITING_COMMANDS = ['run', 'resume', 'app-key', 'reserve', 'block', 'finish', 'verify', 'finalize', 'merge'] as const;
+export const WRITING_COMMANDS = ['run', 'resume', 'update', 'app-key', 'reserve', 'block', 'finish', 'verify', 'finalize', 'merge'] as const;
 
 /**
  * The content of the file passed with `--settings`. The transcripts in `configDir` hold FR

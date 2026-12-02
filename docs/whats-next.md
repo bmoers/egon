@@ -67,6 +67,8 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   most of the sum (93 % for FR 0002 on egon.works); the notes keep the sum.
 - **Setup:** `/egon:setup` guides through `doctor`'s findings and acts only after a yes;
   `/egon:status`, `/egon:run`; templates for `.claude/egon.md` and `.claude/egon.local.md`.
+- **Updating egon:** `egon update` installs the pinned version in a clone and, for a newer
+  release, opens the pull request that raises the pin; a code owner merges it (ADR-006 2.6).
 
 ### Checked live
 

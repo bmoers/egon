@@ -58,7 +58,10 @@ ADR-006):
   commands, with an environment it builds anew, without a way to GitHub or a cloud
   (ADR-002 2.5). Push, PR, comment and merge are the core's.
 - The agent's configuration (`.claude/`, `CLAUDE.md`, `AGENTS.md`, `.mcp.json`) is changed by
-  a human only. The core reads the profile from `origin/<base>`, never from an FR branch.
+  a human only. The core reads the profile from `origin/<base>`, never from an FR branch. The
+  one exception (Boris, 2026-12-02, ADR-006 2.6): `egon update`, started by a person, opens a
+  PR that raises the pin in `.claude/settings.json` and changes nothing else; a code owner
+  merges it, never egon.
 - Secrets never get pushed; a found secret always stops.
 - Secrets never go into process arguments: every user sees them (`ps`). Into the env of a
   child process only where no other process of the same user reads along: `ps eww` shows the

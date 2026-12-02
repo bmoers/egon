@@ -61,8 +61,21 @@ is its own marketplace, `egon`.
 
 ### A new release
 
-Raise `ref` in `.claude/settings.json` through a pull request, then in each clone, with the new
-tag:
+In a terminal of your own, at the root of the repository:
+
+```sh
+egon update
+```
+
+It does the next step and says what comes after it:
+
+1. A release newer than the pin: it opens a pull request that raises `ref` in
+   `.claude/settings.json` and changes nothing else. `.claude/` belongs to a code owner: you
+   merge it, egon never does.
+2. After the merge, `egon update` again, in each clone: it installs the pinned version.
+
+From a version without `egon update` (before v0.1.8), raise `ref` through a pull request
+yourself, then in each clone, with the new tag:
 
 ```sh
 claude plugin marketplace add bmoers/egon@<new tag> --scope project
@@ -71,7 +84,8 @@ claude plugin update egon@egon --scope project
 
 `claude plugin marketplace update egon` is not enough: it fetches the tag the machine registered
 first, not the raised one. `marketplace add` with the new tag points the registration at it, and
-`plugin update` installs it. Claude Code installs only a changed `version` from
+`plugin update` installs it. The registration is per machine: other clones on the same machine
+need the update too. Claude Code installs only a changed `version` from
 `.claude-plugin/plugin.json`, so every tag carries a new version. `egon doctor` reports an
 error while the running version does not match the pin.
 

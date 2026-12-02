@@ -274,10 +274,29 @@ established and to be checked first: whether the redirect may point to
   even without `post_merge`.
 - egon never triggers deployments.
 
-### 2.6 Never
+### 2.6 Updating egon in a project: `egon update`
+
+A person runs `egon update` in a clone (Boris, 2026-12-02). One step at a time, and run again
+for the next:
+
+- When the base pins a release this clone does not run, it installs it with Claude Code's own
+  commands (`claude plugin marketplace add <repo>@<tag> --scope project`, then
+  `claude plugin update egon@egon --scope project`) and checks `installed_plugins.json`
+  afterwards. If `marketplace add` only re-sorted the keys of `.claude/settings.json`, the
+  committed bytes go back. The marketplace is registered per machine; the other clones on the
+  machine run `egon update` too.
+- When a newer release tag exists than the pin, it opens a pull request `chore: pin egon <tag>`
+  from the branch `chore/pin-egon-<tag>` that changes the `ref` of the egon marketplace in
+  `.claude/settings.json` and nothing else, with a link to the changes. **This is the one
+  change to the agent configuration egon makes**: a person starts it, the PR changes only the
+  pin, and a code owner merges it; egon never merges it (`.claude/` is under CODEOWNERS). An
+  open PR for the tag is named instead of a second one.
+- It takes the run lock and is refused inside a session, like every writing command.
+
+### 2.7 Never
 
 Touch prod; trigger or re-run workflows by hand; create releases; push tags (the core pushes
-only `fr/<id>` and the branch of a blocking PR); push secrets; CI skip markers in commits,
+only `fr/<id>`, the branch of a blocking PR and that of a pin PR, 2.6); push secrets; CI skip markers in commits,
 titles or descriptions; force push; `reset --hard`, `clean`, `restore` on someone else's
 changes; change the rules of `main`; answer a session's question.
 
