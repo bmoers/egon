@@ -68,9 +68,11 @@ export function frFileUrl(repoUrl: string | undefined, state: Pick<FrState, 'pat
  * and the clicks do not pile up tabs (Boris, 2026-12-02). No rel="noopener": it would put the
  * tab into a browsing context group of its own, and the next click would not find it by name.
  * The page sends `Referrer-Policy: no-referrer`, so GitHub learns nothing of its address.
+ * Only github.com gets that opener; any other address, should one come along, opens without
+ * it (reverse tabnabbing).
  */
 function external(url: string): string {
-  return `href="${e(url)}" target="egon-github"`;
+  return url.startsWith('https://github.com/') ? `href="${e(url)}" target="egon-github"` : `href="${e(url)}" target="_blank" rel="noopener noreferrer"`;
 }
 
 /** The FR ID: a link to its file when there is one, else text. */

@@ -53,6 +53,9 @@ test('links to GitHub open in one named tab, the same for every link; links with
   assert.ok(external.length >= 4, `FR file, PR, notice and commit: ${external.length}`);
   for (const a of external) assert.match(a, / target="egon-github"/, a);
   for (const a of anchors.filter((x) => !/href="https:/.test(x))) assert.doesNotMatch(a, /target=/, a);
+  // Only github.com keeps the opener that the named tab needs.
+  const elsewhere = page({ notices: [{ at: '2026-12-02T09:30:00Z', notice: { event: 'info', line: 'x', next: 'y', link: 'https://example.test/run/1' } }] });
+  assert.match(elsewhere, /<a class="link--ext" href="https:\/\/example\.test\/run\/1" target="_blank" rel="noopener noreferrer">/);
 });
 
 test('the area of an FR next to its ID; none without one', () => {
