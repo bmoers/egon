@@ -361,11 +361,47 @@ function noticeLink(url: string, m: Messages): string {
   return `<a class="link--ext" ${external(url)}>${icon(pr ? 'pr' : 'external')}${e(pr ? m.page.pr(Number(pr)) : url)}</a>`;
 }
 
-function noticeItem(p: PageNotice, data: DashboardData, m: Messages): string {
+/**
+ * The notices as they stand (FR 0009): a notice is settled once a newer one exists for the same
+ * FR, or, without an FR, once a newer one without an FR exists. The current ones show as before;
+ * the settled ones fold into "Earlier (n)", closed, never loud. `notices` are newest first.
+ */
+export function settleNotices(notices: readonly PageNotice[]): { readonly current: PageNotice[]; readonly settled: PageNotice[] } {
+  const seen = new Set<string>();
+  const current: PageNotice[] = [];
+  const settled: PageNotice[] = [];
+  for (const n of notices) {
+    const key = n.notice.fr ?? '';
+    (seen.has(key) ? settled : current).push(n);
+    seen.add(key);
+  }
+  return { current, settled };
+}
+
+function noticeLists(data: DashboardData, m: Messages): string[] {
+  const { current, settled } = settleNotices(data.notices);
+  return [
+    '<ul class="notices">',
+    ...current.map((n) => noticeItem(n, data, m)),
+    '</ul>',
+    ...(settled.length > 0
+      ? [
+          '<details class="context">',
+          `<summary>${icon('chevron')}${e(m.page.earlier(settled.length))}</summary>`,
+          '<ul class="notices">',
+          ...settled.map((n) => noticeItem(n, data, m, false)),
+          '</ul>',
+          '</details>',
+        ]
+      : []),
+  ];
+}
+
+function noticeItem(p: PageNotice, data: DashboardData, m: Messages, loud = true): string {
   const n = p.notice;
   const look = NOTICES[n.event] ?? NOTICES.info;
   return [
-    `<li class="notice tone-${look.tone}${look.loud ? ' notice--loud' : ''}">`,
+    `<li class="notice tone-${look.tone}${look.loud && loud ? ' notice--loud' : ''}">`,
     `<span class="notice__icon">${icon(look.icon)}</span>`,
     '<div class="notice__body">',
     `<span><span class="notice__kind">${e(m.page.kind[n.event] ?? n.event)}</span>${n.fr ? ` <span class="id">FR ${e(n.fr)}</span>` : ''} ${wrapping(n.line)}</span>`,
@@ -457,7 +493,7 @@ export function dashboardPage(data: DashboardData, m: Messages): string {
     '</div>',
     '<section class="section" id="notices" aria-labelledby="notices-t">',
     `<div class="section__head"><h2 class="section__title" id="notices-t">${e(m.page.notices)}</h2>${data.notices.length > 0 ? `<span class="section__count">${e(m.page.newestFirst)}</span>` : ''}</div>`,
-    ...(data.notices.length === 0 ? [empty(m.page.noNotices, m.page.noNoticesText, undefined, 'info')] : ['<ul class="notices">', ...data.notices.map((n) => noticeItem(n, data, m)), '</ul>']),
+    ...(data.notices.length === 0 ? [empty(m.page.noNotices, m.page.noNoticesText, undefined, 'info')] : noticeLists(data, m)),
     '</section>',
     '</div>',
     '</main>',

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { Notice } from '../core/channels.ts';
 import { dashboardPage, frFileUrl, type DashboardData, type PageFr } from '../core/dashboard.ts';
 import { MESSAGES } from '../core/i18n.ts';
 import { initialFrState, type FrState } from '../core/state.ts';
@@ -135,6 +136,33 @@ test('Look again now: in the watch banner and on a card waiting for approval, no
   assert.equal(count(page({ look: true }, waiting)), 0, 'no pause: the run works');
   assert.equal(count(page({ watch }, waiting)), 0, 'not watching');
   assert.equal(count(page({ watch, look: true, halt: { fr: '0001', reason: 'red', at: '2026-12-02T09:59:00Z' } }, waiting)), 0, 'halted');
+});
+
+const note = (at: string, event: Notice['event'], fr?: string, line: string = event) => ({ at, notice: { event, ...(fr ? { fr } : {}), line, next: '' } });
+/** The notices outside "Earlier" and inside it, by their line, in page order. */
+function folded(html: string): { current: string[]; earlier: string[] } {
+  const section = /<section class="section" id="notices"[^]*?<\/section>/.exec(html)?.[0] ?? '';
+  const [outside = '', inside = ''] = section.split('<details class="context">');
+  const lines = (part: string) => [...part.matchAll(/<\/span>(?: <span class="id">FR [0-9]+<\/span>)? ([^<]+)<\/span>/g)].map((x) => x[1] ?? '');
+  return { current: lines(outside), earlier: lines(inside) };
+}
+
+test('settled notices fold into Earlier: a newer one for the same FR settles the older (FR 0009)', () => {
+  const html = page({ notices: [note('2026-12-02T09:50:00Z', 'merged', '0004', 'merged'), note('2026-12-02T09:40:00Z', 'waiting_approval', '0004', 'needs approval')] });
+  assert.deepEqual(folded(html), { current: ['merged'], earlier: ['needs approval'] });
+  const earlier = html.slice(html.indexOf('<details class="context">'));
+  assert.ok(!earlier.includes('notice--loud'), 'never loud when settled');
+  assert.match(earlier, /^<details class="context">\n<summary><svg[^]*?<\/svg>Earlier \(1\)<\/summary>/, 'closed, with the number');
+});
+
+test('Earlier: the newest of each FR stays out, and of the notices without an FR the newest; none settled, no Earlier (FR 0009)', () => {
+  const two = page({ notices: [note('2026-12-02T09:50:00Z', 'merged', '0002', 'b2'), note('2026-12-02T09:45:00Z', 'waiting_approval', '0004', 'a2'), note('2026-12-02T09:40:00Z', 'info', '0002', 'b1')] });
+  assert.deepEqual(folded(two), { current: ['b2', 'a2'], earlier: ['b1'] });
+  const loose = page({ notices: [note('2026-12-02T09:50:00Z', 'info', undefined, 'newer'), note('2026-12-02T09:40:00Z', 'failed', undefined, 'older')] });
+  assert.deepEqual(folded(loose), { current: ['newer'], earlier: ['older'] });
+  const none = page({ notices: [note('2026-12-02T09:50:00Z', 'merged', '0002', 'only')] });
+  assert.ok(!none.includes('<details class="context">'));
+  assert.ok(!none.includes('Earlier'));
 });
 
 test('watching: the header says so, with why and the next look; halted wins', () => {
