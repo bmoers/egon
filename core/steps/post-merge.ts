@@ -29,10 +29,11 @@ export async function postMerge(
     expectChecks: requiredChecks.length > 0,
   });
   const halt = (reason: string): PostMergeResult => {
-    const h: Halt = { fr: frc.id, reason, at: ctx.now().toISOString(), mergeSha };
+    const now = ctx.now();
+    const h: Halt = { fr: frc.id, reason, at: now.toISOString(), mergeSha };
     setHalt(frc.repo, h);
-    updateFrState(frc.repo, frc.id, (s) => ({ ...s, stage: 'deploy', status: 'failed', failure: { at: h.at, message: reason } }));
-    appendEvent(frc.repo, ctx.now(), { event: 'halted', fr: frc.id, detail: reason });
+    updateFrState(frc.repo, frc.id, (s) => ({ ...s, stage: 'deploy', status: 'failed', failure: { at: h.at, message: reason } }), now);
+    appendEvent(frc.repo, now, { event: 'halted', fr: frc.id, detail: reason });
     return { ok: false, halt: h };
   };
   if (waited.verdict === 'red') {
@@ -41,7 +42,8 @@ export async function postMerge(
   }
   if (waited.verdict === 'no_result' || waited.verdict === 'timeout') {
     const message = `checks of the merge commit ${mergeSha.slice(0, 7)} ended without a result (${waited.verdict}); a person restarts them`;
-    updateFrState(frc.repo, frc.id, (s) => ({ ...s, stage: 'deploy', status: 'failed', failure: { at: ctx.now().toISOString(), message } }));
+    const now = ctx.now();
+    updateFrState(frc.repo, frc.id, (s) => ({ ...s, stage: 'deploy', status: 'failed', failure: { at: now.toISOString(), message } }), now);
     throw new Failure(message);
   }
 

@@ -420,7 +420,7 @@ test('the dashboard from the run state: header, halt banner, FR card with next s
   has('<a class="link--ext" href="https://github.com/o/r/pull/7"><svg class="icon" width="16" height="16" aria-hidden="true"><use href="/icons.svg#i-pr"></use></svg>Pull request #7</a>');
   has('<div class="alert tone-failed" role="group" aria-label="Failed">');
   has('<p class="next"><span class="next__label">Next step</span><span>fix the cause, then egon resume 0004</span></p>');
-  has('<div><dt>Duration</dt><dd>1 h 00 min</dd></div>');
+  has('<div><dt>Duration</dt><dd>30 min 00 s</dd></div>'); // 08:00 to the failure at 08:30; Failed is a pause
   assert.doesNotMatch(page, /<dt>Tokens<\/dt>|<dt>Cost<\/dt>/, 'no sessions, no tokens or cost');
   // A notice: loud, with its kind, FR, next step and the PR.
   has('<li class="notice tone-waiting-approval notice--loud">');

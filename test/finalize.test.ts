@@ -6,7 +6,7 @@ import { frFileProblem } from '../core/checks/scope.ts';
 import { verifyFr } from '../core/checks/verify.ts';
 import { main } from '../core/cli.ts';
 import { EXIT, Refused } from '../core/errors.ts';
-import { readFrState, updateFrState } from '../core/state.ts';
+import { readFrState, updateFrState, writeFrState, type FrState } from '../core/state.ts';
 import { finalize, implementationNotes, metricsOf, withNotes } from '../core/steps/finalize.ts';
 import { testCtx } from './helpers/ctx.ts';
 import { frText, profileText } from './helpers/fr.ts';
@@ -89,6 +89,33 @@ test('after a fix round the notes are rewritten from the base file', async (t) =
   assert.equal(done.split('## Implementation notes').length, 2);
   // An answer cannot open a section or a fence: the core's own check accepts the file.
   assert.deepEqual((await verifyFr(w.ctx, await w.open())).findings, []);
+});
+
+test('the duration leaves out the pauses: Failed, a question, an approval; it stops at complete', async (t) => {
+  const w = await makeFrWorktree(t, { state: true }); // started 09:00
+  const at = (time: string) => new Date(`2026-12-01T${time}:00.000Z`);
+  const minutes = (time: string) => metricsOf(readFrState(w.r, '0001') as never, at(time)).durationMinutes;
+  updateFrState(w.r, '0001', (s) => ({ ...s, status: 'failed', failure: { at: at('09:10').toISOString(), message: 'x' } }), at('09:10'));
+  assert.equal(minutes('16:00'), 10, 'Failed does not count');
+  updateFrState(w.r, '0001', (s) => ({ ...s, status: 'running' }), at('16:00'));
+  assert.equal(minutes('16:05'), 15);
+  updateFrState(w.r, '0001', (s) => ({ ...s, status: 'waiting_input' }), at('16:05'));
+  updateFrState(w.r, '0001', (s) => ({ ...s, status: 'running' }), at('16:35'));
+  updateFrState(w.r, '0001', (s) => ({ ...s, status: 'waiting_approval' }), at('16:40'));
+  updateFrState(w.r, '0001', (s) => ({ ...s, status: 'running' }), at('18:40'));
+  updateFrState(w.r, '0001', (s) => ({ ...s, status: 'complete' }), at('18:45'));
+  assert.equal(minutes('23:00'), 25, '10 + 5 + 5 + 5: the pauses and the time after complete are out');
+  assert.throws(() => updateFrState(w.r, '0001', (s) => ({ ...s, status: 'running' })), /status complete -> running without a time/);
+});
+
+test('a state from before v0.1.5 on Failed: its pause starts at the failure', async (t) => {
+  const w = await makeFrWorktree(t, { state: true }); // started 09:00
+  updateFrState(w.r, '0001', (s) => ({ ...s, status: 'failed', failure: { at: '2026-12-01T09:10:00.000Z', message: 'x' } }), new Date('2026-12-01T09:10:00Z'));
+  const { statusSince: _older, ...old } = readFrState(w.r, '0001') as FrState;
+  assert.equal(metricsOf(old as never, new Date('2026-12-01T16:00:00Z')).durationMinutes, 10);
+  writeFrState(w.r, old);
+  updateFrState(w.r, '0001', (s) => ({ ...s, status: 'running' }), new Date('2026-12-01T16:00:00Z'));
+  assert.equal(metricsOf(readFrState(w.r, '0001') as never, new Date('2026-12-01T16:05:00Z')).durationMinutes, 15);
 });
 
 test('notes and metrics, pure', () => {

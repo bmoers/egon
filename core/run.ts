@@ -317,7 +317,8 @@ async function choose(
 // --- one FR ------------------------------------------------------------------------------
 
 function setFailed(run: Run, id: string, message: string): Driven {
-  updateFrState(run.repo, id, (s) => ({ ...s, status: 'failed', failure: { at: run.ctx.now().toISOString(), message } }));
+  const now = run.ctx.now();
+  updateFrState(run.repo, id, (s) => ({ ...s, status: 'failed', failure: { at: now.toISOString(), message } }), now);
   return { next: false, end: 'failed', message };
 }
 
@@ -343,7 +344,7 @@ export async function drive(run: Run, id: string): Promise<Driven> {
     if (state.status === 'complete') return NEXT;
     if (state.status === 'failed') return { next: false, end: 'failed', message: state.failure?.message ?? 'Failed' };
     // Waiting for an approval ends a run; the next one looks again (gate, catch-up, merge).
-    if (state.status === 'waiting_approval') updateFrState(repo, id, (s) => ({ ...s, status: 'running' }));
+    if (state.status === 'waiting_approval') updateFrState(repo, id, (s) => ({ ...s, status: 'running' }), ctx.now());
 
     // 1. GitHub: a merged or closed PR decides before anything local.
     if (state.pr) {
@@ -372,7 +373,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   // 2. An open question: wait for the answer, then resume the session that asked.
   const question = state.questions.find((q) => !q.answer);
   if (question) {
-    updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_input' }));
+    updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_input' }), ctx.now());
     const answered = await awaitAnswer(ctx, repo, run.deps.channels, { ...question, fr: id }, frc.profile.limits.answerHours, {
       sleep: run.deps.sleep,
       pollSeconds: run.deps.pollSeconds,
@@ -382,7 +383,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
     if (!answered.answered) {
       return stopFr(run, frc, { condition: '11', evidence: `The question stayed open for ${frc.profile.limits.answerHours} hours:\n${question.text}`, needed: 'Answer the question in the FR, then move it back to ready/.' });
     }
-    updateFrState(repo, id, (s) => ({ ...s, status: 'running' }));
+    updateFrState(repo, id, (s) => ({ ...s, status: 'running' }), ctx.now());
     const record = state.sessions.find((s) => s.id === question.session);
     const kind = record?.kind ?? 'build';
     return handle(run, frc, kind, record?.round ?? state.fixRound, await session(run, frc, kind, record?.round ?? state.fixRound, { kind: 'resume', sessionId: question.session, answer: answered.answer.text }));
@@ -501,7 +502,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   const outcome = await merge(ctx, repo, gh, { kind: 'code', number: state.pr.number, head: sha, fr, profile: frc.profile, state, sleep: run.deps.sleep }, `Implements feature request ${id}.`);
   if (outcome.merged) return afterMerge(run, frc, outcome.sha);
   if (outcome.waitingApproval) {
-    updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_approval' }));
+    updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_approval' }), ctx.now());
     await notify({ event: 'waiting_approval', fr: id, line: outcome.reason, next: run.deps.m.afterApprovalOrMerge(state.pr.url) });
     return { next: false, end: 'waiting_approval', message: outcome.reason };
   }
@@ -526,7 +527,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
           appendEvent(repo, ctx.now(), { event: 'review-request-failed', fr: id, detail: (error as Error).message });
         }
       }
-      updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_approval' }));
+      updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_approval' }), ctx.now());
       await notify({ event: 'waiting_approval', fr: id, line, next: run.deps.m.afterApproval(state.pr.url) });
       return { next: false, end: 'waiting_approval', message: line };
     }
@@ -643,11 +644,17 @@ async function handle(run: Run, frc: FrContext, kind: SessionKind, round: number
   const status = out.status;
   if (status.status === 'stop') return stopFr(run, frc, status.stop);
   if (status.status === 'question') {
-    updateFrState(repo, id, (s) => ({
-      ...s,
-      status: 'waiting_input',
-      questions: [...s.questions, { session: out.sessionId, stage: s.stage, askedAt: ctx.now().toISOString(), text: status.question.text, context: status.question.context, options: status.question.options }],
-    }));
+    const now = ctx.now();
+    updateFrState(
+      repo,
+      id,
+      (s) => ({
+        ...s,
+        status: 'waiting_input',
+        questions: [...s.questions, { session: out.sessionId, stage: s.stage, askedAt: now.toISOString(), text: status.question.text, context: status.question.context, options: status.question.options }],
+      }),
+      now,
+    );
     return 'again';
   }
   if (kind === 'review') {
@@ -655,10 +662,15 @@ async function handle(run: Run, frc: FrContext, kind: SessionKind, round: number
     saveReview(repo, id, sha, status.done as ReviewDone, ctx.now().toISOString());
   }
   if (kind === 'build') {
-    updateFrState(repo, id, (s) => {
-      const { next: _done, ...rest } = s;
-      return { ...rest, stage: 'build', status: 'running' };
-    });
+    updateFrState(
+      repo,
+      id,
+      (s) => {
+        const { next: _done, ...rest } = s;
+        return { ...rest, stage: 'build', status: 'running' };
+      },
+      ctx.now(),
+    );
   }
   return 'again';
 }
@@ -675,7 +687,7 @@ async function fixRound(run: Run, frc: FrContext, state: FrState, next: NextRoun
       ].join('\n') || 'findings remain';
     return stopFr(run, frc, { condition: '7', evidence: `After ${state.fixRound} fix round(s):\n${evidence}`, needed: 'A person looks at the findings and changes the FR or the code.' });
   }
-  updateFrState(run.repo, frc.id, (s) => ({ ...s, fixRound: s.fixRound + 1, stage: 'build', status: 'running', next }));
+  updateFrState(run.repo, frc.id, (s) => ({ ...s, fixRound: s.fixRound + 1, stage: 'build', status: 'running', next }), run.ctx.now());
   appendEvent(run.repo, run.ctx.now(), { event: 'fix-round', fr: frc.id, detail: String(state.fixRound + 1) });
   return 'again';
 }

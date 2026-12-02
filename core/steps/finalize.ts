@@ -9,10 +9,11 @@ import { SECTION } from '../fr.ts';
 import { changedPaths, head, mergeBase, uncommitted } from '../checks/range.ts';
 import { donePath, scopeViolations } from '../checks/scope.ts';
 import { appendEvent } from '../runstate.ts';
-import { readFrState, updateFrState, type FrState, type QuestionRecord } from '../state.ts';
+import { activeSeconds, readFrState, updateFrState, type FrState, type QuestionRecord } from '../state.ts';
 import { appendSection, moveFile, quote, stageExact } from './files.ts';
 
 export interface Metrics {
+  /** Since the start, without pauses (Failed, a question, an approval; state.ts). */
   readonly durationMinutes: number;
   readonly fixRounds: number;
   /** Absent until a session has reported tokens. */
@@ -27,7 +28,7 @@ export interface Metrics {
 }
 
 export function metricsOf(state: FrState, now: Date): Metrics {
-  const minutes = Math.round((now.getTime() - Date.parse(state.startedAt)) / 60_000);
+  const minutes = Math.round(activeSeconds(state, now) / 60);
   const counted = state.sessions.filter((s) => s.tokens !== undefined);
   const priced = state.sessions.filter((s) => s.costUsd !== undefined);
   const timed = state.sessions.filter((s) => s.durationMs !== undefined);

@@ -171,7 +171,9 @@ Sections, in this order, headings verbatim:
    to enforce an order moves the next FR to `ready/` only afterwards.
 10. `## Review record`: the review in conversation; removed before `ready/`.
 11. `## Implementation notes`: only by the core, appended in the `finalize` commit (ADR-004).
-    Starts with a `metrics` block: `duration_minutes`, `fix_rounds`, `tokens` (sum of
+    Starts with a `metrics` block: `duration_minutes` (since the start, without the pauses:
+    `Failed`, waiting for an answer, for an approval or a merge, blocked; Boris, 2026-12-02),
+    `fix_rounds`, `tokens` (sum of
     `modelUsage` over all sessions of the FR, `pick` included; `modelUsage` counts the forked
     `/code-review`, `usage` does not), `cost_usd` (list price from the same source, a rough
     guide; Boris, 2026-12-01), `session_seconds` (sum of `duration_ms` of every call: the

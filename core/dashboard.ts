@@ -11,7 +11,7 @@ import type { AskedQuestion, ChannelAnswer, Notice, NoticeEvent } from './channe
 import type { Messages, PageStatus } from './i18n.ts';
 import type { Halt, Watch } from './runstate.ts';
 import { metricsOf } from './steps/finalize.ts';
-import type { FrState, Stage } from './state.ts';
+import { activeSeconds, type FrState, type Stage } from './state.ts';
 
 export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c);
@@ -258,7 +258,7 @@ function frCard(p: PageFr, data: DashboardData, m: Messages): string {
   const s = p.state;
   const id = `fr-${s.id}`;
   const metrics = metricsOf(s, data.now);
-  const seconds = (data.now.getTime() - Date.parse(s.startedAt)) / 1000;
+  const seconds = activeSeconds(s, data.now);
   const fmt = new Intl.NumberFormat(m.page.locale === 'de-CH' ? 'de-CH' : 'en-US');
   return [
     `<article class="card fr" id="${e(id)}" aria-labelledby="${e(id)}-${s.title ? 't' : 'id'}">`,

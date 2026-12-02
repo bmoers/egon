@@ -57,7 +57,8 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   terminal-notifier to osascript) and `telegram` (one bot per repository and machine, answers only
   from the registered user).
 - **Metrics** per session from `modelUsage` (tokens, list price, duration), in the FR's
-  implementation notes and in the PR.
+  implementation notes and in the PR. An FR's duration, on the page and in the notes, leaves out
+  its pauses (`Failed`, a question, an approval or a merge by hand, blocked).
 - **Setup:** `/egon:setup` guides through `doctor`'s findings and acts only after a yes;
   `/egon:status`, `/egon:run`; templates for `.claude/egon.md` and `.claude/egon.local.md`.
 

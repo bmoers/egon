@@ -50,7 +50,8 @@ export async function finish(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile,
     if (checklist !== undefined && /^(none|nothing)\.?$/i.test(checklist.trim())) checklist = undefined;
   }
 
-  updateFrState(repo, id, (s) => ({ ...s, stage: 'deploy', status: 'complete' }));
-  appendEvent(repo, ctx.now(), { event: 'finished', fr: id });
+  const now = ctx.now();
+  updateFrState(repo, id, (s) => ({ ...s, stage: 'deploy', status: 'complete' }), now);
+  appendEvent(repo, now, { event: 'finished', fr: id });
   return checklist ? { ownerChecklist: checklist } : {};
 }

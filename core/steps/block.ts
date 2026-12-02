@@ -116,11 +116,16 @@ export async function block(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, 
   const pr = { number: created.number, url: created.html_url };
 
   if (state) {
-    updateFrState(repo, id, (s) => ({
-      ...s,
-      status: 'blocked',
-      failure: { at: now.toISOString(), message: `stop condition ${reason.condition}` },
-    }));
+    updateFrState(
+      repo,
+      id,
+      (s) => ({
+        ...s,
+        status: 'blocked',
+        failure: { at: now.toISOString(), message: `stop condition ${reason.condition}` },
+      }),
+      now,
+    );
   }
   writeBlockState(repo, id, { pr, sha, branch, worktree: blockTree, condition: reason.condition, ...(keptBranch ? { keptBranch } : {}) });
   appendEvent(repo, now, { event: 'blocked', fr: id, detail: `stop condition ${reason.condition}; ${pr.url}` });

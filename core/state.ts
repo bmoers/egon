@@ -160,6 +160,10 @@ export interface FrState {
   readonly startedAt: string;
   readonly stage: Stage;
   readonly status: Status;
+  /** When the status last changed (updateFrState); absent in states from before v0.1.5. */
+  readonly statusSince?: string;
+  /** Time spent in PAUSES before the current status, in ms; the duration leaves it out. */
+  readonly pausedMs?: number;
   readonly fixRound: number;
   readonly testsCommit?: string;
   readonly verified?: { readonly sha: string; readonly at: string };
@@ -254,12 +258,40 @@ export function writeFrState(repo: Repo, state: FrState): void {
   writeAtomic(join(dir, 'state.json'), `${JSON.stringify(state, null, 2)}\n`);
 }
 
-export function updateFrState(repo: Repo, id: string, change: (state: FrState) => FrState): FrState {
+/**
+ * `now` is needed when the change moves the status: the time of the change is kept, and a
+ * pause that ends is added to `pausedMs`.
+ */
+export function updateFrState(repo: Repo, id: string, change: (state: FrState) => FrState, now?: Date): FrState {
   const current = readFrState(repo, id);
   if (!current) throw new Failure(`no run state for FR ${id}`);
-  const next = change(current);
+  let next = change(current);
+  if (next.status !== current.status) {
+    if (!now) throw new Failure(`FR ${id}: status ${current.status} -> ${next.status} without a time`);
+    const since = statusStart(current);
+    const paused = PAUSES.includes(current.status) && since ? Math.max(0, now.getTime() - Date.parse(since)) : 0;
+    next = { ...next, statusSince: now.toISOString(), pausedMs: (current.pausedMs ?? 0) + paused };
+  }
   writeFrState(repo, next);
   return next;
+}
+
+/**
+ * Statuses in which nobody works on the FR: Failed, a question, an approval or a merge by hand,
+ * blocked. Their time is no part of the FR's duration (Boris, 2026-12-02).
+ */
+const PAUSES: readonly Status[] = ['failed', 'waiting_input', 'waiting_approval', 'blocked'];
+
+/** When the current status began; states from before v0.1.5 know it only for Failed. */
+function statusStart(s: FrState): string | undefined {
+  return s.statusSince ?? (s.status === 'failed' ? s.failure?.at : undefined);
+}
+
+/** Seconds the FR was worked on: since its start, without pauses, up to its completion. */
+export function activeSeconds(s: FrState, now: Date): number {
+  const since = statusStart(s);
+  const end = since && (PAUSES.includes(s.status) || s.status === 'complete') ? Date.parse(since) : now.getTime();
+  return Math.max(0, (end - Date.parse(s.startedAt) - (s.pausedMs ?? 0)) / 1000);
 }
 
 /** The profile as read from origin/<base> when the FR started; it holds for the whole FR. */

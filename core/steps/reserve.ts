@@ -58,7 +58,8 @@ export async function reserve(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile
   const setup = await execProfileCommand(ctx, frc, 'setup');
   if (!setup.ok) {
     const message = `setup failed (${setup.ended}); log: ${setup.log}\n${tail(setup.output, 50)}`;
-    updateFrState(repo, id, (s) => ({ ...s, status: 'failed', failure: { at: ctx.now().toISOString(), message } }));
+    const now = ctx.now();
+    updateFrState(repo, id, (s) => ({ ...s, status: 'failed', failure: { at: now.toISOString(), message } }), now);
     throw new Failure(message);
   }
   const baseline = await agentConfigBaseline(ctx, worktree);

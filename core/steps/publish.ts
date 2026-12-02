@@ -84,7 +84,7 @@ export async function publish(ctx: Ctx, frc: FrContext, gh: GitHub, input: Publi
   await gh.call('POST', gh.path(`issues/${pr.number}/comments`), { body: input.comment }, [201]);
 
   const now = ctx.now();
-  updateFrState(frc.repo, frc.id, (s) => ({ ...s, pr, stage: 'review', status: 'running' }));
+  updateFrState(frc.repo, frc.id, (s) => ({ ...s, pr, stage: 'review', status: 'running' }), now);
   appendEvent(frc.repo, now, { event: 'published', fr: frc.id, detail: `${pr.url} at ${sha}` });
   return pr;
 }
