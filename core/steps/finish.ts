@@ -1,17 +1,17 @@
 // finish (ADR-005 §2.4): after the merge, remove the worktree (never with uncommitted changes),
-// delete the local and the remote branch, and hand back the FR's `## Owner checklist`, which
-// the core reports over the channels without waiting for it (ADR-003 §2.3).
-import { existsSync } from 'node:fs';
-import { uncommitted } from '../checks/range.ts';
+// delete the local and the remote branch, let the person's checkout follow the base where that
+// is a safe fast-forward, and hand back the FR's `## Owner checklist`, which the core reports
+// over the channels without waiting for it (ADR-003 §2.3).
 import type { Ctx } from '../context.ts';
 import { Failure } from '../errors.ts';
 import { ownerChecklist, readFr } from '../fr.ts';
 import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
-import { fetchOrigin, readAtRef, type Repo } from '../repo.ts';
+import { fetchOrigin, followBase, readAtRef, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
 import { readFrState, updateFrState } from '../state.ts';
 import { listFrPaths } from '../store.ts';
+import { removeWorktree } from '../worktree.ts';
 
 export interface FinishResult {
   /** The owner checklist of the FR as it lies in done/ on the base; absent when it has none. */
@@ -21,12 +21,9 @@ export interface FinishResult {
 export async function finish(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, id: string): Promise<FinishResult> {
   const state = readFrState(repo, id);
   if (!state) throw new Failure(`FR ${id} has no run state`);
-  if (existsSync(state.worktree)) {
-    const dirty = await uncommitted(ctx, state.worktree);
-    if (dirty.length > 0) {
-      throw new Failure(`worktree ${state.worktree} has uncommitted changes; not removed: ${dirty.slice(0, 10).join(', ')}`);
-    }
-    await ctx.git.out(['worktree', 'remove', state.worktree], { cwd: repo.main });
+  const dirty = await removeWorktree(ctx, repo, state.worktree);
+  if (dirty.length > 0) {
+    throw new Failure(`worktree ${state.worktree} has uncommitted changes; not removed: ${dirty.slice(0, 10).join(', ')}`);
   }
   if (await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/fr/${id}`], { cwd: repo.main })) {
     // Squash-merged, so git does not see it as merged; the PR holds the commits.
@@ -46,8 +43,16 @@ export async function finish(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile,
   const fr = path && bytes ? readFr(path, bytes, profile.paths.features).fr : undefined;
   const checklist = fr ? ownerChecklist(fr) : undefined;
 
+  // A try only: the FR is merged and its branches are gone; the checkout is the person's.
+  let stayed: string | undefined;
+  try {
+    stayed = await followBase(ctx, repo, profile.base);
+  } catch (error) {
+    stayed = error instanceof Error ? error.message : String(error);
+  }
   const now = ctx.now();
   updateFrState(repo, id, (s) => ({ ...s, stage: 'deploy', status: 'complete' }), now);
   appendEvent(repo, now, { event: 'finished', fr: id });
+  appendEvent(repo, now, stayed ? { event: 'base-not-followed', fr: id, detail: stayed } : { event: 'base-followed', fr: id, detail: profile.base });
   return checklist ? { ownerChecklist: checklist } : {};
 }

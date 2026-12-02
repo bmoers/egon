@@ -5,7 +5,6 @@
 // is deleted on origin; the local branch stays as fr/<id>-blocked-<n> until a person deletes it.
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { uncommitted } from '../checks/range.ts';
 import type { Ctx } from '../context.ts';
 import { Failure } from '../errors.ts';
 import { SECTION, type Fr } from '../fr.ts';
@@ -15,6 +14,7 @@ import { fetchOrigin, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
 import { frStateDir, readFrState, updateFrState } from '../state.ts';
 import { blockingStop } from '../stops.ts';
+import { removeWorktree } from '../worktree.ts';
 import { appendSection, moveFile, quote, stageExact } from './files.ts';
 import { blockedPath } from './gate.ts';
 import type { PrRef } from './publish.ts';
@@ -77,8 +77,13 @@ export async function block(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, 
   // The FR's own work: the worktree goes when clean, the branch stays under another name.
   let keptBranch: string | undefined;
   const worktree = state?.worktree ?? join(repo.worktreesDir, id);
-  if (existsSync(worktree) && (await uncommitted(ctx, worktree)).length === 0) {
-    await ctx.git.out(['worktree', 'remove', worktree], { cwd: repo.main });
+  // The PR is closed and the branch deleted on origin by now: a folder that cannot go stays,
+  // like a worktree with changes, and the move to blocked/ goes on.
+  try {
+    await removeWorktree(ctx, repo, worktree);
+  } catch (error) {
+    if (!(error instanceof Failure)) throw error;
+    appendEvent(repo, ctx.now(), { event: 'worktree-kept', fr: id, detail: error.message });
   }
   if (await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/fr/${id}`], { cwd: repo.main })) {
     keptBranch = `fr/${id}-blocked-${await nextBlockedNumber(ctx, repo, id)}`;
@@ -165,10 +170,7 @@ export function readBlockState(repo: Repo, id: string): BlockState | undefined {
 export async function finishBlock(ctx: Ctx, repo: Repo, gh: GitHub, id: string): Promise<void> {
   const b = readBlockState(repo, id);
   if (!b) throw new Failure(`FR ${id} has no blocking PR in the run state`);
-  if (existsSync(b.worktree)) {
-    if ((await uncommitted(ctx, b.worktree)).length > 0) throw new Failure(`worktree ${b.worktree} has uncommitted changes; not removed`);
-    await ctx.git.out(['worktree', 'remove', b.worktree], { cwd: repo.main });
-  }
+  if ((await removeWorktree(ctx, repo, b.worktree)).length > 0) throw new Failure(`worktree ${b.worktree} has uncommitted changes; not removed`);
   if (await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/${b.branch}`], { cwd: repo.main })) {
     await ctx.git.out(['branch', '-D', b.branch], { cwd: repo.main });
   }

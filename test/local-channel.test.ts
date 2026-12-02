@@ -427,7 +427,7 @@ test('the dashboard from the run state: header, halt banner, FR card with next s
   has('<span class="notice__kind">Needs approval</span> <span class="id">FR 0005</span> a review is requested from bmoers');
   has('Pull request #9</a>');
   // A long URL in a next step gets break opportunities, so a phone does not scroll sideways.
-  await c.local.notify({ event: 'waiting_approval', fr: '0005', line: 'x', next: MESSAGES.en.afterApproval('https://github.com/bmoers/egon-sandbox/pull/21') });
+  await c.local.notify({ event: 'waiting_approval', fr: '0005', line: 'x', next: MESSAGES.en.afterApproval('https://github.com/bmoers/egon-sandbox/pull/21', false) });
   assert.ok((await call(c.page, { cookie })).body.includes('https:/<wbr>/<wbr>github.com/<wbr>bmoers/<wbr>egon-sandbox/<wbr>pull/<wbr>21; after the approval'));
   // Every badge has a label after its icon.
   for (const b of page.match(/<span class="badge [^"]+">.*?<\/span>/g) ?? []) assert.match(b, /<\/svg>[^<]+<\/span>$/, b);

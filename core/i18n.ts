@@ -47,9 +47,10 @@ export interface Messages {
   readonly blockingPrClosed: (n: number) => string;
   readonly personDecides: string;
   readonly personDecidesNothing: string;
-  readonly afterApprovalOrMerge: (url: string) => string;
-  readonly afterApproval: (url: string) => string;
-  readonly afterMerge: (url: string) => string;
+  /** `watching`: run waits and looks again by itself; else the person starts it again. */
+  readonly afterApprovalOrMerge: (url: string, watching: boolean) => string;
+  readonly afterApproval: (url: string, watching: boolean) => string;
+  readonly afterMerge: (url: string, watching: boolean) => string;
   readonly stopped: (condition: string, pr: number) => string;
   readonly toGoOn: (url: string, needed: string) => string;
   readonly blockingCi: (n: number, verdict: string) => string;
@@ -407,9 +408,9 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     blockingPrClosed: (n) => `the blocking PR #${n} was closed without a merge`,
     personDecides: 'a person decides',
     personDecidesNothing: 'a person decides; the run does nothing with this FR',
-    afterApprovalOrMerge: (url) => `${url}; after the approval or the merge, start egon run again`,
-    afterApproval: (url) => `${url}; after the approval, start egon run again`,
-    afterMerge: (url) => `${url}; after the merge, start egon run again`,
+    afterApprovalOrMerge: (url, w) => `${url}; ${w ? 'egon is watching and goes on after the approval or the merge' : 'after the approval or the merge, start egon run again'}`,
+    afterApproval: (url, w) => `${url}; ${w ? 'egon is watching and goes on after the approval' : 'after the approval, start egon run again'}`,
+    afterMerge: (url, w) => `${url}; ${w ? 'egon is watching and goes on after the merge' : 'after the merge, start egon run again'}`,
     stopped: (c, pr) => `stop condition ${c}; the FR goes to blocked/ with PR #${pr}`,
     toGoOn: (url, needed) => `${url}; to go on: ${needed}`,
     blockingCi: (n, v) => `CI on the blocking PR #${n} is ${v}`,
@@ -487,9 +488,9 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     blockingPrClosed: (n) => `der Blockier-PR #${n} wurde ohne Merge geschlossen`,
     personDecides: 'ein Mensch entscheidet',
     personDecidesNothing: 'ein Mensch entscheidet; der Lauf tut mit diesem FR nichts',
-    afterApprovalOrMerge: (url) => `${url}; nach der Freigabe oder dem Merge egon run neu starten`,
-    afterApproval: (url) => `${url}; nach der Freigabe egon run neu starten`,
-    afterMerge: (url) => `${url}; nach dem Merge egon run neu starten`,
+    afterApprovalOrMerge: (url, w) => `${url}; ${w ? 'egon wartet und macht nach der Freigabe oder dem Merge weiter' : 'nach der Freigabe oder dem Merge egon run neu starten'}`,
+    afterApproval: (url, w) => `${url}; ${w ? 'egon wartet und macht nach der Freigabe weiter' : 'nach der Freigabe egon run neu starten'}`,
+    afterMerge: (url, w) => `${url}; ${w ? 'egon wartet und macht nach dem Merge weiter' : 'nach dem Merge egon run neu starten'}`,
     stopped: (c, pr) => `Stoppbedingung ${c}; der FR geht mit PR #${pr} nach blocked/`,
     toGoOn: (url, needed) => `${url}; zum Weitermachen: ${needed}`,
     blockingCi: (n, v) => `CI auf dem Blockier-PR #${n} ist ${v}`,

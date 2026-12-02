@@ -1,6 +1,6 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { readBaseVerify } from '../core/base-verify.ts';
@@ -8,7 +8,7 @@ import { main } from '../core/cli.ts';
 import { EXIT } from '../core/errors.ts';
 import { staleLock } from '../core/run.ts';
 import { processAlive, readWatch, setHalt } from '../core/runstate.ts';
-import { frStateDir, readFrState } from '../core/state.ts';
+import { frStateDir, readFrState, updateFrState } from '../core/state.ts';
 import { INTERRUPTED } from '../core/session-run.ts';
 import { tempDir, testCtx } from './helpers/ctx.ts';
 import { frText, profileText } from './helpers/fr.ts';
@@ -31,8 +31,8 @@ test('normal path: build, checks, finalize, review, PR, CI, merge, finish; then 
   assert.deepEqual(w.channel.events(), ['merged', 'info']);
   const reviewBrief = readFileSync(join(w.r.stateDir, 'fr', '0001', 'briefs', 'review-0.md'), 'utf8');
   assert.match(reviewBrief, /- Level of \/code-review: low \(2 changed line\(s\) without docs\/features\/ and the lockfiles\)/);
-  // The FR's owner checklist says "None.": nothing for a person to do.
-  assert.equal(w.channel.notices[0]?.next, 'nothing to do');
+  // The FR's owner checklist says "None.": nothing for a person to do; the run goes on.
+  assert.equal(w.channel.notices[0]?.next, 'the run goes on with the queue');
   assert.equal(w.channel.notices[0]?.detail, undefined);
 });
 
@@ -196,11 +196,45 @@ test('merge: manual waits for approval and ends; merged by hand, the next run do
   const first = await w.run();
   assert.equal(first.end, 'waiting_approval');
   assert.match(first.message, /merge: manual/);
+  // One pass (--once): the person starts the run again.
+  assert.match(w.channel.notices.find((n) => n.event === 'waiting_approval')?.next ?? '', /after the approval or the merge, start egon run again$/);
   assert.equal(readFrState(w.r, '0001')?.status, 'waiting_approval');
   await w.mergeByHand(1);
   assert.equal((await w.run()).end, 'idle');
   assert.equal(readFrState(w.r, '0001')?.status, 'complete');
   assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'review']);
+});
+
+test('merged, post_merge done, the worktree gone: the next run finishes the FR without it', async (t) => {
+  // egon.works, 2026-12-02: finish failed on a folder Finder wrote into, the person deleted the
+  // folder, and the next run stopped at "FR 0002 has no worktree" instead of finishing.
+  const w = await makeWorld(t, { profile: profileText(`${VERIFY}\nmerge: manual`) });
+  assert.equal((await w.run()).end, 'waiting_approval');
+  await w.mergeByHand(1);
+  const mergeSha = w.fake.prs[0]?.mergeCommit ?? '';
+  assert.notEqual(mergeSha, '');
+  updateFrState(w.r, '0001', (s) => ({ ...s, postMerged: { sha: mergeSha, ok: true } }));
+  const worktree = readFrState(w.r, '0001')?.worktree ?? '';
+  rmSync(worktree, { recursive: true, force: true });
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+  assert.equal(existsSync(worktree), false);
+});
+
+test('merged, post_merge done, a folder with only .DS_Store left where the worktree was: finished', async (t) => {
+  // What a remove that Finder wrote into leaves: git no longer lists the folder as a worktree,
+  // so git in it would answer for the main checkout.
+  const w = await makeWorld(t, { profile: profileText(`${VERIFY}\nmerge: manual`) });
+  assert.equal((await w.run()).end, 'waiting_approval');
+  await w.mergeByHand(1);
+  updateFrState(w.r, '0001', (s) => ({ ...s, postMerged: { sha: w.fake.prs[0]?.mergeCommit ?? '', ok: true } }));
+  const worktree = readFrState(w.r, '0001')?.worktree ?? '';
+  await w.repo.git.out(['worktree', 'remove', '--force', worktree], { cwd: w.repo.work });
+  mkdirSync(worktree, { recursive: true });
+  writeFileSync(join(worktree, '.DS_Store'), 'x');
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+  assert.equal(existsSync(worktree), false);
 });
 
 test('approval given: the gate again, then the core merges', async (t) => {
@@ -493,6 +527,10 @@ test('watch: merge manual waits for the merge, says so once, then finishes and w
   assert.equal(events.filter((e) => e === 'waiting_approval').length, 1, 'said once, though run looked twice');
   assert.equal(events.filter((e) => e === 'info').length, 1);
   assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'review']);
+  // Watching, nobody restarts the run (egon.works, 2026-12-02).
+  const waiting = w.channel.notices.find((n) => n.event === 'waiting_approval')?.next ?? '';
+  assert.match(waiting, /egon is watching and goes on after the approval or the merge$/);
+  assert.doesNotMatch(waiting, /start egon run again/);
 });
 
 test('watch: with nothing to take, run waits and takes an FR that reaches ready/ meanwhile', async (t) => {
