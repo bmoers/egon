@@ -1,7 +1,7 @@
 // Run-level state under <git common dir>/egon/: the lock (one egon per repository,
 // ADR-002 §2.3), the halt of the queue after stop condition 9 (ADR-005 §2.2), and the event
 // log. The halt is one of the four values only the run state holds (ADR-001 §2).
-import { appendFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { Failure, Refused } from './errors.ts';
@@ -165,13 +165,21 @@ const NOTICE_TAIL = 512 * 1024;
  */
 export function readNoticeEvents(repo: Repo, limit: number): (EventEntry & { readonly at: string })[] {
   let text: string;
+  let fd: number | undefined;
   try {
-    const all = readFileSync(join(repo.stateDir, 'events.jsonl'));
-    const start = Math.max(0, all.length - NOTICE_TAIL);
-    text = all.subarray(start).toString('utf8');
+    const path = join(repo.stateDir, 'events.jsonl');
+    const size = statSync(path).size;
+    const start = Math.max(0, size - NOTICE_TAIL);
+    const buffer = Buffer.alloc(size - start);
+    fd = openSync(path, 'r');
+    readSync(fd, buffer, 0, buffer.length, start);
+    text = buffer.toString('utf8');
+    // A line cut at the start of what was read is left out.
     if (start > 0) text = text.slice(text.indexOf('\n') + 1);
   } catch {
     return [];
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
   const found: (EventEntry & { readonly at: string })[] = [];
   for (const line of text.split('\n')) {

@@ -80,3 +80,16 @@ test('notifyAll writes a notice with its next step and link; readNoticeEvents re
   appendEvent(r, new Date(), { event: 'blocked', fr: '0001' });
   assert.deepEqual(readNoticeEvents(r, 50).map((e) => e.event), ['notice:merged'], 'only notices');
 });
+
+test('readNoticeEvents reads only the end of a large events.jsonl and leaves out a line cut there (FR 0003)', async (t) => {
+  const repo = await makeRepo(t);
+  const r = await locateRepo(testCtx({ cwd: repo.work, env: repo.env }));
+  const filler = JSON.stringify({ at: '2026-12-01T08:00:00.000Z', event: 'notice:info', detail: 'x'.repeat(2000) });
+  const last = JSON.stringify({ at: '2026-12-02T08:00:00.000Z', event: 'notice:merged', fr: '0001', detail: 'the last' });
+  mkdirSync(r.stateDir, { recursive: true });
+  writeFileSync(join(r.stateDir, 'events.jsonl'), `${Array.from({ length: 600 }, () => filler).join('\n')}\n${last}\n`);
+  const read = readNoticeEvents(r, 1000);
+  assert.ok(read.length < 600, 'not the whole file');
+  assert.equal(read.at(-1)?.detail, 'the last');
+  assert.ok(read.every((e) => e.event.startsWith('notice:')), 'no cut line');
+});

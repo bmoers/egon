@@ -75,6 +75,6 @@ None beyond the general ones.
 - After the merge: carry the addition over into the design system so that the next copy brings it
   along, or decide that it stays egon's own.
 
-## Review record
+## Implementation notes
 
 Built by hand in this repository on request (Boris, 2026-12-03), not by a run of egon; checked with `npm test`, the type check and `/code-review`.
