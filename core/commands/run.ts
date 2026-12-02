@@ -14,6 +14,7 @@ import { connect } from '../github/identity.ts';
 import { MESSAGES, messages, type Messages } from '../i18n.ts';
 import { loadLocal, type LocalSettings } from '../local.ts';
 import { LocalChannel } from '../local-channel.ts';
+import { LookAgain } from '../look.ts';
 import { loadBaseProfile, type Repo, locateRepo } from '../repo.ts';
 import { defaultDeps, runQueue, staleLock } from '../run.ts';
 import { clearWatch, processAlive, releaseOwnLock, withLock } from '../runstate.ts';
@@ -51,10 +52,12 @@ export const run: Command = {
     const stale = staleLock(repo, processAlive);
     const settings = loadLocal(repo).settings;
     const { page: m, person } = await runCatalogs(ctx, repo, settings);
+    // While watching, the page can end the pause between two looks (FR 0007).
+    const look = flags['once'] !== true && settings.watch ? new LookAgain() : undefined;
     const channels: Channel[] = [new ConsoleChannel(ctx, m)];
     let local: LocalChannel | undefined;
     if (settings.localChannel) {
-      local = new LocalChannel(ctx, repo, { ...(settings.localChannel.port === undefined ? {} : { port: settings.localChannel.port }), notify: settings.localChannel.notify, m, notifyM: person });
+      local = new LocalChannel(ctx, repo, { ...(settings.localChannel.port === undefined ? {} : { port: settings.localChannel.port }), notify: settings.localChannel.notify, m, notifyM: person, ...(look ? { look } : {}) });
       channels.push(local);
     }
     // A missing token or a wrong bot stops the run before it starts, not at the first question.
@@ -71,7 +74,7 @@ export const run: Command = {
           ctx.out.print(`${m.localPage}: ${await local.start()}`);
           await local.openPage().catch(() => undefined);
         }
-        const deps = defaultDeps(ctx, repo, channels, (profile) => connect(ctx, repo, profile), m);
+        const deps = { ...defaultDeps(ctx, repo, channels, (profile) => connect(ctx, repo, profile), m), ...(look ? { look } : {}) };
         return runQueue(ctx, repo, flags['once'] === true ? { ...deps, once: true } : deps, stale);
       });
       ctx.out.print(`run ended: ${result.end}: ${result.message}`);

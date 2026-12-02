@@ -144,6 +144,8 @@ export interface PageMessages {
   readonly expiredNext: string;
   readonly nextStep: string;
   readonly fixRound: (n: number, of: number | undefined) => string;
+  /** The button that ends a watching run's pause (FR 0007). */
+  readonly lookAgain: string;
   /** The Review step of the stepper during a fix round (FR 0006). */
   readonly reviewInFixRound: (n: number, of: number | undefined) => string;
   readonly noFixRound: string;
@@ -254,6 +256,7 @@ const PAGE_EN: PageMessages = {
   nextStep: 'Next step',
   fixRound: (n, of) => (of === undefined ? `Fix round ${n}` : `Fix round ${n} of ${of}`),
   reviewInFixRound: (n, of) => (of === undefined ? `Review, fix round ${n}` : `Review, fix round ${n} of ${of}`),
+  lookAgain: 'Look again now',
   noFixRound: 'No fix round yet',
   noPr: 'No pull request yet',
   pr: (n) => `Pull request #${n}`,
@@ -345,6 +348,7 @@ const PAGE_DE: PageMessages = {
   nextStep: 'Nächster Schritt',
   fixRound: (n, of) => (of === undefined ? `Fix-Runde ${n}` : `Fix-Runde ${n} von ${of}`),
   reviewInFixRound: (n, of) => (of === undefined ? `Review, Fix-Runde ${n}` : `Review, Fix-Runde ${n} von ${of}`),
+  lookAgain: 'Jetzt nachsehen',
   noFixRound: 'Noch keine Fix-Runde',
   noPr: 'Noch kein Pull Request',
   pr: (n) => `Pull Request #${n}`,

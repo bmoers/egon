@@ -95,6 +95,8 @@ export interface DashboardData {
   readonly halt?: Halt;
   /** While run watches for the next thing to do (ADR-002 §2.3). */
   readonly watch?: Watch;
+  /** The run watches, and "Look again now" can end its pause (FR 0007). */
+  readonly look?: boolean;
   readonly base?: BaseVerify;
   readonly questions: readonly PageQuestion[];
   readonly frs: readonly PageFr[];
@@ -188,6 +190,16 @@ function stepper(stage: Stage, status: FrState['status'], m: Messages, fix?: { r
     return `<li class="stepper__step"><span class="stepper__dot">${i + 1}</span>${label}</li>`;
   });
   return `<ol class="stepper" aria-label="${e(m.page.stageLabel)}">${steps.join('')}</ol>`;
+}
+
+/** While the run pauses between two looks, and nothing halted it (FR 0007). */
+function canLook(data: DashboardData): boolean {
+  return data.look === true && data.watch !== undefined && data.halt === undefined;
+}
+
+/** "Look again now": a form like the answer's, guarded the same way; it ends the pause only. */
+function lookForm(data: DashboardData, m: Messages): string {
+  return `<form method="post" action="/look"><input type="hidden" name="key" value="${e(data.formKey)}"><button class="btn btn--sm" type="submit">${e(m.page.lookAgain)}</button></form>`;
 }
 
 function next(text: string, m: Messages): string {
@@ -307,6 +319,7 @@ function frCard(p: PageFr, data: DashboardData, m: Messages): string {
     `<span>${e(s.fixRound > 0 ? m.page.fixRound(s.fixRound, p.fixRounds) : m.page.noFixRound)}</span>`,
     s.pr ? prLink(s.pr, m) : `<span>${e(m.page.noPr)}</span>`,
     '</div>',
+    ...(s.status === 'waiting_approval' && canLook(data) ? [lookForm(data, m)] : []),
     ...(p.session ? sessionLines(s.id, p.session, data, m) : []),
     ...(s.status === 'failed' && s.failure
       ? [
@@ -424,7 +437,7 @@ export function dashboardPage(data: DashboardData, m: Messages): string {
         ]
       : data.watch
         ? [
-            `<div class="banner tone-neutral" role="status">${icon('idle')}<div class="banner__body"><p class="banner__title">${e(m.page.watchingSince)} ${clock(data.watch.since, m, data.now)}</p><p>${wrapping(data.watch.message)}</p><p>${e(m.page.nextLook)} ${clock(data.watch.next, m, data.now)}</p></div></div>`,
+            `<div class="banner tone-neutral" role="status">${icon('idle')}<div class="banner__body"><p class="banner__title">${e(m.page.watchingSince)} ${clock(data.watch.since, m, data.now)}</p><p>${wrapping(data.watch.message)}</p><p>${e(m.page.nextLook)} ${clock(data.watch.next, m, data.now)}</p>${canLook(data) ? lookForm(data, m) : ''}</div></div>`,
           ]
         : []),
     '<main class="page">',

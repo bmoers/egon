@@ -8,8 +8,9 @@ import { runCatalogs } from '../core/commands/run.ts';
 import { MESSAGES } from '../core/i18n.ts';
 import { LocalChannel, SECURITY_HEADERS, STATIC_FILES, type LocalChannelOptions } from '../core/local-channel.ts';
 import { parseLocal } from '../core/local.ts';
+import { LookAgain } from '../core/look.ts';
 import { locateRepo } from '../core/repo.ts';
-import { setHalt } from '../core/runstate.ts';
+import { setHalt, setWatch } from '../core/runstate.ts';
 import { initialFrState, readFrState, saveProfileSnapshot, writeFrState } from '../core/state.ts';
 import { fakeRunner, result, tempDir, testCtx, type Call } from './helpers/ctx.ts';
 import { profileText } from './helpers/fr.ts';
@@ -220,6 +221,38 @@ test('run with language de: the page in English, the desktop notification in Ger
   const ctx = testCtx({ cwd: r.main });
   await new ConsoleChannel(ctx, catalogs.page).notify({ event: 'merged', fr: '0003', line: 'x', next: MESSAGES.en.queueGoesOn });
   assert.match(ctx.captured.stdout.join('\n'), /^\[merged\] FR 0003: x\n  next: the run goes on with the queue$/m);
+});
+
+test('Look again now ends the watching run\'s pause; it is guarded like an answer (FR 0007)', async (t) => {
+  const look = new LookAgain();
+  const c = await channel(t, { look });
+  setWatch(c.r, { since: '2026-12-02T08:58:00.000Z', next: '2026-12-02T09:00:00.000Z', end: 'waiting_approval', message: 'merge: manual' });
+  const { cookie } = await login(c.keyUrl);
+  const page = (await call(c.page, { cookie })).body;
+  assert.equal(page.match(/<form method="post" action="\/look">/g)?.length, 1, 'in the watch banner');
+  const formKey = /name="key" value="([^"]+)"/.exec(page)?.[1] ?? '';
+  const paused = look.pause(120_000, (_ms, signal) => new Promise((resolve) => signal?.addEventListener('abort', () => resolve(), { once: true })));
+  const post = (extra: { origin?: string; cookie?: string; body?: string }) => call(`${c.origin}/look`, { method: 'POST', origin: 'null', cookie, body: `key=${formKey}`, ...extra });
+  assert.equal((await post({ cookie: '' })).status, 403, 'no cookie');
+  assert.equal((await post({ origin: 'http://evil.test' })).status, 403, 'another origin');
+  assert.equal((await post({ body: 'key=wrong' })).status, 403, 'a wrong form key');
+  assert.equal(look.pausing, true, 'refused: the pause goes on');
+  const ok = await post({});
+  assert.equal(ok.status, 303);
+  assert.equal(ok.headers['location'], '/');
+  await paused;
+  assert.equal(look.pausing, false);
+});
+
+test('without watching: no Look again now, and POST /look answers 409 (FR 0007)', async (t) => {
+  const c = await channel(t);
+  setWatch(c.r, { since: '2026-12-02T08:58:00.000Z', next: '2026-12-02T09:00:00.000Z', end: 'idle', message: 'nothing to take' });
+  await c.local.ask(QUESTION);
+  const { cookie } = await login(c.keyUrl);
+  const page = (await call(c.page, { cookie })).body;
+  assert.ok(!page.includes('action="/look"'));
+  const formKey = /name="key" value="([^"]+)"/.exec(page)?.[1] ?? '';
+  assert.equal((await call(`${c.origin}/look`, { method: 'POST', origin: 'null', cookie, body: `key=${formKey}` })).status, 409);
 });
 
 test('in German: page, title and notification from the catalog', async (t) => {

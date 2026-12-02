@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { readBaseVerify } from '../core/base-verify.ts';
 import { main } from '../core/cli.ts';
 import { EXIT } from '../core/errors.ts';
+import { LookAgain } from '../core/look.ts';
 import { staleLock } from '../core/run.ts';
 import { processAlive, readWatch, setHalt } from '../core/runstate.ts';
 import { frStateDir, readFrState, updateFrState } from '../core/state.ts';
@@ -531,6 +532,38 @@ test('watch: merge manual waits for the merge, says so once, then finishes and w
   const waiting = w.channel.notices.find((n) => n.event === 'waiting_approval')?.next ?? '';
   assert.match(waiting, /egon is watching and goes on after the approval or the merge$/);
   assert.doesNotMatch(waiting, /start egon run again/);
+});
+
+test('watch: Look again now ends the pause at once, and the run looks again (FR 0007)', async (t) => {
+  const w = await makeWorld(t, { profile: profileText(`${VERIFY}\nmerge: manual`) });
+  const look = new LookAgain();
+  let pauses = 0;
+  let byButton = false;
+  const r = await w.run(undefined, {
+    once: false,
+    look,
+    sleep: async (ms, signal) => {
+      w.clock.t += ms;
+      if (ms !== 120_000) return;
+      pauses += 1;
+      if (pauses !== 1) return;
+      // The person merges and presses the button: the pause ends without its two minutes.
+      await w.mergeByHand(1);
+      setImmediate(() => look.request(Date.now()));
+      await new Promise<void>((resolve) => {
+        const fallback = setTimeout(resolve, 5_000);
+        signal?.addEventListener('abort', () => {
+          byButton = true;
+          clearTimeout(fallback);
+          resolve();
+        }, { once: true });
+      });
+    },
+    stopWatching: () => pauses >= 2,
+  });
+  assert.ok(byButton, 'the button ended the pause');
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete', 'the look after it finished the merged FR');
+  assert.equal(r.end, 'idle');
 });
 
 test('watch: with nothing to take, run waits and takes an FR that reaches ready/ meanwhile', async (t) => {

@@ -30,6 +30,7 @@ import { Failure } from './errors.ts';
 import { originRepoName } from './github/client.ts';
 import { MESSAGES, type Messages } from './i18n.ts';
 import type { NotifyMethod } from './local.ts';
+import type { LookAgain } from './look.ts';
 import type { Repo } from './repo.ts';
 import { frStates } from './run.ts';
 import { parseProfile } from './profile.ts';
@@ -196,6 +197,8 @@ export interface LocalChannelOptions {
   readonly m?: Messages;
   /** Desktop notifications, which reach the person away from the terminal: their language. */
   readonly notifyM?: Messages;
+  /** Only while the run watches: "Look again now" ends its pause (FR 0007). */
+  readonly look?: LookAgain;
   /** For notifications and `open location`; tests replace it. */
   readonly runner?: Runner;
 }
@@ -387,17 +390,17 @@ export class LocalChannel implements Channel {
       const open = this.#openQuestions().length;
       return this.#send(res, 200, 'application/json', JSON.stringify({ open, title: this.#m.page.title(open, this.#repoName), events: this.#events, state: this.#stateVersion() }));
     }
+    if (req.method === 'POST' && path === '/look') {
+      const form = await this.#form(req, res);
+      if (!form) return;
+      // It ends the pause only; approving and merging stay on GitHub (ADR-008).
+      if (!this.#options.look) return this.#send(res, 409, 'text/plain; charset=utf-8', 'the run does not watch');
+      this.#options.look.request(this.#ctx.now().getTime());
+      return this.#send(res, 303, 'text/plain; charset=utf-8', '', { Location: '/' });
+    }
     if (req.method === 'POST' && path === '/answer') {
-      // Under `Referrer-Policy: no-referrer` a browser sends `Origin: null` with a form, so null
-      // and the page's own origin count; any other origin, or none, does not.
-      const origin = req.headers.origin;
-      if (origin !== 'null' && origin !== `http://127.0.0.1:${this.#port}` && origin !== `http://localhost:${this.#port}`) {
-        return this.#send(res, 403, 'text/plain; charset=utf-8', 'wrong origin');
-      }
-      const body = await readBody(req);
-      if (body === undefined) return this.#send(res, 413, 'text/plain; charset=utf-8', 'too large');
-      const form = new URLSearchParams(body);
-      if (!sameText(form.get('key') ?? '', this.#formKey)) return this.#send(res, 403, 'text/plain; charset=utf-8', 'wrong form key');
+      const form = await this.#form(req, res);
+      if (!form) return;
       const open = this.#open.get(`${form.get('fr') ?? ''}@${form.get('asked') ?? ''}`);
       const text = (form.get('text') ?? '').trim() || (form.get('option') ?? '').trim();
       if (!open || open.answer || open.closed) return this.#send(res, 409, 'text/plain; charset=utf-8', 'this question is not open');
@@ -406,6 +409,31 @@ export class LocalChannel implements Channel {
       return this.#send(res, 303, 'text/plain; charset=utf-8', '', { Location: '/' });
     }
     return this.#send(res, 404, 'text/html; charset=utf-8', notFoundPage(this.#m, this.#mark));
+  }
+
+  /**
+   * The guards of every form: the page's own origin and the form key (the cookie is checked
+   * before any route). Under `Referrer-Policy: no-referrer` a browser sends `Origin: null` with a
+   * form, so null and the page's own origin count; any other origin, or none, does not. Sends
+   * the refusal itself and returns undefined.
+   */
+  async #form(req: IncomingMessage, res: ServerResponse): Promise<URLSearchParams | undefined> {
+    const origin = req.headers.origin;
+    if (origin !== 'null' && origin !== `http://127.0.0.1:${this.#port}` && origin !== `http://localhost:${this.#port}`) {
+      this.#send(res, 403, 'text/plain; charset=utf-8', 'wrong origin');
+      return undefined;
+    }
+    const body = await readBody(req);
+    if (body === undefined) {
+      this.#send(res, 413, 'text/plain; charset=utf-8', 'too large');
+      return undefined;
+    }
+    const form = new URLSearchParams(body);
+    if (!sameText(form.get('key') ?? '', this.#formKey)) {
+      this.#send(res, 403, 'text/plain; charset=utf-8', 'wrong form key');
+      return undefined;
+    }
+    return form;
   }
 
   get #host(): string {
@@ -500,6 +528,7 @@ export class LocalChannel implements Channel {
         frs,
         notices: this.#notices,
         formKey: this.#formKey,
+        look: this.#options.look !== undefined,
         version: this.#version,
         host: this.#host,
         startedAt: this.#startedAt,

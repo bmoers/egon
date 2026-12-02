@@ -124,6 +124,18 @@ test('a fix round that fails shows Review as the failed step; without a fix roun
   assert.deepEqual(steps(page({}, { state: { ...state, stage: 'review', status: 'running' } })), ['Build|done', 'Review|current', 'Deploy|open']);
 });
 
+test('Look again now: in the watch banner and on a card waiting for approval, nowhere else (FR 0007)', () => {
+  const watch = { since: '2026-12-02T09:58:00Z', next: '2026-12-02T10:00:00Z', end: 'waiting_approval', message: 'merge: manual' };
+  const waiting = { state: { ...state, status: 'waiting_approval' as const } };
+  const count = (html: string) => html.match(/<form method="post" action="\/look">/g)?.length ?? 0;
+  assert.equal(count(page({ watch, look: true }, waiting)), 2, 'banner and card');
+  assert.match(page({ watch, look: true }, waiting), /<button class="btn btn--sm" type="submit">Look again now<\/button>/);
+  assert.equal(count(page({ watch, look: true })), 1, 'a running FR: only the banner');
+  assert.equal(count(page({ look: true }, waiting)), 0, 'no pause: the run works');
+  assert.equal(count(page({ watch }, waiting)), 0, 'not watching');
+  assert.equal(count(page({ watch, look: true, halt: { fr: '0001', reason: 'red', at: '2026-12-02T09:59:00Z' } }, waiting)), 0, 'halted');
+});
+
 test('watching: the header says so, with why and the next look; halted wins', () => {
   const watch = { since: '2026-12-02T09:58:00Z', next: '2026-12-02T10:00:00Z', end: 'idle', message: 'nothing to take' };
   const html = page({ watch });
