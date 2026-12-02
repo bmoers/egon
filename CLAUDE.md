@@ -445,6 +445,10 @@ review, `merge: manual`):
   the checkout's `.claude/settings.json`; in a checkout behind `origin/main` that is a local
   change `git pull` refuses to overwrite. Since v0.1.9 `egon update` puts the committed bytes
   back when the result equals the base's file, and says that `git pull` brings the pin.
+  To v0.1.9 the same day: in egon.works the installed v0.1.8 opened its own successor's pin PR
+  (#14), the sandbox jumped from v0.1.5 (#39); both installs left the checkouts clean, `doctor`
+  0 errors, 0 warnings in both. The checks of both PRs started only after a GitHub incident
+  with Actions and webhooks (16:26 UTC) was over; a PR opened during one gets no run until then.
 
 Notifications on macOS, checked live on 2026-12-02 (macOS 15.7.4, terminal-notifier 3.1.0 from
 Homebrew, signed ad hoc):
