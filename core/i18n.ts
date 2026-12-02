@@ -144,6 +144,8 @@ export interface PageMessages {
   readonly expiredNext: string;
   readonly nextStep: string;
   readonly fixRound: (n: number, of: number | undefined) => string;
+  /** The Review step of the stepper during a fix round (FR 0006). */
+  readonly reviewInFixRound: (n: number, of: number | undefined) => string;
   readonly noFixRound: string;
   readonly noPr: string;
   readonly pr: (n: number) => string;
@@ -251,6 +253,7 @@ const PAGE_EN: PageMessages = {
   expiredNext: 'Answer the question in the FR, then move it back to ready/.',
   nextStep: 'Next step',
   fixRound: (n, of) => (of === undefined ? `Fix round ${n}` : `Fix round ${n} of ${of}`),
+  reviewInFixRound: (n, of) => (of === undefined ? `Review, fix round ${n}` : `Review, fix round ${n} of ${of}`),
   noFixRound: 'No fix round yet',
   noPr: 'No pull request yet',
   pr: (n) => `Pull request #${n}`,
@@ -341,6 +344,7 @@ const PAGE_DE: PageMessages = {
   expiredNext: 'Die Frage im FR beantworten, dann den FR zurück nach ready/ legen.',
   nextStep: 'Nächster Schritt',
   fixRound: (n, of) => (of === undefined ? `Fix-Runde ${n}` : `Fix-Runde ${n} von ${of}`),
+  reviewInFixRound: (n, of) => (of === undefined ? `Review, Fix-Runde ${n}` : `Review, Fix-Runde ${n} von ${of}`),
   noFixRound: 'Noch keine Fix-Runde',
   noPr: 'Noch kein Pull Request',
   pr: (n) => `Pull Request #${n}`,

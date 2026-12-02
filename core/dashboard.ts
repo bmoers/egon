@@ -166,10 +166,16 @@ function clock(iso: string, m: Messages, now: Date): string {
   return `<time datetime="${e(at.toISOString())}">${e(text)}</time>`;
 }
 
-function stepper(stage: Stage, status: FrState['status'], m: Messages): string {
-  const current = STAGES.indexOf(stage);
+/**
+ * The stages of an FR. During a fix round the run state is back in `build`, but the FR has been
+ * through its review: Build stays done and Review is current, its label naming the fix round, so
+ * the stepper never goes back (FR 0006). The sprite has no loop icon; the label carries it.
+ */
+function stepper(stage: Stage, status: FrState['status'], m: Messages, fix?: { readonly round: number; readonly of: number | undefined }): string {
+  const inFixRound = fix !== undefined && fix.round > 0 && (stage === 'build' || stage === 'review');
+  const current = STAGES.indexOf(inFixRound ? 'review' : stage);
   const steps = STAGES.map((s, i) => {
-    const label = e(m.page.stage[s]);
+    const label = e(inFixRound && s === 'review' && fix ? m.page.reviewInFixRound(fix.round, fix.of) : m.page.stage[s]);
     if (i < current || (i === current && status === 'complete')) {
       return `<li class="stepper__step is-done"><span class="stepper__dot">${icon('check')}</span>${label}<span class="sr-only">${e(m.page.stepDone)}</span></li>`;
     }
@@ -297,7 +303,7 @@ function frCard(p: PageFr, data: DashboardData, m: Messages): string {
     `<article class="card fr" id="${e(id)}" aria-labelledby="${e(id)}-${s.title ? 't' : 'id'}">`,
     `<header class="card__head">${frId(s.id, p.frUrl, m, `${id}-id`)}${s.area ? `<code><span class="sr-only">${e(m.page.area)}: </span>${e(s.area)}</code>` : ''}${badge(s.status, m)}${s.title ? `<h3 class="card__title" id="${e(id)}-t">${e(s.title)}</h3>` : ''}</header>`,
     '<div class="card__meta">',
-    stepper(s.stage, s.status, m),
+    stepper(s.stage, s.status, m, { round: s.fixRound, of: p.fixRounds }),
     `<span>${e(s.fixRound > 0 ? m.page.fixRound(s.fixRound, p.fixRounds) : m.page.noFixRound)}</span>`,
     s.pr ? prLink(s.pr, m) : `<span>${e(m.page.noPr)}</span>`,
     '</div>',

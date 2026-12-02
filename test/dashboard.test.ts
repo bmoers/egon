@@ -101,6 +101,29 @@ test('long lines (context, last action, a halt\'s command) sit in pre blocks the
   for (const pre of html.match(/<pre[^>]*>/g) ?? []) assert.match(pre, /^<pre (class="pre" |tabindex="0">)/, pre);
 });
 
+/** The stepper's steps as "label|state", state done, current, failed or open. */
+function steps(html: string): string[] {
+  const ol = /<ol class="stepper"[^>]*>([^]*?)<\/ol>/.exec(html)?.[1] ?? '';
+  return [...ol.matchAll(/<li class="stepper__step( is-done| is-current| is-failed)?"[^>]*><span class="stepper__dot">[^]*?<\/span>([^<]*)/g)].map(
+    (x) => `${x[2]}|${(x[1] ?? '').trim().replace('is-', '') || 'open'}`,
+  );
+}
+
+test('a fix round: Build done, Review current and naming the round, in stage build and in stage review (FR 0006)', () => {
+  const inBuild = page({}, { state: { ...state, stage: 'build', status: 'running', fixRound: 1 }, fixRounds: 2 });
+  assert.deepEqual(steps(inBuild), ['Build|done', 'Review, fix round 1 of 2|current', 'Deploy|open']);
+  const inReview = page({}, { state: { ...state, stage: 'review', status: 'running', fixRound: 1 }, fixRounds: 2 });
+  assert.deepEqual(steps(inReview), steps(inBuild));
+  assert.match(inBuild, /Review, fix round 1 of 2<span class="sr-only"> \(current\)<\/span>/, 'the screen reader hears it too');
+});
+
+test('a fix round that fails shows Review as the failed step; without a fix round the stepper is as before (FR 0006)', () => {
+  const failed = page({}, { state: { ...state, stage: 'build', status: 'failed', fixRound: 1 }, fixRounds: 2 });
+  assert.deepEqual(steps(failed), ['Build|done', 'Review, fix round 1 of 2|failed', 'Deploy|open']);
+  assert.deepEqual(steps(page({}, { state: { ...state, stage: 'build', status: 'running' } })), ['Build|current', 'Review|open', 'Deploy|open']);
+  assert.deepEqual(steps(page({}, { state: { ...state, stage: 'review', status: 'running' } })), ['Build|done', 'Review|current', 'Deploy|open']);
+});
+
 test('watching: the header says so, with why and the next look; halted wins', () => {
   const watch = { since: '2026-12-02T09:58:00Z', next: '2026-12-02T10:00:00Z', end: 'idle', message: 'nothing to take' };
   const html = page({ watch });
