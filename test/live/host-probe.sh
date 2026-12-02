@@ -14,7 +14,7 @@
 # (the daemon stays loaded for a reboot test); --remove takes it all away. --look pauses so you
 # can check System Settings for the hidden users.
 #
-# Results: /tmp/egon-host-probe.txt. `ok` means as ADR-010 expects, `DIFF` differs, `info`
+# Results: a new file /tmp/egon-host-probe.XXXXXX of yours, named at the start. `ok` means as ADR-010 expects, `DIFF` differs, `info`
 # records a fact. Section A keeps its DIFFs on purpose: it shows why §2.4 gives the agent clones
 # of its own. The results go into ADR-010 and CLAUDE.md by hand.
 #
@@ -31,7 +31,6 @@ BASE=/var/egon/probe
 SUDOERS=/etc/sudoers.d/egon-probe
 LABEL=works.egon.probe
 PLIST=/Library/LaunchDaemons/$LABEL.plist
-OUT=/tmp/egon-host-probe.txt
 SYS_PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 TO=(/usr/bin/perl -e 'alarm shift; exec @ARGV')
 
@@ -94,7 +93,10 @@ refuse_foreign
 cleanup
 
 # --- output ------------------------------------------------------------------------------------
-: > "$OUT"; chown "$OWNER" "$OUT"
+# Made by the owner with O_EXCL under a random name: root never writes to a name in /tmp that
+# someone else could have placed a symlink at.
+OUT=$(sudo -u "$OWNER" mktemp /tmp/egon-host-probe.XXXXXX) || die "cannot create the results file"
+echo "host-probe: results go to $OUT"
 say()  { printf '%s\n' "$*" | tee -a "$OUT"; }
 info() { local id=$1; shift; say "info $id  $*"; }
 # run <command...>: sets RC, STDOUT and STDERR (first 600 characters, one line, without the
