@@ -21,6 +21,12 @@ propose each fix, and you carry out a fix only after the person said yes to exac
      `brew install terminal-notifier`) and run it after the yes. For Node, ask first how the
      person manages versions (mise, nvm, fnm, asdf, Homebrew) and use that tool's command for
      Node 22.18 or later; do not assume Homebrew.
+   - **The shortcut `egon`,** when doctor reports `shortcut`: copy
+     `${CLAUDE_PLUGIN_ROOT}/templates/egon-shim` to `~/.local/bin/egon` and make it executable,
+     after a yes. It finds the version the repository pins by itself, so `egon run` works in
+     every repository with egon and after every release. When `~/.local/bin` is not on PATH,
+     show the line for the person's shell profile (`export PATH="$HOME/.local/bin:$PATH"`); they
+     add it themselves.
    - **terminal-notifier's permission,** when doctor's `fix` for `notifications` says to
      register its app with LaunchServices: macOS asks only for an app it knows, and the
      Homebrew Cellar is not where it looks. Run the two commands of that `fix` (`lsregister -f`

@@ -261,6 +261,26 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     }
   });
 
+  // The shortcut egon (templates/egon-shim): a run starts with `egon run` instead of the path of
+  // the pinned version, which changes with every release (Boris, 2026-12-02).
+  await guard('shortcut', async () => {
+    const found = (ctx.config.env['PATH'] ?? '')
+      .split(':')
+      .filter((dir) => dir !== '')
+      .map((dir) => join(dir, 'egon'))
+      .find((path) => existsSync(path) && readFileSync(path, 'utf8').includes('installed_plugins.json'));
+    add(
+      found
+        ? { area: 'shortcut', level: 'ok', detail: `${found} runs the version this repository pins: egon run` }
+        : {
+            area: 'shortcut',
+            level: 'warn',
+            detail: 'no shortcut egon on PATH: a run starts with the full path of the pinned version, which changes with every release',
+            fix: `copy ${join(ctx.config.pluginRoot, 'templates', 'egon-shim')} to ~/.local/bin/egon and make it executable (/egon:setup does it after a yes)`,
+          },
+    );
+  });
+
   // --- channels and notifications -------------------------------------------------------
   await guard('channels', async () => {
     if (local?.operation === 'autonomous' && !local.localChannel && !local.channels['telegram'] && !local.channels['command']) {

@@ -1,6 +1,6 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadConfig } from '../core/config.ts';
 import { codeownersGaps, doctor, formatChecks, type Check } from '../core/doctor.ts';
@@ -35,7 +35,9 @@ async function setup(t: TestContext, options: { local?: string; profile?: string
     return fake.runner(call.command, call.args, call.options);
   });
   const claude = fakeRunner(async () => result('2.1.333 (Claude Code)\n'));
-  const ctx = testCtx({ cwd: repo.work, env: { ...repo.env, USER: 'boris', ...options.env }, gh: gh.runner, claude: claude.runner, ...(options.http ? { http: options.http } : {}) });
+  // A shortcut egon this machine may have installed must not decide the tests.
+  const path = (repo.env['PATH'] ?? process.env['PATH'] ?? '').split(':').filter((dir) => !existsSync(join(dir, 'egon'))).join(':');
+  const ctx = testCtx({ cwd: repo.work, env: { ...repo.env, USER: 'boris', PATH: path, ...options.env }, gh: gh.runner, claude: claude.runner, ...(options.http ? { http: options.http } : {}) });
   const keychain = new Keychain({}, fakeRunner(async () => (options.token === '' ? result('', 44) : result('sk-ant-oat01-x\n'))).runner);
   const userSettings = join(tempDir(t), 'settings.json');
   writeFileSync(userSettings, '{}');
@@ -48,7 +50,7 @@ async function setup(t: TestContext, options: { local?: string; profile?: string
 
 const find = (checks: readonly Check[], area: string) => checks.filter((c) => c.area === area);
 
-test('a sound setup: no errors; the missing pin is a warning with its fix', async (t) => {
+test('a sound setup: no errors; the missing pin and the missing shortcut are warnings with their fix', async (t) => {
   const s = await setup(t);
   const checks = await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect });
   assert.deepEqual(checks.filter((c) => c.level === 'error'), []);
@@ -57,8 +59,10 @@ test('a sound setup: no errors; the missing pin is a warning with its fix', asyn
   assert.equal(find(checks, 'notifications')[0]?.detail, 'off, and the bell');
   assert.equal(find(checks, 'base protection')[0]?.level, 'ok');
   assert.equal(find(checks, 'plugin')[0]?.level, 'warn');
+  assert.equal(find(checks, 'shortcut')[0]?.level, 'warn');
+  assert.match(find(checks, 'shortcut')[0]?.fix ?? '', /templates\/egon-shim to ~\/\.local\/bin\/egon/);
   assert.ok(!JSON.stringify(checks).includes('sk-ant'), 'the token is never shown');
-  assert.match(formatChecks(checks), /0 error\(s\), 1 warning\(s\)$/);
+  assert.match(formatChecks(checks), /0 error\(s\), 2 warning\(s\)$/);
 });
 
 test('no token, no channel, nothing excluded: an error and warnings, each with its fix', async (t) => {
@@ -219,4 +223,18 @@ test('notifications: a terminal-notifier without -diagnose stays ok and points t
   const old = await notifierDoctor(t, 'terminal-notifier', '', 1);
   assert.equal(old.check?.level, 'ok');
   assert.match(old.check?.detail ?? '', /egon notify-test shows whether macOS lets it notify$/);
+});
+
+test('shortcut: the egon shim on PATH is fine; another egon on PATH is not it', async (t) => {
+  const bin = tempDir(t);
+  copyFileSync(join(loadConfig({}).pluginRoot, 'templates', 'egon-shim'), join(bin, 'egon'));
+  const s = await setup(t, { env: { PATH: `${bin}:${process.env['PATH'] ?? ''}` } });
+  const checks = await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect });
+  assert.deepEqual(find(checks, 'shortcut').map((c) => [c.level, c.detail]), [['ok', `${join(bin, 'egon')} runs the version this repository pins: egon run`]]);
+
+  const other = tempDir(t);
+  writeFileSync(join(other, 'egon'), '#!/bin/sh\necho some other egon\n');
+  const o = await setup(t, { env: { PATH: `${other}:/usr/bin:/bin` } });
+  const otherChecks = await doctor(o.ctx, { keychain: o.keychain, userSettings: o.userSettings, connect: o.connect });
+  assert.equal(find(otherChecks, 'shortcut')[0]?.level, 'warn');
 });

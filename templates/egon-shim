@@ -1,0 +1,37 @@
+#!/bin/sh
+# egon: runs the version of egon that the repository you are in pins. /egon:setup copies this
+# file to ~/.local/bin/egon after a yes. It looks the project's install up in Claude Code's
+# installed_plugins.json, so every project keeps its own pin and a new release changes nothing
+# here. Works from a worktree too: the main checkout is what Claude Code installed into.
+common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || {
+  echo "egon: not inside a git repository" >&2
+  exit 2
+}
+top=$(dirname "$common")
+plugins="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json"
+root=$(node -e '
+const fs = require("fs");
+const [file, top] = process.argv.slice(1);
+let data;
+try {
+  data = JSON.parse(fs.readFileSync(file, "utf8"));
+} catch {
+  process.exit(3);
+}
+const real = (p) => {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return p;
+  }
+};
+const hit = (data.plugins?.["egon@egon"] ?? []).find((e) => e.scope === "project" && e.projectPath && real(e.projectPath) === real(top));
+if (!hit) process.exit(4);
+process.stdout.write(hit.installPath);
+' "$plugins" "$top")
+case $? in
+  0) exec "$root/bin/egon" "$@" ;;
+  3) echo "egon: Claude Code has installed no plugins ($plugins)" >&2 ;;
+  *) echo "egon: no egon is installed for $top; there, run: claude plugin install egon@egon --scope project" >&2 ;;
+esac
+exit 2
