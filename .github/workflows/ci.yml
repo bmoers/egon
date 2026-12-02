@@ -1,6 +1,6 @@
 # CI of egon (Boris, 2026-12-02). On every pull request and push: the tests of the core on the
 # oldest Node egon supports and on the current LTS, the type check, and Claude Code's validation
-# of the plugin. After a green push to main: a release from the Conventional Commits since the
+# of the plugin; on a pull request also its commit headers and title. After a green push to main: a release from the Conventional Commits since the
 # last tag (.releaserc.json). dev/release.ts raises the version in plugin.json, package.json, the
 # README and What's next; @semantic-release/git commits that as chore(release), which releases
 # nothing by itself and, pushed with GITHUB_TOKEN, starts no run; the tag and the GitHub release
@@ -43,6 +43,28 @@ jobs:
         run: dev/node_modules/.bin/tsc -p . --noEmit
       - name: plugin validate
         run: npx --yes @anthropic-ai/claude-code@2.1.334 plugin validate .
+
+  # The headers a pull request brings to main decide the release: its commits, and its title,
+  # which a squash merge makes the commit on main. The title is untrusted input: it reaches the
+  # script through the environment, never through the command line.
+  commit-headers:
+    name: commit headers
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: commit headers and title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node dev/commit-headers.ts "$BASE_SHA" "$HEAD_SHA"
 
   release:
     needs: check
