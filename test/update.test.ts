@@ -74,10 +74,13 @@ async function world(t: TestContext) {
   const claude: Runner = async (_command, args) => {
     calls.push([...args]);
     if (args[1] === 'marketplace') {
-      // Claude Code writes the declaration again and may re-sort the keys.
+      // Claude Code writes the declaration with the added tag into the checkout's settings and
+      // may re-sort the keys (live, egon.works, 2026-12-02: a checkout behind origin got the
+      // new ref as a local change).
       const path = join(repo.work, '.claude', 'settings.json');
-      const s = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
-      writeFileSync(path, `${JSON.stringify({ extraKnownMarketplaces: s['extraKnownMarketplaces'], enabledPlugins: s['enabledPlugins'] }, null, 2)}\n`);
+      const s = JSON.parse(readFileSync(path, 'utf8')) as { enabledPlugins: unknown; extraKnownMarketplaces: { egon: { source: { ref: string } } } };
+      s.extraKnownMarketplaces.egon.source.ref = String(args[3]).split('@')[1] ?? '';
+      writeFileSync(path, `${JSON.stringify({ extraKnownMarketplaces: s.extraKnownMarketplaces, enabledPlugins: s.enabledPlugins }, null, 2)}\n`);
     }
     if (args[1] === 'update') installed(configDir, top, '0.1.10');
     return result('done\n');
@@ -120,7 +123,9 @@ test('egon update: a PR that raises the pin; again it names that PR; after the m
     ['plugin', 'update', 'egon@egon', '--scope', 'project'],
   ]);
   assert.match(third, /installed egon v0\.1\.10 for this clone \(was 0\.1\.5\)/);
-  assert.equal(readFileSync(join(w.repo.work, '.claude', 'settings.json'), 'utf8'), before, 'the re-sorted keys are put back');
+  assert.equal(readFileSync(join(w.repo.work, '.claude', 'settings.json'), 'utf8'), before, 'the checkout keeps its committed file; git pull brings the pin');
+  assert.match(third, /this checkout is behind origin\/main; git pull brings the new pin into it/);
+  assert.doesNotMatch(third, /note: claude changed/);
   assert.equal(installedVersion(w.configDir, w.top), '0.1.10');
   assert.match((await w.run()).join('\n'), /egon v0\.1\.10 is installed and the newest release/);
 });

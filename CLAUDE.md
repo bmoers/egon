@@ -436,6 +436,15 @@ review, `merge: manual`):
   it. Wrangler has no command that creates an API token (Cloudflare docs, Workers CI/CD:
   dashboard, Account API tokens, "Edit Cloudflare Workers"); `wrangler whoami` shows the
   account ID.
+- `egon update`, first live run (egon.works, 2026-12-02, from egon's working tree at v0.1.8,
+  Claude Code 2.1.334): it read the tags of github.com/bmoers/egon with `git ls-remote`, opened
+  PR #13 as the app (`chore: pin egon v0.1.8`, one line in `.claude/settings.json`, no worktree
+  or branch left), and after the owner's merge installed v0.1.8 (`doctor`: pinned v0.1.8, 0
+  errors). A PR the app opens needs no bypass: the owner approves it as a code owner. Found
+  on the way: `claude plugin marketplace add <repo>@<tag> --scope project` writes the tag into
+  the checkout's `.claude/settings.json`; in a checkout behind `origin/main` that is a local
+  change `git pull` refuses to overwrite. Since v0.1.9 `egon update` puts the committed bytes
+  back when the result equals the base's file, and says that `git pull` brings the pin.
 
 Notifications on macOS, checked live on 2026-12-02 (macOS 15.7.4, terminal-notifier 3.1.0 from
 Homebrew, signed ad hoc):

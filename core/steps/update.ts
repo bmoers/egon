@@ -122,7 +122,7 @@ export async function update(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub,
   const lines: string[] = [];
   const configDir = options.configDir ?? ctx.config.env['CLAUDE_CONFIG_DIR'] ?? join(homedir(), '.claude');
   const was = installedVersion(configDir, repo.main);
-  if (was !== pin.ref.slice(1)) lines.push(...(await install(ctx, repo, pin, configDir, was)));
+  if (was !== pin.ref.slice(1)) lines.push(...(await install(ctx, repo, profile, pin, text, configDir, was)));
 
   const url = (options.tagsUrl ?? ((name) => `https://github.com/${name}.git`))(pin.repo);
   const listed = await ctx.git.run(['ls-remote', '--tags', url], { cwd: repo.main, timeoutMs: 60_000 });
@@ -137,7 +137,7 @@ export async function update(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub,
 }
 
 /** Claude Code's own two commands (README, A new release), with the person's own setup. */
-async function install(ctx: Ctx, repo: Repo, pin: Pin, configDir: string, was: string | undefined): Promise<string[]> {
+async function install(ctx: Ctx, repo: Repo, profile: Profile, pin: Pin, baseText: string, configDir: string, was: string | undefined): Promise<string[]> {
   const path = join(repo.main, SETTINGS);
   const before = existsSync(path) ? readFileSync(path) : undefined;
   const clean = before !== undefined && (await ctx.git.ok(['diff', '--quiet', 'HEAD', '--', SETTINGS], { cwd: repo.main }));
@@ -149,13 +149,23 @@ async function install(ctx: Ctx, repo: Repo, pin: Pin, configDir: string, was: s
     if (r.code !== 0) throw new Failure(`claude ${args.join(' ')} failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ')}`);
   }
   const lines: string[] = [];
-  // `marketplace add` writes the declaration into the project settings again and may re-sort
-  // its keys: put the committed bytes back when nothing but the order changed.
+  // `marketplace add` writes the declaration with the tag into the checkout's settings and may
+  // re-sort the keys. When the result is the committed file or the one on the base, put the
+  // committed bytes back: a checkout behind the base would otherwise hold the new pin as a local
+  // change that `git pull` refuses to overwrite (live, egon.works, 2026-12-02).
   if (before !== undefined && clean) {
     const after = readFileSync(path);
     if (!after.equals(before)) {
-      if (isDeepStrictEqual(JSON.parse(before.toString('utf8')), JSON.parse(after.toString('utf8')))) writeFileSync(path, before);
-      else lines.push(`note: claude changed ${SETTINGS} in this clone; look at git diff before you commit anything`);
+      const now = JSON.parse(after.toString('utf8')) as unknown;
+      const behind = isDeepStrictEqual(now, JSON.parse(baseText));
+      if (behind || isDeepStrictEqual(now, JSON.parse(before.toString('utf8')))) {
+        writeFileSync(path, before);
+        if (behind && !isDeepStrictEqual(now, JSON.parse(before.toString('utf8')))) {
+          lines.push(`this checkout is behind origin/${profile.base}; git pull brings the new pin into it`);
+        }
+      } else {
+        lines.push(`note: claude changed ${SETTINGS} in this clone; look at git diff before you commit anything`);
+      }
     }
   }
   const now = installedVersion(configDir, repo.main);
