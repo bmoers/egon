@@ -363,15 +363,23 @@ Homebrew, signed ad hoc):
   allowed for this application", nothing shows, and it is missing from System Settings >
   Notifications. `terminal-notifier -diagnose` only reads (`authorization  not requested yet`,
   `alert style  none`, `bundle path …`) and itself ends with exit 3 when it finds a problem.
-  Launching the bundled app once (`open -n '<bundle path>' --args -message '…'`) is meant to
-  make macOS ask (terminal-notifier's README: macOS asks once, the first time). Here it did not:
-  the app read its notification settings and quit without a request (system log), twice. Its
-  README says LaunchServices looks for the app in `/Applications` or `~/Applications`; the
-  Homebrew Cellar is neither (not checked further). The way out is `notify: osascript`.
+  Launching the bundled app once (`open -n '<bundle path>' --args -message '…'`) did not
+  make macOS ask: the app read its notification settings and quit without a request (system
+  log), twice. What did (Boris): registering the app with LaunchServices,
+  `…/LaunchServices.framework/Support/lsregister -f '<bundle path>'`, then one notification;
+  macOS asked, and after allowing, `-diagnose` says `authorized`, `alert style  banners`, "No
+  problems found". terminal-notifier's README: LaunchServices looks in `/Applications` or
+  `~/Applications`; the Homebrew Cellar is neither.
+- With notifications turned off for the app, terminal-notifier says so and names
+  `tccutil reset UserNotification fr.julienxx.oss.terminal-notifier` to be asked again;
+  `-diagnose` then shows `authorized` with `alert style  none`.
+- **A Focus delivers silently:** the banner never shows and there is no sound, the notice waits
+  in Notification Center, and `-diagnose` still says "No problems found". Nothing a notifier
+  reads tells it; `notify-test` names it after a test notice.
 - `osascript` with `display notification` showed at once, without a prompt.
 - Until v0.1.2 the core read no exit code of a notifier, so `notify-test` named
   terminal-notifier while nothing showed. Now a failing notifier is reported, `auto` falls back
-  to osascript, and `doctor` reads `-diagnose` and names the `open -n` command.
+  to osascript, and `doctor` reads `-diagnose` and names the `lsregister` and `tccutil` commands.
 
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
