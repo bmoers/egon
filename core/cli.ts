@@ -12,6 +12,7 @@ import { notifyTest } from './commands/notify-test.ts';
 import { telegramCommand } from './commands/telegram.ts';
 import { resume } from './commands/resume.ts';
 import { update } from './commands/update.ts';
+import { id, ready } from './commands/ready.ts';
 import { run } from './commands/run.ts';
 import { scope } from './commands/scope.ts';
 import { status } from './commands/status.ts';
@@ -43,6 +44,8 @@ export const commands: readonly Command[] = [
   watch,
   resume,
   update,
+  id,
+  ready,
   doctor,
   notifyTest,
   telegramCommand(),

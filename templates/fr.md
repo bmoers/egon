@@ -1,0 +1,52 @@
+---
+id: "NNNN"
+title: <what the FR delivers, in one line>
+origin: owner
+depends_on: []
+touches:
+  - <a folder/ or a file the change may touch>
+new_dependencies: []
+---
+
+## Goal
+
+<What is true afterwards, and for whom. One or two sentences a reader can check.>
+
+## Context
+
+<Why now, what exists already that this builds on, and where it lives. Facts with their source
+(a file, an ADR, a page); no instruction to the build session that the requirements do not
+carry.>
+
+## Scope
+
+- <What belongs in: the parts of the change, each one a reviewer can find in the diff.>
+
+## Out of scope
+
+- <What does not belong in, and where it goes instead (a later FR, a person's task).>
+
+## Acceptance requirements
+
+1. <A statement about the result that someone who was not in the conversation can decide true
+   or false from the FR and the result alone.>
+2. The PR description maps every requirement to its evidence.
+
+## Test requirements
+
+- T1: <the input and the expected result; the build session writes these tests first.>
+
+## Stop conditions
+
+- <Where the build session asks instead of guessing, beyond the general stop conditions; or
+  "None beyond the general ones.">
+
+## Owner checklist
+
+<What a person does by hand before or after the merge, each with "Before the merge:" or "After
+the merge:"; or "None.". With a checklist, a person merges the FR, with merge: auto too.>
+
+## Review record
+
+<Decisions of the conversation worth keeping: alternatives weighed, defaults accepted, what was
+split off. egon ready removes this section; in ready/ the FR alone is the measure.>

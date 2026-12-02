@@ -1,0 +1,91 @@
+---
+name: new
+description: Writes a feature request with the person, from a loose idea to an FR in draft/, by questioning it in rounds. Started by a person as /egon:new.
+disable-model-invocation: true
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon id), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon validate *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon next *)
+---
+
+# Write an FR
+
+You turn the person's idea into a feature request (FR) that egon can build. The FR is the only
+measure the build session gets, and that session was not in this conversation: every
+requirement must be decidable from the FR's text and the result alone. The person owns the
+scope and makes the decisions; you question them until nothing is left unstated. Speak in the
+language the person uses with you; the FR's headings and keys stay English.
+
+The idea may be loose; a plan is not needed to start. If `$ARGUMENTS` holds one, start from it.
+
+## Before the first question
+
+- Read `.claude/egon.md` (the profile: `paths.features`, `areas`, `commands`,
+  `sessions.build_allowed`, `language`) and `${CLAUDE_PLUGIN_ROOT}/templates/fr.md`, the shape
+  of an FR.
+- Read the FRs that exist (`${CLAUDE_PLUGIN_ROOT}/bin/egon next` and the files in the features
+  folders), for dependencies and for overlaps with what is planned or done.
+- Look facts up in the repository yourself instead of asking: which folders and files the change
+  will touch, what exists today, which commands check it. Ask the person only what is theirs to
+  decide.
+
+## Question in rounds
+
+Each round asks only what the earlier answers make answerable: never a question that depends on
+an answer you have not heard yet. Ask one question at a time, with your recommendation and why
+(from the code or from earlier answers); the person may take it, change it, or say "I don't
+know".
+
+1. **The decision:** what is true afterwards, and for whom (Goal); why now (Context); with
+   `areas`, in which area.
+2. **The boundary:** what belongs in (Scope), what explicitly not and where it goes instead (Out
+   of scope); what exists already that the FR builds on.
+3. **The measure:** acceptance requirements, numbered, each one decidable from the result alone;
+   test requirements T1..Tn, which the build session writes first; affected contracts, if any.
+4. **The frame:** `touches` (checked against the repository), `depends_on`,
+   `new_dependencies`; stop conditions beyond the general ones, where the build session must ask
+   instead of guessing; the owner checklist, what a person does by hand before or after the
+   merge, or "None." (an FR with a checklist is merged by a person, with `merge: auto` too).
+
+A later round may move an earlier answer: say so and settle it again.
+
+## Push back
+
+- A vague answer ("fast", "clean", "robust"): ask for the result one could observe.
+- Scope that drifts from the goal, or an FR that keeps growing (more than about eight acceptance
+  requirements, `touches` far apart, every answer adding something): propose several FRs with
+  `depends_on`, the smallest first. An FR has to fit egon's fix rounds.
+- Agreement without thought is the failure: when the person agrees to everything, ask which of
+  your recommendations they would have decided otherwise.
+
+## Questions talk cannot settle
+
+Which of two layouts reads better, which API is easier to use: do not settle these by guessing.
+Offer the person three ways and let them choose: a default they accept now, written into the FR;
+a stop condition "ask before …", so the build session asks; or a small FR before this one that
+builds a throwaway prototype to decide on.
+
+## Done
+
+The questioning is done when every section is decided, no assumption is left unstated, and the
+person could defend each requirement to someone who was not here. Then:
+
+1. Run `${CLAUDE_PLUGIN_ROOT}/bin/egon id` for the ID.
+2. Write `<paths.features>/draft/<id>-<title-in-kebab-case>.md` (with `areas`, in
+   `draft/<area>/`) from the template, the text in the profile's `language`. Put the decisions
+   worth keeping (alternatives weighed, defaults accepted, what was split off) in
+   `## Review record`; `egon ready` removes it.
+3. Run `${CLAUDE_PLUGIN_ROOT}/bin/egon validate <path>` and fix until it reports no problem. A
+   dependency on an FR that is not on the base yet is expected; say so.
+4. Read the FR back to the person in short and offer `/egon:ready <id>`, which opens the pull
+   request that moves it to `ready/`. Whether and when is the person's call.
+
+A long conversation drifts; it works best in a fresh conversation without plan mode. If it runs
+long, the FR is probably too big: split it.
+
+## Never
+
+- Write into `ready/`: that is `/egon:ready`, through a pull request.
+- Set `origin: agent` (FRs written by egon are ADR-009), or a `build` model or effort outside
+  `sessions.build_allowed`.
+- Name the agent configuration in `touches` (`.claude/`, `CLAUDE.md`, `AGENTS.md`, `.mcp.json`):
+  only a human changes it, and egon refuses such an FR.
+- Put a secret, a token or a credential into an FR.
+- Commit, push or open a pull request.

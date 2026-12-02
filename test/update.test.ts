@@ -109,7 +109,7 @@ test('egon update: a PR that raises the pin; again it names that PR; after the m
   assert.match(first, /opened https:\/\/github\.test\/o\/r\/pull\/1: egon v0\.1\.5 -> v0\.1\.10/);
   assert.match(first, /after its merge, run egon update in each clone/);
   assert.deepEqual(w.calls, [], 'nothing to install: the pin is installed');
-  assert.equal(existsSync(join(w.r.worktreesDir, 'pin-egon-v0.1.10')), false, 'no worktree left behind');
+  assert.equal(existsSync(join(w.r.worktreesDir, 'chore-pin-egon-v0.1.10')), false, 'no worktree left behind');
 
   assert.match((await w.run()).join('\n'), /the PR for egon v0\.1\.10 is open: https:\/\/github\.test\/o\/r\/pull\/1/);
   assert.equal(w.fake.prs.length, 1);

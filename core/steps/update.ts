@@ -13,6 +13,7 @@ import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
 import { fetchOrigin, readAtRef, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
+import { propose } from './propose.ts';
 
 const SETTINGS = '.claude/settings.json';
 /** The repository is its own marketplace `egon` with the plugin `egon` (README, Installation). */
@@ -177,27 +178,6 @@ async function install(ctx: Ctx, repo: Repo, profile: Profile, pin: Pin, baseTex
 
 /** A pull request that raises the pin, or the one that is open already. */
 async function proposePin(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, text: string, pin: Pin, to: string): Promise<string> {
-  const branch = `chore/pin-egon-${to}`;
-  const open = await gh.call<{ number: number; html_url: string }[]>('GET', gh.path(`pulls?state=open&head=${encodeURIComponent(`${gh.repo.owner}:${branch}`)}`));
-  if (open[0]) return `the PR for egon ${to} is open: ${open[0].html_url}; after its merge, run egon update in each clone`;
-
-  const tree = join(repo.worktreesDir, `pin-egon-${to}`);
-  if (existsSync(tree)) throw new Failure(`the worktree ${tree} exists already; a person looks`);
-  // -b, not -B: a local branch of that name is someone's, never reset.
-  await ctx.git.out(['worktree', 'add', '--quiet', '-b', branch, tree, `origin/${profile.base}`], { cwd: repo.main });
-  try {
-    writeFileSync(join(tree, SETTINGS), raisePin(text, to));
-    await ctx.git.out(['add', '--', SETTINGS], { cwd: tree });
-    await ctx.git.out(['commit', '--quiet', '--no-verify', '-m', `chore: pin egon ${to}`], { cwd: tree });
-    // Never a force push: a branch of that name on origin is for a person to look at.
-    const pushed = await ctx.git.run(['push', '--quiet', '--no-follow-tags', 'origin', `HEAD:refs/heads/${branch}`], { cwd: tree, env: await gh.gitEnv(), timeoutMs: 300_000 });
-    if (pushed.code !== 0) throw new Failure(`push of ${branch} failed: ${pushed.stderr.trim()}`);
-  } finally {
-    // The worktree and the local branch are egon's own, made above.
-    await ctx.git.run(['worktree', 'remove', '--force', tree], { cwd: repo.main });
-    await ctx.git.run(['branch', '-D', branch], { cwd: repo.main });
-  }
-
   const body = [
     `Raises the pin of egon from ${pin.ref} to ${to} in \`${SETTINGS}\`; nothing else changes.`,
     '',
@@ -206,8 +186,8 @@ async function proposePin(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, te
     'It changes `.claude/`, which a code owner merges; egon never merges it (ADR-006).',
     `After the merge, run \`egon update\` in each clone: it installs ${to} there.`,
   ].join('\n');
-  const created = await gh.request<{ number: number; html_url: string }>('POST', gh.path('pulls'), { title: `chore: pin egon ${to}`, head: branch, base: profile.base, body });
-  if (created.status !== 201) throw new Failure(`creating the PR for ${branch}: HTTP ${created.status}`);
-  appendEvent(repo, ctx.now(), { event: 'pin-proposed', detail: `${pin.ref} -> ${to}: ${created.data.html_url}` });
-  return `opened ${created.data.html_url}: egon ${pin.ref} -> ${to}; a code owner merges it; after its merge, run egon update in each clone`;
+  const proposed = await propose(ctx, repo, profile, gh, { branch: `chore/pin-egon-${to}`, changes: new Map([[SETTINGS, raisePin(text, to)]]), title: `chore: pin egon ${to}`, body });
+  if (proposed.existed) return `the PR for egon ${to} is open: ${proposed.url}; after its merge, run egon update in each clone`;
+  appendEvent(repo, ctx.now(), { event: 'pin-proposed', detail: `${pin.ref} -> ${to}: ${proposed.url}` });
+  return `opened ${proposed.url}: egon ${pin.ref} -> ${to}; a code owner merges it; after its merge, run egon update in each clone`;
 }
