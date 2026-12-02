@@ -50,7 +50,12 @@ person or Claude: the rules, conventions and pitfalls the code does not show.
   `fix` and `perf` the patch, a breaking change the major), `dev/release.ts` raises the version
   in `plugin.json`, `package.json`, the README and What's next, and the release is committed as
   `chore(release): x.y.z`, tagged and published on GitHub. Never tag or raise the version by
-  hand. Work that should go out together waits on a branch.
+  hand. Work that should go out together waits on a branch. The preset
+  `conventional-changelog-conventionalcommits` must fit the changelog writer that
+  `@semantic-release/release-notes-generator` brings: 10.x needs writer 9, semantic-release 25
+  brings writer 8, so the preset stays on 9.x (the first release, v0.2.0, failed in
+  `generateNotes` on 10.4.1; a dry run without a commit to release never reaches that step).
+  `test/release-notes.test.ts` renders the notes with the tools of `dev/`.
 
 ## Hard rules for egon (every skill, every project)
 
