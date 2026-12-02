@@ -14,6 +14,7 @@ project's repository.
 | [ADR-006](ADR-006-merge-release-permissions.md)     | Merge, release and permissions                 | Accepted               |
 | [ADR-007](ADR-007-design.md)                        | Design in egon                                 | Proposed, from phase 4 |
 | [ADR-008](ADR-008-questions-and-channels.md)        | Questions and channels                         | Accepted               |
+| [ADR-010](ADR-010-autonomous-operation.md)          | Autonomous operation                           | Proposed               |
 
 ADR-001 and ADR-002 are adapted from the ADRs of an earlier project and fit them to the
 decisions of 2026-11-30: files instead of issues, a board only as a view, deploy means
