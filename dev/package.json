@@ -1,9 +1,13 @@
 {
   "name": "egon-dev",
   "private": true,
-  "description": "Type checking of the core, for development only. Apart from the plugin root, so Claude Code installs nothing into a cache copy.",
+  "type": "module",
+  "description": "Development and release tools: the type check of the core, and semantic-release for the release in CI (.releaserc.json). Apart from the plugin root, so Claude Code installs nothing into a cache copy.",
   "devDependencies": {
+    "@semantic-release/git": "11.0.1",
     "@types/node": "22.20.7",
+    "conventional-changelog-conventionalcommits": "10.4.1",
+    "semantic-release": "25.0.9",
     "typescript": "7.0.2"
   }
 }

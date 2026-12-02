@@ -42,6 +42,12 @@ person or Claude: the rules, conventions and pitfalls the code does not show.
   `/security-review`, `claude -p` with `--json-schema` and `--resume`) over own code.
 - **Projects only get better.** Client repositories pin a tag; a change is released as a new
   tag, tested in a sandbox, and only then does a client's pin go up. Never move a pushed tag.
+- **Releases come from CI** (Boris, 2026-12-02): after a green push to `main`, semantic-release
+  makes a release from the Conventional Commits since the last tag (`feat` raises the minor,
+  `fix` and `perf` the patch, a breaking change the major), `dev/release.ts` raises the version
+  in `plugin.json`, `package.json`, the README and What's next, and the release is committed as
+  `chore(release): x.y.z`, tagged and published on GitHub. Never tag or raise the version by
+  hand. Work that should go out together waits on a branch.
 
 ## Hard rules for egon (every skill, every project)
 
@@ -108,7 +114,8 @@ ADR-006):
 - **Skills:** English, `disable-model-invocation: true`, allow the core via
   `${CLAUDE_PLUGIN_ROOT}` in `allowed-tools`. A skill cannot invoke another skill; it reads
   the other's `SKILL.md` and follows it.
-- **Commits:** Conventional Commits, `type(scope): subject`, lower-case subject, no period.
+- **Commits:** Conventional Commits, `type(scope): subject`, lower-case subject, no period. The
+  type decides the release: `feat` and `fix` release, `docs`, `test`, `ci`, `chore` do not.
 - Every bug fixed in the core gets a test.
 
 ## Facts about Claude Code this design rests on (re-verify when it matters)
@@ -497,7 +504,9 @@ Homebrew, signed ad hoc):
 
 - `node --test` for the core: throwaway git repositories, stub `gh` and `claude`, nothing
   reaches GitHub.
-- `claude plugin validate .` for the plugin.
+- `claude plugin validate .` for the plugin (it needs no login).
+- CI (`.github/workflows/ci.yml`) runs `node --test 'test/*.test.ts'`, the type check and
+  `claude plugin validate .` on Node 22.18.0 and 24, on every pull request and push.
 - A sandbox repository with a profile and two small FRs before any real project; reset it
   after each run (delete FR branches, restore `ready/`). Check there that `/code-review` and
   `/security-review` run inside `claude -p`, and that the deny rules block as intended.
