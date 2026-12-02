@@ -33,11 +33,26 @@ function page(over: Partial<DashboardData> = {}, fr: Partial<PageFr> = {}): stri
 test('the FR ID links its file on GitHub at the base it started from; without path or repoUrl it is text', () => {
   const url = frFileUrl('https://github.com/o/r', state);
   assert.equal(url, `https://github.com/o/r/blob/${SHA}/docs/features/ready/0001-check-the-pages.md`);
-  assert.ok(page({}, { frUrl: url }).includes(`<a class="id" id="fr-0001-id" href="${url}" title="the FR on GitHub">FR 0001</a>`));
+  assert.ok(page({}, { frUrl: url }).includes(`<a class="id" id="fr-0001-id" href="${url}" target="egon-github" title="the FR on GitHub">FR 0001</a>`));
   assert.equal(frFileUrl(undefined, state), undefined);
   assert.equal(frFileUrl('https://github.com/o/r', { ...state, path: undefined }), undefined);
   assert.ok(!page().includes('/blob/'), 'no link without a URL');
   assert.ok(page().includes('<span class="id" id="fr-0001-id">FR 0001</span>'));
+});
+
+test('links to GitHub open in one named tab, the same for every link; links within the page stay', () => {
+  const html = page(
+    {
+      base: { base: 'main', sha: SHA, ok: true, at: '2026-12-02T09:00:00Z', ended: 'verify: exit code 0', log: '/l' },
+      notices: [{ at: '2026-12-02T09:30:00Z', notice: { event: 'waiting_approval', fr: '0001', line: 'x', next: 'y', link: 'https://github.com/o/r/pull/9' } }],
+    },
+    { frUrl: 'https://github.com/o/r/blob/x/y.md', state: { ...state, pr: { number: 9, url: 'https://github.com/o/r/pull/9' } } },
+  );
+  const anchors = [...html.matchAll(/<a [^>]*>/g)].map((m) => m[0]);
+  const external = anchors.filter((a) => /href="https:/.test(a));
+  assert.ok(external.length >= 4, `FR file, PR, notice and commit: ${external.length}`);
+  for (const a of external) assert.match(a, / target="egon-github"/, a);
+  for (const a of anchors.filter((x) => !/href="https:/.test(x))) assert.doesNotMatch(a, /target=/, a);
 });
 
 test('the area of an FR next to its ID; none without one', () => {

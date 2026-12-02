@@ -63,10 +63,20 @@ export function frFileUrl(repoUrl: string | undefined, state: Pick<FrState, 'pat
   return repoUrl && state.path && state.baseSha ? `${repoUrl}/blob/${state.baseSha}/${state.path}` : undefined;
 }
 
+/**
+ * href and target of a link to GitHub: every one opens in the same named tab, so the page stays
+ * and the clicks do not pile up tabs (Boris, 2026-12-02). No rel="noopener": it would put the
+ * tab into a browsing context group of its own, and the next click would not find it by name.
+ * The page sends `Referrer-Policy: no-referrer`, so GitHub learns nothing of its address.
+ */
+function external(url: string): string {
+  return `href="${e(url)}" target="egon-github"`;
+}
+
 /** The FR ID: a link to its file when there is one, else text. */
 function frId(id: string, url: string | undefined, m: Messages, elementId?: string): string {
   const attr = elementId ? ` id="${e(elementId)}"` : '';
-  return url ? `<a class="id"${attr} href="${e(url)}" title="${e(m.page.frFile)}">FR ${e(id)}</a>` : `<span class="id"${attr}>FR ${e(id)}</span>`;
+  return url ? `<a class="id"${attr} ${external(url)} title="${e(m.page.frFile)}">FR ${e(id)}</a>` : `<span class="id"${attr}>FR ${e(id)}</span>`;
 }
 
 export interface PageNotice {
@@ -177,7 +187,7 @@ function next(text: string, m: Messages): string {
 }
 
 function prLink(pr: { readonly number: number; readonly url: string }, m: Messages): string {
-  return `<a class="link--ext" href="${e(pr.url)}">${icon('pr')}${e(m.page.pr(pr.number))}</a>`;
+  return `<a class="link--ext" ${external(pr.url)}>${icon('pr')}${e(m.page.pr(pr.number))}</a>`;
 }
 
 function empty(title: string, text: string, tone: string | undefined, iconName: string): string {
@@ -327,7 +337,7 @@ function sessionLines(id: string, s: PageSession, data: DashboardData, m: Messag
 /** The link of a notice: a pull request by its number, anything else by its address. */
 function noticeLink(url: string, m: Messages): string {
   const pr = /\/pull\/([0-9]+)$/.exec(url)?.[1];
-  return `<a class="link--ext" href="${e(url)}">${icon(pr ? 'pr' : 'external')}${e(pr ? m.page.pr(Number(pr)) : url)}</a>`;
+  return `<a class="link--ext" ${external(url)}>${icon(pr ? 'pr' : 'external')}${e(pr ? m.page.pr(Number(pr)) : url)}</a>`;
 }
 
 function noticeItem(p: PageNotice, data: DashboardData, m: Messages): string {
@@ -380,7 +390,7 @@ export function dashboardPage(data: DashboardData, m: Messages): string {
   const base = data.base;
   const sha = base ? base.sha.slice(0, 7) : '';
   const verify = base
-    ? `${icon('commit')}${base.base ? `${e(m.page.verifyOn)} <code>${e(base.base)}</code>` : e(m.page.verifyOnBase)} ${data.repoUrl ? `<a class="sha" href="${e(`${data.repoUrl}/commit/${base.sha}`)}">${e(sha)}</a>` : `<span class="sha">${e(sha)}</span>`} ${badge(base.ok ? 'passing' : 'failing', m)}`
+    ? `${icon('commit')}${base.base ? `${e(m.page.verifyOn)} <code>${e(base.base)}</code>` : e(m.page.verifyOnBase)} ${data.repoUrl ? `<a class="sha" ${external(`${data.repoUrl}/commit/${base.sha}`)}>${e(sha)}</a>` : `<span class="sha">${e(sha)}</span>`} ${badge(base.ok ? 'passing' : 'failing', m)}`
     : `${icon('commit')}${e(m.page.verifyOnBase)}: ${e(m.page.notRunYet)}`;
   const counter =
     open.length > 0
