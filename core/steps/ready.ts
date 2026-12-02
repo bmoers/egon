@@ -2,12 +2,13 @@
 // or with /egon:new; `egon id` gives it the next free ID, and `egon ready` opens the pull request
 // that moves it to ready/, checked as it will lie there. A person merges that pull request, never
 // egon: which FR egon builds next is the owner's call. egon reads FRs only from origin/<base>, so
-// the merge is what puts the FR into the queue.
+// the merge is what puts the FR into the queue. A blocked FR a person edited goes back the same
+// way, without its Blocked section.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ctx } from '../context.ts';
 import { Failure, Refused, UsageError } from '../errors.ts';
-import { FR_FILE_NAME, frPathIn, readFr, SECTION, withoutSection } from '../fr.ts';
+import { FR_FILE_NAME, frPathIn, readFr, SECTION, withoutSections } from '../fr.ts';
 import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
 import { fetchOrigin, readAtRef, type Repo } from '../repo.ts';
@@ -55,22 +56,29 @@ export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, 
   const features = profile.paths.features;
   const base = `origin/${profile.base}`;
   const draft = `${features}/draft/`;
+  // A blocked FR goes back the same way, after a person edited it (ADR-005 §2.2).
+  const blocked = `${features}/blocked/`;
   const isId = (path: string) => name(path).startsWith(`${id}-`);
+  const movable = (path: string) => path.startsWith(draft) || path.startsWith(blocked);
   const onBase = (await listFrPaths(ctx, repo, base, features)).filter(isId);
-  const elsewhere = onBase.find((path) => !path.startsWith(draft));
-  if (elsewhere) throw new Refused(`FR ${id} is not a draft: ${elsewhere} on ${base}`);
-  const basePath = onBase.find((path) => path.startsWith(draft));
-  // The checkout's draft comes first: the person may have written or changed it without a push.
-  const localPath = localFrPaths(repo, features).find((path) => path.startsWith(draft) && isId(path));
+  const elsewhere = onBase.find((path) => !movable(path));
+  if (elsewhere) throw new Refused(`FR ${id} is neither a draft nor blocked: ${elsewhere} on ${base}`);
+  const basePath = onBase.find(movable);
+  // The checkout comes first: the person may have written or changed it without a push, in
+  // draft/ or where a blocked FR lies.
+  const local = localFrPaths(repo, features).filter(isId);
+  const localPath = local.find((path) => path.startsWith(draft)) ?? local.find((path) => path.startsWith(blocked));
   const source = localPath ?? basePath;
-  if (!source) throw new UsageError(`no FR ${id} in draft/ of this checkout or of ${base}`);
+  if (!source) throw new UsageError(`no FR ${id} in draft/ or blocked/ of this checkout or of ${base}`);
   const bytes = localPath ? readFileSync(join(repo.main, localPath)) : await readAtRef(ctx, repo, base, source);
   if (!bytes) throw new Failure(`cannot read ${source}`);
   const read = readFr(source, bytes, features);
   if (!read.fr) throw new Refused(`FR ${id} would not pass in ready/:\n${read.problems.join('\n')}`);
 
-  // In ready/ the FR is the measure: the conversation's record goes (ADR-003 §2.3 no. 10).
-  const text = withoutSection(read.fr, SECTION.reviewRecord);
+  // In ready/ the FR is the measure: the conversation's record goes (ADR-003 §2.3 no. 10), and so
+  // does the reason it was blocked, which the core writes and the checks refuse in ready/.
+  const text = withoutSections(read.fr, [SECTION.reviewRecord, SECTION.blocked]);
+  const dropped = [SECTION.blocked, SECTION.reviewRecord].filter((title) => read.fr?.sections.some((s) => s.title === title));
   const target = frPathIn(read.fr, features, 'ready');
   const files = await loadFrFiles(ctx, repo, base, features);
   for (const path of [...files.keys()]) if (name(path) === name(target)) files.delete(path);
@@ -81,7 +89,7 @@ export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, 
   const changes = new Map<string, string | null>([[target, text]]);
   if (basePath) changes.set(basePath, null);
   const body = [
-    `Moves FR ${id} "${read.fr.meta.title}" from \`${source}\` to \`${target}\`, checked as it will lie in ready/ against the FRs on ${base}.${text === bytes.toString('utf8') ? '' : ' Its review record stays behind: in ready/ the FR alone is the measure.'}`,
+    `Moves FR ${id} "${read.fr.meta.title}" from \`${source}\` to \`${target}\`, checked as it will lie in ready/ against the FRs on ${base}.${dropped.length === 0 ? '' : ` Its ${dropped.map((title) => (title === SECTION.blocked ? 'Blocked section' : 'review record')).join(' and ')} ${dropped.length === 1 ? 'stays' : 'stay'} behind: in ready/ the FR alone is the measure.`}${basePath && basePath !== target && !basePath.startsWith(draft) ? ` It leaves \`${basePath}\` in the same pull request.` : ''}`,
     '',
     'A person merges this pull request; egon never does. Once it is on the base, `egon run` takes the FR when its dependencies are done; a run that watches sees it within two minutes.',
   ].join('\n');
