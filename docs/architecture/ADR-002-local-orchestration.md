@@ -176,7 +176,8 @@ Decided by Boris (2026-11-30): native first, Docker later.
   missing, the core sets author and committer through `GIT_AUTHOR_*` and `GIT_COMMITTER_*`,
   from `user.name` and `user.email` of the main checkout. Project hooks through
   `core.hooksPath` still run. Sessions also get the Claude values (token,
-  `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY`). Private packages come later, through
+  `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY`,
+  `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`). Private packages come later, through
   a separate read-only way, never through the user's login. Checked live (probe 7, Claude
   Code 2.1.333), in the session and as a profile command: `gh auth status` fails,
   `git credential fill` for github.com returns nothing (also with Apple's `/usr/bin/git`, also
@@ -266,7 +267,8 @@ in `claude plugin validate`, hence `egon` instead of `egon.works`.
   model, effort and isolation again on every start and every `--resume` (`--plugin-dir`,
   `--settings`, `--permission-mode`, `--model`, `--effort`, `--setting-sources project`,
   `--strict-mcp-config`, `--output-format stream-json`; in the env the token,
-  `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY`). ADR-003 2.2 sets where the values
+  `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY`,
+  `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`). ADR-003 2.2 sets where the values
   come from.
 - A project pins the plugin to a tag in `.claude/settings.json`. `egon doctor` checks that
   the running version matches the pinned one and that there is no install in the user scope.

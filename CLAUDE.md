@@ -382,6 +382,21 @@ review, `merge: manual`):
   and review live, `/code-review` and `/security-review` included; after the merge by the app
   (PR #35) the run watched, the page and `egon status` said so, and the second look sent no
   notice again.
+- FR 0002 on egon.works (v0.1.3, Opus) failed twice in review, about 6 USD in all, with "the
+  session ended without a status". The review session started a subagent for a fact check
+  without `run_in_background`, and in Claude Code 2.1.334 the `Agent` tool runs a subagent in
+  the background unless told otherwise. `claude -p` then stays open: the session gave its
+  status, and when the subagent ended, Claude Code woke it again, with a second `init` event in
+  the same stream and further `result` events without `structured_output`; the core read the
+  last. Probe with Haiku (2026-12-02, 2.1.334, the same prompt twice): without
+  `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` the subagent ran in the background, the first result
+  carried a status given before its answer was there, a second turn a new one; with `=1` the
+  `Agent` tool has no `run_in_background`, the session waits, one `init`, one `result`.
+  `/code-review low` through the `Skill` tool runs with it and ends with one result.
+  `total_cost_usd` and `modelUsage` are running totals over the results, `usage` and
+  `duration_ms` per result (docs: "read the latest result … not sum"). Since v0.1.4 the core
+  sets the variable for every session and, should several results come anyway, takes the
+  answer from the last one with `structured_output` and the totals from the last one.
 
 Notifications on macOS, checked live on 2026-12-02 (macOS 15.7.4, terminal-notifier 3.1.0 from
 Homebrew, signed ad hoc):

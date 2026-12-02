@@ -165,3 +165,24 @@ test('a call reports its own time in duration_ms; a session sums it, the wait fo
   assert.equal(parseStream(lines({ type: 'result', session_id: 'u', is_error: false, duration_ms: 11270 })).result?.durationMs, 11270);
   assert.equal(parseStream(lines({ type: 'result', session_id: 'u', is_error: false })).result?.durationMs, undefined);
 });
+
+test('several results: the answer comes from the one with structured_output, the totals from the last', () => {
+  // Live, 2026-12-02 (egon.works FR 0002): a review started a subagent in the background, sent
+  // its status, and when the subagent ended Claude Code went on and sent two more results.
+  const models = (out: number) => ({ 'claude-opus-5-5': { inputTokens: 10, outputTokens: out, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 2.92 } });
+  const out = parseStream(
+    lines(
+      { type: 'result', session_id: 'u', subtype: 'success', is_error: false, duration_ms: 175_648, structured_output: { status: 'done' }, modelUsage: models(36_450), result: 'review done' },
+      { type: 'result', session_id: 'u', subtype: 'success', is_error: false, duration_ms: 15_976, modelUsage: models(36_450), result: 'the background check finished' },
+      { type: 'result', session_id: 'u', subtype: 'success', is_error: false, duration_ms: 4, modelUsage: models(36_450), result: '' },
+    ),
+  );
+  assert.deepEqual(out.result?.structured, { status: 'done' });
+  assert.equal(out.result?.isError, false);
+  assert.equal(out.result?.text, 'review done');
+  assert.equal(out.result?.costUsd, 2.92, 'cumulative: not added up');
+  assert.equal(out.result?.durationMs, 175_648 + 15_976 + 4, 'per result: added up');
+  // A later result that carries its own answer wins, as with one result.
+  const later = parseStream(lines({ type: 'result', session_id: 'u', is_error: false, structured_output: { status: 'stop' } }, { type: 'result', session_id: 'u', is_error: false, structured_output: { status: 'done' } }));
+  assert.deepEqual(later.result?.structured, { status: 'done' });
+});

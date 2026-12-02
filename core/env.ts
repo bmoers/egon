@@ -86,7 +86,7 @@ function fixedValues(iso: Isolation): Record<string, string> {
   };
 }
 
-const CLAUDE_VALUES = ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY'];
+const CLAUDE_VALUES = ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS'];
 
 /**
  * Names `env_pass` may not list: the core's own values, the Claude values, and variables that
@@ -140,6 +140,10 @@ export function claudeEnv(
     CLAUDE_CONFIG_DIR: claude.configDir,
     // Neither the owner's memory of the repository nor one the sessions build among themselves.
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+    // A session waits for its subagents and commands instead of sending them to the background.
+    // With a background task, `claude -p` stays open after its answer and ends each further turn
+    // with its own result, the last one without structured_output (live, 2026-12-02).
+    CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
   };
 }
 

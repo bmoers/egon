@@ -238,6 +238,27 @@ function readResult(e: Obj): SessionResult | undefined {
   };
 }
 
+/**
+ * Several results in one process: a session that started a subagent in the background sends its
+ * structured output, and when the subagent ends, Claude Code goes on and sends another result
+ * without it (live, 2026-12-02, egon.works FR 0002: the review counted as Failed, twice). The
+ * answer is the result that carries `structured_output` (the last one that does); modelUsage and
+ * total_cost_usd add up over the process, so the last result has the totals; duration_ms is per
+ * result and adds up; denials from every result count.
+ */
+function mergeResults(before: SessionResult, now: SessionResult): SessionResult {
+  const answered = now.structured !== undefined || before.structured === undefined ? now : before;
+  const duration = (before.durationMs ?? 0) + (now.durationMs ?? 0);
+  return {
+    ...answered,
+    tokens: now.tokens ?? before.tokens,
+    usage: now.usage ?? before.usage,
+    costUsd: now.costUsd ?? before.costUsd,
+    durationMs: before.durationMs === undefined && now.durationMs === undefined ? undefined : duration,
+    denials: [...before.denials, ...now.denials],
+  };
+}
+
 /** Reads the stdout of `--output-format stream-json --verbose`: one JSON event per line. */
 export function parseStream(stdout: string): SessionOutput {
   let init: SessionInit | undefined;
@@ -254,7 +275,10 @@ export function parseStream(stdout: string): SessionOutput {
     }
     if (!isObj(e)) continue;
     if (e['type'] === 'system' && e['subtype'] === 'init') init = readInit(e);
-    if (e['type'] === 'result') result = readResult(e);
+    if (e['type'] === 'result') {
+      const now = readResult(e);
+      if (now) result = result ? mergeResults(result, now) : now;
+    }
     const content = isObj(e['message']) ? e['message']['content'] : undefined;
     if (!Array.isArray(content)) continue;
     for (const item of content.filter(isObj)) {

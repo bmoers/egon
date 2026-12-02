@@ -96,7 +96,7 @@ test("the person's ignore file is the one git setting carried over, into command
   assert.equal(commandEnv(machine, [], iso, {})['GIT_CONFIG_COUNT'], undefined);
 });
 
-test('sessions: the same, plus token, own config dir and no auto memory', () => {
+test('sessions: the same, plus token, own config dir, no auto memory and no background tasks', () => {
   assert.deepEqual(claudeEnv(machine, [], iso, { token: 'tok', configDir: '/repo/.egon/claude' }, { EGON_SESSION: 'build' }), {
     ...BASE,
     EGON_SESSION: 'build',
@@ -104,6 +104,7 @@ test('sessions: the same, plus token, own config dir and no auto memory', () => 
     CLAUDE_CODE_OAUTH_TOKEN: 'tok',
     CLAUDE_CONFIG_DIR: '/repo/.egon/claude',
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+    CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
   });
 });
 
