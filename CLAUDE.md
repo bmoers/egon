@@ -360,6 +360,19 @@ CLI reference):
   `plugin update egon@egon --scope project` ran once per project. Two projects on one machine
   that pin different tags fight over that one registration.
 
+The first real project, egon.works, from the 0.1.2 cache (2026-12-02, Opus for build and
+review, `merge: manual`):
+
+- FR 0001 (check the pages against v0.1.2): build 4 min, review 3.5 min, PR #3, merged by the
+  owner; the next `run` did `post_merge` and `finish`. Until v0.1.3 a run ended there, and the
+  page stood still between stages: it reloaded only on notices.
+- FR 0002 had a `design` field and was not taken (ADR-007, phase 4), while `run` said only
+  "nothing to take"; `egon next` named the reason. `egon validate` flags it only in `ready/`, so
+  an FR checked in `draft/` passes. Since v0.1.3 `run` names every refused FR with why.
+- Until v0.1.3 a session's log was written only after the session ended (the whole stdout at
+  once): nothing could follow it live. Now the core appends the output as it arrives
+  (`onStdout` of the process wrapper).
+
 Notifications on macOS, checked live on 2026-12-02 (macOS 15.7.4, terminal-notifier 3.1.0 from
 Homebrew, signed ad hoc):
 

@@ -6,7 +6,7 @@ A Claude Code plugin that takes feature requests as files from a repository, bui
 them itself, has them reviewed independently and merges them through the rules of `main`. It
 stops only on a stop condition.
 
-Status: v0.1.2, attended, on your own Mac. What this version does and does not do is in
+Status: v0.1.3, attended, on your own Mac. What this version does and does not do is in
 [What's next](docs/whats-next.md).
 
 ## Requirements
@@ -31,7 +31,7 @@ is its own marketplace, `egon`.
    {
      "enabledPlugins": { "egon@egon": true },
      "extraKnownMarketplaces": {
-       "egon": { "source": { "source": "github", "repo": "bmoers/egon", "ref": "v0.1.2" } }
+       "egon": { "source": { "source": "github", "repo": "bmoers/egon", "ref": "v0.1.3" } }
      }
    }
    ```
@@ -47,7 +47,7 @@ is its own marketplace, `egon`.
    settings declare ("Plugin "egon" not found in marketplace "egon"").
 
    ```sh
-   claude plugin marketplace add bmoers/egon@v0.1.2 --scope project
+   claude plugin marketplace add bmoers/egon@v0.1.3 --scope project
    claude plugin install egon@egon --scope project
    ```
 
@@ -74,6 +74,25 @@ first, not the raised one. `marketplace add` with the new tag points the registr
 `plugin update` installs it. Claude Code installs only a changed `version` from
 `.claude-plugin/plugin.json`, so every tag carries a new version. `egon doctor` reports an
 error while the running version does not match the pin.
+
+## Run
+
+In a terminal of your own, at the root of the repository, not inside Claude Code:
+
+```sh
+egon run
+```
+
+`egon` is a small shortcut that `/egon:setup` puts into `~/.local/bin`: it finds the version the
+repository pins, in every repository and after every release (without it: `/egon:run` shows the
+full path). The run works through the FRs in `ready/` one by one; when nothing is left, or an FR
+waits for an approval or a merge, it waits and looks at GitHub again every two minutes. It ends
+when the queue halts, when an FR fails, or with Ctrl-C; `egon run --once` or `watch: false` in
+`.claude/egon.local.md` ends it instead of waiting.
+
+While it runs, its local page shows every FR with a link to its file, the session that works on
+it with model, effort and its last action, and any question; it reloads by itself. In another
+terminal, `egon watch` follows a session step by step, and `egon status` shows where egon stands.
 
 ## For projects: approvals by code owners
 

@@ -1,18 +1,19 @@
 # What's next
 
 As of 2026-12-02. egon is at the end of phase 1 (attended, serial); v0.1.1 is the first public
-release, v0.1.2 the current one. The concept, its review and the decisions up to 2026-12-01 were worked out in an
-earlier private history; the decisions themselves are in the [ADRs](architecture/README.md), the
+release, v0.1.3 the current one. The concept, its review and the decisions up to 2026-12-01 were
+worked out in an earlier private history; the decisions themselves are in the [ADRs](architecture/README.md), the
 facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 
 ---
 
 ## 1. Where things stand
 
-### What v0.1.2 does
+### What v0.1.3 does
 
 - **The core** (`bin/egon`, TypeScript on Node ≥ 22.18, no build step, one vendored dependency):
-  `run` (the loop without a model), `status`, `resume`, `doctor`, and the steps it is made of:
+  `run` (the loop without a model), `status`, `watch`, `resume`, `doctor`, and the steps it is
+  made of:
   `validate`, `next`, `reserve`, `block`, `finish`, `brief`, `exec`, `scope`, `weakening`,
   `verify`, `finalize`, `merge-gate`, `merge`; `notify-test`, `telegram link`,
   `app-key import`.
@@ -37,6 +38,15 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 - **Identity** `user` (the owner's `gh` login) or `app` (a GitHub App: JWT in memory,
   installation token per repository; `doctor` checks app, key fingerprint, installation,
   permissions and the CI logs).
+- **Watching** (ADR-002 §2.3, v0.1.3): where nothing is left to do, or an FR waits for an
+  approval or a merge, `run` waits and looks at GitHub every two minutes instead of ending; it
+  ends on a halt, on `Failed` and with Ctrl-C. `watch: false` or `egon run --once` end it. An
+  FR in `ready/` that egon does not take is named with why.
+- **Following a run:** the local page shows each FR with a link to its file on GitHub, the
+  session that runs now (model, effort, last action) and whether the run watches, and reloads
+  when the run state changes; sessions write their log while they run, and `egon watch`
+  follows one in a terminal. The shortcut `egon` in `~/.local/bin` (`/egon:setup` installs it)
+  starts the pinned version.
 - **Questions and channels** (ADR-008): a session asks, the core reaches the person and resumes
   the same session with the answer. Channels `local` (a page on 127.0.0.1 on the design system,
   with desktop notifications; a notifier that fails is reported, and `auto` falls back from
@@ -84,18 +94,17 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
 
 ### Open on the dashboard
 
-The local page leaves out what the run state does not hold yet. Four FRs describe the next
+The local page leaves out what the run state does not hold yet. Three FRs describe the next
 steps; they stay in `docs/features/draft/` until egon has built FRs on its first real project:
 
-| Missing                               | Today                                        | Way                                                       |
-| ------------------------------------- | -------------------------------------------- | --------------------------------------------------------- |
-| Next step of a `blocked` FR           | only the badge and the PR; the notice has it | FR 0001: `stop` with `needed` and the PR in `FrState`     |
-| Link of the FR ID to its file         | the ID without a link                        | FR 0002: `path` in `FrState`, a link to `blob/<baseSha>/` |
-| Notices of earlier runs               | only those of this run                       | FR 0003: read from `events.jsonl` at the start            |
-| A question's context as one long line | the `pre` scrolls sideways                   | FR 0004: an egon-specific rule after `bundle.css`         |
+| Missing                               | Today                                        | Way                                                   |
+| ------------------------------------- | -------------------------------------------- | ----------------------------------------------------- |
+| Next step of a `blocked` FR           | only the badge and the PR; the notice has it | FR 0001: `stop` with `needed` and the PR in `FrState` |
+| Notices of earlier runs               | only those of this run                       | FR 0003: read from `events.jsonl` at the start        |
+| A question's context as one long line | the `pre` scrolls sideways                   | FR 0004: an egon-specific rule after `bundle.css`     |
 
-Closed without an FR (Boris, 2026-12-01): a run state "waiting" (the page lives only while
-`egon run` runs, so "Running" is right) and a hint per option (it would need the sessions'
+The link of the FR ID to its file (draft FR 0002) came with v0.1.3, built by hand on request.
+Closed without an FR (Boris, 2026-12-01): a hint per option (it would need the sessions'
 schema, the `build` skill and Telegram, so a decision on ADR-008). There is deliberately no
 approve or reject on the page: egon never approves.
 
