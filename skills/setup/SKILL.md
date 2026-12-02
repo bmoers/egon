@@ -63,6 +63,11 @@ propose each fix, and you carry out a fix only after the person said yes to exac
      for the profile apply: working tree only, the person commits through a pull request.
      Check the result with `${CLAUDE_PLUGIN_ROOT}/bin/egon validate .claude/egon.md` and, for a
      moved FR, `${CLAUDE_PLUGIN_ROOT}/bin/egon validate <its path>`.
+   - **FR folders,** when doctor reports `fr folders`: git keeps no empty folder, so `ready/`
+     would vanish from every checkout once egon moved its last FR, and nobody could put an FR
+     into it. After a yes, create the empty `.gitkeep` files doctor names (`draft/` and
+     `ready/`, and their area folders) in the working tree, for the same pull request as the
+     profile or one of their own. A new area gets its two as well.
    - **CODEOWNERS:** when doctor reports `codeowners`, propose the lines for the agent
      configuration in `.github/CODEOWNERS` of the working tree, with the owner the person
      names, for the same pull request as the profile:

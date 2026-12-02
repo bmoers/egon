@@ -15,9 +15,11 @@ import { originRepoName, type RepoName } from './github/client.ts';
 import { connect, usesApp } from './github/identity.ts';
 import { loadLocal, readClaudeToken, tokenExpiry, LOCAL_PATH, CLAUDE_TOKEN_SERVICE, TELEGRAM_TOKEN_SERVICE, type LocalSettings, type NotifyMethod, type TelegramSettings } from './local.ts';
 import { findOnPath, LSREGISTER, resolveNotifier } from './local-channel.ts';
+import { keeperPaths } from './fr.ts';
 import { PROFILE_PATH, type Profile } from './profile.ts';
 import { loadBaseProfile, readAtRef, locateRepo, type Repo } from './repo.ts';
 import { readHalt, readLock } from './runstate.ts';
+import { loadTree } from './store.ts';
 import { claudeArgs, parseStream, sessionConfigDir, sessionSettings, unexpectedLoad } from './sessions.ts';
 import { botApi, telegramAccount, type BotApi } from './telegram.ts';
 import { Keychain } from './wrap/keychain.ts';
@@ -121,6 +123,25 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
       add({ area: 'areas', level: 'ok', detail: `${profile.areas.join(', ')}: FRs in draft/ and ready/ lie in one of them; a new module is a line in areas` });
     }
   });
+
+  if (profile) {
+    const p: Profile = profile;
+    await guard('fr folders', async () => {
+      const tree = await loadTree(ctx, r, `origin/${p.base}`);
+      const needed = keeperPaths(p);
+      const missing = needed.filter((path) => !tree.files.has(path));
+      add(
+        missing.length === 0
+          ? { area: 'fr folders', level: 'ok', detail: `the ${needed.length} folders for people's FRs keep a .gitkeep` }
+          : {
+              area: 'fr folders',
+              level: 'warn',
+              detail: `missing on origin/${p.base}: ${missing.join(', ')}; without it a folder vanishes once it is empty, and nobody can put an FR into it`,
+              fix: 'add these empty files through a pull request; /egon:setup does it',
+            },
+      );
+    });
+  }
 
   let local: LocalSettings | undefined;
   await guard('local settings', async () => {

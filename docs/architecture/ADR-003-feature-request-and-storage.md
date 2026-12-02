@@ -34,6 +34,12 @@ first client project
 wants them. Without them, evidence goes in the PR description, in the review comment on the PR
 and in the FR's notes.
 
+The folders people put FRs into, `draft/` and `ready/` and with `areas` their area folders, keep
+an empty `.gitkeep` (Boris, 2026-12-02): git keeps no empty folder, so once egon moved the last
+FR out of `ready/`, the folder would vanish from every checkout and nobody could put an FR into
+it. Only `.md` files are FRs; the core never moves or removes a `.gitkeep`. `/egon:setup`
+creates them, and `egon doctor` warns when one is missing on the base.
+
 ### 2.2 Profile
 
 `.claude/egon.md` in the repo: YAML front matter for the values, text for project-specific
