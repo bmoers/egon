@@ -1,7 +1,7 @@
 # What's next
 
 As of 2026-12-02. egon is at the end of phase 1 (attended, serial); v0.1.1 is the first public
-release, v0.1.5 the current one. The concept, its review and the decisions up to 2026-12-01 were
+release, v0.1.6 the current one. The concept, its review and the decisions up to 2026-12-01 were
 worked out in an earlier private history; the decisions themselves are in the [ADRs](architecture/README.md), the
 facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 
@@ -9,7 +9,7 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 
 ## 1. Where things stand
 
-### What v0.1.5 does
+### What v0.1.6 does
 
 - **The core** (`bin/egon`, TypeScript on Node ≥ 22.18, no build step, one vendored dependency):
   `run` (the loop without a model), `status`, `watch`, `resume`, `doctor`, and the steps it is
@@ -164,7 +164,8 @@ The core, the three sessions, the channels `local` and `telegram`, `identity: us
   `v0.1.1`; profile with the target models), `egon doctor` without an error. The site's pages
   are checked against `v0.1.1`. FR 0001 is merged; FR 0002 failed in review on v0.1.3 (several
   results, see above), went through review on v0.1.4 (PR #9), then failed on the false conflict
-  in the FR folder (see above), and goes on with `egon resume 0002` once the pin is at v0.1.5.
+  in the FR folder (see above); resumed on v0.1.5, it caught up with `main` without a conflict
+  and went to review again.
 - **Then the first client project:** `identity: app`, because waiting for a code owner's
   approval needs a pull request that is not the owner's own (GitHub does not let anyone approve
   their own); the ruleset with `dismiss_stale_reviews_on_push: true`, without which egon refuses

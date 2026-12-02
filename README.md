@@ -6,7 +6,7 @@ A Claude Code plugin that takes feature requests as files from a repository, bui
 them itself, has them reviewed independently and merges them through the rules of `main`. It
 stops only on a stop condition.
 
-Status: v0.1.5, attended, on your own Mac. What this version does and does not do is in
+Status: v0.1.6, attended, on your own Mac. What this version does and does not do is in
 [What's next](docs/whats-next.md).
 
 ## Requirements
@@ -31,7 +31,7 @@ is its own marketplace, `egon`.
    {
      "enabledPlugins": { "egon@egon": true },
      "extraKnownMarketplaces": {
-       "egon": { "source": { "source": "github", "repo": "bmoers/egon", "ref": "v0.1.5" } }
+       "egon": { "source": { "source": "github", "repo": "bmoers/egon", "ref": "v0.1.6" } }
      }
    }
    ```
@@ -47,7 +47,7 @@ is its own marketplace, `egon`.
    settings declare ("Plugin "egon" not found in marketplace "egon"").
 
    ```sh
-   claude plugin marketplace add bmoers/egon@v0.1.5 --scope project
+   claude plugin marketplace add bmoers/egon@v0.1.6 --scope project
    claude plugin install egon@egon --scope project
    ```
 
