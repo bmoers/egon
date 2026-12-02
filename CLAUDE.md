@@ -372,6 +372,16 @@ review, `merge: manual`):
 - Until v0.1.3 a session's log was written only after the session ended (the whole stdout at
   once): nothing could follow it live. Now the core appends the output as it arrives
   (`onStdout` of the process wrapper).
+- Until v0.1.3 the core handled no signal: Ctrl-C ended Node at once, no `finally` ran, the lock
+  stayed, and a running Claude session lived on in its own process group (`killAll` existed but
+  nothing called it). With watching, Ctrl-C is the normal end of a run; now SIGINT and SIGTERM
+  end every process group egon started, `run` removes its watch file and its own lock, and the
+  process exits with 130 or 143 (checked live in the sandbox, 2026-12-02).
+- v0.1.3 from the working tree in the sandbox (2026-12-02, FR 0002, Sonnet): the page showed the
+  FR link, the build session with its effort and `egon watch 0002`; `egon watch` followed build
+  and review live, `/code-review` and `/security-review` included; after the merge by the app
+  (PR #35) the run watched, the page and `egon status` said so, and the second look sent no
+  notice again.
 
 Notifications on macOS, checked live on 2026-12-02 (macOS 15.7.4, terminal-notifier 3.1.0 from
 Homebrew, signed ad hoc):

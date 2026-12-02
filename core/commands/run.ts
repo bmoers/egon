@@ -16,7 +16,8 @@ import { loadLocal, type LocalSettings } from '../local.ts';
 import { LocalChannel } from '../local-channel.ts';
 import { loadBaseProfile, type Repo, locateRepo } from '../repo.ts';
 import { defaultDeps, runQueue, staleLock } from '../run.ts';
-import { processAlive, withLock } from '../runstate.ts';
+import { clearWatch, processAlive, releaseOwnLock, withLock } from '../runstate.ts';
+import { onShutdown } from '../shutdown.ts';
 import { openTelegram } from '../telegram.ts';
 import { Keychain } from '../wrap/keychain.ts';
 
@@ -49,6 +50,11 @@ export const run: Command = {
     }
     // A missing token or a wrong bot stops the run before it starts, not at the first question.
     if (settings.telegram) channels.push(await openTelegram(ctx, repo, settings.telegram, m, new Keychain(ctx.config.env)));
+    // Ctrl-C is how a watching run ends: no watch and no lock of this process stay behind.
+    onShutdown(() => {
+      clearWatch(repo);
+      releaseOwnLock(repo);
+    });
     try {
       const result = await withLock(repo, 'run', ctx.now(), async () => {
         if (local) {

@@ -46,7 +46,8 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   session that runs now (model, effort, last action) and whether the run watches, and reloads
   when the run state changes; sessions write their log while they run, and `egon watch`
   follows one in a terminal. The shortcut `egon` in `~/.local/bin` (`/egon:setup` installs it)
-  starts the pinned version.
+  starts the pinned version. Ctrl-C ends a run cleanly: the sessions it started end too, and
+  no lock or watch file stays behind.
 - **Questions and channels** (ADR-008): a session asks, the core reaches the person and resumes
   the same session with the answer. Channels `local` (a page on 127.0.0.1 on the design system,
   with desktop notifications; a notifier that fails is reported, and `auto` falls back from

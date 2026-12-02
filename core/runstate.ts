@@ -67,6 +67,11 @@ export function acquireLock(repo: Repo, command: string, now: Date): () => void 
   throw new Failure(`cannot take the lock ${path}`);
 }
 
+/** Removes the lock when this process holds it: on Ctrl-C, where no finally runs. */
+export function releaseOwnLock(repo: Repo): void {
+  if (readLock(repo)?.pid === process.pid) unlinkSync(join(repo.stateDir, 'lock'));
+}
+
 /** Runs `work` while holding the lock. */
 export async function withLock<T>(repo: Repo, command: string, now: Date, work: () => Promise<T>): Promise<T> {
   const release = acquireLock(repo, command, now);

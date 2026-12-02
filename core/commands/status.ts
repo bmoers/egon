@@ -9,7 +9,7 @@ import type { Command } from '../cli.ts';
 import { EXIT } from '../errors.ts';
 import { locateRepo } from '../repo.ts';
 import { frStates } from '../run.ts';
-import { readHalt, readLock, readWatch } from '../runstate.ts';
+import { processAlive, readHalt, readLock, readWatch } from '../runstate.ts';
 import type { FrState } from '../state.ts';
 
 function frLines(s: FrState): string[] {
@@ -34,15 +34,17 @@ export const status: Command = {
     const lock = readLock(repo);
     const halt = readHalt(repo);
     const base = readBaseVerify(repo);
-    // A watch file without the lock is left over from a run that was killed: not watching.
-    const watch = lock ? readWatch(repo) : undefined;
+    // A lock whose process is gone (killed, or a version before 0.1.3 stopped with Ctrl-C) holds
+    // nothing: the next run takes it over. Its watch file is left over too: not watching.
+    const alive = lock !== undefined && processAlive(lock.pid);
+    const watch = alive ? readWatch(repo) : undefined;
     const frs = frStates(repo).filter((s) => s.status !== 'complete');
     if (flags['json'] === true) {
       ctx.out.print(JSON.stringify({ lock, halt, watch, baseVerify: base, frs }, null, 2));
       return EXIT.ok;
     }
     const lines = [
-      `lock: ${lock ? `'${lock.command}', pid ${lock.pid}, since ${lock.since}` : 'free'}`,
+      `lock: ${lock ? `'${lock.command}', pid ${lock.pid}, since ${lock.since}${alive ? '' : '; that process is gone, the next run takes the lock over'}` : 'free'}`,
       `halt: ${halt ? `since ${halt.at}: ${halt.reason} (egon resume)` : 'none'}`,
       ...(watch ? [`watching since ${watch.since}: ${watch.message}; next look ${watch.next}`] : []),
       `verify on the base: ${base ? `${base.sha.slice(0, 7)} ${base.ok ? 'green' : `red (${base.ended}), ${base.log}`}` : 'not run yet'}`,
