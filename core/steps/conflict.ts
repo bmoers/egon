@@ -14,9 +14,49 @@ import type { Ctx } from '../context.ts';
 import { Failure } from '../errors.ts';
 import type { PendingConflict, ResolvedConflict } from '../state.ts';
 
+/** `directoryRenames: false`: merged without git's detection of renamed folders (see below). */
 export type MergeStart =
-  | { readonly kind: 'merged' }
-  | { readonly kind: 'conflict'; readonly base: string; readonly head: string; readonly files: readonly string[] };
+  | { readonly kind: 'merged'; readonly directoryRenames: boolean }
+  | { readonly kind: 'conflict'; readonly base: string; readonly head: string; readonly files: readonly string[]; readonly directoryRenames: boolean }
+  /** A folder taken as renamed in the FR folder and in the code at once; nothing was merged. */
+  | { readonly kind: 'renamed'; readonly frFolder: readonly string[]; readonly code: readonly string[] };
+
+/**
+ * git takes a folder emptied on one side as renamed to where its files went, and by default
+ * reports a conflict for a file the other side added there (merge.directoryRenames). In the
+ * code that is a real question for the session. In the FR folder it is a false one: when
+ * finalize moves the last FR out of `ready/`, a new FR the base added to `ready/` would belong
+ * in `done/` (live, egon.works FR 0002, 2026-12-02). So the core merges with git's default, and
+ * without the detection only when the FR folder conflicts with it and not without it. The merge
+ * and the expected tree of `resolutionProblem` must see the same rules.
+ */
+const NO_DIRECTORY_RENAMES = ['-c', 'merge.directoryRenames=false'] as const;
+const renameRules = (directoryRenames: boolean): readonly string[] => (directoryRenames ? [] : NO_DIRECTORY_RENAMES);
+
+/** The paths a merge of `base` into HEAD would leave in conflict; the worktree stays as it is. */
+async function dryRun(ctx: Ctx, worktree: string, base: string, directoryRenames: boolean): Promise<string[]> {
+  const r = await ctx.git.run([...renameRules(directoryRenames), 'merge-tree', '--write-tree', '--name-only', '-z', 'HEAD', base], { cwd: worktree });
+  if (r.code !== 0 && r.code !== 1) throw new Failure(`git merge-tree failed: ${r.stderr.trim()}`);
+  // <tree>NUL, then one path per NUL, then an empty field before git's messages.
+  const fields = r.stdout.split('\0');
+  const end = fields.indexOf('', 1);
+  return fields.slice(1, end === -1 ? fields.length : end);
+}
+
+/**
+ * Whether to merge with git's detection of renamed folders: yes, unless the FR folder conflicts
+ * only because of it. `renamed` when that detection finds conflicts in the code as well, which
+ * a merge without it would drop.
+ */
+async function renameDetection(ctx: Ctx, worktree: string, base: string, features: string): Promise<boolean | { frFolder: string[]; code: string[] }> {
+  const inFrFolder = (f: string) => f.startsWith(`${features}/`);
+  const withIt = await dryRun(ctx, worktree, base, true);
+  if (!withIt.some(inFrFolder)) return true;
+  const without = await dryRun(ctx, worktree, base, false);
+  if (without.some(inFrFolder)) return true; // a real conflict in the FR folder
+  const code = withIt.filter((f) => !inFrFolder(f) && !without.includes(f));
+  return code.length > 0 ? { frFolder: withIt.filter(inFrFolder), code } : false;
+}
 
 /** Lines that open, split or close a conflict; `=======` is left out, Markdown uses it. */
 const MARKER = /^(<{7}|\|{7}|>{7})( |$)/m;
@@ -26,16 +66,19 @@ async function lines(ctx: Ctx, worktree: string, args: readonly string[]): Promi
 }
 
 /** Merges `base` into the worktree's branch; on a conflict the merge stays open. */
-export async function startMerge(ctx: Ctx, worktree: string, base: string, message: string): Promise<MergeStart> {
+export async function startMerge(ctx: Ctx, worktree: string, base: string, message: string, features: string): Promise<MergeStart> {
+  const detection = await renameDetection(ctx, worktree, base, features);
+  if (typeof detection === 'object') return { kind: 'renamed', ...detection };
+  const directoryRenames = detection;
   const before = await head(ctx, worktree);
-  const r = await ctx.git.run(['merge', '--no-ff', '--no-edit', '-m', message, base], { cwd: worktree });
-  if (r.code === 0) return { kind: 'merged' };
+  const r = await ctx.git.run([...renameRules(directoryRenames), 'merge', '--no-ff', '--no-edit', '-m', message, base], { cwd: worktree });
+  if (r.code === 0) return { kind: 'merged', directoryRenames };
   const files = await lines(ctx, worktree, ['diff', '--name-only', '-z', '--diff-filter=U']);
   if (files.length === 0) {
     await ctx.git.run(['merge', '--abort'], { cwd: worktree });
     throw new Failure(`merging ${base.slice(0, 7)} failed without a conflict: ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ')}`);
   }
-  return { kind: 'conflict', base, head: before, files };
+  return { kind: 'conflict', base, head: before, files, directoryRenames };
 }
 
 /** Why the session's resolution does not hold, or undefined when it does. */
@@ -50,7 +93,7 @@ export async function resolutionProblem(ctx: Ctx, worktree: string, c: PendingCo
   if (!merge) return `no commit with exactly the parents ${c.head.slice(0, 7)} and ${c.base.slice(0, 7)} in the history of HEAD`;
 
   // What git would merge on its own; the merge commit may differ only where it could not.
-  const tree = await ctx.git.run(['merge-tree', '--write-tree', c.head, c.base], { cwd });
+  const tree = await ctx.git.run([...renameRules(c.directoryRenames !== false), 'merge-tree', '--write-tree', c.head, c.base], { cwd });
   if (tree.code !== 0 && tree.code !== 1) throw new Failure(`git merge-tree failed: ${tree.stderr.trim()}`);
   const expected = tree.stdout.split('\n')[0]?.trim() ?? '';
   const changed = await lines(ctx, cwd, ['diff', '--name-only', '-z', '--no-renames', expected, `${merge}^{tree}`]);

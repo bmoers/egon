@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readFrState } from '../core/state.ts';
-import { profileText } from './helpers/fr.ts';
+import { frText, profileText } from './helpers/fr.ts';
 import { makeWorld, REVIEW_CLEAN, VERIFY, type SessionCall, type World } from './helpers/run-world.ts';
 
 /** A run that ends waiting for a code owner, with the PR open; then the base changes src/a.ts. */
@@ -148,6 +148,76 @@ test('a conflict in the FR folder is Failed: those files are not a session\'s', 
   assert.match(r.message, /conflicts in the FR folder \(docs\/features\/done\/0001-a-small-feature\.md\); a person resolves it/);
   const worktree = readFrState(w.r, '0001')?.worktree ?? '';
   assert.equal(await merging(w, worktree), false, 'the merge is aborted');
+});
+
+test('the FR branch moved the last FR out of ready/, the base adds one there: no conflict, the new one stays in ready/', async (t) => {
+  // git sees ready/ emptied on one side as ready/ renamed to done/ and, by default, reports a
+  // conflict for the file the other side added there (merge.directoryRenames; live, 2026-12-02).
+  const next = frText({ id: '0002', frontmatter: 'design: docs/design/x.md' }); // in ready/, never taken
+  const { w, pr } = await conflicted(t, profileText(VERIFY), { 'docs/features/ready/0002-a-small-feature.md': next });
+  const r = await w.run();
+  assert.equal(r.end, 'idle', r.message);
+  assert.equal(pr.state, 'MERGED');
+  assert.doesNotMatch(events(w), /"event":"conflict"/);
+  assert.match(events(w), /"event":"caught-up"[^\n]*\(without detection of renamed folders: the FR folder\)/);
+  const files = (await w.fake.git.out(['ls-tree', '-r', '--name-only', 'main', 'docs/features'], { cwd: w.repo.origin })).split('\n');
+  assert.deepEqual(files.filter((f) => f !== ''), ['docs/features/done/0001-a-small-feature.md', 'docs/features/ready/0002-a-small-feature.md']);
+});
+
+test('that false conflict in the FR folder and a real one in the code: a conflict round, its merge commit checked under the same rules', async (t) => {
+  const next = frText({ id: '0002', frontmatter: 'design: docs/design/x.md' });
+  const { w, pr } = await conflicted(t, profileText(VERIFY), { 'src/a.ts': 'export const a = 2;\n', 'docs/features/ready/0002-a-small-feature.md': next });
+  w.script = script(w, (s) => commitMerge(w, s.cwd, { 'src/a.ts': 'export const a = 3;\n' }));
+  const r = await w.run();
+  assert.equal(r.end, 'idle', r.message);
+  assert.equal(pr.state, 'MERGED');
+  assert.equal(readFrState(w.r, '0001')?.fixRound, 1, 'one round: the merge commit held');
+  assert.match(events(w), /"event":"conflict","fr":"0001","detail":"origin\/main at [0-9a-f]{7}: src\/a\.ts"/);
+  const files = await w.fake.git.out(['ls-tree', '-r', '--name-only', 'main', 'docs/features'], { cwd: w.repo.origin });
+  assert.match(files, /^docs\/features\/ready\/0002-a-small-feature\.md$/m);
+});
+
+/** The FR renames src/x/ to src/y/ and waits for a code owner; then the base changes. */
+async function renamed(t: TestContext, baseFiles: Record<string, string>) {
+  const w = await makeWorld(t, {
+    frs: { 'docs/features/ready/0001-a-small-feature.md': frText(), 'src/x/one.ts': 'export const one = 1;\n', 'src/x/two.ts': 'export const two = 2;\n' },
+  });
+  w.fake.newPrReview = 'REVIEW_REQUIRED';
+  w.script = async (s) => {
+    if (s.kind === 'review') return REVIEW_CLEAN;
+    await w.build(s.cwd);
+    await git(w, s.cwd, ['mv', 'src/x', 'src/y']);
+    await git(w, s.cwd, ['commit', '--quiet', '-m', 'refactor: x is y']);
+    return { status: 'done', summary: 'a' };
+  };
+  assert.equal((await w.run()).end, 'waiting_approval');
+  await w.pushToBase(baseFiles, 'feat(x): c');
+  const pr = w.fake.prs[0];
+  assert.ok(pr);
+  pr.reviewDecision = 'APPROVED';
+  return { w, pr };
+}
+
+test('a folder the FR renamed in the code keeps git\'s detection: the base\'s new file there is a conflict round', async (t) => {
+  const { w, pr } = await renamed(t, { 'src/x/c.ts': 'export const c = 1;\n' });
+  w.script = script(w, (s) => commitMerge(w, s.cwd, {}));
+  const r = await w.run();
+  assert.equal(r.end, 'idle', r.message);
+  assert.equal(pr.state, 'MERGED');
+  assert.match(events(w), /"event":"conflict","fr":"0001","detail":"origin\/main at [0-9a-f]{7}: src\/y\/c\.ts"/);
+  const files = await w.fake.git.out(['ls-tree', '-r', '--name-only', 'main', 'src'], { cwd: w.repo.origin });
+  assert.match(files, /^src\/y\/c\.ts$/m);
+  assert.doesNotMatch(files, /^src\/x\//m);
+});
+
+test('a folder taken as renamed in the FR folder and in the code at once: Failed, nothing merged without the code\'s conflict', async (t) => {
+  const next = frText({ id: '0002', frontmatter: 'design: docs/design/x.md' });
+  const { w } = await renamed(t, { 'src/x/c.ts': 'export const c = 1;\n', 'docs/features/ready/0002-a-small-feature.md': next });
+  const r = await w.run();
+  assert.equal(r.end, 'failed');
+  assert.match(r.message, /git takes a folder as renamed in the FR folder \(docs\/features\/done\/0002-a-small-feature\.md\) and in the code \(src\/y\/c\.ts\); a person resolves it/);
+  const worktree = readFrState(w.r, '0001')?.worktree ?? '';
+  assert.equal(await merging(w, worktree), false, 'no merge is left open');
 });
 
 test('fix rounds used up with a conflict: the merge is aborted, stop 7 names the files', async (t) => {

@@ -397,6 +397,23 @@ review, `merge: manual`):
   `duration_ms` per result (docs: "read the latest result … not sum"). Since v0.1.4 the core
   sets the variable for every session and, should several results come anyway, takes the
   answer from the last one with `structured_output` and the totals from the last one.
+- On v0.1.4 the review of FR 0002 ran with one result and ended `done`; the core opened PR #9.
+  Catching up with `main` then failed with "conflicts in the FR folder
+  (docs/features/done/0003-…)", a conflict that does not exist. Finalize had moved the last FR
+  out of `ready/`, and `main` had added FR 0003 there. merge-ort (git 2.56.0) takes a folder
+  emptied on one side as renamed to where its files went, wants the file the other side added
+  there in `done/`, and with the default `merge.directoryRenames=conflict` reports
+  "CONFLICT (file location)"; `git merge-tree --write-tree` does the same. GitHub called the
+  PR `MERGEABLE`. With `-c merge.directoryRenames=false` the merge is clean and `ready/0003`
+  stays; `merge-tree` reads the setting too. In the code the detection is useful: a file the
+  base adds to a folder the FR renamed becomes a conflict; without it, the file stays in the old
+  folder and no diff shows it. Since v0.1.5 (Boris, 2026-12-02) the core merges with git's
+  default and leaves the detection out only when the FR folder conflicts through it alone (two
+  dry runs of `merge-tree --write-tree --name-only -z`: `<tree>NUL`, one path per NUL, an empty
+  field, then git's messages). If the detection also finds a conflict in the code, the FR is
+  `Failed`. A conflict round records the rule, so `resolutionProblem` computes the same tree.
+  A folder whose files went to several places ("CONFLICT (directory rename split)", seen in a
+  test) ends `git merge` with exit 1 and no unmerged path; the core fails that merge as before.
 
 Notifications on macOS, checked live on 2026-12-02 (macOS 15.7.4, terminal-notifier 3.1.0 from
 Homebrew, signed ad hoc):

@@ -112,7 +112,11 @@ as checked.
 - Lockfiles from `lockfiles` are never resolved by hand: the base's version, then `exec setup`
   regenerates them.
 - A conflict in the FR folder stays `Failed` with a notice: these files belong to the core and
-  the owner, not to a session.
+  the owner, not to a session. A status move can look to git like a renamed folder (`ready/`
+  emptied on the branch, a new FR added there on the base). When the FR folder conflicts only
+  through git's detection of renamed folders, the core merges without it. When that detection
+  also finds a conflict in the code, which a merge without it would drop, the FR is `Failed`
+  as well (Boris, 2026-12-02).
 - After a conflict round, the brief of the review names the conflict files and the base commits
   that changed them; the review checks that the intent of the base is kept there.
 - The rounds count toward `fix_rounds`; after that, stop condition 7 with the conflict files.

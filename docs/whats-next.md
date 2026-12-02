@@ -34,7 +34,9 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 - **Merge** (ADR-006): the merge gate with code PRs and blocking PRs; squash with
   `--match-head-commit`, never `--admin`; `merge: auto` only on a protected base with a required
   check and the dismissal of stale approvals; `merge: manual` stops before the merge; a conflict
-  when catching up with the base is a fix round with a strict check of the merge commit; paths
+  when catching up with the base is a fix round with a strict check of the merge commit (the FR
+  folder without git's detection of renamed folders, which took FRs moving from `ready/` to
+  `done/` for one); paths
   under CODEOWNERS wait for a code owner's approval, which egon requests again after a dismissal.
 - **Identity** `user` (the owner's `gh` login) or `app` (a GitHub App: JWT in memory,
   installation token per repository; `doctor` checks app, key fingerprint, installation,
@@ -83,6 +85,10 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   session gave its status before the subagent ended, and `claude -p` went on with further
   results without one, so FR 0002 on egon.works failed twice in review. Since v0.1.4 sessions
   run subagents in the foreground, and the core reads several results correctly.
+- Catching up with the base reported a conflict in the FR folder that did not exist: the FR
+  branch had moved the last FR out of `ready/`, the base had added a new one there, and git took
+  the emptied folder as renamed to `done/`. Since v0.1.5 the core leaves that detection out where
+  only the FR folder conflicts through it; in the code it stays.
 
 ### Not yet
 
@@ -152,7 +158,8 @@ The core, the three sessions, the channels `local` and `telegram`, `identity: us
   build, tests of the built pages and drift against `v0.1.1`; ruleset; the app installed; pin
   `v0.1.1`; profile with the target models), `egon doctor` without an error. The site's pages
   are checked against `v0.1.1`. FR 0001 is merged; FR 0002 failed in review on v0.1.3 (several
-  results, see above) and goes on with `egon resume 0002` once the pin is at v0.1.4.
+  results, see above), went through review on v0.1.4 (PR #9), then failed on the false conflict
+  in the FR folder (see above), and goes on with `egon resume 0002` once the pin is at v0.1.5.
 - **Then the first client project:** `identity: app`, because waiting for a code owner's
   approval needs a pull request that is not the owner's own (GitHub does not let anyone approve
   their own); the ruleset with `dismiss_stale_reviews_on_push: true`, without which egon refuses

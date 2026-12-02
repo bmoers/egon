@@ -690,16 +690,21 @@ async function catchUp(run: Run, frc: FrContext): Promise<Driven | 'again'> {
   const state = readFrState(repo, frc.id) as FrState;
   const message = `chore: merge ${frc.profile.base} into fr/${frc.id}`;
   const base = (await ctx.git.out(['rev-parse', frc.baseRef], { cwd: frc.worktree })).trim();
-  const merged = await startMerge(ctx, frc.worktree, base, message);
+  const merged = await startMerge(ctx, frc.worktree, base, message, frc.profile.paths.features);
+  const at = `${frc.baseRef} at ${base.slice(0, 7)}`;
+  if (merged.kind === 'renamed') {
+    return fail(run, frc.id, `merging ${at}: git takes a folder as renamed in the FR folder (${merged.frFolder.join(', ')}) and in the code (${merged.code.join(', ')}); a person resolves it, a merge without that detection would drop the code's conflict`);
+  }
   if (merged.kind === 'merged') {
-    appendEvent(repo, ctx.now(), { event: 'caught-up', fr: frc.id, detail: `${frc.baseRef} at ${base.slice(0, 7)}: ${message}` });
+    const rules = merged.directoryRenames ? '' : ' (without detection of renamed folders: the FR folder)';
+    appendEvent(repo, ctx.now(), { event: 'caught-up', fr: frc.id, detail: `${at}: ${message}${rules}` });
     return 'again';
   }
   const abort = () => ctx.git.run(['merge', '--abort'], { cwd: frc.worktree });
   const inFrFolder = merged.files.filter((f) => f.startsWith(`${frc.profile.paths.features}/`));
   if (inFrFolder.length > 0) {
     await abort();
-    return fail(run, frc.id, `merging ${frc.baseRef} at ${base.slice(0, 7)} conflicts in the FR folder (${inFrFolder.join(', ')}); a person resolves it, the FR files are not a session's`);
+    return fail(run, frc.id, `merging ${at} conflicts in the FR folder (${inFrFolder.join(', ')}); a person resolves it, the FR files are not a session's`);
   }
   const lockfiles = merged.files.filter((f) => frc.profile.lockfiles.includes(f));
   const round = { findings: [], scope: [], quoted: [], conflict: { base, files: merged.files, lockfiles, ...(state.conflictLost ? { lost: state.conflictLost } : {}) } };
@@ -709,9 +714,10 @@ async function catchUp(run: Run, frc: FrContext): Promise<Driven | 'again'> {
   }
   updateFrState(repo, frc.id, (s) => {
     const { conflictLost: _told, ...rest } = s;
-    return { ...rest, conflict: { base, head: merged.head, files: merged.files, at: ctx.now().toISOString() } };
+    const rules = merged.directoryRenames ? {} : { directoryRenames: false as const };
+    return { ...rest, conflict: { base, head: merged.head, files: merged.files, at: ctx.now().toISOString(), ...rules } };
   });
-  appendEvent(repo, ctx.now(), { event: 'conflict', fr: frc.id, detail: `${frc.baseRef} at ${base.slice(0, 7)}: ${merged.files.join(', ')}` });
+  appendEvent(repo, ctx.now(), { event: 'conflict', fr: frc.id, detail: `${at}: ${merged.files.join(', ')}` });
   return fixRound(run, frc, state, round);
 }
 

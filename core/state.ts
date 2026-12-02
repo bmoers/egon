@@ -132,6 +132,8 @@ export interface PendingConflict {
   readonly head: string;
   readonly files: readonly string[];
   readonly at: string;
+  /** false: merged without git's detection of renamed folders (steps/conflict.ts); absent: with it. */
+  readonly directoryRenames?: false;
 }
 
 /** A conflict a session resolved; the review checks that the base's intent is kept. */
