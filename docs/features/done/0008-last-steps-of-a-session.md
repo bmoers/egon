@@ -36,6 +36,8 @@ are what there is.
   `describeEvent` gives for the session's log, oldest first, the newest last; read from the end of
   the log, at most 64 KiB, as `lastAction` reads.
 - A session without such lines shows no block.
+- The arrow and the cross `egon watch` prints do not reach the page: the design system's fonts
+  have no such characters (`docs/design/README.md`, Don'ts).
 
 ## Out of scope
 
@@ -46,7 +48,8 @@ are what there is.
 
 1. For a session log with assistant texts and tool calls, the card shows the last 8 lines
    `describeEvent` gives, oldest first.
-2. Thinking blocks and tool results add no line.
+2. Thinking blocks and tool results without an error add no line; a tool result with an error adds
+   one.
 3. Of a log larger than 64 KiB only the end is read, and the lines are those of its end.
 4. A card without a running session, or with a session whose log has no such line, has no block.
 5. Every line is escaped as today.
@@ -56,7 +59,8 @@ are what there is.
 ## Test requirements
 
 - T1: A log with 12 assistant texts and tool calls → the card shows the last 8, oldest first.
-- T2: A log with a thinking block and a tool result between them → no line for either.
+- T2: A log with a thinking block, a tool result and a tool result with an error → no line for the
+  first two, one for the error, without the cross.
 - T3: A log of 200 KiB → the lines come from its end.
 - T4: A text with `<b>` → only escaped in the HTML.
 
@@ -69,3 +73,5 @@ None beyond the general ones.
 None.
 
 ## Review record
+
+Built by hand in this repository on request (Boris, 2026-12-03), not by a run of egon; checked with `npm test`, the type check and `/code-review`.

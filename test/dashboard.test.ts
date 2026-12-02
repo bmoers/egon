@@ -76,12 +76,13 @@ test('tokens without cache reads, and the cache reads apart; a session from befo
   assert.doesNotMatch(older, /Cache reads/, 'nothing to split without usage');
 });
 
-test('the running session: kind, model, effort, since when, its last action and how to follow it', () => {
-  const html = page({}, { session: { kind: 'build', model: 'claude-opus-5-5', effort: 'high', startedAt: '2026-12-02T09:55:00Z', action: 'Bash: npm test <x>' } });
+test('the running session: kind, model, effort, since when, its last steps and how to follow it', () => {
+  const html = page({}, { session: { kind: 'build', model: 'claude-opus-5-5', effort: 'high', startedAt: '2026-12-02T09:55:00Z', steps: ['I check <b>it</b>.', 'Bash: npm test <x>'] } });
   assert.match(html, /build session/);
   assert.match(html, /<code>claude-opus-5-5<\/code>/);
   assert.match(html, /effort high/);
-  assert.match(html, /<pre class="pre" tabindex="0" role="group" aria-label="Last action">Bash: npm test &lt;x&gt;<\/pre>/, 'a block of its own, escaped');
+  assert.match(html, /<pre class="pre" tabindex="0" role="group" aria-label="Last steps">I check &lt;b&gt;it&lt;\/b&gt;\.\nBash: npm test &lt;x&gt;<\/pre>/, 'a block of its own, one step a line, escaped');
+  assert.ok(!page({}, { session: { kind: 'build', startedAt: '2026-12-02T09:55:00Z' } }).includes('Last steps'), 'no steps, no block');
   assert.match(html, /<div class="card__meta"><span><svg[^]*?<\/svg>Follow it in a terminal:<\/span><code>egon watch 0001<\/code><\/div>/, 'a meta row like the session line');
   assert.ok(!page().includes('egon watch'), 'nothing without a running session');
 });
@@ -92,7 +93,7 @@ test('long lines (context, last action, a halt\'s command) sit in pre blocks the
   const question = { id: 'q1', refs: {}, fr: '0001', stage: 'build' as const, text: 'Which?', context: long, options: [], askedAt: '2026-12-02T09:50:00Z', deadline: '2026-12-02T11:00:00Z' };
   const html = page(
     { questions: [{ question }], halt: { fr: '0001', reason: 'red', at: '2026-12-02T09:59:00Z', rerun: [`gh run rerun 1 --failed -R o/r ${'y'.repeat(160)}`] } },
-    { session: { kind: 'build', startedAt: '2026-12-02T09:55:00Z', action: `Bash: ${'z'.repeat(160)}` } },
+    { session: { kind: 'build', startedAt: '2026-12-02T09:55:00Z', steps: [`Bash: ${'z'.repeat(160)}`] } },
   );
   assert.match(html, new RegExp(`<details class="context"[^>]*>[^]*?<pre tabindex="0">${long}</pre>`), 'the context: .context>pre');
   assert.match(html, new RegExp(`<pre class="pre"[^>]*>Bash: ${'z'.repeat(160)}</pre>`), 'the last action: .pre');

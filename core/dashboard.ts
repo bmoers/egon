@@ -54,8 +54,8 @@ export interface PageSession {
   readonly model?: string;
   readonly effort?: string;
   readonly startedAt: string;
-  /** The last tool call in its log (core/session-log.ts), already one clean line. */
-  readonly action?: string;
+  /** Its last texts and tool calls, oldest first (lastSteps in core/session-log.ts, FR 0008). */
+  readonly steps?: readonly string[];
 }
 
 /** The FR file at the commit the FR started from: what egon builds, as the person wrote it. */
@@ -341,16 +341,16 @@ function frCard(p: PageFr, data: DashboardData, m: Messages): string {
 }
 
 /**
- * The session that runs now: kind, model, effort, since when, its last action, how to follow it.
- * Both lines with an icon are `card__meta` rows, so icon, size and centre match. The last action
- * is a command or a log line: a `pre` of the design system that wraps (FR 0004, egon.css), so a
- * phone does not scroll sideways (the core keeps it to one line of at most 160 characters).
+ * The session that runs now: kind, model, effort, since when, its last steps, how to follow it.
+ * Both lines with an icon are `card__meta` rows, so icon, size and centre match. The last steps
+ * are what `egon watch` prints, its last 8 lines (FR 0008): a `pre` of the design system that
+ * wraps (FR 0004, egon.css), so a phone does not scroll sideways.
  */
 function sessionLines(id: string, s: PageSession, data: DashboardData, m: Messages): string[] {
   const parts = [`${icon('running')}${e(m.page.session(s.kind))}`, ...(s.model ? [`<code>${e(s.model)}</code>`] : []), ...(s.effort ? [`${e(m.page.effort)} ${e(s.effort)}`] : []), `${e(m.page.since)} ${clock(s.startedAt, m, data.now)}`];
   return [
     `<div class="card__meta">${parts.map((x) => `<span>${x}</span>`).join('')}</div>`,
-    ...(s.action ? [`<pre class="pre" tabindex="0" role="group" aria-label="${e(m.page.lastAction)}">${e(s.action)}</pre>`] : []),
+    ...(s.steps && s.steps.length > 0 ? [`<pre class="pre" tabindex="0" role="group" aria-label="${e(m.page.lastSteps)}">${s.steps.map(e).join('\n')}</pre>`] : []),
     `<div class="card__meta"><span>${icon('terminal')}${e(m.page.follow)}</span><code>egon watch ${e(id)}</code></div>`,
   ];
 }

@@ -60,8 +60,8 @@ export function runningSession(state: FrState): SessionRecord | undefined {
   return [...state.sessions].reverse().find((s) => s.startedAt !== '' && s.endedAt === undefined);
 }
 
-/** The last tool call in a log, for the page; reads only the end of the file. */
-export function lastAction(path: string, tail = 64 * 1024): string | undefined {
+/** The lines of the end of a log, at most `tail` bytes; a line cut at the start is left out. */
+function tailLines(path: string, tail: number): string[] {
   let fd: number | undefined;
   try {
     const size = statSync(path).size;
@@ -70,14 +70,22 @@ export function lastAction(path: string, tail = 64 * 1024): string | undefined {
     fd = openSync(path, 'r');
     readSync(fd, buffer, 0, buffer.length, start);
     const lines = buffer.toString('utf8').split('\n');
-    for (const line of lines.reverse()) {
-      const action = describeEvent(line).reverse().find((l) => l.startsWith('→ '));
-      if (action) return action.slice(2);
-    }
-    return undefined;
+    return start > 0 ? lines.slice(1) : lines;
   } catch {
-    return undefined;
+    return [];
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
+}
+
+/**
+ * The last steps of a session for the page (FR 0008): the last `count` lines `describeEvent`
+ * gives, oldest first, from the end of the log only. The arrow and the cross `egon watch` prints
+ * do not reach the page: the design system's fonts have no such characters (docs/design/README.md).
+ */
+export function lastSteps(path: string, count = 8, tail = 64 * 1024): string[] {
+  return tailLines(path, tail)
+    .flatMap(describeEvent)
+    .slice(-count)
+    .map((l) => l.replace(/^→ /, '').replace(/^\s*✗ /, ''));
 }

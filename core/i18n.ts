@@ -117,7 +117,7 @@ export interface PageMessages {
   readonly session: (kind: string) => string;
   readonly effort: string;
   readonly since: string;
-  readonly lastAction: string;
+  readonly lastSteps: string;
   readonly follow: string;
   /** Title of the link from the FR ID to its file on GitHub. */
   readonly frFile: string;
@@ -232,7 +232,7 @@ const PAGE_EN: PageMessages = {
   session: (kind) => `${kind} session`,
   effort: 'effort',
   since: 'since',
-  lastAction: 'Last action',
+  lastSteps: 'Last steps',
   follow: 'Follow it in a terminal:',
   frFile: 'the FR on GitHub',
   area: 'Area',
@@ -324,7 +324,7 @@ const PAGE_DE: PageMessages = {
   session: (kind) => `Session ${kind}`,
   effort: 'Effort',
   since: 'seit',
-  lastAction: 'Letzte Aktion',
+  lastSteps: 'Letzte Schritte',
   follow: 'Im Terminal mitlesen:',
   frFile: 'der FR auf GitHub',
   area: 'Bereich',

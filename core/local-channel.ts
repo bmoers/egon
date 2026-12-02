@@ -35,7 +35,7 @@ import type { Repo } from './repo.ts';
 import { frStates } from './run.ts';
 import { parseProfile } from './profile.ts';
 import { readHalt, readWatch } from './runstate.ts';
-import { lastAction, runningSession } from './session-log.ts';
+import { lastSteps, runningSession } from './session-log.ts';
 import { readFrState, readProfileSnapshot, type FrState } from './state.ts';
 import { run as defaultRun, type RunResult, type Runner } from './wrap/proc.ts';
 
@@ -471,7 +471,7 @@ export class LocalChannel implements Channel {
   #stateVersion(): string {
     const frs = frStates(this.#repo).map((s) => {
       const running = runningSession(s);
-      return [s.id, s.stage, s.status, s.fixRound, s.sessions.length, s.pr?.number, running?.id, running?.log ? lastAction(running.log) : undefined];
+      return [s.id, s.stage, s.status, s.fixRound, s.sessions.length, s.pr?.number, running?.id, running?.log ? lastSteps(running.log).join('\n') : undefined];
     });
     const base = readBaseVerify(this.#repo);
     const text = JSON.stringify([frs, readHalt(this.#repo)?.at, readWatch(this.#repo)?.next, base?.sha, base?.ok]);
@@ -495,8 +495,8 @@ export class LocalChannel implements Channel {
     } catch {
       // Without the frozen profile the card shows the session without model and effort.
     }
-    const action = running.log ? lastAction(running.log) : undefined;
-    return { kind: running.kind, startedAt: running.startedAt, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(action ? { action } : {}) };
+    const steps = running.log ? lastSteps(running.log) : [];
+    return { kind: running.kind, startedAt: running.startedAt, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(steps.length > 0 ? { steps } : {}) };
   }
 
   /** Open: not answered, and the deadline not passed (then the core stops the FR). */
