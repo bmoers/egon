@@ -23,13 +23,15 @@ import { FakeGitHub } from './helpers/fake-github.ts';
 import { frText, profileText } from './helpers/fr.ts';
 import { makeRepo } from './helpers/repo.ts';
 
-const FR = frText({ append: '' }).replace('## Owner checklist\n\nNone.\n', '## Owner checklist\n\nAfter the merge: protect main.\n');
+const FR = frText({ append: '' });
+/** With an owner checklist, egon never merges by itself: a person does (Boris, 2026-12-02). */
+const WITH_CHECKLIST = FR.replace('## Owner checklist\n\nNone.\n', '## Owner checklist\n\nAfter the merge: protect main.\n');
 const PROFILE = profileText('commands:\n  setup: "true"\n  verify: test -f src/a.ts\n  post_merge: test -n "$EGON_MERGE_SHA"');
 
 /** Up to a published PR with a clean review and green CI on a protected base. */
-async function published(t: TestContext, profileSource = PROFILE) {
+async function published(t: TestContext, profileSource = PROFILE, fr = FR) {
   const repo = await makeRepo(t);
-  repo.write({ '.claude/egon.md': profileSource, 'docs/features/ready/0001-a-small-feature.md': FR });
+  repo.write({ '.claude/egon.md': profileSource, 'docs/features/ready/0001-a-small-feature.md': fr });
   await repo.commit('docs: profile and FR');
   await repo.push();
   appendFileSync(join(repo.work, '.git', 'info', 'exclude'), '.egon/\n');
@@ -86,14 +88,14 @@ test('the whole way: gate ok, squash merge with the core message, post_merge, fi
   assert.deepEqual(await postMerge(w.ctx, frc, w.gh, outcome.sha, quick), { ok: true });
 
   const done = await finish(w.ctx, w.r, w.gh, w.profile, '0001');
-  assert.equal(done.ownerChecklist, 'After the merge: protect main.');
+  assert.equal(done.ownerChecklist, undefined, 'None. is nothing to do');
   assert.equal(existsSync(frc.worktree), false);
   assert.equal(await w.fake.refSha('refs/heads/fr/0001'), undefined);
   assert.equal(await w.repo.git.ok(['rev-parse', '--verify', '--quiet', 'refs/heads/fr/0001'], { cwd: w.repo.work }), false);
   assert.equal(readFrState(w.r, '0001')?.status, 'complete');
 });
 
-test('merge: manual, or an unprotected base, means waiting for a person, after a passing gate', async (t) => {
+test('merge: manual, an unprotected base, or an owner checklist means waiting for a person, after a passing gate', async (t) => {
   const w = await published(t, PROFILE.replace('commands:', 'merge: manual\ncommands:'));
   const manual = await merge(w.ctx, w.r, w.gh, w.input, 'b');
   assert.equal(manual.merged, false);
@@ -106,6 +108,12 @@ test('merge: manual, or an unprotected base, means waiting for a person, after a
   assert.ok(!unprotected.merged && unprotected.waitingApproval);
   assert.match(unprotected.reason, /not protected with at least one required check/);
   assert.equal(v.fake.prs[0]?.state, 'OPEN');
+
+  const c = await published(t, PROFILE, WITH_CHECKLIST);
+  const checklist = await merge(c.ctx, c.r, c.gh, c.input, 'b');
+  assert.ok(!checklist.merged && checklist.waitingApproval);
+  assert.match(checklist.reason, /the FR has an owner checklist: a person does what it names for before the merge, then merges/);
+  assert.equal(c.fake.prs[0]?.state, 'OPEN');
 });
 
 test('gate: red, pending, missing required check, no result', async (t) => {

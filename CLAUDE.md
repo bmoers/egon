@@ -427,7 +427,8 @@ review, `merge: manual`):
   stayed red. Since v0.1.7 the checklist is in the PR description and in the notice that
   waits for the person, the halt names `gh run rerun <run> --failed -R <repo>` (from the
   check's URL `…/actions/runs/<run>/job/<job>`), and `resume` refuses while the merge commit's
-  checks are red or running (`--accept-red` lifts it anyway). The environment `production`
+  checks are red or running (`--accept-red` lifts it anyway); with `merge: auto`, an FR with a
+  checklist waits for a person's merge (Boris, option A). The environment `production`
   existed without a branch rule and without secrets, although the checklist asked to create
   it. Wrangler has no command that creates an API token (Cloudflare docs, Workers CI/CD:
   dashboard, Account API tokens, "Edit Cloudflare Workers"); `wrangler whoami` shows the

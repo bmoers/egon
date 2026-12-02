@@ -39,7 +39,9 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   when catching up with the base is a fix round with a strict check of the merge commit (the FR
   folder without git's detection of renamed folders, which took FRs moving from `ready/` to
   `done/` for one); paths
-  under CODEOWNERS wait for a code owner's approval, which egon requests again after a dismissal.
+  under CODEOWNERS wait for a code owner's approval, which egon requests again after a dismissal;
+  an FR with an owner checklist waits for a person's merge, with `merge: auto` too, and the PR
+  and the notice carry the checklist.
 - **Identity** `user` (the owner's `gh` login) or `app` (a GitHub App: JWT in memory,
   installation token per repository; `doctor` checks app, key fingerprint, installation,
   permissions and the CI logs).

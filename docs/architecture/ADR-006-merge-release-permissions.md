@@ -46,6 +46,12 @@ core merges.
 Otherwise `egon merge` refuses and reports (Waiting for Approval). The first FR of a project,
 the one that builds the CI, is therefore always merged by a human.
 
+**An FR with an owner checklist is merged by a human, with `merge: auto` too** (Boris,
+2026-12-02). The checklist may name steps for before the merge (a secret, a setting), and the
+core cannot tell them from steps for after it in free text; merging by itself, it would skip
+them. The PR waits (Waiting for Approval) with the checklist in the notice and in its
+description (ADR-003 2.3 no. 9); a checklist that says "None." does not count.
+
 **The auto mode classifier is not involved.** It blocks merging a PR that no human has
 approved, but it judges only tool calls in Claude sessions. No command that writes to GitHub
 is called by a session; push, PR, comment and merge are run by the core (ADR-002).

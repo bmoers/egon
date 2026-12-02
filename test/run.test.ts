@@ -308,6 +308,20 @@ test('halt from red checks: run names the re-run; resume --accept-red lifts it w
   assert.match(readFileSync(join(w.r.stateDir, 'events.jsonl'), 'utf8'), /"event":"resumed","fr":"0000","detail":"accepted red: stop condition 9/);
 });
 
+test('merge: auto and an owner checklist: egon does not merge, a person does after the checklist', async (t) => {
+  const fr = frText().replace('## Owner checklist\n\nNone.\n', '## Owner checklist\n\nBefore the merge: set the secret.\n');
+  const w = await makeWorld(t, { frs: { 'docs/features/ready/0001-a-small-feature.md': fr } });
+  const r = await w.run();
+  assert.equal(r.end, 'waiting_approval');
+  assert.equal(r.message, 'the FR has an owner checklist: a person does what it names for before the merge, then merges (ADR-006 §2.1)');
+  assert.equal(w.fake.prs[0]?.state, 'OPEN');
+  assert.equal(w.channel.notices.find((n) => n.event === 'waiting_approval')?.detail, 'Before the merge: set the secret.');
+  await w.mergeByHand(1);
+  assert.deepEqual(await w.run(), { end: 'idle', message: 'nothing to take' });
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+  assert.equal(w.channel.notices.find((n) => n.event === 'merged')?.detail, 'Before the merge: set the secret.', 'after the merge, once more');
+});
+
 test('an owner checklist reaches the person before the merge: in the PR and in the notice that waits for them', async (t) => {
   const fr = frText().replace('## Owner checklist\n\nNone.\n', '## Owner checklist\n\nBefore the merge: set the secret.\n');
   const w = await makeWorld(t, { frs: { 'docs/features/ready/0001-a-small-feature.md': fr } });
