@@ -4,6 +4,7 @@ import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } fro
 import { join } from 'node:path';
 import { loadConfig } from '../core/config.ts';
 import { codeownersGaps, doctor, formatChecks, type Check } from '../core/doctor.ts';
+import { LSREGISTER } from '../core/local-channel.ts';
 import { GitHub } from '../core/github/client.ts';
 import type { Fetch } from '../core/wrap/http.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
@@ -197,7 +198,7 @@ test('notifications: terminal-notifier macOS never asked about is a warning with
   assert.equal(n.check?.detail, `terminal-notifier (${n.tn}): macOS has never asked for its permission, so nothing shows; run falls back to osascript`);
   assert.equal(
     n.check?.fix,
-    "launch its app once and allow notifications: open -n '/opt/homebrew/Cellar/terminal-notifier/3.1.0/terminal-notifier.app' --args -message 'Permission test'; then set its alert style to Banners in System Settings > Notifications > terminal-notifier (/egon:setup launches it after a yes); if macOS still does not ask, notify: osascript in .claude/egon.local.md",
+    `register its app with LaunchServices, send one notification and allow it: ${LSREGISTER} -f '/opt/homebrew/Cellar/terminal-notifier/3.1.0/terminal-notifier.app', then '${n.tn}' -title egon -message 'Permission test'; then set its alert style to Banners in System Settings > Notifications > terminal-notifier (/egon:setup runs both after a yes); if macOS still does not ask, notify: osascript in .claude/egon.local.md`,
   );
 });
 
@@ -205,6 +206,7 @@ test('notifications: terminal-notifier denied, or allowed without an alert style
   const denied = await notifierDoctor(t, 'terminal-notifier', DIAGNOSIS('denied', 'none'), 3);
   assert.equal(denied.check?.level, 'warn');
   assert.match(denied.check?.detail ?? '', /macOS answers "denied", so nothing shows$/);
+  assert.match(denied.check?.fix ?? '', /or let macOS ask again: tccutil reset UserNotification 'fr\.julienxx\.oss\.terminal-notifier'$/);
   const silent = await notifierDoctor(t, 'terminal-notifier', DIAGNOSIS('authorized', 'none'), 3);
   assert.equal(silent.check?.level, 'warn');
   assert.match(silent.check?.fix ?? '', /alert style to Banners/);

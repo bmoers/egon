@@ -14,7 +14,7 @@ import { appFormUrl, appKeyFromKeychain, GitHubApp, keyFingerprint, missingPermi
 import { originRepoName, type RepoName } from './github/client.ts';
 import { connect, usesApp } from './github/identity.ts';
 import { loadLocal, readClaudeToken, tokenExpiry, LOCAL_PATH, CLAUDE_TOKEN_SERVICE, TELEGRAM_TOKEN_SERVICE, type LocalSettings, type NotifyMethod, type TelegramSettings } from './local.ts';
-import { findOnPath, resolveNotifier } from './local-channel.ts';
+import { findOnPath, LSREGISTER, resolveNotifier } from './local-channel.ts';
 import { PROFILE_PATH, type Profile } from './profile.ts';
 import { loadBaseProfile, readAtRef, locateRepo, type Repo } from './repo.ts';
 import { readHalt, readLock } from './runstate.ts';
@@ -427,6 +427,7 @@ export interface NotifierDiagnosis {
   readonly authorization?: string;
   readonly alertStyle?: string;
   readonly bundlePath?: string;
+  readonly bundleId?: string;
 }
 
 export function parseDiagnosis(text: string): NotifierDiagnosis {
@@ -434,7 +435,13 @@ export function parseDiagnosis(text: string): NotifierDiagnosis {
   const authorization = field('authorization');
   const alertStyle = field('alert style');
   const bundlePath = field('bundle path');
-  return { ...(authorization ? { authorization } : {}), ...(alertStyle ? { alertStyle } : {}), ...(bundlePath ? { bundlePath } : {}) };
+  const bundleId = field('bundle id');
+  return {
+    ...(authorization ? { authorization } : {}),
+    ...(alertStyle ? { alertStyle } : {}),
+    ...(bundlePath ? { bundlePath } : {}),
+    ...(bundleId ? { bundleId } : {}),
+  };
 }
 
 const shellQuote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
@@ -455,12 +462,14 @@ async function notifierPermission(tn: string, method: NotifyMethod, runner: Runn
   const fallback = method === 'auto' ? '; run falls back to osascript' : '';
   const banners = 'set its alert style to Banners in System Settings > Notifications > terminal-notifier';
   if (d.authorization === 'not requested yet') {
-    const app = d.bundlePath ? shellQuote(d.bundlePath) : '"$(brew --prefix terminal-notifier)/terminal-notifier.app"';
+    // Registering the app with LaunchServices was what made macOS ask (live, 2026-12-02): the
+    // Homebrew Cellar is not where it looks, and launching the app alone did not ask.
+    const app = d.bundlePath ? shellQuote(d.bundlePath) : '"$(realpath "$(brew --prefix terminal-notifier)")/terminal-notifier.app"';
     return {
       area: 'notifications',
       level: 'warn',
       detail: `${way}: macOS has never asked for its permission, so nothing shows${fallback}`,
-      fix: `launch its app once and allow notifications: open -n ${app} --args -message 'Permission test'; then ${banners} (/egon:setup launches it after a yes); if macOS still does not ask, notify: osascript in ${LOCAL_PATH}`,
+      fix: `register its app with LaunchServices, send one notification and allow it: ${LSREGISTER} -f ${app}, then ${shellQuote(tn)} -title egon -message 'Permission test'; then ${banners} (/egon:setup runs both after a yes); if macOS still does not ask, notify: osascript in ${LOCAL_PATH}`,
     };
   }
   if (d.authorization !== 'authorized') {
@@ -468,7 +477,8 @@ async function notifierPermission(tn: string, method: NotifyMethod, runner: Runn
       area: 'notifications',
       level: 'warn',
       detail: `${way}: macOS answers "${d.authorization}", so nothing shows${fallback}`,
-      fix: `allow notifications for terminal-notifier in System Settings > Notifications, and ${banners}`,
+      // terminal-notifier names the reset itself when its notifications are off (live, 2026-12-02).
+      fix: `allow notifications for terminal-notifier in System Settings > Notifications, and ${banners}; or let macOS ask again: tccutil reset UserNotification ${shellQuote(d.bundleId ?? 'fr.julienxx.oss.terminal-notifier')}`,
     };
   }
   if (!d.alertStyle || d.alertStyle === 'none') {

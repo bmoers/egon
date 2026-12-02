@@ -22,12 +22,15 @@ propose each fix, and you carry out a fix only after the person said yes to exac
      person manages versions (mise, nvm, fnm, asdf, Homebrew) and use that tool's command for
      Node 22.18 or later; do not assume Homebrew.
    - **terminal-notifier's permission,** when doctor's `fix` for `notifications` says to
-     launch its app once: macOS asks for the permission only after the app has run. Run that
-     `open -n …` command after a yes; macOS shows its prompt. The person allows notifications
-     and sets the alert style to Banners in System Settings > Notifications > terminal-notifier.
-     Then run doctor again and offer `${CLAUDE_PLUGIN_ROOT}/bin/egon notify-test`. If macOS
-     still does not ask (it did not on macOS 15.7 with the app in the Homebrew Cellar), offer
-     `notify: osascript` in `.claude/egon.local.md`.
+     register its app with LaunchServices: macOS asks only for an app it knows, and the
+     Homebrew Cellar is not where it looks. Run the two commands of that `fix` (`lsregister -f`
+     with the app's path, then one notification) after a yes; macOS shows its prompt. The
+     person allows notifications and sets the alert style to Banners in System Settings >
+     Notifications > terminal-notifier. When doctor says macOS answers "denied", the fix names
+     `tccutil reset`, which lets macOS ask again. Then run doctor again and offer
+     `${CLAUDE_PLUGIN_ROOT}/bin/egon notify-test`; if the test notice shows only in
+     Notification Center, a Focus is on. If macOS still does not ask, offer `notify: osascript`
+     in `.claude/egon.local.md`.
    - **Ignore the local files:** append `.egon/` and `.claude/egon.local.md` to
      `.git/info/exclude` of the repository (the path doctor names), never to `.gitignore`.
    - **Local settings:** create `.claude/egon.local.md` from

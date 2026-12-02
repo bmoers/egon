@@ -113,6 +113,9 @@ export interface Notifier {
   send(text: string): Promise<void>;
 }
 
+/** Registers an app with LaunchServices; macOS asks for a permission only for an app it knows. */
+export const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
+
 /** A notifier that ended badly, with the first line it said; undefined when it worked. */
 function notifyFailure(name: string, r: RunResult): Failure | undefined {
   if (r.code === 0 && !r.timedOut) return undefined;

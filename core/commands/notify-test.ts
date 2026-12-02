@@ -7,7 +7,7 @@ import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';
 import { EXIT } from '../errors.ts';
 import { LOCAL_PATH, loadLocal } from '../local.ts';
-import { LocalChannel } from '../local-channel.ts';
+import { LocalChannel, LSREGISTER } from '../local-channel.ts';
 import { locateRepo } from '../repo.ts';
 import { personMessages } from './run.ts';
 import { openTelegram, TelegramError } from '../telegram.ts';
@@ -17,11 +17,15 @@ import { Keychain } from '../wrap/keychain.ts';
 export const TERMINAL_NOTIFIER_HELP = [
   'Notifications are not authorized for terminal-notifier.',
   'Run `terminal-notifier -diagnose` for details.',
-  'If installed with Homebrew and it does not appear in System Settings > Notifications, launch the bundled app once:',
-  '`open -n "$(brew --prefix terminal-notifier)/terminal-notifier.app" --args -message "Permission test"`',
-  'Then allow notifications in System Settings.',
+  'If installed with Homebrew and it does not appear in System Settings > Notifications, register the bundled app with LaunchServices and send one notification:',
+  `\`${LSREGISTER} -f "$(realpath "$(brew --prefix terminal-notifier)")/terminal-notifier.app"\``,
+  '`terminal-notifier -title egon -message "Permission test"`',
+  'Then allow notifications in System Settings, with the alert style Banners.',
   `If macOS still does not ask, set channels.local.notify: osascript in ${LOCAL_PATH}.`,
 ].join('\n');
+
+/** What a person sees when a Focus is on: the notice only in Notification Center. */
+export const FOCUS_HINT = 'If it shows only in Notification Center, without a banner or a sound, a Focus is on: turn it off, or allow the notifier in the Focus.';
 
 export const notifyTest: Command = {
   name: 'notify-test',
@@ -49,6 +53,8 @@ export const notifyTest: Command = {
       // asked for its permission (terminal-notifier -diagnose: "not requested yet", live
       // 2026-12-02). Launching its app once makes macOS ask.
       if (/terminal-notifier failed/.test(failed ?? local.notifier)) ctx.out.print(TERMINAL_NOTIFIER_HELP);
+      // A Focus delivers silently, and nothing a notifier can read says so (live, 2026-12-02).
+      if (!failed && !/^off$|not installed/.test(local.notifier)) ctx.out.print(FOCUS_HINT);
     } finally {
       await local.close();
     }
