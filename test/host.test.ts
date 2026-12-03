@@ -8,12 +8,14 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, stat
 import { join } from 'node:path';
 import { main } from '../core/cli.ts';
 import { hostCommand } from '../core/commands/host.ts';
+import { doctor, type Check } from '../core/doctor.ts';
 import { frBranches } from '../core/host/absent.ts';
 import { EXIT } from '../core/errors.ts';
 import { parseLocal } from '../core/local.ts';
 import type { HostSystem } from '../core/host/system.ts';
+import { Keychain } from '../core/wrap/keychain.ts';
 import type { RunOptions } from '../core/wrap/proc.ts';
-import { result, testCtx } from './helpers/ctx.ts';
+import { fakeRunner, result, tempDir, testCtx } from './helpers/ctx.ts';
 import { profileText } from './helpers/fr.ts';
 import { makeRepo } from './helpers/repo.ts';
 
@@ -201,6 +203,61 @@ function rmTool(sys: HostSystem, tool: string): void {
   // onPath looks for the file: gone means not installed.
   rmSync(join(sys.path.split(':')[0] ?? '', tool), { force: true });
 }
+
+/** egon doctor --autonomous in the person's checkout, as the person: no Keychain, no GitHub. */
+async function doctorAutonomous(t: TestContext, w: Awaited<ReturnType<typeof world>>): Promise<{ all: Check[]; mine: Check[] }> {
+  const ctx = testCtx({ cwd: w.repo.work, env: { ...w.repo.env } });
+  // origin's URL is GitHub's, the repository is not: the base is named, so nothing asks GitHub.
+  Object.assign(ctx.config, { hostRoot: w.hostRoot, base: 'main' });
+  const userSettings = join(tempDir(t), 'settings.json');
+  writeFileSync(userSettings, '{}');
+  const keychain = new Keychain({}, fakeRunner(async () => result('', 44)).runner);
+  const all = await doctor(ctx, { autonomous: true, system: w.system, keychain, userSettings, repoName: { owner: 'o', name: 'r' } });
+  return { all, mine: all.filter((c) => c.area === 'autonomous') };
+}
+
+test('doctor --autonomous: what install would refuse is an error with its fix, found without sudo', async (t) => {
+  const w = await world(t, MINE.replace(/app_id.*\napp_key.*\n/, '').replace(/  telegram:\n.*\n.*\n/, ''));
+  w.setUid(501);
+  chmodSync(join(w.users, 'bo'), 0o755);
+  rmTool(w.system, 'claude');
+  const { mine } = await doctorAutonomous(t, w);
+  const errors = mine.filter((c) => c.level === 'error');
+  assert.deepEqual(
+    errors.map((c) => c.detail.split(': ')[0]),
+    [join(w.users, 'bo'), 'claude', 'app_id and app_key', 'channels.telegram'],
+  );
+  assert.match(errors[0]?.detail ?? '', /others can read or enter it, and so could the agent$/);
+  assert.equal(errors[0]?.fix, `chmod o-rx ${join(w.users, 'bo')}`);
+  assert.equal(errors[1]?.fix, 'brew install --cask claude-code');
+  assert.match(errors[2]?.fix ?? '', /\/egon:setup/);
+  assert.match(errors[3]?.fix ?? '', /egon telegram link/);
+  assert.ok(!mine.some((c) => /host install/.test(c.fix ?? '')), 'install is named only once nothing refuses it');
+  assert.equal(w.mac.ran('dscl').filter((c) => c.args[1] !== '-list').length, 0, 'it only reads');
+});
+
+test('doctor --autonomous: ready names install; set up names the secrets and install --yes; loaded is fine', async (t) => {
+  const w = await world(t);
+  w.setUid(501);
+  const ready = await doctorAutonomous(t, w);
+  assert.deepEqual(ready.mine.map((c) => [c.level, c.detail]), [['warn', 'o/r is no autonomous project on this Mac yet']]);
+  assert.match(ready.mine[0]?.fix ?? '', /^in your own terminal: sudo "\$\(command -v egon\)" host install; /);
+  // Autonomous, the core acts as the app whatever the profile says: its checks run here too.
+  assert.ok(ready.all.some((c) => c.area === 'github app'), 'the app is checked');
+
+  w.setUid(0);
+  assert.equal((await w.host('install', '--yes')).code, EXIT.ok);
+  w.setUid(501);
+  const set = await doctorAutonomous(t, w);
+  assert.deepEqual(set.mine.map((c) => c.level), ['warn']);
+  assert.equal(set.mine[0]?.detail, 'project o-r (_egon_o-r, _egon_o-r_agent) is set up; its daemon works.egon.o-r is not loaded');
+  assert.match(set.mine[0]?.fix ?? '', /host secret <name>.*host install --yes/);
+
+  w.mac.loaded.add('system/works.egon.o-r');
+  const runs = await doctorAutonomous(t, w);
+  assert.deepEqual(runs.mine.map((c) => c.level), ['ok']);
+  assert.match(runs.mine[0]?.detail ?? '', /^project o-r runs here: _egon_o-r and _egon_o-r_agent, daemon works\.egon\.o-r loaded/);
+});
 
 test('install --yes: the users with the marker, the folders, the core\'s repository and settings, sudo and the daemon', async (t) => {
   const w = await world(t);

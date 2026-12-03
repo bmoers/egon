@@ -1,11 +1,12 @@
-// egon doctor [--json] [--live] [--fix]
+// egon doctor [--json] [--live] [--fix] [--autonomous]
 //
 // Checks this machine and this repository for what a run needs and says how to fix each
 // finding. Without --fix read-only; /egon:setup fixes with the person's consent. --live starts one
 // tiny real session with the core's isolation (a few tokens). --fix (FR 0012) first repairs
 // what keeps `egon run` from running and needs no decision (a missing worktree of an FR in
 // progress, the git exclude entries), under the run's lock and never inside a session, then
-// checks as without it.
+// checks as without it. --autonomous adds what `sudo egon host install` needs and where this
+// repository's autonomous project on this Mac stands, without sudo (ADR-010).
 import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';
 import { doctor as check, formatChecks, repairRunState } from '../doctor.ts';
@@ -15,19 +16,19 @@ import { withLock } from '../runstate.ts';
 
 export const doctor: Command = {
   name: 'doctor',
-  usage: 'doctor [--json] [--live] [--fix]',
+  usage: 'doctor [--json] [--live] [--fix] [--autonomous]',
   summary: 'check machine and repository for a run, and say how to fix what is missing; --fix repairs the run state',
   // Without --fix it only reads; --fix refuses inside a session itself.
   writes: false,
   async run(ctx, args) {
-    const { flags } = parse('doctor', args, { json: { type: 'boolean' }, live: { type: 'boolean' }, fix: { type: 'boolean' } }, { min: 0, max: 0 });
+    const { flags } = parse('doctor', args, { json: { type: 'boolean' }, live: { type: 'boolean' }, fix: { type: 'boolean' }, autonomous: { type: 'boolean' } }, { min: 0, max: 0 });
     let repairs: string[] | undefined;
     if (flags['fix'] === true) {
       if (ctx.config.session !== '') throw new Refused(`--fix is refused inside a session (${ctx.config.session}); only a person runs it`);
       const repo = await locateRepo(ctx);
       repairs = await withLock(repo, 'doctor --fix', ctx.now(), () => repairRunState(ctx, repo));
     }
-    const checks = await check(ctx, { live: flags['live'] === true });
+    const checks = await check(ctx, { live: flags['live'] === true, autonomous: flags['autonomous'] === true });
     if (flags['json'] === true) {
       ctx.out.print(JSON.stringify(repairs ? { repairs, checks } : checks, null, 2));
     } else {

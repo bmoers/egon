@@ -1,7 +1,7 @@
 ---
 # Values of this machine for egon (ADR-003 2.2). Not in git: /egon:setup puts
 # this file into .git/info/exclude. It may only tighten the profile, never loosen it.
-operation: attended            # attended | autonomous (the agent user, ADR-010; set up by hand until egon host)
+operation: attended            # attended here; autonomous only in the core's settings, which sudo egon host install writes (ADR-010)
 # language: de                 # what the core says to you; default: the profile's language
 claude_token: keychain         # the long-lived token from `claude setup-token`: keychain, or file:<absolute path> (ADR-010)
 claude_token_created: YYYY-MM-DD

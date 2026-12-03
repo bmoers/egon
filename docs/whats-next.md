@@ -62,6 +62,8 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   `sudo egon host secret` takes each secret from stdin, `egon host list` shows the projects,
   `sudo egon host do <command>` runs a command as the core user, and `sudo egon host absent`
   removes a project again. An autonomous run waits out a halt or a failed FR instead of ending.
+  `/egon:setup` guides through it; `egon doctor --autonomous` names, without sudo, what
+  `install` would refuse and how far the project is.
 - **Watching** (ADR-002 §2.3, v0.1.3): where nothing is left to do, or an FR waits for an
   approval or a merge, `run` waits and looks at GitHub every two minutes instead of ending; it
   ends on a halt, on `Failed` and with Ctrl-C. `watch: false` or `egon run --once` end it. An
@@ -142,9 +144,9 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
 ### Not yet
 
 - **macOS only:** the Keychain and the notifications are macOS; no Linux, no Docker image.
-- **Autonomous not run live yet:** `egon host` sets a project up and the core runs it as the
-  agent user, but `/egon:setup` for it is phase 3, step 4, and no project has run under launchd
-  yet.
+- **Autonomous not run live yet:** `egon host` sets a project up, `/egon:setup` guides through
+  it and the core runs it as the agent user, but no project has run under launchd yet, and
+  `egon host` has not run with a real `sudo` on a Mac.
 - `test_env` is `none` only; `local`, `remote`, `up`, `down`, `env_url` and `uat` are refused.
   The paths `builds` and `reviews` are `off` only.
 - No FRs written by egon itself (ADR-009 is not written), no design session (ADR-007 is
@@ -256,7 +258,9 @@ clones of its own and the core fetches from them. People's homes must be closed 
 2. Sessions and profile commands under the agent user, in clones of its own (built
    2026-12-03; attended operation works in clones too, as its own user).
 3. `egon host` and the LaunchDaemon (built 2026-12-03; not yet run with `sudo` on a Mac).
-4. `/egon:setup` for the autonomous way.
+4. `/egon:setup` for the autonomous way (built 2026-12-03): the skill asks for the way first,
+   `egon doctor --autonomous` names what `install` would refuse, and the person runs every
+   `sudo` command in their own terminal. The project takes the Telegram bot of the checkout.
 5. A live run with the sandbox on the owner's Mac, then the Mac mini.
 
 ### Phase 4: extensions
