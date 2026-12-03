@@ -1,6 +1,6 @@
 # What's next
 
-As of 2026-12-02. egon is at the end of phase 1 (attended, serial); v0.1.1 is the first public
+As of 2026-12-03. egon is at the end of phase 1 (attended, serial); v0.1.1 is the first public
 release, v0.7.1 the current one. The concept, its review and the decisions up to 2026-12-01 were
 worked out in an earlier private history; the decisions themselves are in the [ADRs](architecture/README.md), the
 facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
@@ -71,8 +71,13 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   its pauses (`Failed`, a question, an approval or a merge by hand, blocked). The page shows the
   cache reads apart from the other tokens: each call reads the whole context again, so they are
   most of the sum (93 % for FR 0002 on egon.works); the notes keep the sum.
-- **Setup:** `/egon:setup` guides through `doctor`'s findings and acts only after a yes;
+- **Setup:** `/egon:setup` guides through `doctor`'s findings and acts only after a yes, and
+  asks for every setting of the profile, each with a proposal from the repository (FR 0010);
   `/egon:status`, `/egon:run`; templates for `.claude/egon.md` and `.claude/egon.local.md`.
+- **Repairs:** `egon doctor --fix` recreates the missing worktree of an FR in progress and the
+  entries of `info/exclude`, and touches nothing that needs a decision (FR 0012); `egon cleanup`
+  lists what finished FRs left behind and removes it with `--yes`, never the kept work of a
+  blocked FR (FR 0011).
 - **Writing an FR:** `/egon:new` questions an idea in rounds into an FR in `draft/` (the ideas of
   grill-me: only what earlier answers make answerable, facts from the repository, done when a
   stranger could decide every requirement), with the ID from `egon id` and the template
@@ -117,6 +122,11 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   the deploy on `main` went red, and `egon resume` lifted the halt with nothing fixed. Since
   v0.1.7 the checklist is in the PR and in the notice that waits for the person, the halt names
   the command that re-runs the failed jobs, and `resume` looks at the checks again first.
+- On egon.works (2026-12-03): the logs of nine reviews of one FR showed `/code-review` diffing
+  against a stale local `main` in three of them; since v0.3.0 it gets the exact range, and a fix
+  round gets a follow-up review. FR 0005 hung halfway through a block since the Finder race
+  before v0.2.2; `egon doctor` named it, `egon doctor --fix` recreated its worktree, and
+  `egon cleanup` then found nothing to remove. The follow-up review has not run live yet.
 
 ### Not yet
 
@@ -197,10 +207,15 @@ The core, the three sessions, the channels `local` and `telegram`, `identity: us
   and the review found two statements egon does not do: stop 7, in `blocked/` until the page
   or the FR changes. FR 0003 (deploy and release after a green `main`) is merged; its deploy
   waits for the Cloudflare token in the environment `production` and a re-run.
+  **On 2026-12-03:** FR 0002, reopened, is merged (#19, the page "Work with egon"); FR 0005
+  finished its block on the new pin (stop 7, #22); the pin went to `v0.6.0` (#20) and `v0.7.0`
+  (#21), `v0.7.1` follows.
 - **Then the first client project:** `identity: app`, because waiting for a code owner's
   approval needs a pull request that is not the owner's own (GitHub does not let anyone approve
   their own); the ruleset with `dismiss_stale_reviews_on_push: true`, without which egon refuses
   `merge: auto`; `merge: manual` for the first FRs.
+- A live run with a fix round on v0.3.0 or later: does the follow-up review hold, and what does
+  it save against the full review (3 to 4 USD per round on egon.works)?
 - Evaluate the metrics of the first FRs (cost, review findings); adjust limits and stop
   conditions.
 - **ADR-009, FRs written by the agent**, and the command `report`.
