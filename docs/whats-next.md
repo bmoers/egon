@@ -47,6 +47,10 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 - **Identity** `user` (the owner's `gh` login) or `app` (a GitHub App: JWT in memory,
   installation token per repository; `doctor` checks app, key fingerprint, installation,
   permissions and the CI logs).
+- **Secrets** (ADR-010 §2.3): the Claude token, the app's key and the Telegram token in the
+  Keychain or as `file:<absolute path>`; a file is read only when it is the user's own, with no
+  rights for group or others, in a folder likewise, and never through a link. `doctor` names
+  where each one is.
 - **Watching** (ADR-002 §2.3, v0.1.3): where nothing is left to do, or an FR waits for an
   approval or a merge, `run` waits and looks at GitHub every two minutes instead of ending; it
   ends on a halt, on `Failed` and with Ctrl-C. `watch: false` or `egon run --once` end it. An
@@ -163,6 +167,7 @@ approve or reject on the page: egon never approves.
 | 006 | Merge, release and permissions                 | merge gate with three kinds of PR, `merge: auto` only with a protected base; GitHub App with "Workflows"                    | Accepted               |
 | 007 | Design in egon                                 | design system in `docs/design/`, Figma only in conversation, `design` replaces `build`                                      | Proposed, from phase 4 |
 | 008 | Questions and channels                         | the core as the messenger, `--resume` with the answer; adapters `local`, `telegram`, `command`                              | Accepted               |
+| 010 | Autonomous operation                           | two hidden users per project, the agent in clones of its own, secrets as files, one LaunchDaemon per project                | Accepted               |
 
 ---
 
@@ -204,7 +209,7 @@ The core, the three sessions, the channels `local` and `telegram`, `identity: us
 
 ### Phase 3: autonomous
 
-Designed in ADR-010 (proposed, 2026-12-02): several projects side by side on one Mac, each with
+Designed in ADR-010 (accepted 2026-12-03): several projects side by side on one Mac, each with
 a pair of hidden, marked macOS users (`_egon_<project>` for the core, `…_agent` for sessions and
 profile commands, started through `sudo`), the core's repository and the agent's own clones
 under `/var/egon/<project>/`, the secrets as files with mode 0600, and a LaunchDaemon that keeps
@@ -219,7 +224,7 @@ commands as the core through `.git/config` and a worktree's `commondir`; the age
 clones of its own and the core fetches from them. People's homes must be closed to others, and
 `claude` and `node` come from Homebrew. In this order, each a pull request:
 
-1. Secrets as `file:<path>`.
+1. Secrets as `file:<path>` (built 2026-12-03, also usable attended).
 2. Sessions and profile commands under the agent user, in clones of its own.
 3. `egon host` and the LaunchDaemon.
 4. `/egon:setup` for the autonomous way.
