@@ -37,6 +37,49 @@ export type CommandName = (typeof COMMAND_NAMES)[number];
 /** Commands that only make sense with a test environment (Phase 4). */
 const TEST_ENV_COMMANDS: readonly CommandName[] = ['up', 'down', 'env_url', 'uat'];
 
+/** The keys of the profile as a tree; a leaf is null. The parser and PROFILE_KEYS read it. */
+type KeyTree = { readonly [key: string]: KeyTree | null };
+const leaves = (names: readonly string[]): KeyTree => Object.fromEntries(names.map((n) => [n, null]));
+const KEY_TREE: KeyTree = {
+  base: null,
+  paths: leaves(['features', 'builds', 'reviews']),
+  areas: null,
+  test_env: null,
+  commands: leaves(COMMAND_NAMES),
+  lockfiles: null,
+  weakening_patterns: null,
+  env_pass: null,
+  merge: null,
+  identity: null,
+  language: null,
+  permission_mode: null,
+  sessions: { ...Object.fromEntries(ROLES.map((role) => [role, leaves(['model', 'effort'])])), build_allowed: leaves(['model', 'effort']) },
+  limits: leaves(['fix_rounds', 'session_minutes', 'command_minutes', 'ci_minutes', 'post_merge_minutes', 'answer_hours']),
+  review: leaves(['code_review', 'low_max', 'medium_max']),
+};
+
+function flatten(tree: KeyTree, prefix: string): string[] {
+  return Object.entries(tree).flatMap(([key, child]) => {
+    const path = prefix === '' ? key : `${prefix}.${key}`;
+    return [path, ...(child ? flatten(child, path) : [])];
+  });
+}
+
+/**
+ * Every key the profile accepts, as dotted paths, maps and leaves (FR 0010): what /egon:setup
+ * walks through, and what the template has to name (test/templates.test.ts).
+ */
+export const PROFILE_KEYS: readonly string[] = flatten(KEY_TREE, '');
+
+/** The keys a map of the profile accepts: '' for the top level, else its dotted path. */
+function keysUnder(path: string): string[] {
+  let node: KeyTree | null | undefined = KEY_TREE;
+  for (const part of path === '' ? [] : path.split('.')) node = node?.[part];
+  // A path the tree does not have is a mistake in this file, not in a profile.
+  if (!node) throw new Error(`profile.ts: no map ${path} in the key tree`);
+  return Object.keys(node);
+}
+
 export interface RoleSettings {
   readonly model: string;
   readonly effort: Effort;
@@ -179,28 +222,12 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
   const { frontmatter, body } = splitFrontmatter(text, source);
   const raw = parseYaml(frontmatter, source);
   const f = new Fields(source);
-  const top = f.map(raw, '', [
-    'base',
-    'paths',
-    'areas',
-    'test_env',
-    'commands',
-    'lockfiles',
-    'weakening_patterns',
-    'env_pass',
-    'merge',
-    'identity',
-    'language',
-    'permission_mode',
-    'sessions',
-    'limits',
-    'review',
-  ]);
+  const top = f.map(raw, '', keysUnder(''));
 
   const base = f.string(top['base'], 'base', 'main');
   if (!BRANCH_NAME.test(base)) f.problem('base', 'is not a valid branch name');
 
-  const paths = f.map(top['paths'], 'paths', ['features', 'builds', 'reviews']);
+  const paths = f.map(top['paths'], 'paths', keysUnder('paths'));
   const features = f.string(paths['features'], 'paths.features', 'docs/features');
   const featuresProblem = touchesEntryProblem(features);
   if (featuresProblem || features.endsWith('/')) {
@@ -222,7 +249,7 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
     f.problem('test_env', `${testEnv} is not built yet: only none (local and remote come in Phase 4)`);
   }
 
-  const rawCommands = f.map(top['commands'], 'commands', COMMAND_NAMES);
+  const rawCommands = f.map(top['commands'], 'commands', keysUnder('commands'));
   const commands = {} as Record<CommandName, string>;
   for (const name of COMMAND_NAMES) {
     commands[name] = f.string(rawCommands[name], `commands.${name}`, '').trim();
@@ -260,15 +287,15 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
   }
   const permissionMode = f.oneOf(top['permission_mode'], 'permission_mode', PERMISSION_MODES, 'auto');
 
-  const rawSessions = f.map(top['sessions'], 'sessions', [...ROLES, 'build_allowed']);
+  const rawSessions = f.map(top['sessions'], 'sessions', keysUnder('sessions'));
   const roleSettings = (role: Role): RoleSettings => {
-    const raw = f.map(rawSessions[role], `sessions.${role}`, ['model', 'effort']);
+    const raw = f.map(rawSessions[role], `sessions.${role}`, keysUnder(`sessions.${role}`));
     const fallback = DEFAULT_SESSIONS[role];
     const model = f.string(raw['model'], `sessions.${role}.model`, fallback.model);
     if (!MODEL_NAME.test(model)) f.problem(`sessions.${role}.model`, 'is not a model name');
     return { model, effort: f.oneOf(raw['effort'], `sessions.${role}.effort`, EFFORTS, fallback.effort) };
   };
-  const allowed = f.map(rawSessions['build_allowed'], 'sessions.build_allowed', ['model', 'effort']);
+  const allowed = f.map(rawSessions['build_allowed'], 'sessions.build_allowed', keysUnder('sessions.build_allowed'));
   const allowedModels = f.stringList(allowed['model'], 'sessions.build_allowed.model');
   for (const model of allowedModels) {
     if (!MODEL_NAME.test(model)) f.problem('sessions.build_allowed.model', `'${model}' is not a model name`);
@@ -280,14 +307,7 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
     }
   }
 
-  const rawLimits = f.map(top['limits'], 'limits', [
-    'fix_rounds',
-    'session_minutes',
-    'command_minutes',
-    'ci_minutes',
-    'post_merge_minutes',
-    'answer_hours',
-  ]);
+  const rawLimits = f.map(top['limits'], 'limits', keysUnder('limits'));
   const limits: Limits = {
     fixRounds: f.positiveInt(rawLimits['fix_rounds'], 'limits.fix_rounds', DEFAULT_LIMITS.fixRounds),
     sessionMinutes: f.positiveInt(rawLimits['session_minutes'], 'limits.session_minutes', DEFAULT_LIMITS.sessionMinutes),
@@ -297,7 +317,7 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
     answerHours: f.positiveInt(rawLimits['answer_hours'], 'limits.answer_hours', DEFAULT_LIMITS.answerHours),
   };
 
-  const rawReview = f.map(top['review'], 'review', ['code_review', 'low_max', 'medium_max']);
+  const rawReview = f.map(top['review'], 'review', keysUnder('review'));
   const review: ReviewSettings = {
     codeReview: f.oneOf(rawReview['code_review'], 'review.code_review', ['auto', ...CODE_REVIEW_LEVELS] as const, 'auto'),
     lowMax: f.positiveInt(rawReview['low_max'], 'review.low_max', 50),
