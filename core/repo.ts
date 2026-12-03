@@ -13,7 +13,7 @@ export interface Repo {
   readonly commonDir: string;
   /** The main checkout: the directory holding the common .git. */
   readonly main: string;
-  /** Run state of egon (ADR-001 §2). */
+  /** Run state of egon (ADR-001 §2); inside a session the core's, which the session only reads. */
   readonly stateDir: string;
   /** Worktrees of egon (not under .claude/worktrees/, which Claude Code cleans up). */
   readonly worktreesDir: string;
@@ -43,13 +43,17 @@ export async function locateRepo(ctx: Ctx, cwd: string = ctx.config.cwd): Promis
     top,
     commonDir,
     main,
-    stateDir: join(commonDir, 'egon'),
+    // Inside a session (ADR-010 §2.4): git in the session's clone, the run state the core's.
+    stateDir: ctx.config.coreState !== '' ? ctx.config.coreState : join(commonDir, 'egon'),
     worktreesDir: join(main, '.egon', 'worktrees'),
   };
 }
 
 /** Brings origin's branches up to date; prunes branches deleted there. */
 export async function fetchOrigin(ctx: Ctx, repo: Repo, env: Readonly<Record<string, string>> = {}): Promise<void> {
+  // Inside a session origin is the core's repository, whose own branches are not GitHub's: the
+  // core brought the clone up to date before the session started (work.ts).
+  if (ctx.config.work !== '') return;
   // Only origin, only branches: no tags (a person's fetch.pruneTags or fetch.all never applies).
   const result = await ctx.git.run(['fetch', '--quiet', '--prune', '--no-tags', 'origin'], {
     cwd: repo.main,
@@ -153,6 +157,8 @@ async function profileAt(ctx: Ctx, repo: Repo, branch: string): Promise<Profile>
  * branch, which must name itself (otherwise two branches disagree about the base).
  */
 export async function loadBaseProfile(ctx: Ctx, repo: Repo): Promise<BaseProfile> {
+  // Inside a session the core names the base: origin's HEAD would be the core's checkout.
+  if (ctx.config.base !== '') return { profile: await profileAt(ctx, repo, ctx.config.base), ref: `origin/${ctx.config.base}` };
   const head = await originDefaultBranch(ctx, repo);
   let profile = await profileAt(ctx, repo, head);
   if (profile.base !== head) {

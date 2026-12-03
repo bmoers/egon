@@ -5,6 +5,7 @@
 // is deleted on origin; the local branch stays as fr/<id>-blocked-<n> until a person deletes it.
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { agentOf } from '../agent.ts';
 import type { Ctx } from '../context.ts';
 import { Failure } from '../errors.ts';
 import { SECTION, type Fr } from '../fr.ts';
@@ -14,6 +15,7 @@ import { fetchOrigin, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
 import { frStateDir, readFrState, updateFrState } from '../state.ts';
 import { blockingStop } from '../stops.ts';
+import { removeWork, workPath } from '../work.ts';
 import { removeWorktree } from '../worktree.ts';
 import { appendSection, moveFile, quote, stageExact } from './files.ts';
 import { blockedPath } from './gate.ts';
@@ -84,6 +86,15 @@ export async function block(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, 
   } catch (error) {
     if (!(error instanceof Failure)) throw error;
     appendEvent(repo, ctx.now(), { event: 'worktree-kept', fr: id, detail: error.message });
+  }
+  // The agent's clone likewise; what the session left uncommitted stays there for a person.
+  const work = workPath(agentOf(ctx, repo), id);
+  try {
+    const left = await removeWork(ctx, agentOf(ctx, repo), work);
+    if (left.length > 0) appendEvent(repo, ctx.now(), { event: 'clone-kept', fr: id, detail: `${work}: ${left.slice(0, 10).join(', ')}` });
+  } catch (error) {
+    if (!(error instanceof Failure)) throw error;
+    appendEvent(repo, ctx.now(), { event: 'clone-kept', fr: id, detail: error.message });
   }
   if (await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/fr/${id}`], { cwd: repo.main })) {
     keptBranch = `fr/${id}-blocked-${await nextBlockedNumber(ctx, repo, id)}`;

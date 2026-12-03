@@ -11,7 +11,8 @@
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
+import { agentEnv, agentOf, agentProbe, asAgent } from './agent.ts';
 import { cleanupPlan } from './cleanup.ts';
 import { frStates } from './run.ts';
 import type { Ctx } from './context.ts';
@@ -31,7 +32,7 @@ import { readHalt, readLock } from './runstate.ts';
 import type { FrState, Status } from './state.ts';
 import { isWorktree, strayFiles } from './worktree.ts';
 import { loadTree } from './store.ts';
-import { claudeArgs, parseStream, sessionConfigDir, sessionSettings, unexpectedLoad } from './sessions.ts';
+import { claudeArgs, parseStream, sessionSettings, unexpectedLoad } from './sessions.ts';
 import { botApi, telegramAccount, type BotApi } from './telegram.ts';
 import { Keychain } from './wrap/keychain.ts';
 import { run as defaultRun, type Runner } from './wrap/proc.ts';
@@ -166,9 +167,27 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
   });
 
   if (local?.operation === 'autonomous') {
-    add({ area: 'identity', level: 'error', detail: 'autonomous operation comes with Phase 3 (sessions under a user of their own)', fix: 'operation: attended' });
+    const l = local;
+    // The agent user (ADR-010 §2.5): sudo without a password, its work folder, and no secret of
+    // the core's that it could read. Proven by trying, as the agent; nothing is ended here.
+    await guard('agent', async () => {
+      const agent = agentOf(ctx, r, l);
+      const work = await agentProbe(ctx, agent, '-w', agent.workDir);
+      if (work.code !== 0) {
+        add({ area: 'agent', level: 'error', detail: `${agent.user} cannot write ${agent.workDir} through sudo -n (${work.stderr.trim() || `exit ${work.code}`})`, fix: 'the agent user, its sudo rule and its folders as ADR-010 §2.2 and §2.5 describe them' });
+        return;
+      }
+      const files = [l.claudeToken?.source, l.app?.key, l.telegram?.token].flatMap((source) => (source?.kind === 'file' ? [source.path] : []));
+      const readable: string[] = [];
+      for (const path of files) if ((await agentProbe(ctx, agent, '-r', path)).code === 0) readable.push(path);
+      add(
+        readable.length === 0
+          ? { area: 'agent', level: 'ok', detail: `${agent.user} works in ${agent.workDir}; it reads none of the ${files.length} secret file(s)` }
+          : { area: 'agent', level: 'error', detail: `${agent.user} can read ${readable.join(', ')}`, fix: 'chmod 600 the file and chmod 700 its folder, owned by the core user (ADR-010 §2.3)' },
+      );
+    });
   }
-  if (profile && local && local.operation === 'attended' && usesApp(profile, local.operation)) {
+  if (profile && local && usesApp(profile, local.operation)) {
     const app = local.app;
     await guard('github app', async () => {
       const name = options.repoName ?? (await originRepoName(ctx, r));
@@ -407,12 +426,14 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     const l = local;
     await guard('live session', async () => {
       const token = await readClaudeToken(options.keychain ?? new Keychain(ctx.config.env), l, ctx.config.env['USER'] ?? '');
-      const configDir = sessionConfigDir(r);
-      mkdirSync(configDir, { recursive: true });
+      // As the sessions run: the agent, with its Claude configuration (ADR-010 §2.4).
+      const agent = agentOf(ctx, r, l);
+      const configDir = agent.claudeConfigDir;
+      if (!agent.user) mkdirSync(configDir, { recursive: true });
       const settingsFile = join(r.stateDir, 'doctor-settings.json');
       mkdirSync(r.stateDir, { recursive: true });
-      writeFileSync(settingsFile, JSON.stringify(sessionSettings(realpathSync(configDir), ctx.config.pluginRoot)));
-      const env = claudeEnv(ctx.config, p.envPass, await isolation(ctx, r), { token, configDir }, { EGON_SESSION: 'doctor' });
+      writeFileSync(settingsFile, JSON.stringify(sessionSettings(join(realpathSync(dirname(configDir)), basename(configDir)), ctx.config.pluginRoot)));
+      const env = agentEnv(agent, claudeEnv(ctx.config, p.envPass, await isolation(ctx, r), { token, configDir }, { EGON_SESSION: 'doctor' }));
       const schema = { type: 'object', properties: { status: { enum: ['done'] } }, required: ['status'], additionalProperties: false };
       const args = claudeArgs('Reply with the final status done. Use no tool.', { kind: 'start', sessionId: randomUUID() }, {
         pluginDirs: [ctx.config.pluginRoot],
@@ -422,7 +443,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
         effort: 'low',
         schema,
       });
-      const result = await ctx.claude.run(args, { cwd: r.main, env, timeoutMs: 180_000 });
+      const result = await ctx.claude.run(args, { cwd: agent.user ? agent.workDir : r.main, env, timeoutMs: 180_000, ...asAgent(agent) });
       const out = parseStream(result.stdout);
       const unexpected = out.init ? unexpectedLoad(out.init) : ['no init event'];
       if (!out.result || out.result.isError) {

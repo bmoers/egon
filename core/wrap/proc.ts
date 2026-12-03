@@ -1,7 +1,40 @@
 // Runs a child process without a shell. Every call out of the core (git, gh, claude, profile
-// commands) goes through here, so a time limit always ends the whole process group.
+// commands) goes through here, so a time limit always ends the whole process group, and a
+// process of the agent's always goes through sudo the same way (ADR-010 §2.5).
 import { spawn } from 'node:child_process';
 import { Failure } from '../errors.ts';
+
+/** Another user a process runs as, through sudo (ADR-010 §2.5). */
+export interface AsUser {
+  readonly user: string;
+  /** The sudo executable: /usr/bin/sudo, a stand-in in tests. */
+  readonly sudo: string;
+}
+
+const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const USER = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
+
+/**
+ * The command line through sudo: `-n` never asks for a password, `--preserve-env` names the
+ * variables to keep. The names are on the command line and `ps` shows them; the values stay
+ * in the environment, which nobody but root reads (ADR-010 §2.5). `env` keeps only names a
+ * shell variable can have, so the list holds no comma and no `=`.
+ */
+export function sudoCommand(
+  asUser: AsUser,
+  command: string,
+  args: readonly string[],
+  env: Readonly<Record<string, string>>,
+): { command: string; args: string[]; env: Record<string, string> } {
+  if (!USER.test(asUser.user)) throw new Failure(`not a user name: ${JSON.stringify(asUser.user)}`);
+  const kept = Object.fromEntries(Object.entries(env).filter(([name]) => NAME.test(name)));
+  const names = Object.keys(kept).sort();
+  return {
+    command: asUser.sudo,
+    args: ['-n', '-u', asUser.user, ...(names.length > 0 ? [`--preserve-env=${names.join(',')}`] : []), '--', command, ...args],
+    env: kept,
+  };
+}
 
 export interface RunOptions {
   readonly cwd?: string;
@@ -14,6 +47,12 @@ export interface RunOptions {
   readonly killGraceMs?: number;
   /** Each piece of stdout as it arrives, besides the whole in the result (a session's live log). */
   readonly onStdout?: (chunk: Buffer) => void;
+  /**
+   * Runs it as this user, through sudo; `env` is then all it gets. A time limit sends TERM to
+   * sudo's process group, which sudo passes on; the core cannot signal the agent's processes
+   * itself (ADR-010 §2.5).
+   */
+  readonly asUser?: AsUser;
 }
 
 export interface RunResult {
@@ -52,9 +91,10 @@ export function killAll(signal: NodeJS.Signals = 'SIGTERM'): void {
 
 export const run: Runner = (command, args, options = {}) =>
   new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
+    const how = options.asUser ? sudoCommand(options.asUser, command, args, options.env ?? {}) : { command, args, env: options.env };
+    const child = spawn(how.command, how.args, {
       cwd: options.cwd,
-      env: options.env,
+      env: how.env,
       stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       // Own process group, so a time limit reaches the children of the child too.
       detached: true,

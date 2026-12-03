@@ -1,8 +1,10 @@
 // Starting an FR (ADR-002 §2.3, ADR-004 §2.4 no. 1): reserve fr/<id> on origin through the API
-// (only HTTP 201 is a reservation), lay out the worktree, freeze the profile in the run state,
-// run `setup`, and take the baseline of the agent configuration (ADR-004 §2.3).
+// (only HTTP 201 is a reservation), lay out the worktree and the agent's clone (ADR-010 §2.4),
+// freeze the profile in the run state, run `setup`, and take the baseline of the agent
+// configuration (ADR-004 §2.3).
 import { existsSync, readdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
+import { agentOf } from '../agent.ts';
 import { agentConfigBaseline } from '../checks/agent-config.ts';
 import type { Ctx } from '../context.ts';
 import { Failure } from '../errors.ts';
@@ -13,6 +15,7 @@ import { PROFILE_PATH, type Profile } from '../profile.ts';
 import { fetchOrigin, readAtRef, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
 import { frStateDir, initialFrState, readFrState, saveProfileSnapshot, updateFrState, writeFrState } from '../state.ts';
+import { prepareWork, workPath } from '../work.ts';
 
 export type ReserveResult = { readonly reserved: true; readonly frc: FrContext } | { readonly reserved: false; readonly reason: string };
 
@@ -40,6 +43,9 @@ export async function reserve(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile
   }
   const worktree = join(repo.worktreesDir, id);
   if (existsSync(worktree)) throw new Failure(`the worktree ${worktree} exists already`);
+  // The agent's clone is made by setup below (exec.ts); one left from before is a person's.
+  const work = workPath(agentOf(ctx, repo), id);
+  if (existsSync(work)) throw new Failure(`the clone ${work} exists already; egon cleanup lists it`);
 
   const r = await gh.request('POST', gh.path('git/refs'), { ref: `refs/heads/fr/${id}`, sha: baseSha });
   if (r.status === 422 || r.status === 409) {
@@ -55,6 +61,8 @@ export async function reserve(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile
 
   const frc = await openFr(ctx, id, repo);
   updateFrState(repo, id, (s) => ({ ...s, title: frc.fr.meta.title, path: frc.fr.path, ...(frc.fr.area === undefined ? {} : { area: frc.fr.area }) }));
+  // The agent's clone, also without a setup command: the sessions work there.
+  await prepareWork(ctx, frc);
   const setup = await execProfileCommand(ctx, frc, 'setup');
   if (!setup.ok) {
     const message = `setup failed (${setup.ended}); log: ${setup.log}\n${tail(setup.output, 50)}`;

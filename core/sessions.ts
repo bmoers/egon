@@ -15,9 +15,9 @@ import type { TokenUsage } from './state.ts';
 export const DENY_RULES = ['Bash(gh *)', 'Bash(git push *)', 'Bash(git tag *)', 'Bash(git remote *)'] as const;
 
 /**
- * Claude Code's own directory for the sessions of one project (Boris, 01.12.2026): stable
- * across runs, or `--resume` does not find the transcripts; under `.egon/`, which setup
- * puts into `.git/info/exclude`. With it, no user setting, user CLAUDE.md, user rule or stored
+ * Claude Code's own directory for the sessions of one project (Boris, 01.12.2026), attended:
+ * stable across runs, or `--resume` does not find the transcripts; under `.egon/`, which setup
+ * puts into `.git/info/exclude`. Autonomous, it lies in the agent's home (agent.ts). With it, no user setting, user CLAUDE.md, user rule or stored
  * login of the owner reaches a session; the long-lived token is required.
  */
 export function sessionConfigDir(repo: Repo): string {

@@ -2,6 +2,7 @@
 // itself that `verify` is green: command from the profile, exit code, commit, clean tree.
 // Findings go to the next fix round; a changed agent configuration is stop condition 6 and is
 // kept apart, because it never goes into a fix round.
+import { existsSync } from 'node:fs';
 import type { Ctx } from '../context.ts';
 import { execProfileCommand, tail, type ExecResult } from '../exec.ts';
 import type { FrContext } from '../frctx.ts';
@@ -10,6 +11,7 @@ import { agentConfigChanges } from './agent-config.ts';
 import { commitProblems } from './commits.ts';
 import { branchCommits, changedPaths, head, mergeBase, uncommitted } from './range.ts';
 import { donePath, scopeViolations } from './scope.ts';
+import { workState } from '../work.ts';
 
 export type FindingSource = 'clean' | 'commits' | 'scope' | 'verify';
 
@@ -40,13 +42,17 @@ export async function verifyFr(ctx: Ctx, frc: FrContext): Promise<VerifyResult> 
 
   const agentConfig = await agentConfigChanges(ctx, worktree, base, frc.state?.agentConfigBaseline);
 
-  const dirty = await uncommitted(ctx, worktree);
-  if (dirty.length > 0) {
-    findings.push({
-      source: 'clean',
-      message: `the worktree has uncommitted changes; commit or remove them: ${dirty.slice(0, 20).join(', ')}`,
-    });
+  // What the session left uncommitted lies in its clone (ADR-010 §2.4), and the core's worktree
+  // must not hold anything of its own either.
+  const inClone = existsSync(frc.work) ? (await workState(ctx, frc)).changes : [];
+  if (inClone.length > 0) {
+    findings.push({ source: 'clean', message: `the clone has uncommitted changes; commit or remove them: ${inClone.slice(0, 20).join(', ')}` });
   }
+  const inCore = await uncommitted(ctx, worktree);
+  if (inCore.length > 0) {
+    findings.push({ source: 'clean', message: `the core's worktree ${worktree} has changes nobody committed; a person removes them: ${inCore.slice(0, 20).join(', ')}` });
+  }
+  const dirty = [...inClone, ...inCore];
 
   const commits = await branchCommits(ctx, worktree, frc.baseRef);
   for (const problem of commitProblems(commits)) findings.push({ source: 'commits', message: problem });

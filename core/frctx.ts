@@ -2,6 +2,7 @@
 // it, and the FR file as it lies in ready/ on the base.
 import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import { agentOf, type Agent } from './agent.ts';
 import type { Ctx } from './context.ts';
 import { Failure, UsageError } from './errors.ts';
 import { readFr, type Fr } from './fr.ts';
@@ -9,12 +10,20 @@ import { parseProfile, PROFILE_PATH, type Profile } from './profile.ts';
 import { loadBaseProfile, locateRepo, readAtRef, type Repo } from './repo.ts';
 import { readFrState, readProfileSnapshot, type FrState } from './state.ts';
 import { listFrPaths } from './store.ts';
+import { workPath } from './work.ts';
 import { isWorktree } from './worktree.ts';
 
 export interface FrContext {
   readonly repo: Repo;
   readonly id: string;
+  /**
+   * The core's worktree on fr/<id>: what it checks, finalizes and pushes. Inside a session, the
+   * session's clone: its own commands look at what it is working on.
+   */
   readonly worktree: string;
+  /** Who runs sessions and profile commands, and the FR's clone they run in (ADR-010 §2.4). */
+  readonly agent: Agent;
+  readonly work: string;
   readonly profile: Profile;
   /** `origin/<base>`. */
   readonly baseRef: string;
@@ -63,6 +72,12 @@ export async function openFr(
     // Called by hand without a run: the profile as it is on the base now.
     ({ profile, ref: baseRef } = await loadBaseProfile(ctx, repo));
   }
+  const agent = agentOf(ctx, repo);
+  // Inside a session: the clone is all it has; the core's worktree is not the agent's to read.
+  if (ctx.config.work !== '') {
+    const fr = await readyFrAt(ctx, repo, frAt ?? baseRef, profile, id);
+    return { repo, id, worktree: ctx.config.work, agent, work: ctx.config.work, profile, baseRef, fr, ...(state ? { state } : {}) };
+  }
   const worktree = state?.worktree ?? join(repo.worktreesDir, id);
   // A folder git no longer lists (what a failed remove left) is no worktree: git would answer
   // for the main checkout in it.
@@ -78,19 +93,18 @@ export async function openFr(
     throw new UsageError(`FR ${id} has no worktree at ${worktree}${repairable ? `; egon doctor --fix recreates it from fr/${id}` : ''}`);
   }
   const fr = await readyFrAt(ctx, repo, frAt ?? baseRef, profile, id);
-  return { repo, id, worktree, profile, baseRef, fr, ...(state ? { state } : {}) };
+  return { repo, id, worktree, agent, work: workPath(agent, id), profile, baseRef, fr, ...(state ? { state } : {}) };
 }
 
-/** The FR whose worktree the current directory is in; for commands sessions call. */
+/** The FR whose clone the session works in, the current directory; for commands sessions call. */
 export async function openFrFromCwd(ctx: Ctx): Promise<FrContext> {
   const repo = await locateRepo(ctx);
   const branch = await ctx.git.out(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: ctx.config.cwd });
   const id = /^fr\/([0-9]{4})$/.exec(branch)?.[1];
-  const expected = join(repo.worktreesDir, id ?? '');
-  if (!id || !existsSync(expected) || realpathSync(repo.top) !== realpathSync(expected)) {
-    throw new UsageError(
-      `not inside an FR worktree of egon (${repo.worktreesDir}/<id> on branch fr/<id>)`,
-    );
+  // The core names the session's clone in EGON_WORK; outside a session there is none.
+  const expected = ctx.config.work;
+  if (!id || expected === '' || !existsSync(expected) || realpathSync(repo.top) !== realpathSync(expected)) {
+    throw new UsageError(`not inside the clone of an FR that egon works on (fr/<id>, the folder the session was started in)`);
   }
   return openFr(ctx, id, repo);
 }

@@ -1,7 +1,9 @@
-// finish (ADR-005 §2.4): after the merge, remove the worktree (never with uncommitted changes),
+// finish (ADR-005 §2.4): after the merge, remove the worktree and the agent's clone (never with
+// uncommitted changes),
 // delete the local and the remote branch, let the person's checkout follow the base where that
 // is a safe fast-forward, and hand back the FR's `## Owner checklist`, which the core reports
 // over the channels without waiting for it (ADR-003 §2.3).
+import { agentOf } from '../agent.ts';
 import type { Ctx } from '../context.ts';
 import { Failure } from '../errors.ts';
 import { ownerChecklist, readFr } from '../fr.ts';
@@ -11,6 +13,7 @@ import { fetchOrigin, followBase, readAtRef, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
 import { readFrState, updateFrState } from '../state.ts';
 import { listFrPaths } from '../store.ts';
+import { removeWork, workPath } from '../work.ts';
 import { removeWorktree } from '../worktree.ts';
 
 export interface FinishResult {
@@ -25,6 +28,9 @@ export async function finish(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile,
   if (dirty.length > 0) {
     throw new Failure(`worktree ${state.worktree} has uncommitted changes; not removed: ${dirty.slice(0, 10).join(', ')}`);
   }
+  const work = workPath(agentOf(ctx, repo), id);
+  const left = await removeWork(ctx, agentOf(ctx, repo), work);
+  if (left.length > 0) throw new Failure(`the clone ${work} has uncommitted changes; not removed: ${left.slice(0, 10).join(', ')}`);
   if (await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/fr/${id}`], { cwd: repo.main })) {
     // Squash-merged, so git does not see it as merged; the PR holds the commits.
     await ctx.git.out(['branch', '-D', `fr/${id}`], { cwd: repo.main });

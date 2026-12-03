@@ -147,9 +147,13 @@ export function claudeEnv(
   };
 }
 
-/** Creates the directories in the run state, empty, before every start. */
-export function prepareIsolatedPlaces(repo: Repo): IsolatedPlaces {
-  return makeIsolatedPlaces(join(repo.stateDir, 'isolated'));
+/**
+ * Creates the directories, empty, before every start: in the run state, or inside a session
+ * (whose own `egon exec` starts profile commands) in its clone's git directory, because the
+ * session may only read the core's run state (ADR-010 §2.4).
+ */
+export function prepareIsolatedPlaces(repo: Repo, work = ''): IsolatedPlaces {
+  return makeIsolatedPlaces(work !== '' ? join(work, '.git', 'egon', 'isolated') : join(repo.stateDir, 'isolated'));
 }
 
 /** The places under `root`, made anew: empty, but for docker's config and helper. */
@@ -191,5 +195,5 @@ export async function gitIdentity(ctx: Ctx, repo: Repo): Promise<GitIdentity> {
 /** Places and author for one start. */
 export async function isolation(ctx: Ctx, repo: Repo): Promise<Isolation> {
   const excludesFile = await ctx.git.userConfig('core.excludesFile', repo.main, 'path');
-  return { places: prepareIsolatedPlaces(repo), author: await gitIdentity(ctx, repo), ...(excludesFile ? { excludesFile } : {}) };
+  return { places: prepareIsolatedPlaces(repo, ctx.config.work), author: await gitIdentity(ctx, repo), ...(excludesFile ? { excludesFile } : {}) };
 }
