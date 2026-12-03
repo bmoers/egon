@@ -451,6 +451,18 @@ review, `merge: manual`):
   it. Wrangler has no command that creates an API token (Cloudflare docs, Workers CI/CD:
   dashboard, Account API tokens, "Edit Cloudflare Workers"); `wrangler whoami` shows the
   account ID.
+- The review's cost on egon.works (logs of FR 0002, 9 review sessions, 2026-12-02): every fix
+  round ran the whole review again (`/code-review`, `/security-review`, the evidence of every
+  requirement), 3 to 4 USD and 6 to 8 minutes each, also for a fix of one line. With the
+  target `fr/<id>`, `/code-review` chose its base itself: mostly `git diff main...HEAD`, the
+  local `main`, which was behind `origin` in 3 of the 9 runs, so the review saw 17 files and
+  about 610 lines instead of the FR's 4 files and 240 to 290; two of them noticed and diffed
+  again against `origin/main`. `/security-review` had the exact range from the brief and saw
+  the 4 files every time. A probe (2026-12-03, Claude Code 2.1.335, Haiku, `low` and `high`):
+  `/code-review <level> <sha>..<sha>` diffs exactly that range. Since then the brief names the
+  range as the target, a fix round gets a follow-up review when the review has seen every file
+  it changed, `/security-review` is skipped for documentation only, and findings of form get
+  the level `polish` (ADR-004 §2.6, §2.7).
 - `egon update`, first live run (egon.works, 2026-12-02, from egon's working tree at v0.1.8,
   Claude Code 2.1.334): it read the tags of github.com/bmoers/egon with `git ls-remote`, opened
   PR #13 as the app (`chore: pin egon v0.1.8`, one line in `.claude/settings.json`, no worktree
