@@ -122,7 +122,23 @@ own directory under `.git/worktrees/`. Hence:
 - The core takes the result with `git fetch --no-tags <clone> +refs/heads/fr/<id>:<ref of its
   own>`. `upload-pack` runs no command from the agent's config (checked with `core.fsmonitor`
   and `uploadpack.packObjectsHook`, C8) and needs no `safe.directory` (C5). The core checks and
-  pushes from its own repository and never runs git inside the agent's clone.
+  pushes from its own repository and never runs git inside the agent's clone as itself; it does
+  so only as the agent, through sudo (the crossings below), without the clone's `core.fsmonitor`
+  and hooks, and treats what that git says about the clone as the agent's word.
+- As built (Boris, 2026-12-03): two crossings per session. Before it, the clone takes the
+  core's `fr/<id>` and `origin/<base>` under the same names and follows the core fast-forward;
+  commits of a session the core has not taken yet (the run ended in between) come to the core
+  the other way. After a build session, the core takes the clone's branch into its worktree, as
+  long as its worktree is still where the session started; a review session must leave the
+  clone as it found it. Everything else is for a person. A conflict round's merge is opened in
+  the clone, where the session resolves it; the core's worktree never keeps a merge open.
+  Profile commands, verify on the base (in a clone of the base) and the pick session run in the
+  agent's clones as well. A session's own commands (`egon brief`, `exec`, `scope`, `weakening`)
+  read the core's run state through `EGON_STATE` and never write it; `egon exec` logs into the
+  clone's git directory.
+- The agent's `verify` result is the agent's word: a session could make the clone look clean
+  while it is not. The core checks scope, commits and the agent configuration in its own
+  repository; the required checks of the merge gate on GitHub stay the proof the code holds.
 - No `safe.directory` on this path. Where one is needed: `<repository>/.git` for clone and
   fetch, the work tree for commands in it; git matches `/var/…` to `/private/var/…` (A2, A3, C2).
 - The core removes a clone as the agent, through sudo (N3). The agent's npm works there with
@@ -130,8 +146,11 @@ own directory under `.git/worktrees/`. Hence:
 - Claude Code's configuration for the sessions (`CLAUDE_CONFIG_DIR`, ADR-002 §2.5) lies under
   the agent's home, so the transcripts are the agent's; the core reads a session's output from
   its stdout.
-- Attended operation keeps its worktrees for now: one user, nothing between them to protect.
-  Whether both take one way is decided when this is built.
+- Attended operation takes the same way (Boris, 2026-12-03): the agent is the core's own user,
+  nothing goes through sudo, and the clones lie under `.egon/work/` next to the core's worktrees
+  in `.egon/worktrees/`. One way means the clones run every day where a person watches, before
+  they run where nobody does; the price is a second copy per FR. `operation: autonomous` turns
+  on the agent user, derived from where the repository lies (`/var/egon/<project>/repo`).
 
 ### 2.5 sudo
 

@@ -19,8 +19,9 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   `app-key import`.
 - **FRs as files** in `docs/features/<status>/` (ADR-001, ADR-003): the profile and the FRs are
   read from `origin/<base>`, never from a branch; reservation by creating `fr/<id>` on GitHub;
-  run state, lock, halt and `events.jsonl` under `<git common dir>/egon/`; worktrees under
-  `.egon/worktrees/`. In a monorepo, `areas` in the profile adds one level per area,
+  run state, lock, halt and `events.jsonl` under `<git common dir>/egon/`; the core's worktrees
+  under `.egon/worktrees/`, the clones sessions and profile commands work in under `.egon/work/`
+  (ADR-010 §2.4). In a monorepo, `areas` in the profile adds one level per area,
   `<status>/<area>/`, with IDs unique across the repository; `/egon:setup` asks for it and
   proposes the areas, and modules may change over time (`done/` keeps an area that is gone).
 - **Sessions** `pick`, `build`, `review` as `claude -p` with a JSON schema (ADR-002): deny rules
@@ -51,6 +52,11 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   Keychain or as `file:<absolute path>`; a file is read only when it is the user's own, with no
   rights for group or others, in a folder likewise, and never through a link. `doctor` names
   where each one is.
+- **Clones** (ADR-010 §2.4): sessions and profile commands work in clones of their own under
+  `.egon/work/` (`git clone --no-local`); the core's worktree stays the copy it checks,
+  finalizes and pushes, and takes a session's commits after it. With `operation: autonomous`
+  they run as the project's agent user through `sudo -n`, and whatever they started ends after
+  each; `doctor` proves the agent reads none of the secret files.
 - **Watching** (ADR-002 §2.3, v0.1.3): where nothing is left to do, or an FR waits for an
   approval or a merge, `run` waits and looks at GitHub every two minutes instead of ending; it
   ends on a halt, on `Failed` and with Ctrl-C. `watch: false` or `egon run --once` end it. An
@@ -131,7 +137,9 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
 ### Not yet
 
 - **macOS only:** the Keychain and the notifications are macOS; no Linux, no Docker image.
-- **Attended only:** autonomous operation under its own macOS user is phase 3.
+- **Autonomous not set up yet:** the core runs sessions and profile commands as the agent user
+  (`operation: autonomous`), but `egon host`, the LaunchDaemon and `/egon:setup` for it are
+  phase 3, steps 3 and 4, and it has not run live.
 - `test_env` is `none` only; `local`, `remote`, `up`, `down`, `env_url` and `uat` are refused.
   The paths `builds` and `reviews` are `off` only.
 - No FRs written by egon itself (ADR-009 is not written), no design session (ADR-007 is
@@ -240,7 +248,8 @@ clones of its own and the core fetches from them. People's homes must be closed 
 `claude` and `node` come from Homebrew. In this order, each a pull request:
 
 1. Secrets as `file:<path>` (built 2026-12-03, also usable attended).
-2. Sessions and profile commands under the agent user, in clones of its own.
+2. Sessions and profile commands under the agent user, in clones of its own (built
+   2026-12-03; attended operation works in clones too, as its own user).
 3. `egon host` and the LaunchDaemon.
 4. `/egon:setup` for the autonomous way.
 5. A live run with the sandbox on the owner's Mac, then the Mac mini.
