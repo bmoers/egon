@@ -24,6 +24,9 @@ export interface Messages {
   // Notices of run
   readonly lockTakenOver: (holder: string) => string;
   readonly nothingToDo: string;
+  /** egon run as an installed release that the base does not pin (FR 0013). */
+  readonly pinMismatch: (base: string, pinned: string, running: string) => string;
+  readonly updateThenRun: string;
   readonly seeStatus: string;
   readonly nothingToTake: string;
   readonly nothingToTakeWaiting: (waiting: string) => string;
@@ -399,6 +402,8 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     answerBefore: (d) => `answer before ${d}`,
     lockTakenOver: (h) => `took over the lock of a process that is gone: ${h}`,
     nothingToDo: 'nothing to do',
+    pinMismatch: (b, p, r) => `${b} pins egon ${p}; this run is egon ${r}`,
+    updateThenRun: 'egon update, then egon run',
     seeStatus: 'see egon status',
     nothingToTake: 'nothing to take',
     nothingToTakeWaiting: (w) => `nothing to take; waiting: ${w}`,
@@ -479,6 +484,8 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     answerBefore: (d) => `Antwort bis ${d}`,
     lockTakenOver: (h) => `Lock eines beendeten Prozesses übernommen: ${h}`,
     nothingToDo: 'nichts zu tun',
+    pinMismatch: (b, p, r) => `${b} pinnt egon ${p}; dieser Lauf ist egon ${r}`,
+    updateThenRun: 'egon update, dann egon run',
     seeStatus: 'siehe egon status',
     nothingToTake: 'nichts zu nehmen',
     nothingToTakeWaiting: (w) => `nichts zu nehmen; wartet: ${w}`,

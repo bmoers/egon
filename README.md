@@ -67,12 +67,14 @@ In a terminal of your own, at the root of the repository:
 egon update
 ```
 
-It does the next step and says what comes after it:
+It shows where the clone stands (`egon here`, `pinned on main`, `newest release`), does the
+next step, and names what is left as `Next:` lines:
 
 1. A release newer than the pin: it opens a pull request that raises `ref` in
    `.claude/settings.json` and changes nothing else. `.claude/` belongs to a code owner: you
    merge it, egon never does.
-2. After the merge, `egon update` again, in each clone: it installs the pinned version.
+2. After the merge, `egon update` again, in each clone: it installs the pinned version. Until
+   then `egon run` refuses there and says so.
 
 From a version without `egon update` (before v0.1.8), raise `ref` through a pull request
 yourself, then in each clone, with the new tag:

@@ -47,7 +47,7 @@ Boris chose one command with the state shown, plus a refusal in `run`, over two 
   - after installing, when the checkout is behind the base:
     `Next: git pull brings the new pin into this checkout.`
   - after installing, for each other clone on this machine whose installed egon differs and
-    whose folder still exists: `Next: egon update in <path> (it runs vZ).`
+    whose folder still exists: `Next: egon update in <path> (it runs vZ; it installs what that repository pins).`
 - `egon run`, when it runs as an installed release (from Claude Code's plugin cache), refuses
   when the base pins another version. It checks at the start and at every look while
   watching. The notice reads `<base> pins egon vX; this run is egon vY` with the next step
@@ -86,7 +86,8 @@ Boris chose one command with the state shown, plus a refusal in `run`, over two 
 - T2: Run again → `The PR for v0.1.10 is open: <url>.` and the same `Next:` line.
 - T3: After the merge, with a second clone that exists, installed at 0.0.1, and an entry for a
   folder that no longer exists → `Installed v0.1.10 here.`, `Next: git pull brings the new pin
-  into this checkout.` and `Next: egon update in <the second clone> (it runs v0.0.1).`; nothing
+  into this checkout.` and `Next: egon update in <the second clone> (it runs v0.0.1; it installs what that
+  repository pins).`; nothing
   for the folder that is gone.
 - T4: Run again → `egon v0.1.10 is installed and the newest release.` and no line starting with
   `Next:`.
@@ -106,3 +107,9 @@ None beyond the general ones.
 ## Owner checklist
 
 None.
+
+## Implementation notes
+
+Built by hand in this repository on request (Boris, 2026-12-03), not by a run of egon; checked with `npm test`, the type check and `/code-review`.
+
+Outside `touches`: `README.md` and `docs/whats-next.md` describe the new output and the refusal.

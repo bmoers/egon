@@ -26,6 +26,7 @@ import type { LookAgain, Sleep } from './look.ts';
 import type { Profile } from './profile.ts';
 import { queueView } from './queue.ts';
 import { fetchOrigin, loadBaseProfile, remoteFrBranches, type Repo } from './repo.ts';
+import { basePin, claudeConfigDir, runningRelease } from './steps/update.ts';
 import { changedLines, reviewLevel, reviewMode, securityReview, type ReviewMode } from './review-level.ts';
 import { prBody, readReview, reviewComment, saveReview } from './review-result.ts';
 import { dropRound, resolutionProblem, resolved, startMerge } from './steps/conflict.ts';
@@ -62,6 +63,26 @@ export interface RunDeps {
   readonly newId: () => string;
   readonly connect: (profile: Profile) => Promise<GitHub>;
   readonly readToken: () => Promise<string>;
+  /**
+   * The version of egon when it runs as an installed release (FR 0013): the run refuses when the
+   * base pins another one. Undefined from a working tree, where a person develops egon.
+   */
+  readonly installedRelease?: string;
+}
+
+const release = (version: string | undefined): { installedRelease?: string } => (version === undefined ? {} : { installedRelease: version });
+
+/**
+ * Why an installed release must not run (FR 0013): the base pins another version. A merged pin
+ * PR changes what the base expects; this process is still the old code until egon update.
+ */
+async function pinRefusal(ctx: Ctx, repo: Repo, base: string, deps: RunDeps): Promise<string | undefined> {
+  const running = deps.installedRelease;
+  if (running === undefined) return undefined;
+  const pin = await basePin(ctx, repo, base);
+  // A pin that is no release tag is egon update's to refuse; the run does not judge it.
+  if (!pin || !/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(pin.ref) || pin.ref === `v${running}`) return undefined;
+  return deps.m.pinMismatch(base, pin.ref, `v${running}`);
 }
 
 export function defaultDeps(ctx: Ctx, repo: Repo, channels: readonly Channel[], connect: RunDeps['connect'], m: Messages = MESSAGES.en): RunDeps {
@@ -81,6 +102,7 @@ export function defaultDeps(ctx: Ctx, repo: Repo, channels: readonly Channel[], 
     newId: () => randomUUID(),
     connect,
     readToken: async () => readClaudeToken(new Keychain(ctx.config.env), loadLocal(repo).settings, ctx.config.env['USER'] ?? ''),
+    ...release(runningRelease(ctx.config.pluginRoot, claudeConfigDir(ctx))),
   };
 }
 
@@ -234,6 +256,12 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
   queue: for (;;) {
     await fetchOrigin(ctx, repo, await run.gh.gitEnv());
     const { profile: base, ref } = await loadBaseProfile(ctx, repo);
+    // At the start and at every look while watching: a pin raised meanwhile ends the run.
+    const pinned = await pinRefusal(ctx, repo, base.base, deps);
+    if (pinned) {
+      await notify({ event: 'failed', line: pinned, next: m.updateThenRun });
+      return { end: 'refused', message: pinned };
+    }
 
     // The open FR first (ADR-002 §2.3: one at a time): a branch on origin, a blocking PR, or
     // run state that is not complete.
