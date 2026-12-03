@@ -96,11 +96,8 @@ in `core/profile.ts` refuses unknown keys. Boris asked for this on 2026-12-03.
 
 None.
 
-## Review record
+## Implementation notes
 
-- Asked for by Boris on 2026-12-03, from the first real project: setup left most settings on
-  defaults nobody had seen.
-- The key list in the core instead of a list in the skill: a list in the prompt would drift
-  from the parser; the test keeps the template, which the skill walks through, complete.
-- The skill writes the whole template with the chosen values, comments included, so the file
-  explains itself later.
+Built by hand in this repository on request (Boris, 2026-12-03), not by a run of egon; checked with `npm test`, the type check and `/code-review`.
+
+The test of T2 found four keys the template did not name: the Phase 4 commands `up`, `down`, `env_url` and `uat`; the template names them now, empty. Outside `touches`: T3 is in `test/profile.test.ts`, beside the other tests of unknown keys.

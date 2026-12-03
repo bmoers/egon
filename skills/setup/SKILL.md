@@ -42,10 +42,46 @@ propose each fix, and you carry out a fix only after the person said yes to exac
    - **Local settings:** create `.claude/egon.local.md` from
      `${CLAUDE_PLUGIN_ROOT}/templates/egon.local.md`; ask for the language the person
      wants to be addressed in and whether the local page should run (`channels.local`).
-   - **Profile:** when the repository has no `.claude/egon.md`, create it from
-     `${CLAUDE_PLUGIN_ROOT}/templates/egon.md` and fill in what the person tells you:
-     base branch, `paths.features` (where the FRs live, `docs/features` by default),
-     `verify`, language. It is agent configuration: leave it in the working tree and tell the
+   - **Profile** (`.claude/egon.md`): the person decides every setting; nothing stays on a
+     default they have not seen. `${CLAUDE_PLUGIN_ROOT}/templates/egon.md` names every
+     setting with a one-line comment and its default. Go through it in groups, one group at a
+     time:
+     1. the base and the paths: `base`, `paths`, `areas` (see the monorepo step below),
+        `test_env`;
+     2. the commands: `commands.*`, `lockfiles`, `weakening_patterns`, `env_pass`;
+     3. merge and identity: `merge`, `identity`, `language`, `permission_mode`;
+     4. the sessions and the review: `sessions.*`, `review.*`;
+     5. the limits: `limits.*`.
+
+     For each setting say in one sentence what it does, name its default and your proposal,
+     and ask. The person may take a whole group's defaults at once ("defaults for the
+     limits"). Where a proposal comes from, say so:
+     - `base`: the repository's default branch (`git symbolic-ref --short
+       refs/remotes/origin/HEAD`).
+     - `commands.verify` and `commands.setup`: the project's own scripts (`package.json`
+       scripts, a `Makefile`, a `justfile`, `pyproject.toml`). Propose only commands that
+       exist there; `verify` runs every deterministic gate (tests, type check, lint) in one
+       command.
+     - `lockfiles`: the lockfiles that exist in the repository (`package-lock.json`,
+       `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`, `uv.lock`, `poetry.lock`, `go.sum`, …).
+     - `weakening_patterns`: the ignore comments of the tools the project uses
+       (`biome-ignore`, `eslint-disable`, `@ts-expect-error`, `# noqa`, `nosemgrep`, …).
+     - `merge`: `auto` only when `egon doctor` reports no problem with `base protection`,
+       else `manual`.
+     - `language`: the language of the repository's documentation and commit messages.
+     - Settings Phase 1 does not build yet (`test_env` other than `none`, `paths.builds`,
+       `paths.reviews`, the commands `up`, `down`, `env_url`, `uat`): say so, and keep the
+       default.
+
+     - **No profile yet:** write it from the template with the chosen values, the template's
+       comments kept, so the file explains itself later.
+     - **A profile exists:** show its values group by group. Then, apart from them, name every
+       setting of the template it does not set: the default applies there, and a setting a
+       newer egon added shows up this way. Ask what the person wants to change, and change only
+       those lines; everything else stays as it is, comments and order included.
+
+     Then check it with `${CLAUDE_PLUGIN_ROOT}/bin/egon validate .claude/egon.md` until it
+     reports no problem. It is agent configuration: leave it in the working tree and tell the
      person to commit it through a pull request. Never commit or push it.
    - **Areas in a monorepo** (ADR-003 2.3): when you create the profile, ask whether the
      repository is a monorepo, several apps or modules in one repository. If yes, look at its
