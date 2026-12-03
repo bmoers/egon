@@ -10,6 +10,7 @@ import { Keychain } from '../core/wrap/keychain.ts';
 import { fakeRunner, result, testCtx } from './helpers/ctx.ts';
 import { profileText } from './helpers/fr.ts';
 import { makeRepo } from './helpers/repo.ts';
+import { secretFile, secretsDir } from './helpers/secret.ts';
 
 const local = (yaml: string) => parseLocal(`---\n${yaml}\n---\n`);
 
@@ -23,12 +24,37 @@ test('watch: true or false, nothing else', () => {
   assert.throws(() => local('watch: sometimes'), /watch must be true or false/);
 });
 
-test('claude_token needs keychain and the date it was made', () => {
-  assert.deepEqual(local('claude_token: keychain\nclaude_token_created: 2026-12-01').claudeToken, { source: 'keychain', created: '2026-12-01' });
+test('claude_token: keychain or file:<absolute path>, and the date it was made', () => {
+  assert.deepEqual(local('claude_token: keychain\nclaude_token_created: 2026-12-01').claudeToken, { source: { kind: 'keychain' }, created: '2026-12-01' });
+  assert.deepEqual(local('claude_token: file:/var/egon/o-r/secrets/claude-token\nclaude_token_created: 2026-12-01').claudeToken, {
+    source: { kind: 'file', path: '/var/egon/o-r/secrets/claude-token' },
+    created: '2026-12-01',
+  });
   assert.throws(() => local('claude_token: keychain'), /claude_token_created must be the date/);
-  assert.throws(() => local('claude_token: sk-ant-oat01-x\nclaude_token_created: 2026-12-01'), /claude_token must be keychain/);
+  assert.throws(() => local('claude_token: sk-ant-oat01-x\nclaude_token_created: 2026-12-01'), /claude_token must be keychain or file:<absolute path>/);
+  assert.throws(() => local('claude_token: file:secrets/claude-token\nclaude_token_created: 2026-12-01'), /claude_token must be keychain or file:<absolute path>/);
   assert.throws(() => local('claude_token_created: 2026-12-01'), /claude_token is not/);
   assert.throws(() => local('model: opus'), /model is not a known key/);
+});
+
+test('app_key and the Telegram token: keychain or file:<absolute path>; the Telegram token defaults to the Keychain', () => {
+  assert.deepEqual(local('app_id: "42"\napp_key: keychain').app, { id: '42', key: { kind: 'keychain' } });
+  assert.deepEqual(local('app_id: "42"\napp_key: file:/s/app.pem').app, { id: '42', key: { kind: 'file', path: '/s/app.pem' } });
+  assert.throws(() => local('app_id: "42"\napp_key: app.pem'), /app_key must be keychain or file:<absolute path>/);
+  const telegram = (lines: string) => local(`channels:\n  telegram:\n${lines}`).telegram;
+  assert.deepEqual(telegram('    user_id: "4242"'), { userId: '4242', token: { kind: 'keychain' } });
+  assert.deepEqual(telegram('    user_id: "4242"\n    token: file:/s/telegram'), { userId: '4242', token: { kind: 'file', path: '/s/telegram' } });
+  assert.throws(() => telegram('    user_id: "4242"\n    token: keychain:x'), /channels\.telegram\.token must be keychain or file:<absolute path>/);
+  // Before egon telegram link has named the person, the token alone: run and doctor refuse it.
+  assert.deepEqual(telegram('    token: file:/s/telegram'), { token: { kind: 'file', path: '/s/telegram' } });
+});
+
+test('the Claude token from a file: read there, the Keychain not asked', async (t) => {
+  const path = secretFile(secretsDir(t), 'claude-token', 'sk-ant-oat01-from-file\n');
+  const { runner, calls } = fakeRunner(() => result('', 44));
+  const s = local(`claude_token: file:${path}\nclaude_token_created: 2026-12-01`);
+  assert.equal(await readClaudeToken(new Keychain({}, runner), s, 'me'), 'sk-ant-oat01-from-file');
+  assert.deepEqual(calls, []);
 });
 
 test('token expiry: one year after it was made; warning from 14 days before', () => {

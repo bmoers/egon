@@ -26,7 +26,7 @@ export interface RunStart {
   readonly localHash: string | undefined;
   /** sha256 of .claude/settings.local.json in the main checkout, or undefined. */
   readonly settingsLocalHash: string | undefined;
-  /** The long-lived Claude token, read once from the Keychain. */
+  /** The long-lived Claude token, read once from the Keychain or its file. */
   readonly token: string;
 }
 

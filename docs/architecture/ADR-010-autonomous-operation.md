@@ -1,6 +1,6 @@
 # ADR-010: Autonomous operation
 
-**Status:** Proposed\
+**Status:** Accepted (Boris, 2026-12-03)\
 **Date:** 2026-12-02\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -85,9 +85,14 @@ and the core user would hold the secrets of every project.
 
 The core user has no unlocked Keychain under launchd (ADR-006 §2.4). In
 `.claude/egon.local.md` of the core's repository the values take the form `file:<path>`, for
-`claude_token`, `app_key` and the Telegram token. The core reads such a file only when it
-belongs to the core user and has mode 0600 in a directory with mode 0700; otherwise `doctor` and
-`run` refuse. `egon host install` creates `secrets/` and says which file goes where; the person
+`claude_token`, `app_key` and the Telegram token (`channels.telegram.token`). The core reads such
+a file only when it belongs to the core user and has no rights for group or others (0600 or
+0400), in a folder of the core user with none either (0700); it refuses a link, for the file and
+the folder, opens the file without following one and checks it on the open descriptor. Otherwise
+`doctor` and `run` refuse, before a byte is read. The path is absolute. Attended operation may
+use files too; the Keychain stays its default (Boris, 2026-12-03). ACLs are not checked (Node
+cannot read them): `egon host install` makes `secrets/` without one, and `chmod -N` removes
+one. `egon host install` creates `secrets/` and says which file goes where; the person
 copies the app's key there (the same key as the machine's other projects: one key per machine,
 ADR-006 §2.4) and stores the Claude token from `claude setup-token`. The agent user can read none
 of them (checked, D2; `doctor` checks it by trying, as the agent).

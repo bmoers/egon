@@ -3,11 +3,11 @@
 # this file into .git/info/exclude. It may only tighten the profile, never loosen it.
 operation: attended            # attended | autonomous (autonomous: Phase 3)
 # language: de                 # what the core says to you; default: the profile's language
-claude_token: keychain         # the long-lived token from `claude setup-token`, in the Keychain
+claude_token: keychain         # the long-lived token from `claude setup-token`: keychain, or file:<absolute path> (ADR-010)
 claude_token_created: YYYY-MM-DD
 # permission_mode: dontAsk     # only stricter than the profile
 # app_id: "123456"             # the GitHub App, with identity: app (ADR-006)
-# app_key: keychain            # its key: egon app-key import <file>
+# app_key: keychain            # its key: egon app-key import <file>; or file:<absolute path> of the PEM
 notify_repeat: 60              # minutes between reminders while a question is open
 watch: true                    # run waits for the next thing to do; false: it ends (egon run --once too)
 channels:
@@ -15,4 +15,5 @@ channels:
   # telegram:                  # one bot per repository and machine; token in the Keychain
   #   user_id: "123456789"     # the one person whose answers count: egon telegram link
   #   bot: my_repo_bot
+  #   token: file:/var/egon/…  # instead of the Keychain (ADR-010)
 ---

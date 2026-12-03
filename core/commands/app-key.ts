@@ -9,9 +9,10 @@ import { createInterface } from 'node:readline/promises';
 import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';
 import { EXIT, UsageError } from '../errors.ts';
-import { appKeyFromKeychain, GitHubApp, privateKey } from '../github/app.ts';
+import { GitHubApp, privateKey, readAppKey } from '../github/app.ts';
 import { APP_KEY_SERVICE, loadLocal, LOCAL_PATH } from '../local.ts';
 import { locateRepo } from '../repo.ts';
+import { KEYCHAIN } from '../secret.ts';
 import { Keychain } from '../wrap/keychain.ts';
 
 /** Asks on the terminal; false when there is none. Tests replace it. */
@@ -38,7 +39,12 @@ export function appKeyCommand(confirm: Confirm = terminalConfirm, keychainOf: (e
       if (positionals[0] !== 'import') throw new UsageError("app-key knows one action: import <file>");
       const file = positionals[1] ?? '';
       const repo = await locateRepo(ctx);
-      const appId = (flags['app-id'] as string | undefined) ?? loadLocal(repo).settings.app?.id;
+      const local = loadLocal(repo).settings.app;
+      // A machine that keeps the key as a file (ADR-010 §2.3) reads it there: one in the Keychain would be a second copy nobody reads.
+      if (local?.key.kind === 'file') {
+        throw new UsageError(`${LOCAL_PATH}: app_key names the file ${local.key.path}; copy the key there (chmod 600, in a folder with chmod 700), and egon doctor proves it`);
+      }
+      const appId = (flags['app-id'] as string | undefined) ?? local?.id;
       if (!appId || !/^[0-9]+$/.test(appId)) throw new UsageError(`the App ID is missing: --app-id <id>, or app_id in ${LOCAL_PATH}`);
 
       const pem = readFileSync(file, 'utf8');
@@ -46,7 +52,7 @@ export function appKeyCommand(confirm: Confirm = terminalConfirm, keychainOf: (e
       const keychain = keychainOf(ctx.config.env);
       await keychain.write(APP_KEY_SERVICE, appId, Buffer.from(pem, 'utf8').toString('base64'));
       // Read back from the Keychain and prove it against GitHub before the file may go.
-      const info = await new GitHubApp(ctx, appId, () => appKeyFromKeychain(keychain, appId)).info();
+      const info = await new GitHubApp(ctx, appId, () => readAppKey(keychain, { id: appId, key: KEYCHAIN })).info();
       ctx.out.print(`stored the key of GitHub App ${info.name} (${info.slug}, ID ${info.id}) in the Keychain (${APP_KEY_SERVICE})`);
 
       if (flags['delete'] === true || (await confirm(`Delete ${file} now?`))) {

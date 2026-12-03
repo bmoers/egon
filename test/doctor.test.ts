@@ -18,6 +18,7 @@ import { fakeRunner, result, tempDir, testCtx } from './helpers/ctx.ts';
 import { FakeGitHub } from './helpers/fake-github.ts';
 import { profileText } from './helpers/fr.ts';
 import { makeRepo } from './helpers/repo.ts';
+import { secretFile, secretsDir } from './helpers/secret.ts';
 
 const LOCAL_OK = '---\nclaude_token: keychain\nclaude_token_created: 2026-12-01\nchannels:\n  local:\n    notify: "off"\n---\n';
 
@@ -172,6 +173,42 @@ test('telegram: no token in the Keychain is an error with the command to store i
   const telegram = find(checks, 'telegram')[0];
   assert.equal(telegram?.level, 'error');
   assert.equal(telegram?.fix, 'security add-generic-password -U -a o/r -s egon-telegram-token -w');
+});
+
+test('the Claude token in a file: read there and named; a file others can read is an error', async (t) => {
+  const path = secretFile(secretsDir(t), 'claude-token', 'sk-ant-oat01-file\n');
+  // token '': the Keychain has nothing, so an ok can only come from the file.
+  const s = await setup(t, { local: LOCAL_OK.replace('claude_token: keychain', `claude_token: file:${path}`), token: '' });
+  const opts = { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect };
+  const ok = find(await doctor(s.ctx, opts), 'claude token')[0];
+  assert.equal(ok?.level, 'ok');
+  assert.equal(ok?.detail, `in ${path} (not shown), valid until 2027-12-01`);
+  chmodSync(path, 0o644);
+  const open = find(await doctor(s.ctx, opts), 'claude token')[0];
+  assert.equal(open?.level, 'error');
+  assert.ok(open?.detail.includes(`${path} can be read by others (mode 0644)`), open?.detail);
+  assert.ok(!JSON.stringify(open).includes('sk-ant-oat01-file'));
+});
+
+test('telegram: the token in a file is read there and named; without user_id an error that names egon telegram link', async (t) => {
+  const http: Fetch = async (url) => {
+    const method = url.split('/').pop();
+    const result = method === 'getMe' ? { id: 1, is_bot: true, username: 'sandbox_bot' } : { url: '' };
+    return { status: 200, text: async () => JSON.stringify({ ok: true, result }) };
+  };
+  const path = secretFile(secretsDir(t), 'telegram', 'tg-token-from-file\n');
+  const local = (lines: string) => LOCAL_OK.replace('channels:\n', `channels:\n  telegram:\n${lines}    token: file:${path}\n`);
+  const s = await setup(t, { local: local('    user_id: "4242"\n'), http, token: '' });
+  const opts = { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect, repoName: { owner: 'o', name: 'r' } };
+  const ok = find(await doctor(s.ctx, opts), 'telegram');
+  assert.deepEqual(ok.map((c) => c.level), ['ok']);
+  assert.ok(ok[0]?.detail.includes(`bot @sandbox_bot (token in ${path}, not shown)`), ok[0]?.detail);
+
+  writeFileSync(join(s.repo.work, '.claude', 'egon.local.md'), local(''));
+  const none = find(await doctor(s.ctx, opts), 'telegram');
+  assert.deepEqual(none.map((c) => c.level), ['error']);
+  assert.match(none[0]?.detail ?? '', /channels\.telegram has no user_id/);
+  assert.equal(none[0]?.fix, 'egon telegram link, then user_id in .claude/egon.local.md');
 });
 
 test('base protection: a code owner review that survives a push is an error; dismissed on push is fine', async (t) => {

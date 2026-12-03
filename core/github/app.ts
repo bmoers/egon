@@ -1,12 +1,14 @@
 // The GitHub App (ADR-006 §2.3, §2.4): a JWT signed with the app's private key (RS256,
 // node:crypto), the installation on the repository, and installation tokens of one hour.
-// The key comes from the Keychain (app_key: keychain); the JWT and the tokens live in memory
-// only. The Keychain protects the key against backups and slips, not against processes of the
-// same user: that separation comes with the session user of Phase 3 (Boris, 01.12.2026).
+// The key comes from the Keychain (app_key: keychain) or from a file only the core's user can
+// read (app_key: file:<path>, ADR-010 §2.3); the JWT and the tokens live in memory only. The
+// Keychain protects the key against backups and slips, not against processes of the same user:
+// that separation comes with the session user of Phase 3 (Boris, 01.12.2026).
 import { createHash, createPrivateKey, createPublicKey, sign, type KeyObject } from 'node:crypto';
 import type { Ctx } from '../context.ts';
 import { Failure, UsageError } from '../errors.ts';
 import { APP_KEY_SERVICE } from '../local.ts';
+import { readSecretFile, type SecretSource } from '../secret.ts';
 import type { Keychain } from '../wrap/keychain.ts';
 import type { RepoName } from './client.ts';
 
@@ -42,11 +44,15 @@ export function privateKey(pem: string): KeyObject {
   }
 }
 
-/** The key from the Keychain, stored there base64 by `egon app-key import`. */
-export async function appKeyFromKeychain(keychain: Keychain, appId: string): Promise<KeyObject> {
-  const stored = await keychain.read(APP_KEY_SERVICE, appId);
+/**
+ * The app's key from where app_key names it: the Keychain, where `egon app-key import` stored it
+ * base64, or a file that holds the PEM.
+ */
+export async function readAppKey(keychain: Keychain, app: { readonly id: string; readonly key: SecretSource }): Promise<KeyObject> {
+  if (app.key.kind === 'file') return privateKey(readSecretFile(app.key.path));
+  const stored = await keychain.read(APP_KEY_SERVICE, app.id);
   if (stored === undefined) {
-    throw new UsageError(`the Keychain has no key of GitHub App ${appId} (${APP_KEY_SERVICE}); import it with egon app-key import <file>`);
+    throw new UsageError(`the Keychain has no key of GitHub App ${app.id} (${APP_KEY_SERVICE}); import it with egon app-key import <file>`);
   }
   return privateKey(Buffer.from(stored, 'base64').toString('utf8'));
 }
