@@ -1,7 +1,8 @@
 // A conflict when the core merges the base into fr/<id> (ADR-006 §2.1; Boris, 01.12.2026): a
-// fix round, not Failed. The core starts the merge with the base commit as it is at that
-// moment and leaves it open; the build session resolves it and commits the merge. When the
-// session ends, the core holds the merge commit to strict rules:
+// fix round, not Failed. The core tries the merge in its worktree with the base commit as it is
+// at that moment; on a conflict it aborts it there and opens it again in the session's clone
+// (work.ts), where the build session resolves it and commits the merge. When the session ends
+// and the core took the clone's branch, it holds the merge commit to strict rules:
 // - a commit with exactly the parents (old FR head, base commit) is in the history of HEAD;
 // - its tree differs from `git merge-tree --write-tree <old head> <base>` only in the files
 //   that had conflicts, so a merge commit cannot change anything else on the side;
@@ -13,6 +14,11 @@ import { head, uncommitted } from '../checks/range.ts';
 import type { Ctx } from '../context.ts';
 import { Failure } from '../errors.ts';
 import type { PendingConflict, ResolvedConflict } from '../state.ts';
+
+/** The message of the core's merge of the base into fr/<id>. */
+export function catchUpMessage(base: string, id: string): string {
+  return `chore: merge ${base} into fr/${id}`;
+}
 
 /** `directoryRenames: false`: merged without git's detection of renamed folders (see below). */
 export type MergeStart =
@@ -127,8 +133,8 @@ export async function resolved(ctx: Ctx, worktree: string, c: PendingConflict): 
 
 /**
  * A lost round: drops the open merge and the round's own commits, back to the FR head before
- * the merge. They are the session's, unpushed, in the core's own worktree; the head they go
- * back to is the one the core checked and pushed. The dropped head keeps a local ref
+ * the merge. They are the session's, unpushed, taken into the core's own worktree; the head
+ * they go back to is the one the core checked and pushed. The clone goes back too (work.ts). The dropped head keeps a local ref
  * (`refs/egon/dropped/<id>/<sha>`, never pushed), so a person can `git show` what the session
  * tried; returns it, or undefined when the round made no commit.
  */

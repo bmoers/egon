@@ -133,28 +133,33 @@ test('exec from a session: profile command, FR environment, no way to GitHub or 
       'env_pass: [NODE_OPTIONS]\ncommands:\n  verify: echo "fr=$EGON_FR wt=$EGON_WORKTREE token=${GH_TOKEN:-none} agent=${SSH_AUTH_SOCK:-none} kube=$KUBECONFIG gh=$GH_CONFIG_DIR node=$NODE_OPTIONS other=${FOO:-none} author=$GIT_AUTHOR_NAME"; echo err >&2',
     ),
   });
-  const env = { ...w.repo.env, GH_TOKEN: 'secret', SSH_AUTH_SOCK: '/tmp/agent', KUBECONFIG: '/k', NODE_OPTIONS: '--x', FOO: 'bar', EGON_SESSION: 'build' };
-  const ctx = testCtx({ cwd: join(w.worktree), env });
+  const { ctx, work } = await w.session({ GH_TOKEN: 'secret', SSH_AUTH_SOCK: '/tmp/agent', KUBECONFIG: '/k', NODE_OPTIONS: '--x', FOO: 'bar' });
   assert.equal(await main(['exec', 'verify'], ctx), EXIT.ok);
   const out = ctx.captured.stdout.join('\n');
-  assert.match(out, /fr=0001 wt=\S+\/\.egon\/worktrees\/0001 token=none agent=none kube=\/dev\/null gh=\S+\/egon\/isolated\/gh node=--x other=none author=Test Owner/);
+  assert.match(out, /fr=0001 wt=\S+\/\.egon\/work\/0001 token=none agent=none kube=\/dev\/null gh=\S+\/\.egon\/work\/0001\/\.git\/egon\/isolated\/gh node=--x other=none author=Test Owner/);
   assert.match(out, /^err$/m);
   assert.match(out, /verify: passed \(exit code 0\)/);
+  // The session only reads the core's run state: its log lies in its clone, no record in the state.
+  assert.match(out, new RegExp(`log: ${work.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/\\.git/egon/logs/verify-`));
+  assert.deepEqual(readFrState(w.r, '0001')?.commands, []);
 });
 
-test('exec refuses outside an FR worktree and for commands the core runs itself', async (t) => {
+test('exec refuses outside a session\'s clone and for commands the core runs itself', async (t) => {
   const w = await makeFrWorktree(t, { state: true });
   const outside = testCtx({ cwd: w.repo.work, env: w.repo.env });
   assert.equal(await main(['exec', 'verify'], outside), EXIT.usage);
-  assert.match(outside.captured.stderr.join(''), /not inside an FR worktree/);
-  const inside = testCtx({ cwd: w.worktree, env: w.repo.env });
+  assert.match(outside.captured.stderr.join(''), /not inside the clone of an FR/);
+  // The core's own worktree is not where a session works.
+  const core = testCtx({ cwd: w.worktree, env: w.repo.env });
+  assert.equal(await main(['exec', 'verify'], core), EXIT.usage);
+  const { ctx: inside } = await w.session();
   assert.equal(await main(['exec', 'post_merge'], inside), EXIT.usage);
   assert.equal(await main(['exec', 'rm -rf /'], inside), EXIT.usage);
 });
 
 test('exec: a failing command exits 1; a time limit ends it and exits 3', async (t) => {
   const w = await makeFrWorktree(t, { state: true, profile: profileText('commands:\n  verify: exit 4\n  setup: sleep 30') });
-  const ctx = testCtx({ cwd: w.worktree, env: w.repo.env });
+  const { ctx } = await w.session();
   assert.equal(await main(['exec', 'verify'], ctx), EXIT.refused);
   assert.match(ctx.captured.stdout.join('\n'), /verify: FAILED \(exit code 4\)/);
 
@@ -191,4 +196,30 @@ test('scope and verify from the command line; verify refuses inside a session', 
   const session = testCtx({ cwd: w.worktree, env: { ...w.repo.env, EGON_SESSION: 'build' } });
   assert.equal(await main(['verify', '0001'], session), EXIT.refused);
   assert.match(session.captured.stderr.join(''), /refused inside a session/);
+});
+
+test('scope inside a session looks at its clone, commits the core has not taken yet included', async (t) => {
+  const w = await makeFrWorktree(t, { state: true });
+  const { ctx, work } = await w.session();
+  writeFileSync(join(work, 'elsewhere.ts'), 'y\n');
+  await w.repo.git.out(['add', '-A'], { cwd: work });
+  await w.repo.git.out(['commit', '--quiet', '-m', 'feat: elsewhere'], { cwd: work });
+  assert.equal(await main(['scope', '0001'], ctx), EXIT.refused);
+  assert.match(ctx.captured.stdout.join('\n'), /^elsewhere\.ts: outside touches/m);
+  // The core's own worktree does not have it yet.
+  const core = testCtx({ cwd: w.repo.work, env: w.repo.env });
+  assert.equal(await main(['scope', '0001'], core), EXIT.ok);
+});
+
+test('validate inside a session leaves origin/<base> of the clone as the core has it, whatever the core checked out', async (t) => {
+  const w = await makeFrWorktree(t, { state: true });
+  const { ctx, work } = await w.session();
+  const before = await w.repo.git.out(['rev-parse', 'origin/main'], { cwd: work });
+  // The person's checkout on a branch of its own, ahead of origin/main.
+  await w.repo.git.out(['checkout', '--quiet', '-b', 'mine'], { cwd: w.repo.work });
+  w.repo.write({ 'mine.txt': 'x\n' });
+  await w.repo.commit('docs: mine');
+  assert.equal(await main(['validate'], ctx), EXIT.ok, ctx.captured.stderr.join('\n'));
+  assert.equal(await w.repo.git.out(['rev-parse', 'origin/main'], { cwd: work }), before);
+  assert.equal((await w.repo.git.run(['rev-parse', '--verify', '--quiet', 'origin/mine'], { cwd: work })).code, 1, 'nothing fetched from the core');
 });

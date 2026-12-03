@@ -3,7 +3,7 @@
 // The key comes from the Keychain (app_key: keychain) or from a file only the core's user can
 // read (app_key: file:<path>, ADR-010 §2.3); the JWT and the tokens live in memory only. The
 // Keychain protects the key against backups and slips, not against processes of the same user:
-// that separation comes with the session user of Phase 3 (Boris, 01.12.2026).
+// that separation is the agent user of operation: autonomous (ADR-010 §2.5).
 import { createHash, createPrivateKey, createPublicKey, sign, type KeyObject } from 'node:crypto';
 import type { Ctx } from '../context.ts';
 import { Failure, UsageError } from '../errors.ts';

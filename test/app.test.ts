@@ -161,7 +161,8 @@ test('identity app: the installation token goes to gh as GH_TOKEN; without app s
   assert.ok(!fake.calls.some((c) => c.args.join(' ').includes('ghs_')), 'the token is in no argument of gh');
   assert.equal(typeof source, 'function');
   assert.throws(() => tokenSource(ctx, profile, parseLocal('---\n---\n'), { owner: 'o', name: 'r' }), /identity: app needs app_id and app_key \(keychain or file:<absolute path>\)/);
-  assert.throws(() => tokenSource(ctx, profile, parseLocal('---\noperation: autonomous\n---\n'), { owner: 'o', name: 'r' }), /comes with Phase 3/);
+  // Autonomous, the app is the only identity, with identity: user as well (ADR-006 §2.3).
+  assert.throws(() => tokenSource(ctx, parseProfile(profileText('')), parseLocal('---\noperation: autonomous\n---\n'), { owner: 'o', name: 'r' }), /identity: app needs app_id and app_key/);
   assert.equal(await tokenSource(ctx, parseProfile(profileText('')), parseLocal('---\n---\n'), { owner: 'o', name: 'r' })(), undefined, 'identity user: the gh login');
 });
 

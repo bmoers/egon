@@ -122,21 +122,35 @@ test('T5: a local fr/<id> goes only when its FR is complete and origin no longer
   assert.deepEqual(await w.branches(), ['fr/0002-blocked-1', 'fr/0006', 'fr/0007', 'fr/0008']);
 });
 
-test("T6: the core's worktree base is never removed", async (t) => {
+test('T6: the old worktree base goes when clean; the agent verifies the base in its clone now', async (t) => {
   const w = await world(t);
   await w.git(['worktree', 'add', '--quiet', '--detach', w.path('base'), 'HEAD']);
   const dry = await w.cleanup();
-  assert.doesNotMatch(dry.out, /would remove: \.egon\/worktrees\/base/);
-  assert.match(dry.out, /^keep: \.egon\/worktrees\/base \(the core's worktree for verify on the base\)$/m);
+  assert.match(dry.out, /^would remove: \.egon\/worktrees\/base \(the old worktree for verify on the base; the agent verifies the base in a clone now\)$/m);
   await w.cleanup('--yes');
-  assert.ok(existsSync(w.path('base')));
+  assert.ok(!existsSync(w.path('base')));
 });
 
-test('T6b: the worktree base is kept even when git no longer lists it', async (t) => {
+test('T6b: the agent\'s clones: the base stays; one of a finished FR goes when clean; running and dirty ones stay', async (t) => {
   const w = await world(t);
-  w.folder('base', { '.DS_Store': 'finder' });
+  const work = join(w.r.main, '.egon', 'work');
+  const clone = async (name: string) => w.git(['clone', '--quiet', '--no-local', w.repo.work, join(work, name)], w.repo.root);
+  mkdirSync(work, { recursive: true });
+  await clone('base');
+  await clone('0001');
+  await clone('0002');
+  await clone('0003');
+  w.state('0001', 'complete');
+  w.state('0002', 'running');
+  w.state('0003', 'blocked');
+  writeFileSync(join(work, '0003', 'notes.txt'), 'left by the session');
+  const dry = await w.cleanup();
+  assert.match(dry.out, /^keep: \.egon\/work\/base \(the agent's clone for verify on the base\)$/m);
+  assert.match(dry.out, /^would remove: \.egon\/work\/0001 \(FR 0001 is complete\)$/m);
+  assert.match(dry.out, /^keep: \.egon\/work\/0002 \(FR 0002 is running\)$/m);
+  assert.match(dry.out, /^keep: \.egon\/work\/0003 \(uncommitted changes: notes\.txt\)$/m);
   await w.cleanup('--yes');
-  assert.ok(existsSync(w.path('base')));
+  assert.deepEqual(['base', '0001', '0002', '0003'].map((n) => existsSync(join(work, n))), [true, false, true, true]);
 });
 
 test('T7: refused inside a session, like every writing command', async (t) => {

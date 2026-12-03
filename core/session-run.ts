@@ -3,9 +3,10 @@
 // core reads it. What follows from the status (the next session, a question to a channel, a
 // stop) is the run loop's.
 import { appendFileSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { agentEnv, agentOf, asAgent, sweep } from './agent.ts';
 import { agentConfigChanges, hashFile } from './checks/agent-config.ts';
-import { head, mergeBase, uncommitted } from './checks/range.ts';
+import { mergeBase } from './checks/range.ts';
 import type { Ctx } from './context.ts';
 import { claudeEnv, isolation } from './env.ts';
 import { Failure } from './errors.ts';
@@ -15,9 +16,11 @@ import type { Profile } from './profile.ts';
 import type { Repo } from './repo.ts';
 import { appendEvent } from './runstate.ts';
 import { readStatus, statusSchema, type DoneOf, type ReviewExpectation, type SessionStatus, type StopReport } from './schemas.ts';
-import { claudeArgs, parseStream, sessionConfigDir, sessionSettings, unexpectedLoad, type SessionInit } from './sessions.ts';
-import { logDir, readFrState, updateFrState, type SessionKind, type SessionLoaded, type SessionRecord, type TokenUsage } from './state.ts';
+import { claudeArgs, parseStream, sessionSettings, unexpectedLoad, type SessionInit } from './sessions.ts';
+import { logDir, readFrState, updateFrState, type PendingConflict, type SessionKind, type SessionLoaded, type SessionRecord, type TokenUsage } from './state.ts';
 import { quote } from './steps/files.ts';
+import { openConflictMerge, prepareBaseWork, prepareWork, takeWork, workState } from './work.ts';
+import type { RunResult } from './wrap/proc.ts';
 
 /** What `run` fixed when it started; every session start compares against it. */
 export interface RunStart {
@@ -45,6 +48,8 @@ export interface SessionRequest<K extends SessionKind> {
   readonly launch: { readonly kind: 'start'; readonly sessionId: string } | { readonly kind: 'resume'; readonly sessionId: string; readonly answer?: string };
   /** For review: the FR's numbers, so a clean review must cover them. */
   readonly expect?: ReviewExpectation;
+  /** For the build of a conflict round: the merge the core opens in the clone first. */
+  readonly conflict?: { readonly pending: PendingConflict; readonly message: string };
 }
 
 export type SessionOutcome<K extends SessionKind> =
@@ -131,16 +136,39 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
 
   const permissionMode = effectivePermissionMode(profile, start.local);
   const { model, effort } = modelOf(kind, profile, frc);
-  const configDir = sessionConfigDir(repo);
-  mkdirSync(configDir, { recursive: true });
+  // Where the session works (ADR-010 §2.4): the FR's clone, brought to the core's commit, or
+  // for pick the clone of the base.
+  const agent = frc?.agent ?? agentOf(ctx, repo, start.local);
+  let synced: string | undefined;
+  let cwd: string;
+  if (frc) {
+    synced = await prepareWork(ctx, frc);
+    if (req.conflict) await openConflictMerge(ctx, frc, req.conflict.pending, req.conflict.message);
+    cwd = frc.work;
+  } else {
+    const baseRef = `origin/${profile.base}`;
+    cwd = await prepareBaseWork(ctx, repo, agent, baseRef, await ctx.git.out(['rev-parse', `${baseRef}^{commit}`], { cwd: repo.main }));
+  }
+  const configDir = agent.claudeConfigDir;
+  // The agent's own folder in autonomous operation, made by prepareAgent when the run started.
+  if (!agent.user) mkdirSync(configDir, { recursive: true });
   const settingsFile = join(repo.stateDir, 'session-settings.json');
   mkdirSync(repo.stateDir, { recursive: true });
-  writeFileSync(settingsFile, `${JSON.stringify(sessionSettings(realpathSync(configDir), ctx.config.pluginRoot), null, 2)}\n`);
+  // The rules need the real path; the core may look into the agent's home, not below it.
+  const realConfigDir = join(realpathSync(dirname(configDir)), basename(configDir));
+  writeFileSync(settingsFile, `${JSON.stringify(sessionSettings(realConfigDir, ctx.config.pluginRoot), null, 2)}\n`);
 
-  const env = claudeEnv(ctx.config, profile.envPass, await isolation(ctx, repo), { token: start.token, configDir }, {
-    EGON_SESSION: kind,
-    ...(id ? { EGON_FR: id } : {}),
-  });
+  const env = agentEnv(
+    agent,
+    claudeEnv(ctx.config, profile.envPass, await isolation(ctx, repo), { token: start.token, configDir }, {
+      EGON_SESSION: kind,
+      ...(id ? { EGON_FR: id } : {}),
+      // The session's own commands read the core's run state and work in this clone.
+      EGON_STATE: repo.stateDir,
+      EGON_WORK: cwd,
+      EGON_BASE: profile.base,
+    }),
+  );
   const args = claudeArgs(sessionPrompt(kind, id, req.launch), req.launch, {
     pluginDirs: [ctx.config.pluginRoot],
     settingsFile,
@@ -167,15 +195,22 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
   // The log grows while the session runs, so egon watch and the local page can follow it; a
   // runner that hands over no pieces (a stub) leaves the whole output for the end.
   let streamed = false;
-  const result = await ctx.claude.run(args, {
-    cwd: frc?.worktree ?? repo.main,
-    env,
-    timeoutMs: profile.limits.sessionMinutes * 60_000,
-    onStdout: (chunk) => {
-      streamed = true;
-      appendFileSync(log, chunk);
-    },
-  });
+  let result: RunResult;
+  try {
+    result = await ctx.claude.run(args, {
+      cwd,
+      env,
+      timeoutMs: profile.limits.sessionMinutes * 60_000,
+      onStdout: (chunk) => {
+        streamed = true;
+        appendFileSync(log, chunk);
+      },
+      ...asAgent(agent),
+    });
+  } finally {
+    // Nothing the session started outlives it (ADR-010 §2.5).
+    await sweep(ctx, agent);
+  }
   if (!streamed) appendFileSync(log, result.stdout);
   const out = parseStream(result.stdout);
   const loaded = loadedOf(out.init);
@@ -204,6 +239,17 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
     return { kind: 'failed', message, sessionId, record: current };
   };
 
+  // What a build session committed comes to the core's worktree, whatever its status says. A
+  // take that cannot be done is for a person; the session's record ends with it.
+  if (frc && kind === 'build' && synced !== undefined) {
+    try {
+      await takeWork(ctx, frc, synced);
+    } catch (error) {
+      end('failed', (error as Error).message);
+      throw error;
+    }
+  }
+
   if (result.timedOut) return failed(`the session ran longer than limits.session_minutes (${profile.limits.sessionMinutes}); it can be resumed by hand`);
   if (!out.result) return failed(`the session ended without a result (exit ${result.code ?? result.signal}): ${result.stderr.trim().slice(0, 300)}`);
   if (out.result.isError) return failed(`the session reported an error (${out.result.subtype}): ${out.result.text.slice(0, 300)}`);
@@ -212,13 +258,13 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
   const read = readStatus(kind, out.result.structured, req.expect);
   if (!read.ok) return failed(`the status does not hold: ${read.problems.join('; ')}`);
 
-  // A review changes nothing (ADR-004 §2.4 no. 5).
+  // A review changes nothing (ADR-004 §2.4 no. 5); the core takes nothing from it.
   if (kind === 'review' && frc) {
     const reviewed = readFrState(repo, frc.id)?.finalized?.sha;
-    const now = await head(ctx, frc.worktree);
-    const dirty = await uncommitted(ctx, frc.worktree);
-    if (reviewed !== undefined && now !== reviewed) return failed(`the review moved HEAD from ${reviewed} to ${now}; the worktree stays as it is`);
-    if (dirty.length > 0) return failed(`the review left changes in the worktree: ${dirty.slice(0, 5).join(', ')}; the worktree stays as it is`);
+    const after = await workState(ctx, frc);
+    if (reviewed !== undefined && after.head !== reviewed) return failed(`the review moved HEAD from ${reviewed} to ${after.head}; the clone stays as it is`);
+    if (after.branch !== `fr/${frc.id}`) return failed(`the review left fr/${frc.id} for ${after.branch || 'a detached HEAD'}; the clone stays as it is`);
+    if (after.changes.length > 0) return failed(`the review left changes in the clone: ${after.changes.slice(0, 5).join(', ')}; the clone stays as it is`);
   }
 
   end(read.status.status);

@@ -18,11 +18,8 @@ export function usesApp(profile: Profile, operation: Operation): boolean {
 }
 
 export function tokenSource(ctx: Ctx, profile: Profile, local: LocalSettings, repo: RepoName): TokenSource {
-  if (local.operation === 'autonomous') {
-    // Phase 3: sessions under a user of their own first, so they cannot read the app's key
-    // or token (ADR-002 §2.5).
-    throw new UsageError('autonomous operation comes with Phase 3; run attended');
-  }
+  // Autonomous, the sessions run as the agent user and cannot read the app's key or token
+  // (ADR-002 §2.5, ADR-010 §2.5); the app is then the only identity.
   if (!usesApp(profile, local.operation)) return async () => undefined;
   const app = local.app;
   if (!app) throw new UsageError(`identity: app needs app_id and app_key (${SECRET_FORMS}) in ${LOCAL_PATH}`);

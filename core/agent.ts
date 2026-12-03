@@ -1,0 +1,173 @@
+// Who runs what is not the core's own (ADR-010 §2.1, §2.5): sessions and profile commands, the
+// agent. In attended operation that is the core's own user; in autonomous operation the
+// project's agent user, through sudo, with clones of its own under /var/egon/<project>/work.
+// Inside a session the process already is the agent, so nothing goes through sudo there.
+import { existsSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import type { Ctx } from './context.ts';
+import { Failure, UsageError } from './errors.ts';
+import { loadLocal, type LocalSettings } from './local.ts';
+import type { Repo } from './repo.ts';
+import { sessionConfigDir } from './sessions.ts';
+import { describeEnd, type AsUser, type RunResult } from './wrap/proc.ts';
+
+export interface Agent {
+  /** The agent's own user (autonomous); undefined: the process's own user runs it. */
+  readonly user?: string;
+  /** The folder of the agent's clones (work.ts). */
+  readonly workDir: string;
+  /** The agent's home (autonomous): HOME, TMPDIR below it, its Claude configuration. */
+  readonly home?: string;
+  /** CLAUDE_CONFIG_DIR of the sessions (ADR-002 §2.5); empty inside a session. */
+  readonly claudeConfigDir: string;
+  readonly sudo: string;
+}
+
+/** The folders and users of one autonomous project, as `egon host install` makes them. */
+export interface HostLayout {
+  readonly project: string;
+  /** `<hostRoot>/<project>`: root and the project's group, mode 0750. */
+  readonly root: string;
+  /** The core's repository. */
+  readonly repo: string;
+  /** The agent's clones. */
+  readonly work: string;
+  readonly secrets: string;
+  readonly logs: string;
+  readonly coreHome: string;
+  readonly agentHome: string;
+  readonly coreUser: string;
+  readonly agentUser: string;
+}
+
+/** Derived from the repository, lower case, at most 20 characters (ADR-010 §2.1). */
+const PROJECT = /^[a-z0-9][a-z0-9-]{0,19}$/;
+
+export function hostLayout(hostRoot: string, project: string): HostLayout {
+  if (!PROJECT.test(project)) throw new Failure(`not a project name: ${JSON.stringify(project)}`);
+  const root = join(hostRoot, project);
+  return {
+    project,
+    root,
+    repo: join(root, 'repo'),
+    work: join(root, 'work'),
+    secrets: join(root, 'secrets'),
+    logs: join(root, 'logs'),
+    coreHome: join(root, 'home', 'core'),
+    agentHome: join(root, 'home', 'agent'),
+    coreUser: `_egon_${project}`,
+    agentUser: `_egon_${project}_agent`,
+  };
+}
+
+function real(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/** The project whose repository `main` is (`<hostRoot>/<project>/repo`); undefined elsewhere. */
+export function hostProject(main: string, hostRoot: string): string | undefined {
+  const parts = relative(real(hostRoot), real(main)).split('/');
+  const project = parts[0] ?? '';
+  return parts.length === 2 && parts[1] === 'repo' && PROJECT.test(project) ? project : undefined;
+}
+
+/** The agent of this repository on this machine. */
+export function agentOf(ctx: Ctx, repo: Repo, local: LocalSettings = loadLocal(repo).settings): Agent {
+  const sudo = ctx.config.bins.sudo;
+  // Inside a session the process is the agent already, in its own clone.
+  if (ctx.config.work !== '') return { workDir: dirname(ctx.config.work), claudeConfigDir: '', sudo };
+  if (local.operation === 'attended') {
+    return { workDir: join(repo.main, '.egon', 'work'), claudeConfigDir: sessionConfigDir(repo), sudo };
+  }
+  const project = hostProject(repo.main, ctx.config.hostRoot);
+  if (!project) {
+    throw new UsageError(`operation: autonomous needs the repository at ${ctx.config.hostRoot}/<project>/repo, where sudo egon host install puts it; this one is at ${repo.main}`);
+  }
+  const host = hostLayout(ctx.config.hostRoot, project);
+  return { user: host.agentUser, workDir: host.work, home: host.agentHome, claudeConfigDir: join(host.agentHome, 'claude'), sudo };
+}
+
+/** RunOptions for a process of the agent's: through sudo when it has a user of its own. */
+export function asAgent(agent: Agent): { asUser?: AsUser } {
+  return agent.user ? { asUser: { user: agent.user, sudo: agent.sudo } } : {};
+}
+
+/**
+ * The environment of a process of the agent's: HOME and TMPDIR its own, because macOS's sudo
+ * keeps the caller's HOME; sudo sets USER, LOGNAME and SHELL (ADR-010 §2.5). Unchanged when the
+ * process's own user runs it.
+ */
+export function agentEnv(agent: Agent, env: Readonly<Record<string, string>>): Record<string, string> {
+  if (!agent.user || !agent.home) return { ...env };
+  const { USER: _user, LOGNAME: _logname, SHELL: _shell, ...rest } = env;
+  return { ...rest, HOME: agent.home, TMPDIR: join(agent.home, 'tmp') };
+}
+
+/** git as the agent, in one of its clones (Git.runAs). */
+export function agentGit(ctx: Ctx, agent: Agent, cwd: string, args: readonly string[]): Promise<RunResult> {
+  return ctx.git.runAs(args, { cwd, ...(agent.home ? { env: { HOME: agent.home } } : {}), ...asAgent(agent) });
+}
+
+/** agentGit that fails on a non-zero exit and returns stdout without the final newline. */
+export async function agentGitOut(ctx: Ctx, agent: Agent, cwd: string, args: readonly string[]): Promise<string> {
+  const r = await agentGit(ctx, agent, cwd, args);
+  if (r.code !== 0) throw new Failure(`git ${args.join(' ')} in ${cwd}: ${describeEnd(r)}: ${r.stderr.trim()}`);
+  return r.stdout.endsWith('\n') ? r.stdout.slice(0, -1) : r.stdout;
+}
+
+/** A fixed command of the core's as the agent; values go in the environment, never in the script. */
+function asAgentShell(ctx: Ctx, agent: Agent, script: string, env: Readonly<Record<string, string>> = {}): Promise<RunResult> {
+  return ctx.runShell(script, { cwd: '/', env: { PATH: '/usr/bin:/bin', ...env }, timeoutMs: 60_000, ...asAgent(agent) });
+}
+
+/** `test <flag> <path>` as the agent: exit 0 when it can; how doctor proves what the agent may. */
+export function agentProbe(ctx: Ctx, agent: Agent, flag: '-r' | '-w', path: string): Promise<RunResult> {
+  return asAgentShell(ctx, agent, `exec /bin/test ${flag} "$EGON_PATH"`, { EGON_PATH: path });
+}
+
+/**
+ * Ends every process of the agent's (ADR-010 §2.5): after each session and profile command,
+ * and before a run starts. Only for a user of its own: for the core's user, `kill -1` would end
+ * the person's own processes, so without one it never runs.
+ */
+export async function sweep(ctx: Ctx, agent: Agent): Promise<void> {
+  if (!agent.user) return;
+  // kill ends itself too: exit 137 in a shell, or sudo ends by the same signal.
+  const r = await asAgentShell(ctx, agent, 'exec /bin/kill -KILL -1');
+  if (r.signal !== 'SIGKILL' && r.code !== 137 && r.code !== 0) throw new Failure(`ending the processes of ${agent.user}: ${describeEnd(r)}: ${r.stderr.trim()}`);
+}
+
+/** What the agent needs before sessions start: its clones' folder, its Claude configuration, its TMPDIR. */
+export async function prepareAgent(ctx: Ctx, agent: Agent): Promise<void> {
+  if (!agent.user || !agent.home) {
+    mkdirSync(agent.workDir, { recursive: true });
+    mkdirSync(agent.claudeConfigDir, { recursive: true });
+    return;
+  }
+  await sweep(ctx, agent);
+  // The work folder is `egon host install`'s; the agent makes what lies in its own home.
+  const r = await asAgentShell(ctx, agent, '/bin/test -d "$EGON_WORKDIR" -a -w "$EGON_WORKDIR" && /bin/mkdir -p -m 700 -- "$EGON_CLAUDE" "$EGON_TMP"', {
+    EGON_WORKDIR: agent.workDir,
+    EGON_CLAUDE: agent.claudeConfigDir,
+    EGON_TMP: join(agent.home, 'tmp'),
+  });
+  if (r.code !== 0) {
+    throw new Failure(`${agent.user} cannot write ${agent.workDir} or make its folders in ${agent.home} (${describeEnd(r)}): ${r.stderr.trim()}; ADR-010 §2.2 and §2.5 name what it needs`);
+  }
+}
+
+/** Removes a folder of the agent's below its work folder, as the agent. */
+export async function removeAgentFolder(ctx: Ctx, agent: Agent, path: string): Promise<void> {
+  const inside = relative(resolve(agent.workDir), resolve(path));
+  if (inside === '' || inside.startsWith('..') || inside.includes('/')) throw new Failure(`${path} is no folder of the agent's in ${agent.workDir}; not removed`);
+  if (!agent.user) {
+    rmSync(path, { recursive: true, force: true });
+    return;
+  }
+  const r = await asAgentShell(ctx, agent, 'exec /bin/rm -rf -- "$EGON_PATH"', { EGON_PATH: path });
+  if (r.code !== 0 || existsSync(path)) throw new Failure(`removing ${path} as ${agent.user}: ${describeEnd(r)}: ${r.stderr.trim()}`);
+}

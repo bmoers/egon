@@ -1,16 +1,18 @@
-// Profile commands (ADR-004 §2.1). They run in the FR's worktree with EGON_FR and
-// EGON_WORKTREE, under limits.command_minutes, in an environment built anew without a way
-// to GitHub, git hosts or cloud logins (env.ts): what `verify` executes is code the FR
-// brought. Sessions call them through `egon exec`.
-import { writeFileSync } from 'node:fs';
+// Profile commands (ADR-004 §2.1). They run as the agent in the FR's clone (ADR-010 §2.4) with
+// EGON_FR and EGON_WORKTREE, under limits.command_minutes, in an environment built anew without
+// a way to GitHub, git hosts or cloud logins (env.ts): what `verify` executes is code the FR
+// brought. Sessions call them through `egon exec`, as the agent already.
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { agentEnv, asAgent, sweep } from './agent.ts';
 import type { Ctx } from './context.ts';
 import { commandEnv, isolation } from './env.ts';
 import type { FrContext } from './frctx.ts';
 import type { CommandName } from './profile.ts';
 import { head, uncommitted } from './checks/range.ts';
 import { logDir, readFrState, updateFrState, type CommandRecord } from './state.ts';
-import { describeEnd } from './wrap/proc.ts';
+import { prepareWork, workState } from './work.ts';
+import { describeEnd, type RunResult } from './wrap/proc.ts';
 
 export interface ExecResult {
   readonly name: CommandName;
@@ -38,25 +40,45 @@ export async function execProfileCommand(
   extraEnv: Readonly<Record<string, string>> = {},
 ): Promise<ExecResult> {
   const command = frc.profile.commands[name];
-  const sha = await head(ctx, frc.worktree);
-  const clean = (await uncommitted(ctx, frc.worktree)).length === 0;
+  // Inside a session the process is the agent in its clone; the core first brings the clone to
+  // its own commit, so the command runs on what the core checks.
   if (command === '') {
+    const sha = await head(ctx, frc.worktree);
+    const clean = (await uncommitted(ctx, frc.worktree)).length === 0;
     return { name, command, skipped: true, exitCode: 0, timedOut: false, ok: true, output: '', log: '', sha, clean, ended: 'not set' };
   }
-  const env = commandEnv(ctx.config, frc.profile.envPass, await isolation(ctx, frc.repo), {
-    ...extraEnv,
-    EGON_FR: frc.id,
-    EGON_WORKTREE: frc.worktree,
-  });
+  const inSession = ctx.config.work !== '';
+  if (!inSession) await prepareWork(ctx, frc);
+  const at = await workState(ctx, frc);
+  const sha = at.head;
+  const clean = at.changes.length === 0;
+  const env = agentEnv(
+    frc.agent,
+    commandEnv(ctx.config, frc.profile.envPass, await isolation(ctx, frc.repo), {
+      ...extraEnv,
+      EGON_FR: frc.id,
+      EGON_WORKTREE: frc.work,
+    }),
+  );
   const started = ctx.now();
   // `exec 2>&1` first, so the log keeps stdout and stderr in the order they were written.
-  const result = await ctx.runShell(`exec 2>&1\n${command}`, {
-    cwd: frc.worktree,
-    env,
-    timeoutMs: frc.profile.limits.commandMinutes * 60_000,
-  });
+  let result: RunResult;
+  try {
+    result = await ctx.runShell(`exec 2>&1\n${command}`, {
+      cwd: frc.work,
+      env,
+      timeoutMs: frc.profile.limits.commandMinutes * 60_000,
+      ...asAgent(frc.agent),
+    });
+  } finally {
+    // Nothing the command started outlives it (ADR-010 §2.5).
+    await sweep(ctx, frc.agent);
+  }
   const stamp = started.toISOString().replace(/[:.]/g, '-');
-  const log = join(logDir(frc.repo, frc.id), `${name}-${stamp}.log`);
+  // A session may only read the core's run state: its own commands log into its clone.
+  const dir = inSession ? join(frc.work, '.git', 'egon', 'logs') : logDir(frc.repo, frc.id);
+  mkdirSync(dir, { recursive: true });
+  const log = join(dir, `${name}-${stamp}.log`);
   const ended = describeEnd(result);
   writeFileSync(
     log,
@@ -64,7 +86,7 @@ export async function execProfileCommand(
     { mode: 0o600 },
   );
   const ok = result.code === 0 && !result.timedOut;
-  if (readFrState(frc.repo, frc.id)) {
+  if (!inSession && readFrState(frc.repo, frc.id)) {
     const record: CommandRecord = {
       name,
       sha,

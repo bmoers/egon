@@ -63,10 +63,17 @@ test('build: fixed command, every flag, the core env; done is recorded with toke
   assert.equal(value('--permission-mode'), 'auto');
   assert.equal(value('--plugin-dir'), s.ctx.config.pluginRoot);
   assert.ok(JSON.parse(readFileSync(value('--settings') ?? '', 'utf8')).permissions.deny.includes('Bash(gh *)'));
-  assert.equal(call.options.cwd, s.w.worktree);
+  // In the agent's clone (ADR-010 §2.4), on fr/0001 at the core's commit; nothing through sudo.
+  const clone = join(s.w.r.main, '.egon', 'work', '0001');
+  assert.equal(call.options.cwd, clone);
+  assert.equal(call.options.asUser, undefined);
+  assert.equal(await s.w.repo.git.out(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: clone }), 'fr/0001');
+  assert.equal(await s.w.repo.git.out(['rev-parse', 'HEAD'], { cwd: clone }), await s.w.repo.git.out(['rev-parse', 'HEAD'], { cwd: s.w.worktree }));
   const env = call.options.env ?? {};
   assert.equal(env['EGON_SESSION'], 'build');
   assert.equal(env['EGON_FR'], '0001');
+  assert.equal(env['EGON_STATE'], s.w.r.stateDir);
+  assert.equal(env['EGON_WORK'], clone);
   assert.equal(env['CLAUDE_CODE_OAUTH_TOKEN'], 'tok');
   assert.equal(env['CLAUDE_CONFIG_DIR'], join(s.w.r.main, '.egon', 'claude'));
   assert.equal(env['GH_TOKEN'], undefined);
@@ -156,8 +163,8 @@ test('review: a session that moves HEAD or leaves changes is Failed', async (t) 
   updateFrState(s.w.r, '0001', (st) => ({ ...st, finalized: { sha, at: 'now' } }));
   const req = { kind: 'review' as const, repo: s.w.r, profile: s.frc.profile, frc: s.frc, round: 0, brief: s.brief, expect: { acceptance: 2, tests: 2 }, launch: { kind: 'start' as const, sessionId: ID } };
   const out = await runSession(s.ctx, s.start, req);
-  assert.match(out.kind === 'failed' ? out.message : '', /left changes in the worktree: +M README.md/);
-  await s.w.repo.git.out(['checkout', '--', 'README.md'], { cwd: s.w.worktree });
+  assert.match(out.kind === 'failed' ? out.message : '', /left changes in the clone: +M README.md/);
+  await s.w.repo.git.out(['checkout', '--', 'README.md'], { cwd: s.frc.work });
   move = false;
   const ok = await runSession(s.ctx, s.start, req);
   assert.equal(ok.kind === 'status' && ok.status.status, 'done');
@@ -181,7 +188,8 @@ test('an FR of the owner may pick the build model from build_allowed; the rest i
 test('brief: prints the brief of the current session, also from inside it', async (t) => {
   const s = await setup(t);
   await runSession(s.ctx, s.start, { kind: 'build', repo: s.w.r, profile: s.frc.profile, frc: s.frc, round: 0, brief: s.brief, launch: { kind: 'start', sessionId: ID } });
-  const inside = testCtx({ cwd: s.w.worktree, env: { ...s.w.repo.env, EGON_SESSION: 'build' } });
+  // As the session has it: in its clone, which has no run state; EGON_STATE names the core's.
+  const inside = testCtx({ cwd: s.frc.work, env: { ...s.w.repo.env, EGON_SESSION: 'build', EGON_STATE: s.w.r.stateDir, EGON_WORK: s.frc.work } });
   assert.equal(await main(['brief', '0001'], inside), EXIT.ok);
   assert.match(inside.captured.stdout.join(''), /^# Brief: build FR 0001, first build\n/);
   const none = testCtx({ cwd: s.w.worktree, env: s.w.repo.env });
@@ -205,4 +213,24 @@ test('the log grows while the session runs, and holds the output once', async (t
   await runSession(s.ctx, s.start, { kind: 'build', repo: s.w.r, profile: s.frc.profile, frc: s.frc, round: 0, brief: s.brief, launch: { kind: 'start', sessionId: ID } });
   assert.match(seenWhileRunning, /"subtype":"init"/, 'the init event is in the log before the session ends');
   assert.equal(readFileSync(logPath, 'utf8'), stream(DONE), 'the whole output, once');
+});
+
+test('a take the core cannot do ends the session\'s record as failed and is for a person', async (t) => {
+  let s: Awaited<ReturnType<typeof setup>> | undefined;
+  s = await setup(t, {
+    answer: async (call) => {
+      const w = (s as NonNullable<typeof s>).w;
+      // The session commits in its clone; meanwhile a person commits in the core's worktree.
+      writeFileSync(join(call.options.cwd ?? '', 'a.txt'), 'session\n');
+      await w.repo.git.out(['add', '-A'], { cwd: call.options.cwd ?? '' });
+      await w.repo.git.out(['commit', '--quiet', '-m', 'feat: a'], { cwd: call.options.cwd ?? '' });
+      w.write({ 'b.txt': 'person\n' });
+      await w.commit('docs: by hand');
+      return stream(DONE);
+    },
+  });
+  await assert.rejects(runSession(s.ctx, s.start, { kind: 'build', repo: s.w.r, profile: s.frc.profile, frc: s.frc, round: 0, brief: s.brief, launch: { kind: 'start', sessionId: ID } }), /moved from .* while the session ran/);
+  const record = readFrState(s.w.r, '0001')?.sessions[0];
+  assert.equal(record?.outcome, 'failed');
+  assert.ok(record?.endedAt);
 });

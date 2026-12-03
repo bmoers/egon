@@ -5,13 +5,18 @@
 // for github.com (gh, with the user's login or the app's token as GH_TOKEN), and author and
 // committer from the main checkout.
 import { Failure } from '../errors.ts';
-import { describeEnd, run as defaultRun, type RunResult, type Runner } from './proc.ts';
+import { describeEnd, run as defaultRun, type AsUser, type RunResult, type Runner } from './proc.ts';
 
 export interface GitOptions {
   readonly cwd: string;
   readonly env?: Readonly<Record<string, string>>;
   readonly input?: string;
   readonly timeoutMs?: number;
+}
+
+/** git of the agent (runAs): the agent's user, when it has one of its own. */
+export interface AgentGitOptions extends GitOptions {
+  readonly asUser?: AsUser;
 }
 
 /** Config entries through the environment, appended to those already there (tests use them). */
@@ -37,6 +42,9 @@ export class Git {
   /** The machine's environment, for reading the person's own settings (user.name). */
   readonly #machine: Readonly<Record<string, string>>;
   #env: Readonly<Record<string, string>>;
+  /** What setIdentity and addConfig added; the agent's git gets them too, never the credential helper. */
+  #identity: Readonly<Record<string, string>> = {};
+  readonly #extra: [string, string][] = [];
   readonly #run: Runner;
 
   constructor(bin: string, env: Readonly<Record<string, string>>, runner: Runner = defaultRun) {
@@ -54,18 +62,48 @@ export class Git {
 
   /** Author and committer of the core's own commits (finalize, block, catch-up). */
   setIdentity(identity: GitIdentity): void {
-    this.#env = {
-      ...this.#env,
+    this.#identity = {
       GIT_AUTHOR_NAME: identity.name,
       GIT_AUTHOR_EMAIL: identity.email,
       GIT_COMMITTER_NAME: identity.name,
       GIT_COMMITTER_EMAIL: identity.email,
     };
+    this.#env = { ...this.#env, ...this.#identity };
   }
 
   /** One more config entry for every later call. */
   addConfig(key: string, value: string): void {
     this.#env = withConfig(this.#env, [[key, value]]);
+    this.#extra.push([key, value]);
+  }
+
+  /**
+   * git in a clone of the agent's (ADR-010 §2.4), as the agent: of the machine's environment
+   * only PATH and HOME, no credential helper, and never the clone's fsmonitor or hooks, which
+   * the agent wrote and which would otherwise decide what `git status` says. `env` adds the
+   * agent's HOME; `asUser` runs it through sudo.
+   */
+  runAs(args: readonly string[], options: AgentGitOptions): Promise<RunResult> {
+    const env = withConfig(
+      {
+        PATH: this.#machine['PATH'] ?? '/usr/bin:/bin',
+        ...(this.#machine['HOME'] ? { HOME: this.#machine['HOME'] } : {}),
+        LC_ALL: 'C',
+        GIT_TERMINAL_PROMPT: '0',
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_NOSYSTEM: '1',
+        ...this.#identity,
+        ...options.env,
+      },
+      [['core.fsmonitor', 'false'], ['core.hooksPath', '/dev/null'], ...this.#extra],
+    );
+    return this.#run(this.#bin, args, {
+      cwd: options.cwd,
+      env,
+      ...(options.input === undefined ? {} : { input: options.input }),
+      ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+      ...(options.asUser ? { asUser: options.asUser } : {}),
+    });
   }
 
   /** A value of the person's own git config (global included); '' when unset. */

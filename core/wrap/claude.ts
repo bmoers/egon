@@ -1,6 +1,6 @@
 // The only way the core starts Claude Code. Which flags a session gets is decided in
 // sessions.ts; this wrapper only runs the process.
-import { run as defaultRun, type RunResult, type Runner } from './proc.ts';
+import { run as defaultRun, type AsUser, type RunResult, type Runner } from './proc.ts';
 
 export interface ClaudeOptions {
   readonly cwd: string;
@@ -9,6 +9,8 @@ export interface ClaudeOptions {
   readonly timeoutMs: number;
   /** Each piece of stdout as it arrives: the session's log, written while it runs. */
   readonly onStdout?: (chunk: Buffer) => void;
+  /** The agent's user, when the session runs as one (ADR-010 §2.5). */
+  readonly asUser?: AsUser;
 }
 
 export class Claude {
@@ -26,6 +28,7 @@ export class Claude {
       env: options.env,
       timeoutMs: options.timeoutMs,
       ...(options.onStdout ? { onStdout: options.onStdout } : {}),
+      ...(options.asUser ? { asUser: options.asUser } : {}),
     });
   }
 }

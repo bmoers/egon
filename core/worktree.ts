@@ -21,7 +21,7 @@ function normal(path: string): string {
 }
 
 /** An untracked file of macOS's own in `git status --porcelain` (`?? <path>`). */
-function systemFile(entry: string): boolean {
+export function systemFile(entry: string): boolean {
   return entry.startsWith('?? ') && SYSTEM_FILES.has(basename(entry.slice(3)));
 }
 

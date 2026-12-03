@@ -1,27 +1,31 @@
 // egon cleanup (FR 0011): what finished FRs left behind. The core removes an FR's worktree and
 // branch in finish and block; older versions, crashes and Finder (a .DS_Store written while git
-// deleted the folder) left some behind. The plan lists everything under .egon/worktrees/ and
-// every local fr/ branch, each to remove or to keep with the reason; only what holds no work and
+// deleted the folder) left some behind. The plan lists everything under .egon/worktrees/, every
+// clone of the agent's (ADR-010 §2.4) and every local fr/ branch, each to remove or to keep with
+// the reason; only what holds no work and
 // belongs to a finished FR is removed. A Failed FR keeps its worktree for a person (ADR-005),
 // and a blocked FR its work in fr/<id>-blocked-<n> (block.ts), always (Boris, 2026-12-03).
 import { existsSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
+import { agentOf } from './agent.ts';
 import type { Ctx } from './context.ts';
 import { Failure } from './errors.ts';
 import type { Repo } from './repo.ts';
 import { frStates } from './run.ts';
 import type { Status } from './state.ts';
+import { removeWork, workState } from './work.ts';
 import { isWorktree, removeWorktree, strayFiles, workInProgress } from './worktree.ts';
 
 export interface CleanupItem {
-  readonly kind: 'folder' | 'branch';
+  /** folder: below .egon/worktrees/; clone: the agent's (ADR-010 §2.4). */
+  readonly kind: 'folder' | 'clone' | 'branch';
   /** The folder's path or the branch's name. */
   readonly target: string;
   readonly remove: boolean;
   readonly reason: string;
 }
 
-/** The core's worktree for `verify` on the base (base-verify.ts). */
+/** verify on the base: the agent's clone now, the core's worktree before (base-verify.ts). */
 const BASE = 'base';
 const FINISHED: readonly Status[] = ['complete', 'blocked'];
 const BRANCH = /^fr\/([0-9]{4})(-blocked-[1-9][0-9]*)?$/;
@@ -74,10 +78,6 @@ export async function cleanupPlan(ctx: Ctx, repo: Repo): Promise<CleanupItem[]> 
   for (const name of names) {
     const path = join(repo.worktreesDir, name);
     const folder = (remove: boolean, reason: string) => items.push({ kind: 'folder', target: path, remove, reason });
-    if (name === BASE) {
-      folder(false, "the core's worktree for verify on the base");
-      continue;
-    }
     if (!(await isWorktree(ctx, repo, path))) {
       const stray = strayFiles(path);
       if (stray.length > 0) folder(false, `git does not list it, but it holds files: ${stray.slice(0, 10).join(', ')}`);
@@ -85,6 +85,13 @@ export async function cleanupPlan(ctx: Ctx, repo: Repo): Promise<CleanupItem[]> 
         folder(true, "git does not list it; only macOS's own files");
         leaving.add(norm(path));
       }
+      continue;
+    }
+    if (name === BASE) {
+      // The agent's clone of the base took its place.
+      const work = await workInProgress(ctx, path);
+      if (work.length > 0) folder(false, `the old worktree for verify on the base, with uncommitted changes: ${work.slice(0, 10).map((c) => c.slice(3)).join(', ')}`);
+      else folder(true, 'the old worktree for verify on the base; the agent verifies the base in a clone now');
       continue;
     }
     const s = /^[0-9]{4}$/.test(name) ? status.get(name) : undefined;
@@ -103,6 +110,26 @@ export async function cleanupPlan(ctx: Ctx, repo: Repo): Promise<CleanupItem[]> 
     }
     folder(true, `FR ${name} is ${s}`);
     leaving.add(norm(path));
+  }
+
+  const agent = agentOf(ctx, repo);
+  const clones = existsSync(agent.workDir) ? readdirSync(agent.workDir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort() : [];
+  for (const name of clones) {
+    const path = join(agent.workDir, name);
+    const clone = (remove: boolean, reason: string) => items.push({ kind: 'clone', target: path, remove, reason });
+    if (name === BASE) {
+      clone(false, "the agent's clone for verify on the base");
+      continue;
+    }
+    const s = /^[0-9]{4}$/.test(name) ? status.get(name) : undefined;
+    if (s === undefined) clone(false, /^[0-9]{4}$/.test(name) ? 'no run state' : 'not the clone of an FR');
+    else if (!FINISHED.includes(s)) clone(false, `FR ${name} is ${s}`);
+    else if (!existsSync(join(path, '.git'))) clone(false, 'no clone in it; a person looks');
+    else {
+      const changes = (await workState(ctx, { agent, work: path })).changes;
+      if (changes.length > 0) clone(false, `uncommitted changes: ${changes.slice(0, 10).map((c) => c.slice(3)).join(', ')}`);
+      else clone(true, `FR ${name} is ${s}`);
+    }
   }
 
   const local = (await ctx.git.out(['for-each-ref', '--format=%(refname:short)', 'refs/heads/fr/'], { cwd: repo.main })).split('\n').filter((b) => BRANCH.test(b)).sort();
@@ -126,7 +153,8 @@ export async function cleanupPlan(ctx: Ctx, repo: Repo): Promise<CleanupItem[]> 
 
 /** One line of the list, as the person reads it. */
 export function cleanupLine(repo: Repo, item: CleanupItem, verb: string): string {
-  const target = item.kind === 'folder' ? relative(norm(repo.main), norm(item.target)) : `branch ${item.target}`;
+  const inside = relative(norm(repo.main), norm(item.target));
+  const target = item.kind === 'branch' ? `branch ${item.target}` : inside.startsWith('..') ? item.target : inside;
   return `${verb}: ${target} (${item.reason})`;
 }
 
@@ -149,6 +177,16 @@ export async function applyCleanup(ctx: Ctx, repo: Repo, items: readonly Cleanup
       }
     } catch (error) {
       // One folder that cannot go (Finder, a file written meanwhile) must not stop the rest.
+      if (!(error instanceof Failure)) throw error;
+      kept.push({ ...item, remove: false, reason: error.message });
+    }
+  }
+  const agent = agentOf(ctx, repo);
+  for (const item of items.filter((i) => i.remove && i.kind === 'clone')) {
+    try {
+      const changes = await removeWork(ctx, agent, item.target);
+      if (changes.length > 0) kept.push({ ...item, remove: false, reason: `uncommitted changes: ${changes.slice(0, 10).map((c) => c.slice(3)).join(', ')}` });
+    } catch (error) {
       if (!(error instanceof Failure)) throw error;
       kept.push({ ...item, remove: false, reason: error.message });
     }

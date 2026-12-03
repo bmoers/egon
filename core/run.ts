@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { agentOf, prepareAgent } from './agent.ts';
 import { verifyBase } from './base-verify.ts';
 import { writeBrief, type QuotedText, type ReviewBriefMode } from './brief.ts';
 import { notifyAll, awaitAnswer, type Channel, type Notice } from './channels.ts';
@@ -29,7 +30,7 @@ import { fetchOrigin, loadBaseProfile, remoteFrBranches, type Repo } from './rep
 import { basePin, claudeConfigDir, runningRelease } from './steps/update.ts';
 import { changedLines, reviewLevel, reviewMode, securityReview, type ReviewMode } from './review-level.ts';
 import { prBody, readReview, reviewComment, saveReview } from './review-result.ts';
-import { dropRound, resolutionProblem, resolved, startMerge } from './steps/conflict.ts';
+import { catchUpMessage, dropRound, resolutionProblem, resolved, startMerge } from './steps/conflict.ts';
 import { appendEvent, clearWatch, readHalt, readLock, setWatch } from './runstate.ts';
 import type { ReviewDone, StopReport } from './schemas.ts';
 import { runSession, settingsLocalPath, type RunStart, type SessionOutcome } from './session-run.ts';
@@ -42,6 +43,7 @@ import { postMerge } from './steps/post-merge.ts';
 import { publish } from './steps/publish.ts';
 import { reserve } from './steps/reserve.ts';
 import { loadFrSet } from './store.ts';
+import { resetWork, workMergeOpen } from './work.ts';
 import { Keychain } from './wrap/keychain.ts';
 
 /** What a run needs from outside; tests replace each. */
@@ -234,6 +236,9 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     settingsLocalHash: hashFile(settingsLocalPath(repo)),
     token: await deps.readToken(),
   };
+
+  // What an earlier run of the agent left ends, and its folders are there (ADR-010 §2.5).
+  await prepareAgent(ctx, agentOf(ctx, repo, start.local));
 
   await fetchOrigin(ctx, repo);
   const { profile } = await loadBaseProfile(ctx, repo);
@@ -647,6 +652,11 @@ async function reviewBriefMode(run: Run, frc: FrContext, state: FrState, base: s
 async function session(run: Run, frc: FrContext, kind: SessionKind, round: number, launch: { kind: 'start'; sessionId: string } | { kind: 'resume'; sessionId: string; answer?: string }): Promise<SessionOutcome<SessionKind>> {
   const { ctx, repo } = run;
   const state = readFrState(repo, frc.id) as FrState;
+  // Before clones (up to 0.7) the merge of a conflict round stayed open in the core's worktree;
+  // it is opened in the clone now, so one left from then goes.
+  if (kind === 'build' && state.conflict && (await ctx.git.run(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd: frc.worktree })).code === 0) {
+    await ctx.git.out(['merge', '--abort'], { cwd: frc.worktree });
+  }
   const sha = await head(ctx, frc.worktree);
   const base = await mergeBase(ctx, frc.worktree, frc.baseRef);
   const brief =
@@ -655,7 +665,8 @@ async function session(run: Run, frc: FrContext, kind: SessionKind, round: numbe
           kind: 'review',
           id: frc.id,
           frPath: donePath(frc.fr, frc.profile),
-          worktree: frc.worktree,
+          // Where the session works: its clone.
+          worktree: frc.work,
           base: frc.profile.base,
           mode: await reviewBriefMode(run, frc, state, base, sha),
           head: sha,
@@ -669,7 +680,8 @@ async function session(run: Run, frc: FrContext, kind: SessionKind, round: numbe
           kind: 'build',
           id: frc.id,
           frPath: frc.fr.path,
-          worktree: frc.worktree,
+          // Where the session works: its clone.
+          worktree: frc.work,
           base: frc.profile.base,
           baseSha: state.baseSha,
           round,
@@ -689,6 +701,8 @@ async function session(run: Run, frc: FrContext, kind: SessionKind, round: numbe
     brief,
     launch,
     ...(kind === 'review' ? { expect: { acceptance: acceptanceItems(frc.fr).length, tests: testCount(frc.fr) } } : {}),
+    // A conflict round: the merge waits open in the clone for the build session.
+    ...(kind === 'build' && state.conflict ? { conflict: { pending: state.conflict, message: catchUpMessage(frc.profile.base, frc.id) } } : {}),
   });
   // The lock is what holds against writing commands from a session (sessions.ts): it must
   // still be this run's.
@@ -704,7 +718,7 @@ async function handle(run: Run, frc: FrContext, kind: SessionKind, round: number
   if (out.kind === 'failed') {
     // ADR-005 §2.3: once more, then Failed. A review that changed the tree never again.
     const failures = (readFrState(repo, id)?.sessions ?? []).filter((s) => s.kind === kind && s.round === round && s.outcome === 'failed').length;
-    if (/moved HEAD|left changes/.test(out.message) || failures >= 2) return fail(run, id, `${kind} session failed: ${out.message}`);
+    if (/moved HEAD|left changes|left fr\//.test(out.message) || failures >= 2) return fail(run, id, `${kind} session failed: ${out.message}`);
     appendEvent(repo, ctx.now(), { event: 'session-restart', fr: id, detail: `${kind}: ${out.message}` });
     return 'again';
   }
@@ -768,7 +782,7 @@ async function fixRound(run: Run, frc: FrContext, state: FrState, next: NextRoun
 async function catchUp(run: Run, frc: FrContext): Promise<Driven | 'again'> {
   const { ctx, repo } = run;
   const state = readFrState(repo, frc.id) as FrState;
-  const message = `chore: merge ${frc.profile.base} into fr/${frc.id}`;
+  const message = catchUpMessage(frc.profile.base, frc.id);
   const base = (await ctx.git.out(['rev-parse', frc.baseRef], { cwd: frc.worktree })).trim();
   const merged = await startMerge(ctx, frc.worktree, base, message, frc.profile.paths.features);
   const at = `${frc.baseRef} at ${base.slice(0, 7)}`;
@@ -780,18 +794,16 @@ async function catchUp(run: Run, frc: FrContext): Promise<Driven | 'again'> {
     appendEvent(repo, ctx.now(), { event: 'caught-up', fr: frc.id, detail: `${at}: ${message}${rules}` });
     return 'again';
   }
-  const abort = () => ctx.git.run(['merge', '--abort'], { cwd: frc.worktree });
+  // The core's worktree never keeps a merge open: the session resolves it in its clone, where
+  // the build of the round opens it again (work.ts).
+  await ctx.git.run(['merge', '--abort'], { cwd: frc.worktree });
   const inFrFolder = merged.files.filter((f) => f.startsWith(`${frc.profile.paths.features}/`));
   if (inFrFolder.length > 0) {
-    await abort();
     return fail(run, frc.id, `merging ${at} conflicts in the FR folder (${inFrFolder.join(', ')}); a person resolves it, the FR files are not a session's`);
   }
   const lockfiles = merged.files.filter((f) => frc.profile.lockfiles.includes(f));
   const round = { findings: [], scope: [], quoted: [], conflict: { base, files: merged.files, lockfiles, ...(state.conflictLost ? { lost: state.conflictLost } : {}) } };
-  if (state.fixRound >= frc.profile.limits.fixRounds) {
-    await abort();
-    return fixRound(run, frc, state, round);
-  }
+  if (state.fixRound >= frc.profile.limits.fixRounds) return fixRound(run, frc, state, round);
   updateFrState(repo, frc.id, (s) => {
     const { conflictLost: _told, ...rest } = s;
     const rules = merged.directoryRenames ? {} : { directoryRenames: false as const };
@@ -804,7 +816,8 @@ async function catchUp(run: Run, frc: FrContext): Promise<Driven | 'again'> {
 /** After the build session of a conflict round: the merge commit holds, or the round is lost. */
 async function settleConflict(run: Run, frc: FrContext, pending: PendingConflict): Promise<'again'> {
   const { ctx, repo } = run;
-  const problem = await resolutionProblem(ctx, frc.worktree, pending);
+  // The merge was the session's to commit in its clone; the core sees only what it took.
+  const problem = (await workMergeOpen(ctx, frc)) ? 'the merge is still open (no merge commit)' : await resolutionProblem(ctx, frc.worktree, pending);
   if (problem === undefined) {
     const done = await resolved(ctx, frc.worktree, pending);
     updateFrState(repo, frc.id, (s) => {
@@ -815,6 +828,7 @@ async function settleConflict(run: Run, frc: FrContext, pending: PendingConflict
     return 'again';
   }
   const dropped = await dropRound(ctx, frc.worktree, frc.id, pending);
+  await resetWork(ctx, frc, pending.head);
   const at = ctx.now().toISOString();
   updateFrState(repo, frc.id, (s) => {
     const { conflict: _lost, ...rest } = s;
