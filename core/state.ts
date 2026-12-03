@@ -108,7 +108,7 @@ export interface QuotedRecord {
 }
 
 export interface NextRound {
-  readonly findings: readonly { readonly level: 'fix' | 'note'; readonly source: string; readonly where: string; readonly text: string }[];
+  readonly findings: readonly { readonly level: 'fix' | 'polish' | 'note'; readonly source: string; readonly where: string; readonly text: string }[];
   readonly scope: readonly string[];
   readonly quoted: readonly QuotedRecord[];
   /** A merge of the base that stopped on conflicts: the session resolves it (ADR-006 §2.1). */
@@ -175,6 +175,8 @@ export interface FrState {
   readonly reviewed?: { readonly sha: string; readonly at: string; readonly file: string; readonly clean: boolean; readonly title?: string };
   /** What the next build session gets in its brief: findings that sent the FR back. */
   readonly next?: NextRound;
+  /** What the last fix round was for, kept when its build is done; a follow-up review gets it. */
+  readonly lastRound?: NextRound;
   /** An open merge of the base, waiting for the session of the current round. */
   readonly conflict?: PendingConflict;
   /** Why the last conflict round was lost; the next conflict round's brief says it. */

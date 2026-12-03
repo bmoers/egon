@@ -60,7 +60,10 @@ test('review: clean must match the findings, and a clean review covers every req
   assert.match(problems({ ...review, findings: [{ level: 'fix', source: 'tests', where: 'x', text: 'T1 missing' }] }), /clean, yet a finding needs a fix/);
   assert.match(problems({ ...review, weakening: [{ hit: 'h', justified: false, reason: 'r' }] }), /clean, yet a finding needs a fix/);
   assert.match(problems({ ...review, clean: false }), /not clean, yet no finding/);
-  assert.match(problems({ ...review, findings: [{ level: 'later', source: 's', where: 'w', text: 't' }] }), /level \(fix, note\)/);
+  assert.match(problems({ ...review, findings: [{ level: 'later', source: 's', where: 'w', text: 't' }] }), /level \(fix, polish, note\)/);
+  // polish is form only: a clean review may carry it, and it alone never makes a review unclean.
+  assert.equal(problems({ ...review, findings: [{ level: 'polish', source: 'code-review', where: 'README.md:3', text: 'a missing space in a table' }] }), '');
+  assert.match(problems({ ...review, clean: false, findings: [{ level: 'polish', source: 'code-review', where: 'README.md:3', text: 'a missing space' }] }), /not clean, yet no finding/);
   assert.match(problems(review, { acceptance: 3, tests: 2 }), /without evidence for requirement 3, T2/);
   assert.match(problems({ ...review, title: '' }), /title is missing/);
   // A review with findings need not cover everything: the fix round comes first.
