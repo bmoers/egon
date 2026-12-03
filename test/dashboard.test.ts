@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { Notice } from '../core/channels.ts';
 import { dashboardPage, frFileUrl, type DashboardData, type PageFr } from '../core/dashboard.ts';
 import { MESSAGES } from '../core/i18n.ts';
 import { initialFrState, type FrState } from '../core/state.ts';
@@ -76,14 +77,92 @@ test('tokens without cache reads, and the cache reads apart; a session from befo
   assert.doesNotMatch(older, /Cache reads/, 'nothing to split without usage');
 });
 
-test('the running session: kind, model, effort, since when, its last action and how to follow it', () => {
-  const html = page({}, { session: { kind: 'build', model: 'claude-opus-5-5', effort: 'high', startedAt: '2026-12-02T09:55:00Z', action: 'Bash: npm test <x>' } });
+test('the running session: kind, model, effort, since when, its last steps and how to follow it', () => {
+  const html = page({}, { session: { kind: 'build', model: 'claude-opus-5-5', effort: 'high', startedAt: '2026-12-02T09:55:00Z', steps: ['I check <b>it</b>.', 'Bash: npm test <x>'] } });
   assert.match(html, /build session/);
   assert.match(html, /<code>claude-opus-5-5<\/code>/);
   assert.match(html, /effort high/);
-  assert.match(html, /<pre class="pre" tabindex="0" role="group" aria-label="Last action">Bash: npm test &lt;x&gt;<\/pre>/, 'a block of its own, escaped');
+  assert.match(html, /<pre class="pre" tabindex="0" role="group" aria-label="Last steps">I check &lt;b&gt;it&lt;\/b&gt;\.\nBash: npm test &lt;x&gt;<\/pre>/, 'a block of its own, one step a line, escaped');
+  assert.ok(!page({}, { session: { kind: 'build', startedAt: '2026-12-02T09:55:00Z' } }).includes('Last steps'), 'no steps, no block');
   assert.match(html, /<div class="card__meta"><span><svg[^]*?<\/svg>Follow it in a terminal:<\/span><code>egon watch 0001<\/code><\/div>/, 'a meta row like the session line');
   assert.ok(!page().includes('egon watch'), 'nothing without a running session');
+});
+
+test('long lines (context, last action, a halt\'s command) sit in pre blocks the wrap rule of egon.css matches', () => {
+  // FR 0004: egon.css wraps `.context>pre` and `.pre`; every such block must be one of them.
+  const long = 'x'.repeat(400);
+  const question = { id: 'q1', refs: {}, fr: '0001', stage: 'build' as const, text: 'Which?', context: long, options: [], askedAt: '2026-12-02T09:50:00Z', deadline: '2026-12-02T11:00:00Z' };
+  const html = page(
+    { questions: [{ question }], halt: { fr: '0001', reason: 'red', at: '2026-12-02T09:59:00Z', rerun: [`gh run rerun 1 --failed -R o/r ${'y'.repeat(160)}`] } },
+    { session: { kind: 'build', startedAt: '2026-12-02T09:55:00Z', steps: [`Bash: ${'z'.repeat(160)}`] } },
+  );
+  assert.match(html, new RegExp(`<details class="context"[^>]*>[^]*?<pre tabindex="0">${long}</pre>`), 'the context: .context>pre');
+  assert.match(html, new RegExp(`<pre class="pre"[^>]*>Bash: ${'z'.repeat(160)}</pre>`), 'the last action: .pre');
+  assert.match(html, new RegExp(`<pre class="pre"[^>]*>gh run rerun 1 --failed -R o/r ${'y'.repeat(160)}</pre>`), 'the halt\'s command: .pre');
+  // No other kind of pre on the page.
+  for (const pre of html.match(/<pre[^>]*>/g) ?? []) assert.match(pre, /^<pre (class="pre" |tabindex="0">)/, pre);
+});
+
+/** The stepper's steps as "label|state", state done, current, failed or open. */
+function steps(html: string): string[] {
+  const ol = /<ol class="stepper"[^>]*>([^]*?)<\/ol>/.exec(html)?.[1] ?? '';
+  return [...ol.matchAll(/<li class="stepper__step( is-done| is-current| is-failed)?"[^>]*><span class="stepper__dot">[^]*?<\/span>([^<]*)/g)].map(
+    (x) => `${x[2]}|${(x[1] ?? '').trim().replace('is-', '') || 'open'}`,
+  );
+}
+
+test('a fix round: Build done, Review current and naming the round, in stage build and in stage review (FR 0006)', () => {
+  const inBuild = page({}, { state: { ...state, stage: 'build', status: 'running', fixRound: 1 }, fixRounds: 2 });
+  assert.deepEqual(steps(inBuild), ['Build|done', 'Review, fix round 1 of 2|current', 'Deploy|open']);
+  const inReview = page({}, { state: { ...state, stage: 'review', status: 'running', fixRound: 1 }, fixRounds: 2 });
+  assert.deepEqual(steps(inReview), steps(inBuild));
+  assert.match(inBuild, /Review, fix round 1 of 2<span class="sr-only"> \(current\)<\/span>/, 'the screen reader hears it too');
+});
+
+test('a fix round that fails shows Review as the failed step; without a fix round the stepper is as before (FR 0006)', () => {
+  const failed = page({}, { state: { ...state, stage: 'build', status: 'failed', fixRound: 1 }, fixRounds: 2 });
+  assert.deepEqual(steps(failed), ['Build|done', 'Review, fix round 1 of 2|failed', 'Deploy|open']);
+  assert.deepEqual(steps(page({}, { state: { ...state, stage: 'build', status: 'running' } })), ['Build|current', 'Review|open', 'Deploy|open']);
+  assert.deepEqual(steps(page({}, { state: { ...state, stage: 'review', status: 'running' } })), ['Build|done', 'Review|current', 'Deploy|open']);
+});
+
+test('Look again now: in the watch banner and on a card waiting for approval, nowhere else (FR 0007)', () => {
+  const watch = { since: '2026-12-02T09:58:00Z', next: '2026-12-02T10:00:00Z', end: 'waiting_approval', message: 'merge: manual' };
+  const waiting = { state: { ...state, status: 'waiting_approval' as const } };
+  const count = (html: string) => html.match(/<form method="post" action="\/look">/g)?.length ?? 0;
+  assert.equal(count(page({ watch, look: true }, waiting)), 2, 'banner and card');
+  assert.match(page({ watch, look: true }, waiting), /<button class="btn btn--sm" type="submit">Look again now<\/button>/);
+  assert.equal(count(page({ watch, look: true })), 1, 'a running FR: only the banner');
+  assert.equal(count(page({ look: true }, waiting)), 0, 'no pause: the run works');
+  assert.equal(count(page({ watch }, waiting)), 0, 'not watching');
+  assert.equal(count(page({ watch, look: true, halt: { fr: '0001', reason: 'red', at: '2026-12-02T09:59:00Z' } }, waiting)), 0, 'halted');
+});
+
+const note = (at: string, event: Notice['event'], fr?: string, line: string = event) => ({ at, notice: { event, ...(fr ? { fr } : {}), line, next: '' } });
+/** The notices outside "Earlier" and inside it, by their line, in page order. */
+function folded(html: string): { current: string[]; earlier: string[] } {
+  const section = /<section class="section" id="notices"[^]*?<\/section>/.exec(html)?.[0] ?? '';
+  const [outside = '', inside = ''] = section.split('<details class="context">');
+  const lines = (part: string) => [...part.matchAll(/<\/span>(?: <span class="id">FR [0-9]+<\/span>)? ([^<]+)<\/span>/g)].map((x) => x[1] ?? '');
+  return { current: lines(outside), earlier: lines(inside) };
+}
+
+test('settled notices fold into Earlier: a newer one for the same FR settles the older (FR 0009)', () => {
+  const html = page({ notices: [note('2026-12-02T09:50:00Z', 'merged', '0004', 'merged'), note('2026-12-02T09:40:00Z', 'waiting_approval', '0004', 'needs approval')] });
+  assert.deepEqual(folded(html), { current: ['merged'], earlier: ['needs approval'] });
+  const earlier = html.slice(html.indexOf('<details class="context">'));
+  assert.ok(!earlier.includes('notice--loud'), 'never loud when settled');
+  assert.match(earlier, /^<details class="context">\n<summary><svg[^]*?<\/svg>Earlier \(1\)<\/summary>/, 'closed, with the number');
+});
+
+test('Earlier: the newest of each FR stays out, and of the notices without an FR the newest; none settled, no Earlier (FR 0009)', () => {
+  const two = page({ notices: [note('2026-12-02T09:50:00Z', 'merged', '0002', 'b2'), note('2026-12-02T09:45:00Z', 'waiting_approval', '0004', 'a2'), note('2026-12-02T09:40:00Z', 'info', '0002', 'b1')] });
+  assert.deepEqual(folded(two), { current: ['b2', 'a2'], earlier: ['b1'] });
+  const loose = page({ notices: [note('2026-12-02T09:50:00Z', 'info', undefined, 'newer'), note('2026-12-02T09:40:00Z', 'failed', undefined, 'older')] });
+  assert.deepEqual(folded(loose), { current: ['newer'], earlier: ['older'] });
+  const none = page({ notices: [note('2026-12-02T09:50:00Z', 'merged', '0002', 'only')] });
+  assert.ok(!none.includes('<details class="context">'));
+  assert.ok(!none.includes('Earlier'));
 });
 
 test('watching: the header says so, with why and the next look; halted wins', () => {

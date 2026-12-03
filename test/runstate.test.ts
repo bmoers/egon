@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { main } from '../core/cli.ts';
 import { EXIT, Failure, Refused } from '../core/errors.ts';
 import { locateRepo } from '../core/repo.ts';
-import { acquireLock, readHalt, readLock, setHalt, withLock } from '../core/runstate.ts';
+import { notifyAll } from '../core/channels.ts';
+import { acquireLock, appendEvent, readHalt, readLock, readNoticeEvents, setHalt, withLock } from '../core/runstate.ts';
 import { testCtx } from './helpers/ctx.ts';
 import { makeRepo } from './helpers/repo.ts';
 
@@ -64,4 +65,31 @@ test('an unreadable halt file is a failure, never "no halt"', async (t) => {
   mkdirSync(r.stateDir, { recursive: true });
   writeFileSync(join(r.stateDir, 'halt.json'), '{ broken');
   assert.throws(() => readHalt(r), Failure);
+});
+
+test('notifyAll writes a notice with its next step and link; readNoticeEvents reads them back (FR 0003)', async (t) => {
+  const repo = await makeRepo(t);
+  const ctx = testCtx({ cwd: repo.work, env: repo.env });
+  const r = await locateRepo(ctx);
+  await notifyAll(ctx, r, [], { event: 'merged', fr: '0001', line: 'x', next: 'y', link: 'https://github.com/o/r/pull/3' });
+  const last = JSON.parse(readFileSync(join(r.stateDir, 'events.jsonl'), 'utf8').trim().split('\n').at(-1) ?? '{}') as Record<string, unknown>;
+  assert.equal(last['event'], 'notice:merged');
+  assert.equal(last['detail'], 'x');
+  assert.equal(last['next'], 'y');
+  assert.equal(last['link'], 'https://github.com/o/r/pull/3');
+  appendEvent(r, new Date(), { event: 'blocked', fr: '0001' });
+  assert.deepEqual(readNoticeEvents(r, 50).map((e) => e.event), ['notice:merged'], 'only notices');
+});
+
+test('readNoticeEvents reads only the end of a large events.jsonl and leaves out a line cut there (FR 0003)', async (t) => {
+  const repo = await makeRepo(t);
+  const r = await locateRepo(testCtx({ cwd: repo.work, env: repo.env }));
+  const filler = JSON.stringify({ at: '2026-12-01T08:00:00.000Z', event: 'notice:info', detail: 'x'.repeat(2000) });
+  const last = JSON.stringify({ at: '2026-12-02T08:00:00.000Z', event: 'notice:merged', fr: '0001', detail: 'the last' });
+  mkdirSync(r.stateDir, { recursive: true });
+  writeFileSync(join(r.stateDir, 'events.jsonl'), `${Array.from({ length: 600 }, () => filler).join('\n')}\n${last}\n`);
+  const read = readNoticeEvents(r, 1000);
+  assert.ok(read.length < 600, 'not the whole file');
+  assert.equal(read.at(-1)?.detail, 'the last');
+  assert.ok(read.every((e) => e.event.startsWith('notice:')), 'no cut line');
 });

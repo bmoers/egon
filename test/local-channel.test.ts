@@ -1,14 +1,16 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { basename, join } from 'node:path';
-import type { AskedQuestion } from '../core/channels.ts';
+import { ConsoleChannel, type AskedQuestion } from '../core/channels.ts';
+import { runCatalogs } from '../core/commands/run.ts';
 import { MESSAGES } from '../core/i18n.ts';
 import { LocalChannel, SECURITY_HEADERS, STATIC_FILES, type LocalChannelOptions } from '../core/local-channel.ts';
 import { parseLocal } from '../core/local.ts';
+import { LookAgain } from '../core/look.ts';
 import { locateRepo } from '../core/repo.ts';
-import { setHalt } from '../core/runstate.ts';
+import { setHalt, setWatch } from '../core/runstate.ts';
 import { initialFrState, readFrState, saveProfileSnapshot, writeFrState } from '../core/state.ts';
 import { fakeRunner, result, tempDir, testCtx, type Call } from './helpers/ctx.ts';
 import { profileText } from './helpers/fr.ts';
@@ -199,6 +201,109 @@ test('notifications auto: OSC 9 in ghostty, iTerm and WezTerm, else osascript; o
   assert.equal(off.calls.length, 0);
 });
 
+test('run with language de: the page in English, the desktop notification in German (FR 0005)', async (t) => {
+  const r = await locateRepo(testCtx({ cwd: (await makeRepo(t)).work }));
+  const catalogs = await runCatalogs(testCtx({ cwd: r.main }), r, parseLocal('---\nlanguage: de\n---\n'));
+  assert.equal(catalogs.page, MESSAGES.en);
+  assert.equal(catalogs.person, MESSAGES.de);
+  const c = await channel(t, { m: catalogs.page, notifyM: catalogs.person });
+  const { cookie } = await login(c.keyUrl);
+  await c.local.ask(QUESTION);
+  const page = (await call(c.page, { cookie })).body;
+  assert.match(page, /<html lang="en">/);
+  assert.match(page, />Open questions<\/h2>/);
+  assert.match(page, />Waiting for input<\/span>/);
+  assert.deepEqual(c.calls.at(-1)?.args.slice(-2), ['egon', 'Frage zu FR 0003 offen'], 'the notification in German');
+  await c.local.notify({ event: 'merged', fr: '0003', line: MESSAGES.en.merged('0003', 'abc1234'), next: MESSAGES.en.queueGoesOn });
+  assert.match((await call(c.page, { cookie })).body, /FR 0003 is merged/, 'the notice on the page in English');
+  assert.equal(c.calls.at(-1)?.args.at(-1), MESSAGES.de.event('merged', '0003'), 'its notification in German');
+  // The terminal channel of the run prints with English labels.
+  const ctx = testCtx({ cwd: r.main });
+  await new ConsoleChannel(ctx, catalogs.page).notify({ event: 'merged', fr: '0003', line: 'x', next: MESSAGES.en.queueGoesOn });
+  assert.match(ctx.captured.stdout.join('\n'), /^\[merged\] FR 0003: x\n  next: the run goes on with the queue$/m);
+});
+
+test('Look again now ends the watching run\'s pause; it is guarded like an answer (FR 0007)', async (t) => {
+  const look = new LookAgain();
+  const c = await channel(t, { look });
+  setWatch(c.r, { since: '2026-12-02T08:58:00.000Z', next: '2026-12-02T09:00:00.000Z', end: 'waiting_approval', message: 'merge: manual' });
+  const { cookie } = await login(c.keyUrl);
+  const page = (await call(c.page, { cookie })).body;
+  assert.equal(page.match(/<form method="post" action="\/look">/g)?.length, 1, 'in the watch banner');
+  const formKey = /name="key" value="([^"]+)"/.exec(page)?.[1] ?? '';
+  const paused = look.pause(120_000, (_ms, signal) => new Promise((resolve) => signal?.addEventListener('abort', () => resolve(), { once: true })));
+  const post = (extra: { origin?: string; cookie?: string; body?: string }) => call(`${c.origin}/look`, { method: 'POST', origin: 'null', cookie, body: `key=${formKey}`, ...extra });
+  assert.equal((await post({ cookie: '' })).status, 403, 'no cookie');
+  assert.equal((await post({ origin: 'http://evil.test' })).status, 403, 'another origin');
+  assert.equal((await post({ body: 'key=wrong' })).status, 403, 'a wrong form key');
+  assert.equal(look.pausing, true, 'refused: the pause goes on');
+  const ok = await post({});
+  assert.equal(ok.status, 303);
+  assert.equal(ok.headers['location'], '/');
+  await paused;
+  assert.equal(look.pausing, false);
+});
+
+test('without watching: no Look again now, and POST /look answers 409 (FR 0007)', async (t) => {
+  const c = await channel(t);
+  setWatch(c.r, { since: '2026-12-02T08:58:00.000Z', next: '2026-12-02T09:00:00.000Z', end: 'idle', message: 'nothing to take' });
+  await c.local.ask(QUESTION);
+  const { cookie } = await login(c.keyUrl);
+  const page = (await call(c.page, { cookie })).body;
+  assert.ok(!page.includes('action="/look"'));
+  const formKey = /name="key" value="([^"]+)"/.exec(page)?.[1] ?? '';
+  assert.equal((await call(`${c.origin}/look`, { method: 'POST', origin: 'null', cookie, body: `key=${formKey}` })).status, 409);
+});
+
+/** A channel started on a repository whose events.jsonl holds `lines` (FR 0003). */
+async function channelAfter(t: TestContext, lines: readonly string[]) {
+  const repo = await makeRepo(t);
+  const r = await locateRepo(testCtx({ cwd: repo.work, env: repo.env }));
+  mkdirSync(r.stateDir, { recursive: true });
+  writeFileSync(join(r.stateDir, 'events.jsonl'), `${lines.join('\n')}\n`);
+  const { runner } = fakeRunner(async () => result(''));
+  const local = new LocalChannel(testCtx({ cwd: repo.work, env: { ...repo.env, USER: 'boris' } }), r, { notify: 'off', runner });
+  const keyUrl = await local.start();
+  t.after(() => local.close());
+  const { cookie } = await login(keyUrl);
+  const origin = new URL(keyUrl).origin;
+  return { local, page: async () => (await call(`${origin}/`, { cookie })).body, count: async () => JSON.parse((await call(`${origin}/count`, { cookie })).body) as { events: number } };
+}
+
+const ev = (at: string, event: string, extra: Record<string, string> = {}) => JSON.stringify({ at, event, ...extra });
+const noticesOf = (html: string) => html.match(/<li class="notice /g)?.length ?? 0;
+
+test('the notices of earlier runs: with their time, line, next step and link, the newer on top; other events left out (FR 0003)', async (t) => {
+  const c = await channelAfter(t, [
+    ev('2026-12-01T08:00:00.000Z', 'notice:stopped', { fr: '0002', detail: 'stop condition 6', next: 'move it back', link: 'https://github.com/o/r/pull/4' }),
+    ev('2026-12-01T09:00:00.000Z', 'notice:stopped', { fr: '0003', detail: 'stop condition 7' }),
+    ev('2026-12-01T09:30:00.000Z', 'blocked', { fr: '0003' }),
+  ]);
+  const page = await c.page();
+  assert.equal(noticesOf(page), 2);
+  assert.ok(page.indexOf('stop condition 7') < page.indexOf('stop condition 6'), 'the newer on top');
+  assert.equal(page.match(/class="next__label"/g)?.length, 1, 'only the one with a next step shows one');
+  assert.match(page, /move it back/);
+  assert.match(page, /Pull request #4/);
+  assert.match(page, /<time datetime="2026-12-01T08:00:00\.000Z">/);
+  // New notices of this run go on top of them.
+  await c.local.notify({ event: 'merged', fr: '0001', line: 'now', next: '' });
+  const after = await c.page();
+  assert.ok(after.indexOf('now') < after.indexOf('stop condition 7'));
+});
+
+test('earlier notices: at most 50 on the page, newest on top; a broken line skipped; escaped; /count counts none (FR 0003)', async (t) => {
+  const lines = Array.from({ length: 60 }, (_, i) => ev(`2026-12-01T08:${String(i).padStart(2, '0')}:00.000Z`, 'notice:info', { detail: `notice ${i} <b>` }));
+  lines.splice(30, 0, '{kaputt');
+  const c = await channelAfter(t, lines);
+  const page = await c.page();
+  assert.equal(noticesOf(page), 50);
+  assert.ok(page.indexOf('notice 59') < page.indexOf('notice 58'), 'newest on top');
+  assert.ok(!page.includes('notice 9 '), 'the oldest ten are not there');
+  assert.ok(page.includes('notice 59 &lt;b&gt;') && !page.includes('<b>'), 'escaped');
+  assert.equal((await c.count()).events, 0, 'loaded notices are no new events');
+});
+
 test('in German: page, title and notification from the catalog', async (t) => {
   const c = await channel(t, { m: MESSAGES.de });
   const { cookie } = await login(c.keyUrl);
@@ -318,11 +423,18 @@ test('anything off the list: the hint without the cookie, the 404 page with it; 
   }
 });
 
-test('egon.css is the font block plus docs/design/bundle.css, within the budgets of shipping.md', () => {
+/** egon's own addition after bundle.css (FR 0004): long lines wrap instead of scrolling sideways. */
+const WRAP = '.context>pre,.pre{white-space:pre-wrap;overflow-wrap:anywhere}\n';
+
+test('egon.css is the font block plus docs/design/bundle.css plus the wrap rule, within the budgets of shipping.md', () => {
   const css = readFileSync(join(ASSETS, 'egon.css'), 'utf8');
   const bundle = readFileSync(join(import.meta.dirname, '..', 'docs', 'design', 'bundle.css'), 'utf8');
-  const block = css.slice(0, css.length - bundle.length);
-  assert.ok(css.endsWith(bundle), 'bundle.css unchanged at the end');
+  assert.ok(css.endsWith(bundle + WRAP), 'bundle.css unchanged, then exactly the wrap rule at the end');
+  const block = css.slice(0, css.length - bundle.length - WRAP.length);
+  // The rule wraps and matches nothing but the two selectors.
+  assert.match(WRAP, /white-space:pre-wrap/);
+  assert.match(WRAP, /overflow-wrap:anywhere/);
+  assert.equal(WRAP.slice(0, WRAP.indexOf('{')), '.context>pre,.pre');
   assert.equal(block.split('\n').filter((l) => l !== '').length, 6);
   for (const [path, f] of Object.entries(STATIC_FILES).filter(([, f]) => f.type === 'font/woff2')) {
     assert.ok(block.includes(`url(${path.slice(1)})`), `${f.file} in the font block`);

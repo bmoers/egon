@@ -54,8 +54,8 @@ export interface PageSession {
   readonly model?: string;
   readonly effort?: string;
   readonly startedAt: string;
-  /** The last tool call in its log (core/session-log.ts), already one clean line. */
-  readonly action?: string;
+  /** Its last texts and tool calls, oldest first (lastSteps in core/session-log.ts, FR 0008). */
+  readonly steps?: readonly string[];
 }
 
 /** The FR file at the commit the FR started from: what egon builds, as the person wrote it. */
@@ -95,6 +95,8 @@ export interface DashboardData {
   readonly halt?: Halt;
   /** While run watches for the next thing to do (ADR-002 §2.3). */
   readonly watch?: Watch;
+  /** The run watches, and "Look again now" can end its pause (FR 0007). */
+  readonly look?: boolean;
   readonly base?: BaseVerify;
   readonly questions: readonly PageQuestion[];
   readonly frs: readonly PageFr[];
@@ -166,10 +168,16 @@ function clock(iso: string, m: Messages, now: Date): string {
   return `<time datetime="${e(at.toISOString())}">${e(text)}</time>`;
 }
 
-function stepper(stage: Stage, status: FrState['status'], m: Messages): string {
-  const current = STAGES.indexOf(stage);
+/**
+ * The stages of an FR. During a fix round the run state is back in `build`, but the FR has been
+ * through its review: Build stays done and Review is current, its label naming the fix round, so
+ * the stepper never goes back (FR 0006). The sprite has no loop icon; the label carries it.
+ */
+function stepper(stage: Stage, status: FrState['status'], m: Messages, fix?: { readonly round: number; readonly of: number | undefined }): string {
+  const inFixRound = fix !== undefined && fix.round > 0 && (stage === 'build' || stage === 'review');
+  const current = STAGES.indexOf(inFixRound ? 'review' : stage);
   const steps = STAGES.map((s, i) => {
-    const label = e(m.page.stage[s]);
+    const label = e(inFixRound && s === 'review' && fix ? m.page.reviewInFixRound(fix.round, fix.of) : m.page.stage[s]);
     if (i < current || (i === current && status === 'complete')) {
       return `<li class="stepper__step is-done"><span class="stepper__dot">${icon('check')}</span>${label}<span class="sr-only">${e(m.page.stepDone)}</span></li>`;
     }
@@ -182,6 +190,16 @@ function stepper(stage: Stage, status: FrState['status'], m: Messages): string {
     return `<li class="stepper__step"><span class="stepper__dot">${i + 1}</span>${label}</li>`;
   });
   return `<ol class="stepper" aria-label="${e(m.page.stageLabel)}">${steps.join('')}</ol>`;
+}
+
+/** While the run pauses between two looks, and nothing halted it (FR 0007). */
+function canLook(data: DashboardData): boolean {
+  return data.look === true && data.watch !== undefined && data.halt === undefined;
+}
+
+/** "Look again now": a form like the answer's, guarded the same way; it ends the pause only. */
+function lookForm(data: DashboardData, m: Messages): string {
+  return `<form method="post" action="/look"><input type="hidden" name="key" value="${e(data.formKey)}"><button class="btn btn--sm" type="submit">${e(m.page.lookAgain)}</button></form>`;
 }
 
 function next(text: string, m: Messages): string {
@@ -297,10 +315,11 @@ function frCard(p: PageFr, data: DashboardData, m: Messages): string {
     `<article class="card fr" id="${e(id)}" aria-labelledby="${e(id)}-${s.title ? 't' : 'id'}">`,
     `<header class="card__head">${frId(s.id, p.frUrl, m, `${id}-id`)}${s.area ? `<code><span class="sr-only">${e(m.page.area)}: </span>${e(s.area)}</code>` : ''}${badge(s.status, m)}${s.title ? `<h3 class="card__title" id="${e(id)}-t">${e(s.title)}</h3>` : ''}</header>`,
     '<div class="card__meta">',
-    stepper(s.stage, s.status, m),
+    stepper(s.stage, s.status, m, { round: s.fixRound, of: p.fixRounds }),
     `<span>${e(s.fixRound > 0 ? m.page.fixRound(s.fixRound, p.fixRounds) : m.page.noFixRound)}</span>`,
     s.pr ? prLink(s.pr, m) : `<span>${e(m.page.noPr)}</span>`,
     '</div>',
+    ...(s.status === 'waiting_approval' && canLook(data) ? [lookForm(data, m)] : []),
     ...(p.session ? sessionLines(s.id, p.session, data, m) : []),
     ...(s.status === 'failed' && s.failure
       ? [
@@ -322,16 +341,16 @@ function frCard(p: PageFr, data: DashboardData, m: Messages): string {
 }
 
 /**
- * The session that runs now: kind, model, effort, since when, its last action, how to follow it.
- * Both lines with an icon are `card__meta` rows, so icon, size and centre match. The last action
- * is a command or a log line: a `pre` of the design system, one line that scrolls sideways instead
- * of wrapping (the core keeps it to one line of at most 160 characters).
+ * The session that runs now: kind, model, effort, since when, its last steps, how to follow it.
+ * Both lines with an icon are `card__meta` rows, so icon, size and centre match. The last steps
+ * are what `egon watch` prints, its last 8 lines (FR 0008): a `pre` of the design system that
+ * wraps (FR 0004, egon.css), so a phone does not scroll sideways.
  */
 function sessionLines(id: string, s: PageSession, data: DashboardData, m: Messages): string[] {
   const parts = [`${icon('running')}${e(m.page.session(s.kind))}`, ...(s.model ? [`<code>${e(s.model)}</code>`] : []), ...(s.effort ? [`${e(m.page.effort)} ${e(s.effort)}`] : []), `${e(m.page.since)} ${clock(s.startedAt, m, data.now)}`];
   return [
     `<div class="card__meta">${parts.map((x) => `<span>${x}</span>`).join('')}</div>`,
-    ...(s.action ? [`<pre class="pre" tabindex="0" role="group" aria-label="${e(m.page.lastAction)}">${e(s.action)}</pre>`] : []),
+    ...(s.steps && s.steps.length > 0 ? [`<pre class="pre" tabindex="0" role="group" aria-label="${e(m.page.lastSteps)}">${s.steps.map(e).join('\n')}</pre>`] : []),
     `<div class="card__meta"><span>${icon('terminal')}${e(m.page.follow)}</span><code>egon watch ${e(id)}</code></div>`,
   ];
 }
@@ -342,11 +361,47 @@ function noticeLink(url: string, m: Messages): string {
   return `<a class="link--ext" ${external(url)}>${icon(pr ? 'pr' : 'external')}${e(pr ? m.page.pr(Number(pr)) : url)}</a>`;
 }
 
-function noticeItem(p: PageNotice, data: DashboardData, m: Messages): string {
+/**
+ * The notices as they stand (FR 0009): a notice is settled once a newer one exists for the same
+ * FR, or, without an FR, once a newer one without an FR exists. The current ones show as before;
+ * the settled ones fold into "Earlier (n)", closed, never loud. `notices` are newest first.
+ */
+export function settleNotices(notices: readonly PageNotice[]): { readonly current: PageNotice[]; readonly settled: PageNotice[] } {
+  const seen = new Set<string>();
+  const current: PageNotice[] = [];
+  const settled: PageNotice[] = [];
+  for (const n of notices) {
+    const key = n.notice.fr ?? '';
+    (seen.has(key) ? settled : current).push(n);
+    seen.add(key);
+  }
+  return { current, settled };
+}
+
+function noticeLists(data: DashboardData, m: Messages): string[] {
+  const { current, settled } = settleNotices(data.notices);
+  return [
+    '<ul class="notices">',
+    ...current.map((n) => noticeItem(n, data, m)),
+    '</ul>',
+    ...(settled.length > 0
+      ? [
+          '<details class="context">',
+          `<summary>${icon('chevron')}${e(m.page.earlier(settled.length))}</summary>`,
+          '<ul class="notices">',
+          ...settled.map((n) => noticeItem(n, data, m, false)),
+          '</ul>',
+          '</details>',
+        ]
+      : []),
+  ];
+}
+
+function noticeItem(p: PageNotice, data: DashboardData, m: Messages, loud = true): string {
   const n = p.notice;
   const look = NOTICES[n.event] ?? NOTICES.info;
   return [
-    `<li class="notice tone-${look.tone}${look.loud ? ' notice--loud' : ''}">`,
+    `<li class="notice tone-${look.tone}${look.loud && loud ? ' notice--loud' : ''}">`,
     `<span class="notice__icon">${icon(look.icon)}</span>`,
     '<div class="notice__body">',
     `<span><span class="notice__kind">${e(m.page.kind[n.event] ?? n.event)}</span>${n.fr ? ` <span class="id">FR ${e(n.fr)}</span>` : ''} ${wrapping(n.line)}</span>`,
@@ -418,7 +473,7 @@ export function dashboardPage(data: DashboardData, m: Messages): string {
         ]
       : data.watch
         ? [
-            `<div class="banner tone-neutral" role="status">${icon('idle')}<div class="banner__body"><p class="banner__title">${e(m.page.watchingSince)} ${clock(data.watch.since, m, data.now)}</p><p>${wrapping(data.watch.message)}</p><p>${e(m.page.nextLook)} ${clock(data.watch.next, m, data.now)}</p></div></div>`,
+            `<div class="banner tone-neutral" role="status">${icon('idle')}<div class="banner__body"><p class="banner__title">${e(m.page.watchingSince)} ${clock(data.watch.since, m, data.now)}</p><p>${wrapping(data.watch.message)}</p><p>${e(m.page.nextLook)} ${clock(data.watch.next, m, data.now)}</p>${canLook(data) ? lookForm(data, m) : ''}</div></div>`,
           ]
         : []),
     '<main class="page">',
@@ -438,7 +493,7 @@ export function dashboardPage(data: DashboardData, m: Messages): string {
     '</div>',
     '<section class="section" id="notices" aria-labelledby="notices-t">',
     `<div class="section__head"><h2 class="section__title" id="notices-t">${e(m.page.notices)}</h2>${data.notices.length > 0 ? `<span class="section__count">${e(m.page.newestFirst)}</span>` : ''}</div>`,
-    ...(data.notices.length === 0 ? [empty(m.page.noNotices, m.page.noNoticesText, undefined, 'info')] : ['<ul class="notices">', ...data.notices.map((n) => noticeItem(n, data, m)), '</ul>']),
+    ...(data.notices.length === 0 ? [empty(m.page.noNotices, m.page.noNoticesText, undefined, 'info')] : noticeLists(data, m)),
     '</section>',
     '</div>',
     '</main>',

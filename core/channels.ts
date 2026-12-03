@@ -112,7 +112,14 @@ export async function notifyAll(ctx: Ctx, repo: Repo, channels: readonly Channel
   // The PR of the FR goes with every notice about it; channels that leave the machine send it.
   const pr = given.fr && !given.link ? readFrState(repo, given.fr)?.pr?.url : undefined;
   const notice: Notice = pr ? { ...given, link: pr } : given;
-  appendEvent(repo, ctx.now(), { event: `notice:${notice.event}`, ...(notice.fr ? { fr: notice.fr } : {}), detail: notice.line });
+  appendEvent(repo, ctx.now(), {
+    event: `notice:${notice.event}`,
+    ...(notice.fr ? { fr: notice.fr } : {}),
+    detail: notice.line,
+    // The page of a later run shows it with its next step and link (FR 0003).
+    ...(notice.next ? { next: notice.next } : {}),
+    ...(notice.link ? { link: notice.link } : {}),
+  });
   for (const channel of channels) {
     try {
       await channel.notify(notice);

@@ -22,6 +22,7 @@ import { openFr, readyFrAt, type FrContext } from './frctx.ts';
 import { failedJobLog, baseProtection, waitForChecks } from './github/ci.ts';
 import type { GitHub } from './github/client.ts';
 import { loadLocal, readClaudeToken } from './local.ts';
+import type { LookAgain, Sleep } from './look.ts';
 import type { Profile } from './profile.ts';
 import { queueView } from './queue.ts';
 import { fetchOrigin, loadBaseProfile, remoteFrBranches, type Repo } from './repo.ts';
@@ -47,7 +48,10 @@ export interface RunDeps {
   readonly channels: readonly Channel[];
   /** The language of the person (i18n.ts). */
   readonly m: Messages;
-  readonly sleep: (ms: number) => Promise<void>;
+  /** Ends early when the signal aborts (the watch pause, FR 0007). */
+  readonly sleep: Sleep;
+  /** While watching: the local page's "Look again now" ends the pause (FR 0007). */
+  readonly look?: LookAgain;
   readonly pollSeconds: number;
   /** Seconds between two looks at GitHub while run watches (ADR-002 §2.3). */
   readonly watchSeconds: number;
@@ -64,7 +68,14 @@ export function defaultDeps(ctx: Ctx, repo: Repo, channels: readonly Channel[], 
   return {
     channels,
     m,
-    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep: (ms, signal) =>
+      new Promise((resolve) => {
+        const timer = setTimeout(resolve, ms);
+        signal?.addEventListener('abort', () => {
+          clearTimeout(timer);
+          resolve();
+        }, { once: true });
+      }),
     pollSeconds: 30,
     watchSeconds: 120,
     newId: () => randomUUID(),
@@ -214,7 +225,8 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     const next = new Date(since.getTime() + deps.watchSeconds * 1000);
     setWatch(repo, { since: since.toISOString(), next: next.toISOString(), end, message });
     quiet.pause();
-    await deps.sleep(deps.watchSeconds * 1000);
+    if (deps.look) await deps.look.pause(deps.watchSeconds * 1000, deps.sleep);
+    else await deps.sleep(deps.watchSeconds * 1000);
     clearWatch(repo);
     return deps.stopWatching?.() ? { end, message } : undefined;
   };

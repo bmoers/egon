@@ -129,14 +129,19 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
 
 ### Open on the dashboard
 
-The local page leaves out what the run state does not hold yet. Three FRs describe the next
-steps; they stay in `docs/features/draft/` until egon has built FRs on its first real project:
+The local page leaves out what the run state does not hold yet. FR 0001 describes the next step;
+it stays in `docs/features/draft/` for egon to build on itself:
 
-| Missing                               | Today                                        | Way                                                   |
-| ------------------------------------- | -------------------------------------------- | ----------------------------------------------------- |
-| Next step of a `blocked` FR           | only the badge and the PR; the notice has it | FR 0001: `stop` with `needed` and the PR in `FrState` |
-| Notices of earlier runs               | only those of this run                       | FR 0003: read from `events.jsonl` at the start        |
-| A question's context as one long line | the `pre` scrolls sideways                   | FR 0004: an egon-specific rule after `bundle.css`     |
+| Missing                     | Today                                        | Way                                                   |
+| --------------------------- | -------------------------------------------- | ----------------------------------------------------- |
+| Next step of a `blocked` FR | only the badge and the PR; the notice has it | FR 0001: `stop` with `needed` and the PR in `FrState` |
+
+What the first weeks on egon.works showed a person misses (Boris, 2026-12-03) came as FRs 0003
+to 0009, built by hand on request and kept in `docs/features/done/`: long lines wrap; the page
+and the terminal speak English while notifications and Telegram keep the person's language; a
+fix round stays in the review step; "Look again now" ends a watching run's pause; the card shows
+the session's last steps; the notices of earlier runs show, and settled ones fold under
+"Earlier".
 
 The link of the FR ID to its file (draft FR 0002) came with v0.1.3, built by hand on request.
 Closed without an FR (Boris, 2026-12-01): a hint per option (it would need the sessions'
@@ -193,7 +198,8 @@ The core, the three sessions, the channels `local` and `telegram`, `identity: us
 - Evaluate the metrics of the first FRs (cost, review findings); adjust limits and stop
   conditions.
 - **ADR-009, FRs written by the agent**, and the command `report`.
-- The four draft FRs of the local page, built by egon on egon itself.
+- Draft FR 0001 of the local page, built by egon on egon itself. First egon needs its own setup
+  in this repository: `/egon:setup` for the profile, the pin and the app.
 
 ### Phase 3: autonomous
 

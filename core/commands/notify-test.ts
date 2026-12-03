@@ -37,7 +37,7 @@ export const notifyTest: Command = {
     const repo = await locateRepo(ctx);
     const settings = loadLocal(repo).settings;
     const m = await personMessages(ctx, repo, settings);
-    const local = new LocalChannel(ctx, repo, { notify: settings.localChannel?.notify ?? 'auto', m });
+    const local = new LocalChannel(ctx, repo, { notify: settings.localChannel?.notify ?? 'auto', notifyM: m });
     await local.start();
     let failed: string | undefined;
     try {

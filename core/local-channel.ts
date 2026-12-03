@@ -23,18 +23,19 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { basename, join } from 'node:path';
 import { readBaseVerify } from './base-verify.ts';
-import type { AskedQuestion, Channel, ChannelAnswer, Notice } from './channels.ts';
+import type { AskedQuestion, Channel, ChannelAnswer, Notice, NoticeEvent } from './channels.ts';
 import type { Ctx } from './context.ts';
 import { dashboardPage, frFileUrl, hintPage, notFoundPage, openQuestions, type PageFr, type PageNotice, type PageQuestion, type PageSession } from './dashboard.ts';
 import { Failure } from './errors.ts';
 import { originRepoName } from './github/client.ts';
 import { MESSAGES, type Messages } from './i18n.ts';
 import type { NotifyMethod } from './local.ts';
+import type { LookAgain } from './look.ts';
 import type { Repo } from './repo.ts';
 import { frStates } from './run.ts';
 import { parseProfile } from './profile.ts';
-import { readHalt, readWatch } from './runstate.ts';
-import { lastAction, runningSession } from './session-log.ts';
+import { readHalt, readNoticeEvents, readWatch } from './runstate.ts';
+import { lastSteps, runningSession } from './session-log.ts';
 import { readFrState, readProfileSnapshot, type FrState } from './state.ts';
 import { run as defaultRun, type RunResult, type Runner } from './wrap/proc.ts';
 
@@ -189,10 +190,18 @@ interface Open {
   closed?: string;
 }
 
+/** Notices on the page, this run's and earlier ones, newest first. */
+const MAX_NOTICES = 50;
+
 export interface LocalChannelOptions {
   readonly port?: number;
   readonly notify?: NotifyMethod;
+  /** The page and the lines on the terminal: English when run starts it (ADR-008, FR 0005). */
   readonly m?: Messages;
+  /** Desktop notifications, which reach the person away from the terminal: their language. */
+  readonly notifyM?: Messages;
+  /** Only while the run watches: "Look again now" ends its pause (FR 0007). */
+  readonly look?: LookAgain;
   /** For notifications and `open location`; tests replace it. */
   readonly runner?: Runner;
 }
@@ -203,6 +212,7 @@ export class LocalChannel implements Channel {
   readonly #repo: Repo;
   readonly #options: LocalChannelOptions;
   readonly #m: Messages;
+  readonly #notifyM: Messages;
   readonly #runner: Runner;
   readonly #token = randomBytes(24).toString('base64url');
   readonly #secret = randomBytes(32).toString('base64url');
@@ -214,6 +224,8 @@ export class LocalChannel implements Channel {
   readonly #formKey = randomBytes(24).toString('base64url');
   readonly #open = new Map<string, Open>();
   readonly #notices: PageNotice[] = [];
+  /** The notices of earlier runs, newest first, read once at the start (FR 0003). */
+  #earlier: PageNotice[] = [];
   /** Notices received in this run; the script reloads when it changes. */
   #events = 0;
   #server: Server | undefined;
@@ -232,6 +244,7 @@ export class LocalChannel implements Channel {
     this.#repo = repo;
     this.#options = options;
     this.#m = options.m ?? MESSAGES.en;
+    this.#notifyM = options.notifyM ?? this.#m;
     this.#runner = options.runner ?? defaultRun;
   }
 
@@ -241,6 +254,20 @@ export class LocalChannel implements Channel {
     this.#static = loaded.files;
     this.#mark = loaded.mark;
     this.#startedAt = this.#ctx.now().toISOString();
+    // Why the last run ended, after a restart: its notices from events.jsonl. They are no new
+    // events of this run, so the page's script does not reload for them.
+    this.#earlier = readNoticeEvents(this.#repo, MAX_NOTICES)
+      .reverse()
+      .map((entry) => ({
+        at: entry.at,
+        notice: {
+          event: entry.event.slice('notice:'.length) as NoticeEvent,
+          ...(entry.fr ? { fr: entry.fr } : {}),
+          line: entry.detail ?? '',
+          next: entry.next ?? '',
+          ...(entry.link ? { link: entry.link } : {}),
+        },
+      }));
     try {
       this.#version = (JSON.parse(readFileSync(join(this.#ctx.config.pluginRoot, '.claude-plugin', 'plugin.json'), 'utf8')) as { version?: string }).version ?? '?';
     } catch {
@@ -298,9 +325,9 @@ export class LocalChannel implements Channel {
   async notify(notice: Notice): Promise<void> {
     this.#notices.unshift({ notice, at: this.#ctx.now().toISOString() });
     this.#events += 1;
-    this.#notices.length = Math.min(this.#notices.length, 50);
+    this.#notices.length = Math.min(this.#notices.length, MAX_NOTICES);
     if (['stopped', 'failed', 'halted', 'waiting_approval', 'merged'].includes(notice.event)) {
-      await this.#signal(this.#m.event(notice.event, notice.fr));
+      await this.#signal(this.#notifyM.event(notice.event, notice.fr));
     }
   }
 
@@ -308,7 +335,7 @@ export class LocalChannel implements Channel {
     this.#open.set(key(q), { question: q });
     // Again on the terminal, with the key: the tab of the start may be gone.
     this.#ctx.out.print(`${this.#m.localPage}: ${this.keyUrl()}`);
-    await this.#signal(this.#m.questionOpen(q.fr));
+    await this.#signal(this.#notifyM.questionOpen(q.fr));
   }
 
   async poll(q: AskedQuestion): Promise<ChannelAnswer | undefined> {
@@ -325,7 +352,7 @@ export class LocalChannel implements Channel {
   /** The bell, then the notifier; a failure goes to the caller, which reports it (notify-test). */
   async notifyTest(): Promise<void> {
     this.#ctx.out.raw('\u0007');
-    await this.#notifier?.send(this.#m.testNotification);
+    await this.#notifier?.send(this.#notifyM.testNotification);
   }
 
   /** Text for a person, from the catalog and an FR ID only: the bell always, then the notifier. */
@@ -382,17 +409,17 @@ export class LocalChannel implements Channel {
       const open = this.#openQuestions().length;
       return this.#send(res, 200, 'application/json', JSON.stringify({ open, title: this.#m.page.title(open, this.#repoName), events: this.#events, state: this.#stateVersion() }));
     }
+    if (req.method === 'POST' && path === '/look') {
+      const form = await this.#form(req, res);
+      if (!form) return;
+      // It ends the pause only; approving and merging stay on GitHub (ADR-008).
+      if (!this.#options.look) return this.#send(res, 409, 'text/plain; charset=utf-8', 'the run does not watch');
+      this.#options.look.request(this.#ctx.now().getTime());
+      return this.#send(res, 303, 'text/plain; charset=utf-8', '', { Location: '/' });
+    }
     if (req.method === 'POST' && path === '/answer') {
-      // Under `Referrer-Policy: no-referrer` a browser sends `Origin: null` with a form, so null
-      // and the page's own origin count; any other origin, or none, does not.
-      const origin = req.headers.origin;
-      if (origin !== 'null' && origin !== `http://127.0.0.1:${this.#port}` && origin !== `http://localhost:${this.#port}`) {
-        return this.#send(res, 403, 'text/plain; charset=utf-8', 'wrong origin');
-      }
-      const body = await readBody(req);
-      if (body === undefined) return this.#send(res, 413, 'text/plain; charset=utf-8', 'too large');
-      const form = new URLSearchParams(body);
-      if (!sameText(form.get('key') ?? '', this.#formKey)) return this.#send(res, 403, 'text/plain; charset=utf-8', 'wrong form key');
+      const form = await this.#form(req, res);
+      if (!form) return;
       const open = this.#open.get(`${form.get('fr') ?? ''}@${form.get('asked') ?? ''}`);
       const text = (form.get('text') ?? '').trim() || (form.get('option') ?? '').trim();
       if (!open || open.answer || open.closed) return this.#send(res, 409, 'text/plain; charset=utf-8', 'this question is not open');
@@ -401,6 +428,31 @@ export class LocalChannel implements Channel {
       return this.#send(res, 303, 'text/plain; charset=utf-8', '', { Location: '/' });
     }
     return this.#send(res, 404, 'text/html; charset=utf-8', notFoundPage(this.#m, this.#mark));
+  }
+
+  /**
+   * The guards of every form: the page's own origin and the form key (the cookie is checked
+   * before any route). Under `Referrer-Policy: no-referrer` a browser sends `Origin: null` with a
+   * form, so null and the page's own origin count; any other origin, or none, does not. Sends
+   * the refusal itself and returns undefined.
+   */
+  async #form(req: IncomingMessage, res: ServerResponse): Promise<URLSearchParams | undefined> {
+    const origin = req.headers.origin;
+    if (origin !== 'null' && origin !== `http://127.0.0.1:${this.#port}` && origin !== `http://localhost:${this.#port}`) {
+      this.#send(res, 403, 'text/plain; charset=utf-8', 'wrong origin');
+      return undefined;
+    }
+    const body = await readBody(req);
+    if (body === undefined) {
+      this.#send(res, 413, 'text/plain; charset=utf-8', 'too large');
+      return undefined;
+    }
+    const form = new URLSearchParams(body);
+    if (!sameText(form.get('key') ?? '', this.#formKey)) {
+      this.#send(res, 403, 'text/plain; charset=utf-8', 'wrong form key');
+      return undefined;
+    }
+    return form;
   }
 
   get #host(): string {
@@ -438,7 +490,7 @@ export class LocalChannel implements Channel {
   #stateVersion(): string {
     const frs = frStates(this.#repo).map((s) => {
       const running = runningSession(s);
-      return [s.id, s.stage, s.status, s.fixRound, s.sessions.length, s.pr?.number, running?.id, running?.log ? lastAction(running.log) : undefined];
+      return [s.id, s.stage, s.status, s.fixRound, s.sessions.length, s.pr?.number, running?.id, running?.log ? lastSteps(running.log).join('\n') : undefined];
     });
     const base = readBaseVerify(this.#repo);
     const text = JSON.stringify([frs, readHalt(this.#repo)?.at, readWatch(this.#repo)?.next, base?.sha, base?.ok]);
@@ -462,8 +514,8 @@ export class LocalChannel implements Channel {
     } catch {
       // Without the frozen profile the card shows the session without model and effort.
     }
-    const action = running.log ? lastAction(running.log) : undefined;
-    return { kind: running.kind, startedAt: running.startedAt, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(action ? { action } : {}) };
+    const steps = running.log ? lastSteps(running.log) : [];
+    return { kind: running.kind, startedAt: running.startedAt, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(steps.length > 0 ? { steps } : {}) };
   }
 
   /** Open: not answered, and the deadline not passed (then the core stops the FR). */
@@ -493,8 +545,9 @@ export class LocalChannel implements Channel {
         ...(base ? { base } : {}),
         questions: this.#questions(),
         frs,
-        notices: this.#notices,
+        notices: [...this.#notices, ...this.#earlier].slice(0, MAX_NOTICES),
         formKey: this.#formKey,
+        look: this.#options.look !== undefined,
         version: this.#version,
         host: this.#host,
         startedAt: this.#startedAt,
