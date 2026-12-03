@@ -118,6 +118,22 @@ While it runs, its local page shows every FR with a link to its file, the sessio
 it with model, effort and its last action, and any question; it reloads by itself. In another
 terminal, `egon watch` follows a session step by step, and `egon status` shows where egon stands.
 
+## Run on its own (autonomous)
+
+On a Mac that runs egon for a project without a person at the keyboard (ADR-010), in your own
+checkout, with the GitHub App and Telegram set up attended first:
+
+```sh
+sudo "$(command -v egon)" host install
+```
+
+It lists what it would make: two hidden users for the project, `/var/egon/<project>/`, a sudo
+rule and a LaunchDaemon. `--yes` makes it, then names the command that puts each secret into its
+file through stdin (`sudo egon host secret <name>`); a second `install --yes` loads the daemon
+once `egon doctor` passes as the project's user. `egon host list` shows the projects,
+`sudo egon host do status` (or `resume`, `update`) runs a command as the project's user, and
+`sudo egon host absent` takes a project away again.
+
 ## For projects: approvals by code owners
 
 When an FR changes a path under CODEOWNERS, its pull request waits for a code owner's approval
