@@ -71,6 +71,9 @@ test('unknown keys are errors, so a typo never keeps a default silently', () => 
   fails('limits:\n  fix_round: 5', /limits\.fix_round is not a known key/);
   fails('protected_docs: [a]', /protected_docs is not a known key/);
   fails('commands:\n  lint: x', /commands\.lint is not a known key/);
+  // T3 (FR 0010): every level checks against the core's key list.
+  fails('sessions:\n  build:\n    temperature: 1', /sessions\.build\.temperature is not a known key/);
+  fails('paths:\n  docs: x', /paths\.docs is not a known key/);
 });
 
 test('every problem is named at once', () => {

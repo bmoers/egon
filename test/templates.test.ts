@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { loadConfig } from '../core/config.ts';
 import { checkFr, readFr, withoutSection } from '../core/fr.ts';
 import { parseLocal } from '../core/local.ts';
-import { parseProfile } from '../core/profile.ts';
+import { parseProfile, PROFILE_KEYS } from '../core/profile.ts';
+import { splitFrontmatter } from '../core/frontmatter.ts';
+import { isMap, parseYaml, type YamlValue } from '../core/yaml.ts';
 
 const root = loadConfig({}).pluginRoot;
 
@@ -37,4 +39,27 @@ test('the local template reads once the date is filled in', () => {
   const local = parseLocal(text.replace('YYYY-MM-DD', '2026-12-01'));
   assert.equal(local.claudeToken?.created, '2026-12-01');
   assert.deepEqual(local.localChannel, { notify: 'auto' });
+});
+
+/** Every key of a YAML tree, as dotted paths: maps and their keys, leaves too. */
+function keyPaths(value: YamlValue | undefined, prefix = ''): string[] {
+  if (!isMap(value)) return [];
+  return Object.entries(value).flatMap(([key, child]) => {
+    const path = prefix === '' ? key : `${prefix}.${key}`;
+    return [path, ...keyPaths(child, path)];
+  });
+}
+
+test('T1 (FR 0010): the core names every key the profile accepts, as dotted paths', () => {
+  for (const key of ['base', 'paths.features', 'commands.verify', 'merge', 'review.code_review', 'limits.fix_rounds', 'sessions.build.model']) {
+    assert.ok(PROFILE_KEYS.includes(key), key);
+  }
+});
+
+test('T2 (FR 0010): the profile template names every key the parser accepts, at its place in the tree', () => {
+  const template = readFileSync(join(root, 'templates', 'egon.md'), 'utf8');
+  const named = new Set(keyPaths(parseYaml(splitFrontmatter(template, 'templates/egon.md').frontmatter, 'templates/egon.md')));
+  assert.deepEqual(PROFILE_KEYS.filter((key) => !named.has(key)), [], 'keys the template does not name');
+  // The check bites: a key that is only a word in a comment does not count.
+  assert.equal(named.has('sessions.build.temperature'), false);
 });
