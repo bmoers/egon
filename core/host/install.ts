@@ -160,28 +160,60 @@ function folder(path: string, owner: string, mode: number, sys: HostSystem): Ins
   return existsSync(path) ? { what, state: 'keep', why: 'there; owner and mode are set again', apply: ensure } : { what, state: 'make', apply: ensure };
 }
 
-export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options: { name?: string } = {}): Promise<InstallPlan> {
-  const items: InstallItem[] = [];
-  const refuse = (what: string, why: string) => items.push({ what, state: 'refuse', why });
+/** Something `install` needs before it makes anything, with what fixes it. */
+export interface Prerequisite {
+  readonly what: string;
+  readonly why: string;
+  readonly fix: string;
+}
+
+export interface Prerequisites {
+  readonly missing: Prerequisite[];
+  readonly repoName: string;
+  readonly base: string;
+  readonly mine: LocalSettings;
+  readonly pin?: Pin;
+  readonly claude?: string;
+}
+
+/**
+ * What `install` refuses without, all of it readable without root, so `egon doctor --autonomous`
+ * names the same list in the person's checkout before anyone runs sudo (§2.2, §2.7).
+ */
+export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Promise<Prerequisites> {
+  const missing: Prerequisite[] = [];
+  const need = (what: string, why: string, fix: string) => missing.push({ what, why, fix });
   const name = await originRepoName(ctx, repo);
   const repoName = `${name.owner}/${name.name}`;
-  if (hostProject(repo.main, ctx.config.hostRoot)) refuse(repo.main, 'this is the core\'s repository already; run install in your own checkout');
+  if (hostProject(repo.main, ctx.config.hostRoot)) need(repo.main, 'this is the core\'s repository already', 'run install in your own checkout');
 
-  // Before anything is made (§2.7): the homes closed, the tools from outside them.
-  for (const home of openHomes(sys)) refuse(home, `others can read or enter it, and so could the agent: chmod o-rx ${home}`);
+  // The homes closed, the tools from outside them (§2.7).
+  for (const home of openHomes(sys)) need(home, 'others can read or enter it, and so could the agent', `chmod o-rx ${home}`);
   const node = onPath(sys, 'node');
   const claude = onPath(sys, 'claude');
-  if (!node) refuse('node', `not on ${sys.path}: brew install node`);
-  if (!claude) refuse('claude', `not on ${sys.path}: brew install --cask claude-code`);
+  if (!node) need('node', `not on ${sys.path}`, 'brew install node');
+  if (!claude) need('claude', `not on ${sys.path}`, 'brew install --cask claude-code');
 
+  // What the core's settings are made from: the person's, set up attended first.
   const mine = loadLocal(repo).settings;
-  if (!mine.app) refuse('app_id and app_key', 'autonomous operation acts as the GitHub App (ADR-006); set it up attended first, /egon:setup guides through it');
-  if (!mine.telegram?.userId) refuse('channels.telegram', 'autonomous operation needs Telegram (ADR-010 §2.6); egon telegram link, then user_id in .claude/egon.local.md');
-  if (!mine.claudeToken) refuse('claude_token', 'no long-lived token in .claude/egon.local.md; egon doctor names the steps');
+  if (!mine.app) need('app_id and app_key', 'autonomous operation acts as the GitHub App (ADR-006)', 'set it up attended first; /egon:setup guides through it');
+  if (!mine.telegram?.userId) need('channels.telegram', 'autonomous operation needs Telegram (ADR-010 §2.6)', 'egon telegram link, then user_id in .claude/egon.local.md');
+  if (!mine.claudeToken) need('claude_token', 'no long-lived token in .claude/egon.local.md', 'claude setup-token in your own terminal, then claude_token in .claude/egon.local.md; /egon:setup guides through it');
   const base = await baseOf(ctx, repo);
   const settings = await readAtRef(ctx, repo, `origin/${base}`, SETTINGS);
   const pin: Pin | undefined = settings ? readPin(settings.toString('utf8')) : undefined;
-  if (!pin) refuse(SETTINGS, `origin/${base} pins no release of egon; pin one first (README, Installation)`);
+  if (!pin) need(SETTINGS, `origin/${base} pins no release of egon`, 'pin one first (README, Installation)');
+  return { missing, repoName, base, mine, ...(pin ? { pin } : {}), ...(claude ? { claude } : {}) };
+}
+
+export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options: { name?: string } = {}): Promise<InstallPlan> {
+  const items: InstallItem[] = [];
+  const refuse = (what: string, why: string) => items.push({ what, state: 'refuse', why });
+
+  // Before anything is made: the same list egon doctor --autonomous names.
+  const pre = await prerequisites(ctx, repo, sys);
+  for (const m of pre.missing) refuse(m.what, `${m.why}: ${m.fix}`);
+  const { repoName, base, mine, pin, claude } = pre;
 
   // The project: the one the markers name, or a new name nobody has.
   const marked = await markedAccounts(sys);

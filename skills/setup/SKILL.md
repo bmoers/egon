@@ -1,8 +1,8 @@
 ---
 name: setup
-description: Sets up egon for this repository and this machine, step by step with the person, after the findings of egon doctor. Started by a person as /egon:setup.
+description: Sets up egon for this repository and this machine, attended or autonomous, step by step with the person, after the findings of egon doctor. Started by a person as /egon:setup.
 disable-model-invocation: true
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon doctor *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon notify-test), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon validate *)
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon doctor *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon notify-test), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon validate *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon host list)
 ---
 
 # Set up egon
@@ -11,9 +11,24 @@ You help a person set up egon in the repository of the current directory. Speak 
 the language the person uses with you. `egon doctor` decides what is missing; you
 propose each fix, and you carry out a fix only after the person said yes to exactly it.
 
+## Attended or autonomous
+
+Ask first how egon is to run for this repository on this Mac:
+
+- **Attended:** the person starts `egon run` in this checkout, as their own user.
+- **Autonomous** (ADR-010): a LaunchDaemon runs it under two hidden users of its own, from boot
+  and without anyone logged in, and asks over Telegram. It builds on the attended setup:
+  `egon host install` makes the project's settings from this checkout's. So go through the
+  steps below as for attended, with these differences: the GitHub App is needed whatever the
+  profile's `identity` says, and so are Telegram, the Claude token and the shortcut `egon` (the
+  `egon host` commands start through it); terminal-notifier and the local page are for a person
+  at this Mac and not needed (offer them only if the person also wants to run attended here).
+  Then follow "The autonomous way" below.
+
 ## Steps
 
-1. Run `${CLAUDE_PLUGIN_ROOT}/bin/egon doctor --json`. Summarize the findings: errors
+1. Run `${CLAUDE_PLUGIN_ROOT}/bin/egon doctor --json`, for the autonomous way
+   `${CLAUDE_PLUGIN_ROOT}/bin/egon doctor --autonomous --json`. Summarize the findings: errors
    first, then warnings, each with its fix.
 2. Go through the findings one by one. For each, say what it is for, show the exact command
    or change, ask, and act only on a yes:
@@ -147,8 +162,10 @@ propose each fix, and you carry out a fix only after the person said yes to exac
      file. Never open, read or copy the key file yourself. Afterwards doctor shows the key's
      fingerprint (`SHA256:…`); the person compares it on the app's page under "Private keys"
      and deletes keys no machine uses.
-   - **Telegram,** when the person wants questions and notices on the phone (ADR-008): one
-     bot per repository and machine, because Telegram lets only one process poll a bot. The
+   - **Telegram,** when the person wants questions and notices on the phone (ADR-008), and
+     always for the autonomous way: one bot per repository and machine, because Telegram lets
+     only one process poll a bot. An autonomous project takes the bot of this checkout; while
+     its daemon runs, nobody runs `egon run` in this checkout (doctor warns). The
      person creates it with @BotFather (`/newbot`) and stores its token in their own
      terminal (step 3). Then they open the bot in Telegram and send it `/start`. Run
      `${CLAUDE_PLUGIN_ROOT}/bin/egon telegram link`: it names the bot and who sent
@@ -176,9 +193,55 @@ propose each fix, and you carry out a fix only after the person said yes to exac
      and paste it at the prompt (the account is the repository on GitHub).
 4. Run doctor again until it reports no error. Then offer
    `${CLAUDE_PLUGIN_ROOT}/bin/egon notify-test` (with Telegram it sends a real message), and, at a cost of a few tokens,
-   `${CLAUDE_PLUGIN_ROOT}/bin/egon doctor --live`.
+   `${CLAUDE_PLUGIN_ROOT}/bin/egon doctor --live`. For the autonomous way, go on below.
 5. End by naming what is left (warnings the person chose to keep) and how to start:
    `/egon:run` shows it.
+
+## The autonomous way
+
+Everything here that needs root is the person's, in their own terminal: you never run `sudo`
+and no `egon host` command but `egon host list` (ADR-010 §2.2). `sudo` may not see
+`~/.local/bin`, hence `"$(command -v egon)"` in every command.
+
+1. Go through the findings of area `autonomous` of `egon doctor --autonomous --json` with the
+   others, one by one, after a yes each:
+   - **A home others can read or enter:** the agent user could read every project in it
+     (ADR-010 §2.7). For the person's own home, run the `chmod o-rx` of doctor's `fix` after a
+     yes, and say what it changes: other users of this Mac, and services that serve from it
+     (`~/Sites`), no longer read it. Another person's home is theirs: the person asks them and
+     runs `sudo chmod o-rx <home>` in their own terminal.
+   - **`node` or `claude` not on the daemon's PATH:** the daemon and both users take them from
+     Homebrew, never from a person's home. Run `brew install node` or
+     `brew install --cask claude-code` after a yes; then say which `node` and `claude` the
+     person's own terminal now finds (`command -v node claude`): the daemon takes Homebrew's,
+     the person's own stays as their PATH and version manager set it. Both are updated with
+     brew; the daemon has Claude Code's auto-updater off.
+   - The app, Telegram, the Claude token and the pin: as in the steps above.
+2. When the only finding left in `autonomous` is that the repository is no autonomous project
+   yet, give the person these steps for their own terminal, one at a time, and wait after each.
+   When doctor says the project is set up but its daemon is not loaded, start at the second.
+   1. `sudo "$(command -v egon)" host install`: it lists what it would make (two hidden users,
+      `/var/egon/<project>/`, a sudo rule, a LaunchDaemon) and changes nothing. Go through the
+      list with the person; a refusal there names its fix. A refused project name (more than 20
+      characters, or taken by an account egon did not make) is fixed with `--name <project>`
+      on this and the following `install` commands: lower case letters, digits and `-`.
+   2. `sudo "$(command -v egon)" host install --yes`: it makes all of it and names, for each
+      secret, the command that pipes it from the Keychain into
+      `sudo "$(command -v egon)" host secret <name>`. The person runs those three commands; the
+      values go from the Keychain through stdin into files only the project's core user reads,
+      and never show.
+   3. `sudo "$(command -v egon)" host install --yes` again: it runs `egon doctor` as the core
+      user and loads the daemon only when that passes. When it lists errors instead, go through
+      them with the person.
+3. Check with `${CLAUDE_PLUGIN_ROOT}/bin/egon host list` and
+   `${CLAUDE_PLUGIN_ROOT}/bin/egon doctor --autonomous --json`: the project runs, its daemon
+   is loaded. The core's doctor, which `install` ran before loading it, has checked the bot with
+   the core's token.
+4. End by saying how it goes on: FRs written in this checkout reach the daemon through GitHub,
+   once they are on the base in `ready/`; the questions and notices come over Telegram; nobody
+   runs `egon run` in this checkout while the daemon runs. In their own terminal:
+   `sudo "$(command -v egon)" host do status` shows the run, `… host do resume` lifts a halt,
+   `… host do update` installs a new pin, `… host absent` takes the project away again.
 
 ## Never
 
@@ -186,6 +249,7 @@ propose each fix, and you carry out a fix only after the person said yes to exac
   line, and never open a key file.
 - Log in for the person, approve or merge anything, push, create GitHub repositories, apps or
   secrets, or change branch protection.
+- Run `sudo`, or any `egon host` command but `egon host list`; change another person's home.
 - Change `.claude/settings.json`, `.claude/settings.local.json`, `CLAUDE.md`, `AGENTS.md` or
   `.mcp.json`, or enable a plugin in the user scope (it would override every pin).
 - Run `egon run` yourself.

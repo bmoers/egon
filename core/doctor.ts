@@ -14,7 +14,8 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import { agentEnv, agentOf, agentProbe, asAgent } from './agent.ts';
 import { cleanupPlan } from './cleanup.ts';
-import { defaultSystem, markedAccounts } from './host/system.ts';
+import { markedProject, prerequisites } from './host/install.ts';
+import { defaultSystem, loaded as daemonLoaded, markedAccounts, project, type HostSystem } from './host/system.ts';
 import { frStates } from './run.ts';
 import type { Ctx } from './context.ts';
 import { claudeEnv, gitIdentity, isolation } from './env.ts';
@@ -60,7 +61,19 @@ export interface DoctorOptions {
   readonly repoName?: RepoName;
   /** Runs the local tools doctor only reads from (`terminal-notifier -diagnose`); tests pass a stub. */
   readonly run?: Runner;
+  /** Also what `sudo egon host install` needs, and where this repository's project stands (ADR-010). */
+  readonly autonomous?: boolean;
+  /** macOS as `egon host` sees it; tests pass a stand-in. */
+  readonly system?: HostSystem;
 }
+
+/** The Mac's directory service and launchd, read only. */
+function hostSystem(options: DoctorOptions): HostSystem {
+  return options.system ?? { ...defaultSystem(), runner: options.run ?? defaultRun };
+}
+
+/** How the person starts `egon host` in their own terminal: sudo may not see ~/.local/bin. */
+const HOST = 'sudo "$(command -v egon)" host';
 
 const MIN_NODE = [22, 18] as const;
 const MIN_GIT = [2, 38] as const;
@@ -188,7 +201,8 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
       );
     });
   }
-  if (profile && local && usesApp(profile, local.operation)) {
+  // Autonomous, the core acts as the app whatever the profile says: check it before install.
+  if (profile && local && usesApp(profile, options.autonomous ? 'autonomous' : local.operation)) {
     const app = local.app;
     await guard('github app', async () => {
       const name = options.repoName ?? (await originRepoName(ctx, r));
@@ -391,6 +405,37 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
           fix: 'check "Dismiss stale pull request approvals" yourself, or move the rules into a ruleset',
         });
       }
+    });
+  }
+
+  // --- autonomous operation on this Mac (--autonomous) -----------------------------------
+  // The person's checkout, without sudo: what `egon host install` would refuse, then how far the
+  // project is. Secrets are not looked at: only root and the core user see into secrets/.
+  if (options.autonomous) {
+    const sys = hostSystem(options);
+    await guard('autonomous', async () => {
+      const pre = await prerequisites(ctx, r, sys);
+      for (const m of pre.missing) add({ area: 'autonomous', level: 'error', detail: `${m.what}: ${m.why}`, fix: m.fix });
+      const marked = await markedAccounts(sys);
+      const name = markedProject(marked, pre.repoName);
+      if (!name) {
+        if (pre.missing.length === 0) {
+          add({ area: 'autonomous', level: 'warn', detail: `${pre.repoName} is no autonomous project on this Mac yet`, fix: `in your own terminal: ${HOST} install; it lists what it makes, and --yes makes it` });
+        }
+        return;
+      }
+      const p = project(ctx, sys, name, pre.repoName);
+      const agent = marked.some((m) => m.role === 'agent' && m.name === p.agentUser && m.repoName === pre.repoName);
+      if (agent && (await daemonLoaded(sys, p))) {
+        add({ area: 'autonomous', level: 'ok', detail: `project ${p.project} runs here: ${p.coreUser} and ${p.agentUser}, daemon ${p.label} loaded; ${HOST} do status shows its run` });
+        return;
+      }
+      add({
+        area: 'autonomous',
+        level: 'warn',
+        detail: agent ? `project ${p.project} (${p.coreUser}, ${p.agentUser}) is set up; its daemon ${p.label} is not loaded` : `project ${p.project} has no user ${p.agentUser}`,
+        fix: `in your own terminal: each secret with ${HOST} secret <name> (install --yes names the commands), then ${HOST} install --yes; it loads the daemon once egon doctor passes as ${p.coreUser}`,
+      });
     });
   }
 
@@ -615,7 +660,7 @@ async function telegramChecks(ctx: Ctx, repo: Repo, settings: TelegramSettings, 
   // One poller per bot (ADR-008 §2.2): an autonomous project of this repository polls it as well,
   // and two pollers take each other's answers away.
   if (operation === 'attended' && process.platform === 'darwin') {
-    const marked = await markedAccounts({ ...defaultSystem(), runner: options.run ?? defaultRun }).catch(() => []);
+    const marked = await markedAccounts(hostSystem(options)).catch(() => []);
     const other = marked.find((m) => m.role === 'core' && m.repoName === `${name.owner}/${name.name}`);
     if (other) {
       add({
