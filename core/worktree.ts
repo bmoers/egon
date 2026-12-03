@@ -35,8 +35,13 @@ export async function isWorktree(ctx: Ctx, repo: Repo, path: string): Promise<bo
     .some((field) => normal(field.slice('worktree '.length)) === wanted);
 }
 
+/** Uncommitted changes in a worktree that are not macOS's own files (`git status --porcelain`). */
+export async function workInProgress(ctx: Ctx, path: string): Promise<string[]> {
+  return (await uncommitted(ctx, path)).filter((c) => !systemFile(c));
+}
+
 /** Files below `dir` that are not macOS's own, relative to it. */
-function strayFiles(dir: string, top = dir): string[] {
+export function strayFiles(dir: string, top = dir): string[] {
   const found: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);

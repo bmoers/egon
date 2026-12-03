@@ -28,9 +28,11 @@ leftovers:
 
 - `.egon/worktrees/0005` held only a `.DS_Store`, and git no longer listed it as a worktree;
 - the local branch `fr/0005`, whose FR was merged;
-- the local branch `fr/0002-blocked-1`, whose blocking PR was merged.
+- the local branch `fr/0002-blocked-1`.
 
-Neither branch existed on `origin` any more. `removeWorktree` already deletes a folder that
+Neither branch existed on `origin` any more. A branch `fr/<id>-blocked-<n>` is the work of a
+blocked FR: `block()` deletes `fr/<id>` on origin and renames the local branch, so that the
+build's commits, which may exist nowhere else, stay for a person. `removeWorktree` already deletes a folder that
 holds only macOS's own files and refuses one with other files. A worktree of an FR that is
 `failed` stays on purpose, for a person (ADR-005). `.egon/worktrees/base` is the core's worktree
 for `verify` on the base. The run state of each FR (`frStates`) has its `status`.
@@ -48,15 +50,17 @@ for `verify` on the base. The run state of each FR (`frStates`) has its `status`
     and that holds only macOS's own files.
   - A worktree under `.egon/worktrees/<id>` without uncommitted changes, when the FR's run
     state is `complete` or `blocked`.
-  - A local branch `fr/<id>` or `fr/<id>-blocked-<n>` that no worktree has checked out, that
-    `origin` no longer has, and whose FR's run state is `complete` or `blocked`.
+  - A local branch `fr/<id>` that no worktree has checked out, that `origin` no longer has, and
+    whose FR's run state is `complete`.
   - Afterwards `git worktree prune`.
 - What it always keeps, with the reason in the list:
   - `.egon/worktrees/base`;
   - the worktree and branch of an FR that is `running`, `waiting_input`, `waiting_approval` or
     `failed`;
   - a worktree with uncommitted changes, and a folder with files other than macOS's own;
-  - a branch that `origin` still has, and a local `fr/` branch without a run state.
+  - a branch that `origin` still has, and a local `fr/` branch without a run state;
+  - every `fr/<id>-blocked-<n>`: the work of a blocked FR, kept for a person (Boris,
+    2026-12-03).
 - `egon help` lists the command.
 
 ## Out of scope
@@ -74,8 +78,8 @@ for `verify` on the base. The run state of each FR (`frStates`) has its `status`
 3. It removes the clean worktree of an FR whose run state is `complete` or `blocked`, and keeps
    the worktree of an FR that is `running`, `waiting_input`, `waiting_approval` or `failed`, and
    any worktree with uncommitted changes.
-4. It deletes a local `fr/<id>` or `fr/<id>-blocked-<n>` branch only when no worktree has it
-   checked out, `origin` does not have it, and the FR's run state is `complete` or `blocked`.
+4. It deletes a local `fr/<id>` branch only when no worktree has it checked out, `origin` does
+   not have it, and the FR's run state is `complete`. It never deletes `fr/<id>-blocked-<n>`.
 5. It never touches `.egon/worktrees/base`.
 6. It runs `git worktree prune` after removing.
 7. It is refused inside a session, and while another living process holds the run's lock.
@@ -93,7 +97,9 @@ for `verify` on the base. The run state of each FR (`frStates`) has its `status`
   `--yes` removes only the first; the list names the others with their status.
 - T4: A worktree of a `complete` FR with an uncommitted change → kept, the list names the change.
 - T5: Local branches `fr/0005` (FR `complete`, gone on origin), `fr/0006` (FR `complete`, still
-  on origin) and `fr/0007` (no run state) → `--yes` deletes only `fr/0005`.
+  on origin), `fr/0007` (no run state), `fr/0008` (FR `blocked`, gone on origin) and
+  `fr/0002-blocked-1` (FR 0002 `blocked`, gone on origin) → `--yes` deletes only `fr/0005`; the
+  list names `fr/0002-blocked-1` as the work of a blocked FR.
 - T6: `.egon/worktrees/base` exists → it is in neither list as to remove and still exists after
   `--yes`.
 - T7: With `EGON_SESSION` set, `egon cleanup` is refused like the other writing commands.
@@ -107,10 +113,12 @@ for `verify` on the base. The run state of each FR (`frStates`) has its `status`
 
 None.
 
-## Review record
+## Implementation notes
 
-- Asked for by Boris on 2026-12-03, after the leftovers on the first real project.
-- A list first, `--yes` to remove: a worktree can hold work nobody pushed, and the person should
-  see what goes.
-- `failed` stays out: its worktree is kept for a person on purpose (ADR-005).
-- Local branches without a run state stay: they may be a person's own.
+Built by hand in this repository on request (Boris, 2026-12-03), not by a run of egon; checked with `npm test`, the type check and `/code-review`.
+
+Changed while building (Boris, 2026-12-03): the review found that `fr/<id>-blocked-<n>` is the
+kept work of a blocked FR, not a branch to clean up; requirement 4 and T5 now keep it, and a
+local `fr/<id>` goes only when its FR is `complete`.
+
+Outside `touches`: `core/sessions.ts`, where `cleanup` joins `WRITING_COMMANDS`, the deny rules of every session; a test keeps that list equal to the commands that write. And `docs/whats-next.md`, which names the core's commands.

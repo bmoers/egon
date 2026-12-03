@@ -33,7 +33,7 @@ export function sessionConfigDir(repo: Repo): string {
  * one that does not: it touches no run state, only a branch and pull request of its own, and a
  * session's environment has no way to GitHub to push it (ADR-002 §2.5).
  */
-export const WRITING_COMMANDS = ['run', 'resume', 'update', 'ready', 'app-key', 'reserve', 'block', 'finish', 'verify', 'finalize', 'merge'] as const;
+export const WRITING_COMMANDS = ['run', 'resume', 'update', 'ready', 'cleanup', 'app-key', 'reserve', 'block', 'finish', 'verify', 'finalize', 'merge'] as const;
 
 /**
  * The content of the file passed with `--settings`. The transcripts in `configDir` hold FR
