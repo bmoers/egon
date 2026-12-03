@@ -1,7 +1,7 @@
 # What's next
 
 As of 2026-12-03. egon is at the end of phase 1 (attended, serial); v0.1.1 is the first public
-release, v0.7.0 the current one. The concept, its review and the decisions up to 2026-12-01 were
+release, v0.7.1 the current one. The concept, its review and the decisions up to 2026-12-01 were
 worked out in an earlier private history; the decisions themselves are in the [ADRs](architecture/README.md), the
 facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 
@@ -9,7 +9,7 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 
 ## 1. Where things stand
 
-### What v0.7.0 does
+### What v0.7.1 does
 
 - **The core** (`bin/egon`, TypeScript on Node ≥ 22.18, no build step, one vendored dependency):
   `run` (the loop without a model), `status`, `watch`, `resume`, `doctor`, `cleanup`, and the
@@ -203,8 +203,8 @@ The core, the three sessions, the channels `local` and `telegram`, `identity: us
   or the FR changes. FR 0003 (deploy and release after a green `main`) is merged; its deploy
   waits for the Cloudflare token in the environment `production` and a re-run.
   **On 2026-12-03:** FR 0002, reopened, is merged (#19, the page "Work with egon"); FR 0005
-  waits for a run on the new pin to finish its block (stop 7); the pin went to `v0.6.0` (#20),
-  `v0.7.0` follows.
+  finished its block on the new pin (stop 7, #22); the pin went to `v0.6.0` (#20) and `v0.7.0`
+  (#21), `v0.7.1` follows.
 - **Then the first client project:** `identity: app`, because waiting for a code owner's
   approval needs a pull request that is not the owner's own (GitHub does not let anyone approve
   their own); the ruleset with `dismiss_stale_reviews_on_push: true`, without which egon refuses

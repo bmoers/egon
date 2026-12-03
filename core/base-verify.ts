@@ -2,7 +2,7 @@
 // 01.12.2026). Red is a state of the queue, bound to the base commit: no session starts, and a
 // new base commit runs it again by itself, without `resume`. So a red base never reaches an FR
 // as a finding.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ctx } from './context.ts';
 import { commandEnv, isolation } from './env.ts';
@@ -10,6 +10,7 @@ import { Failure } from './errors.ts';
 import type { Profile } from './profile.ts';
 import type { Repo } from './repo.ts';
 import { appendEvent } from './runstate.ts';
+import { isWorktree, strayFiles } from './worktree.ts';
 import { writeAtomic } from './state.ts';
 import { describeEnd } from './wrap/proc.ts';
 
@@ -49,8 +50,17 @@ export async function verifyBase(ctx: Ctx, repo: Repo, profile: Profile, sha: st
   if (known?.sha === sha) return known;
 
   const worktree = baseWorktree(repo);
+  // A folder git no longer lists is no worktree: a checkout in it would move the main checkout,
+  // which holds it. Finder leaves a .DS_Store where a person deleted the worktree.
+  if (existsSync(worktree) && !(await isWorktree(ctx, repo, worktree))) {
+    const stray = strayFiles(worktree);
+    if (stray.length > 0) throw new Failure(`${worktree} is no worktree of git, but holds files: ${stray.slice(0, 10).join(', ')}; move them away`);
+    rmSync(worktree, { recursive: true, force: true });
+  }
   if (!existsSync(worktree)) {
     mkdirSync(repo.worktreesDir, { recursive: true });
+    // A worktree deleted by hand is still registered; git would refuse to add it again.
+    await ctx.git.out(['worktree', 'prune'], { cwd: repo.main });
     await ctx.git.out(['worktree', 'add', '--quiet', '--detach', worktree, sha], { cwd: repo.main });
   } else {
     const r = await ctx.git.run(['checkout', '--quiet', '--detach', sha], { cwd: worktree });
