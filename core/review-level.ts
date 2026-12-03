@@ -60,7 +60,7 @@ export async function reviewMode(ctx: Ctx, worktree: string, profile: Profile, b
   const seen = new Set(await ownPaths(ctx, worktree, profile, base, last));
   const files = await ownPaths(ctx, worktree, profile, last, head);
   const unseen = files.filter((p) => !seen.has(p));
-  if (unseen.length > 0) return { kind: 'full', reason: `the fix changed file(s) the last review did not see: ${unseen.join(', ')}` };
+  if (unseen.length > 0) return { kind: 'full', reason: `the fix changed file(s) the last review did not see: ${unseen.map((p) => JSON.stringify(p)).join(', ')}` };
   return { kind: 'follow-up', from: last, files };
 }
 

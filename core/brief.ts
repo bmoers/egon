@@ -92,6 +92,14 @@ function quotedSection(q: QuotedText): string {
   return [`### ${q.title}`, '', ...(q.link ? [`Link: ${q.link}`, ''] : []), quote(q.text === '' ? '(no output)' : q.text)].join('\n');
 }
 
+/**
+ * A path from the branch as one inert token: git allows newlines and backticks in file names,
+ * and a name must never start a line of its own in a brief.
+ */
+function pathText(path: string): string {
+  return JSON.stringify(path);
+}
+
 /** What a follow-up review takes from the last review and the fix round (ADR-004 §2.7). */
 function followUpSection(mode: Extract<ReviewBriefMode, { kind: 'follow-up' }>): string[] {
   const { last, round } = mode;
@@ -105,7 +113,7 @@ function followUpSection(mode: Extract<ReviewBriefMode, { kind: 'follow-up' }>):
     lines.push('### Weakening it did not justify', '');
     for (const w of weak) lines.push(quote(`${w.hit}\n${w.reason}`), '');
   }
-  if (round && round.scope.length > 0) lines.push('### Paths outside touches in the round', '', ...round.scope.map((p) => `- ${p}`), '');
+  if (round && round.scope.length > 0) lines.push('### Paths outside touches in the round', '', ...round.scope.map((p) => `- ${pathText(p)}`), '');
   if (round && round.quoted.length > 0) {
     lines.push('### Red checks the round was for', '');
     for (const q of round.quoted) lines.push(quotedSection(q), '');
@@ -163,7 +171,7 @@ export function renderBrief(brief: Brief): string {
         : [
             `- Review: follow-up of the review of ${mode.from}; no /code-review, no /security-review`,
             `- Range of the fix: ${mode.from}..${brief.head}`,
-            `- Files the fix changed: ${mode.files.length === 0 ? 'none besides the FR\'s own notes' : mode.files.map((f) => `\`${f}\``).join(', ')}`,
+            `- Files the fix changed: ${mode.files.length === 0 ? 'none besides the FR\'s own notes' : mode.files.map(pathText).join(', ')}`,
           ]),
       '',
       ...(mode.kind === 'follow-up' ? followUpSection(mode) : []),

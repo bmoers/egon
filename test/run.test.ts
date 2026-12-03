@@ -145,7 +145,7 @@ test('review findings: a fix round with the findings in the brief, then a clean 
   const first = readFileSync(join(frStateDir(w.r, '0001'), 'briefs', 'review-0.md'), 'utf8');
   assert.match(first, /- Review: full \(no earlier review of this FR\)\n- Target of \/code-review: [0-9a-f]{40}\.\.[0-9a-f]{40}\n/);
   const followUp = readFileSync(join(frStateDir(w.r, '0001'), 'briefs', 'review-1.md'), 'utf8');
-  assert.match(followUp, /- Review: follow-up of the review of [0-9a-f]{40}; no \/code-review, no \/security-review\n- Range of the fix: [0-9a-f]{40}\.\.[0-9a-f]{40}\n- Files the fix changed: `src\/a\.ts`\n/);
+  assert.match(followUp, /- Review: follow-up of the review of [0-9a-f]{40}; no \/code-review, no \/security-review\n- Range of the fix: [0-9a-f]{40}\.\.[0-9a-f]{40}\n- Files the fix changed: "src\/a\.ts"\n/);
   assert.match(followUp, /### Its findings\n\n- \[fix\]\n\n> tests, src\/a\.test\.ts:\n> T2 is missing/);
   assert.equal(state?.lastRound, undefined, 'saving the review drops what the round was for');
   assert.equal(w.fake.prs[0]?.state, 'MERGED');
@@ -164,7 +164,7 @@ test('a fix in a file the review did not see: the review runs in full again', as
   };
   assert.equal((await w.run()).end, 'idle');
   const again = readFileSync(join(frStateDir(w.r, '0001'), 'briefs', 'review-1.md'), 'utf8');
-  assert.match(again, /- Review: full \(the fix changed file\(s\) the last review did not see: src\/b\.ts\)\n/);
+  assert.match(again, /- Review: full \(the fix changed file\(s\) the last review did not see: "src\/b\.ts"\)\n/);
   assert.equal(w.fake.prs[0]?.state, 'MERGED');
 });
 

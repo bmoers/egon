@@ -47,7 +47,7 @@ test('full or follow-up: files decide; a new file, a merge or no earlier review 
   // However small, a file the review did not see makes it full.
   w.write({ 'src/c.ts': 'c\n' });
   await w.commit('fix: c');
-  assert.deepEqual(await mode(reviewed), { kind: 'full', reason: 'the fix changed file(s) the last review did not see: src/c.ts' });
+  assert.deepEqual(await mode(reviewed), { kind: 'full', reason: 'the fix changed file(s) the last review did not see: "src/c.ts"' });
   // A commit that is not on the branch any more (a lost round) is no ground for a follow-up.
   const git = (args: string[]) => w.repo.git.out(args, { cwd: w.worktree });
   await git(['checkout', '--quiet', '-b', 'other', base]);
