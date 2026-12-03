@@ -309,6 +309,14 @@ async function waitingForOwner(t: TestContext) {
   return { w, pr };
 }
 
+test('T10 (FR 0012): an FR in progress whose worktree is gone: run names egon doctor --fix', async (t) => {
+  const { w } = await waitingForOwner(t);
+  rmSync(join(w.r.main, '.egon', 'worktrees', '0001'), { recursive: true, force: true });
+  await w.repo.git.out(['worktree', 'prune'], { cwd: w.repo.work });
+  // The CLI prints the error as `egon run: <message>`.
+  await assert.rejects(w.run(), /FR 0001 has no worktree at .*; egon doctor --fix recreates it from fr\/0001/);
+});
+
 test('base moved outside the FR folder: merged in (no rebase), checks and review again, then merged', async (t) => {
   const { w, pr } = await waitingForOwner(t);
   await w.pushToBase({ 'docs/other.md': 'other\n' });

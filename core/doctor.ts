@@ -1,10 +1,18 @@
 // egon doctor (ADR-002 §4): checks what a run needs on this machine and in this
-// repository, and says for each finding how to fix it. It only reads; it never installs,
-// logs in or changes a file. /egon:setup fixes, with the person's consent.
+// repository, and says for each finding how to fix it. Without --fix it only reads; it never
+// installs, logs in or changes a file. /egon:setup fixes, with the person's consent.
+//
+// egon doctor --fix (FR 0012) repairs two things that keep `egon run` from running and need no
+// decision: the missing worktree of an FR in progress, recreated on fr/<id> from the local
+// branch or origin's, and the missing entries in <git common dir>/info/exclude. It never lifts a
+// halt or Failed (that is `egon resume`, a person's decision), never installs, logs in or
+// touches GitHub, the profile or the agent configuration, and never deletes work: leftovers of
+// finished FRs are `egon cleanup`'s, which doctor only names.
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
+import { cleanupPlan } from './cleanup.ts';
 import { frStates } from './run.ts';
 import type { Ctx } from './context.ts';
 import { claudeEnv, gitIdentity, isolation } from './env.ts';
@@ -19,6 +27,8 @@ import { keeperPaths } from './fr.ts';
 import { PROFILE_PATH, type Profile } from './profile.ts';
 import { loadBaseProfile, readAtRef, locateRepo, type Repo } from './repo.ts';
 import { readHalt, readLock } from './runstate.ts';
+import type { FrState, Status } from './state.ts';
+import { isWorktree, strayFiles } from './worktree.ts';
 import { loadTree } from './store.ts';
 import { claudeArgs, parseStream, sessionConfigDir, sessionSettings, unexpectedLoad } from './sessions.ts';
 import { botApi, telegramAccount, type BotApi } from './telegram.ts';
@@ -217,11 +227,11 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
   await guard('git exclude', async () => {
     const path = join(r.commonDir, 'info', 'exclude');
     const lines = existsSync(path) ? readFileSync(path, 'utf8').split('\n').map((l) => l.trim()) : [];
-    const missing = ['.egon/', LOCAL_PATH].filter((entry) => !lines.includes(entry));
+    const missing = EXCLUDED.filter((entry) => !lines.includes(entry));
     add(
       missing.length === 0
         ? { area: 'git exclude', level: 'ok', detail: '.egon/ and the local settings are ignored' }
-        : { area: 'git exclude', level: 'warn', detail: `not ignored: ${missing.join(', ')}`, fix: `printf '%s\\n' ${missing.map((m) => `'${m}'`).join(' ')} >> ${path}` },
+        : { area: 'git exclude', level: 'warn', detail: `not ignored: ${missing.join(', ')}`, fix: `egon doctor --fix, or: printf '%s\\n' ${missing.map((m) => `'${m}'`).join(' ')} >> ${path}` },
     );
   });
 
@@ -372,11 +382,22 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     if (halt) add({ area: 'run state', level: 'warn', detail: `the queue is halted: ${halt.reason}`, fix: 'after fixing it: egon resume' });
     for (const s of failed) add({ area: 'run state', level: 'warn', detail: `FR ${s.id} is Failed: ${s.failure?.message ?? ''}`, fix: `after fixing it: egon resume ${s.id}` });
     if (lock) add({ area: 'run state', level: 'ok', detail: `lock held by '${lock.command}', pid ${lock.pid}, since ${lock.since}` });
+    let troubled = 0;
+    for (const s of states.filter((x) => IN_PROGRESS.includes(x.status))) {
+      const trouble = await worktreeTrouble(ctx, r, s);
+      if (!trouble) continue;
+      troubled += 1;
+      add({ area: 'run state', level: 'error', detail: `FR ${s.id} (${s.status})${trouble.detail}`, fix: trouble.fix });
+    }
+    const leftovers = (await cleanupPlan(ctx, r)).filter((i) => i.remove).length;
+    if (leftovers > 0) {
+      add({ area: 'run state', level: 'warn', detail: `egon cleanup would remove ${leftovers} item(s) that finished FRs left behind`, fix: 'egon cleanup lists them; egon cleanup --yes removes them' });
+    }
     const unexpected = [...new Set(states.flatMap((s) => s.sessions.flatMap((x) => x.loaded?.unexpected ?? [])))];
     if (unexpected.length > 0) {
       add({ area: 'sessions', level: 'warn', detail: `sessions loaded more than egon and Claude Code's built-ins: ${unexpected.join(', ')}`, fix: 'see ADR-002 2.5; find where it comes from (project settings, plugin dir)' });
     }
-    if (!halt && failed.length === 0 && unexpected.length === 0) add({ area: 'run state', level: 'ok', detail: `no halt, nothing Failed${lock ? '' : ', no lock'}` });
+    if (!halt && failed.length === 0 && unexpected.length === 0 && troubled === 0) add({ area: 'run state', level: 'ok', detail: `no halt, nothing Failed${lock ? '' : ', no lock'}` });
   });
 
   // --- one real session -------------------------------------------------------------------
@@ -431,6 +452,100 @@ export function codeownersGaps(text: string): string[] {
     ['.mcp.json', ['.mcp.json']],
   ];
   return wanted.filter(([, forms]) => !rules.some((rule) => forms.includes(rule))).map(([name]) => name);
+}
+
+/** What `.git/info/exclude` must name: the core's folder and the local settings. */
+const EXCLUDED = ['.egon/', LOCAL_PATH] as const;
+
+/** FRs whose worktree `egon run` needs; a Failed or finished FR is not doctor's to repair. */
+const IN_PROGRESS: readonly Status[] = ['running', 'waiting_input', 'waiting_approval'];
+
+interface WorktreeTrouble {
+  /** For the check, after "FR <id> (<status>)". */
+  readonly detail: string;
+  readonly fix: string;
+  /** Where --fix recreates the worktree from; absent when it cannot. */
+  readonly from?: { readonly label: string; readonly origin: boolean };
+  /** A folder with only macOS's own files in the way, which --fix removes first. */
+  readonly clear?: boolean;
+  /** Why --fix cannot repair it. */
+  readonly why?: string;
+}
+
+/** Whether an FR in progress has its worktree on fr/<id>, and if not, whether --fix can help. */
+async function worktreeTrouble(ctx: Ctx, repo: Repo, state: FrState): Promise<WorktreeTrouble | undefined> {
+  const branch = `fr/${state.id}`;
+  const path = state.worktree;
+  const present = existsSync(path);
+  if (present && (await isWorktree(ctx, repo, path))) {
+    const on = (await ctx.git.run(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: path })).stdout.trim();
+    if (on === branch) return undefined;
+    const why = `worktree ${path} is on '${on}', not on ${branch}`;
+    return { detail: `: ${why}`, fix: 'a person looks at the worktree; egon doctor --fix does not change it', why };
+  }
+  if (present) {
+    const stray = strayFiles(path);
+    if (stray.length > 0) {
+      const why = `${path} is no worktree of git, but holds files: ${stray.slice(0, 10).join(', ')}`;
+      return { detail: `: ${why}`, fix: 'move the files away, then egon doctor --fix', why };
+    }
+  }
+  const local = await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: repo.main });
+  const remote = !local && (await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`], { cwd: repo.main }));
+  if (!local && !remote) {
+    return {
+      detail: ` has no worktree at ${path} and no branch ${branch}, here or on origin`,
+      fix: 'nothing to recreate it from: a person decides (egon status shows the FR)',
+      why: `no branch ${branch}, here or on origin, to recreate the worktree from`,
+    };
+  }
+  return {
+    detail: ` has no worktree at ${path}`,
+    fix: `egon doctor --fix recreates it from ${local ? branch : `origin/${branch}`}`,
+    from: local ? { label: 'the local branch', origin: false } : { label: `origin/${branch}`, origin: true },
+    clear: present,
+  };
+}
+
+/**
+ * egon doctor --fix (FR 0012): recreates the missing worktree of every FR in progress and adds
+ * the missing entries of `info/exclude`. One line per repair made or not made; the caller holds
+ * the lock.
+ */
+export async function repairRunState(ctx: Ctx, repo: Repo): Promise<string[]> {
+  const lines: string[] = [];
+  for (const s of frStates(repo).filter((x) => IN_PROGRESS.includes(x.status))) {
+    const trouble = await worktreeTrouble(ctx, repo, s);
+    if (!trouble) continue;
+    if (!trouble.from) {
+      lines.push(`not fixed: FR ${s.id}: ${trouble.why ?? trouble.detail}`);
+      continue;
+    }
+    const branch = `fr/${s.id}`;
+    try {
+      // Only macOS's own files, checked above; git would refuse a folder that is not empty.
+      if (trouble.clear) rmSync(s.worktree, { recursive: true, force: true });
+      // A registration whose folder is gone would make git refuse the path.
+      await ctx.git.out(['worktree', 'prune'], { cwd: repo.main });
+      const add = trouble.from.origin
+        ? ['worktree', 'add', '--quiet', '--no-track', '-b', branch, s.worktree, `refs/remotes/origin/${branch}`]
+        : ['worktree', 'add', '--quiet', s.worktree, branch];
+      await ctx.git.out(add, { cwd: repo.main });
+      lines.push(`fixed: FR ${s.id}: worktree ${relative(repo.main, s.worktree)} again on ${branch} (from ${trouble.from.label})`);
+    } catch (error) {
+      lines.push(`not fixed: FR ${s.id}: ${((error as Error).message.split('\n')[0] ?? '').trim()}`);
+    }
+  }
+  const exclude = join(repo.commonDir, 'info', 'exclude');
+  const text = existsSync(exclude) ? readFileSync(exclude, 'utf8') : '';
+  const have = text.split('\n').map((l) => l.trim());
+  const missing = EXCLUDED.filter((entry) => !have.includes(entry));
+  if (missing.length > 0) {
+    mkdirSync(dirname(exclude), { recursive: true });
+    appendFileSync(exclude, `${text === '' || text.endsWith('\n') ? '' : '\n'}${missing.join('\n')}\n`);
+    lines.push(`fixed: ${exclude}: added ${missing.join(', ')}`);
+  }
+  return lines;
 }
 
 export function formatChecks(checks: readonly Check[]): string {

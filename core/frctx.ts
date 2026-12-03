@@ -73,7 +73,9 @@ export async function openFr(
       throw new Failure(`worktree ${worktree} is on '${branch}', not on fr/${id}`);
     }
   } else if (options.worktree !== 'optional') {
-    throw new UsageError(`FR ${id} has no worktree at ${worktree}`);
+    // doctor --fix recreates it only for an FR in progress (FR 0012).
+    const repairable = state !== undefined && ['running', 'waiting_input', 'waiting_approval'].includes(state.status);
+    throw new UsageError(`FR ${id} has no worktree at ${worktree}${repairable ? `; egon doctor --fix recreates it from fr/${id}` : ''}`);
   }
   const fr = await readyFrAt(ctx, repo, frAt ?? baseRef, profile, id);
   return { repo, id, worktree, profile, baseRef, fr, ...(state ? { state } : {}) };
