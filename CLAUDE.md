@@ -491,6 +491,42 @@ Homebrew, signed ad hoc):
   terminal-notifier while nothing showed. Now a failing notifier is reported, `auto` falls back
   to osascript, and `doctor` reads `-diagnose` and names the `lsregister` and `tccutil` commands.
 
+Autonomous operation, checked live on 2026-12-02 on the owner's Mac (macOS 15.7.4, sudo
+1.9.13p2, git 2.56.0, Claude Code 2.1.334; `sudo test/live/host-probe.sh`, three runs, a test pair
+`_egon_probe` and `_egon_probe_agent`; ADR-010 §2.9 maps the probe's IDs):
+
+- `dscl` makes a hidden user without login (`IsHidden 1`, `UserShell /usr/bin/false`,
+  `Password *`, IDs 450 and 451 free; Apple's own up to 441, and 400); it stays out of System
+  Settings, `dscl . -authonly` fails with `eDSAuthMethodNotSupported`. `dscl . -list /Users
+  Comment` finds the marked ones. `sysadminctl -deleteUser` works without a prompt, ends the
+  user's processes, keeps a home outside `/Users`, and has no `-keepHome` on 15.7.
+- sudo: `core ALL=(agent) NOPASSWD: ALL` implies SETENV, so `--preserve-env=<names>` passes any
+  name, no `env_keep` needed; without it macOS's sudo keeps the caller's `HOME`. Nobody but root
+  reads the env of a process started through sudo with `ps eww`, not even the target user's own
+  processes below it. The core user cannot signal the agent's processes (EPERM); TERM to sudo's
+  process group reaches them (sudo passes it on). `sudo -u <agent> /bin/kill -KILL -1` ends all
+  of the agent's processes (exit 137: kill ends itself too); launchd brings Apple's per-user
+  agents (`distnoted`, `cfprefsd`, `lsd`, `trustd`, `secd`) back on demand.
+- git across users: a work tree owned by another user is "dubious ownership"; `safe.directory`
+  from `GIT_CONFIG_*` fixes it, with the work tree for commands in it and `<repo>/.git` for a local
+  clone; `/var/…` matches `/private/var/…`. `git clone --no-local` and `git fetch <path>` go
+  through `upload-pack`, which checks no owner and ran neither `core.fsmonitor` nor
+  `uploadpack.packObjectsHook` from the other user's config. A plain local clone hardlinks the
+  other user's object files.
+- **A shared `.git` with group write is not safe:** the agent wrote `.git/config`
+  (`core.fsmonitor` then ran as the core at its next `git status`), moved
+  `refs/remotes/origin/main`, and pointed `.git/worktrees/<id>/commondir` at a repository of its
+  own, whose config the core's `git status` in that worktree then ran as the core.
+- launchd with `UserName`: sets `HOME`, `USER`, `SHELL`, `TMPDIR`, and `PATH` to
+  `/usr/bin:/bin:/usr/sbin:/sbin` only; `Umask` as the string `"027"` works; `ThrottleInterval`
+  counts from the previous start; `bootout` returns at once with TERM to the job. `claude -p` as
+  the agent under launchd, the token from a file of the core, no login session, Keychain or
+  `~/.claude`: answered in 2 s.
+- The core user installs the plugin (`claude plugin marketplace add`, `install`) without a login.
+- The owner's home had mode 755: the agent read `~/Apps`, `~/.gitconfig`,
+  `~/.docker/config.json` and ran `claude` from `~/.local`. `brew install --cask claude-code`
+  exists (2.1.330 against the native 2.1.334 that day).
+
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
 - **Headless runs** (`claude -p`) do not load plugins from project settings: use

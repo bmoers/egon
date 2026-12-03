@@ -217,7 +217,8 @@ Decided by Boris (2026-11-30): native first, Docker later.
   operation, core and sessions today share the user `egon`: a session could read the
   installation token from the env of `gh` and the app key from the Keychain.
   **Prerequisite for phase 3:** sessions run under a user of their own, and only the core
-  reads the app key. In attended operation this is part of the known gap "on purpose".
+  reads the app key. ADR-010 builds it: a pair of users per project. In attended operation
+  this is part of the known gap "on purpose".
 - **Autonomous:** the dedicated macOS user is the sandbox (own clone, Keychain, logins);
   launchd keeps `egon run` alive. Local test environments run without nesting. This is the
   pattern of Grok Bot, an agent with a machine of its own, but with separate credentials.

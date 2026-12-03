@@ -195,12 +195,26 @@ The core, the three sessions, the channels `local` and `telegram`, `identity: us
 
 ### Phase 3: autonomous
 
-- **Prerequisite:** sessions run under their own macOS user; only the core reads the app's key
-  (ADR-002 §2.5). Key and Claude token as `file:<path>` with mode 0600, because the autonomous
-  user has no unlocked Keychain (ADR-006 §2.4).
-- `/egon:setup` on a dedicated Mac mini: user `egon`, Claude login (a token from
-  `claude setup-token` made under that user), launchd, the same GitHub App, the channel
-  Telegram; its own clone.
+Designed in ADR-010 (proposed, 2026-12-02): several projects side by side on one Mac, each with
+a pair of hidden, marked macOS users (`_egon_<project>` for the core, `…_agent` for sessions and
+profile commands, started through `sudo`), the core's repository and the agent's own clones
+under `/var/egon/<project>/`, the secrets as files with mode 0600, and a LaunchDaemon that keeps
+`egon run` alive; Telegram as the channel. `sudo egon host install`, `egon host list` and
+`sudo egon host absent` set a project up and remove it again, so nobody maintains accounts by
+hand.
+
+Checked live on the owner's Mac on 2026-12-02 (`test/live/host-probe.sh`, ADR-010 §2.9): users,
+sudo, secrets and launchd hold as designed, and `claude -p` ran as the agent under launchd
+without a login session. The first draft's shared `.git` did not hold: the agent could run
+commands as the core through `.git/config` and a worktree's `commondir`; the agent now works in
+clones of its own and the core fetches from them. People's homes must be closed to others, and
+`claude` and `node` come from Homebrew. In this order, each a pull request:
+
+1. Secrets as `file:<path>`.
+2. Sessions and profile commands under the agent user, in clones of its own.
+3. `egon host` and the LaunchDaemon.
+4. `/egon:setup` for the autonomous way.
+5. A live run with the sandbox on the owner's Mac, then the Mac mini.
 
 ### Phase 4: extensions
 
