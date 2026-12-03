@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { GitHub } from '../core/github/client.ts';
 import { parseProfile } from '../core/profile.ts';
 import { locateRepo } from '../core/repo.ts';
-import { installedVersion, newestTag, raisePin, readPin, update } from '../core/steps/update.ts';
+import { installedVersion, newestTag, raisePin, readPin, runningRelease, update } from '../core/steps/update.ts';
 import type { Runner } from '../core/wrap/proc.ts';
 import { result, tempDir, testCtx } from './helpers/ctx.ts';
 import { FakeGitHub } from './helpers/fake-github.ts';
@@ -17,9 +17,10 @@ import { makeRepo, type TestRepo } from './helpers/repo.ts';
 const settings = (ref: string) =>
   `${JSON.stringify({ enabledPlugins: { 'egon@egon': true }, extraKnownMarketplaces: { egon: { source: { source: 'github', repo: 'o/egon', ref } } } }, null, 2)}\n`;
 
-const installed = (configDir: string, top: string, version: string) => {
+const installed = (configDir: string, top: string, version: string, others: readonly string[] = []) => {
   mkdirSync(join(configDir, 'plugins'), { recursive: true });
-  const plugins = { 'egon@egon': [{ scope: 'project', projectPath: top, installPath: `/cache/egon/${version}`, version }, { scope: 'project', projectPath: '/elsewhere', installPath: '/cache/egon/0.0.1', version: '0.0.1' }] };
+  const other = (path: string) => ({ scope: 'project', projectPath: path, installPath: '/cache/egon/0.0.1', version: '0.0.1' });
+  const plugins = { 'egon@egon': [{ scope: 'project', projectPath: top, installPath: `/cache/egon/${version}`, version }, other('/elsewhere'), ...others.map(other)] };
   writeFileSync(join(configDir, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins }));
 };
 
@@ -68,7 +69,9 @@ async function world(t: TestContext) {
   const tagsUrl = await releases(repo, ['v0.1.5', 'v0.1.7', 'v0.1.10']);
   const configDir = tempDir(t);
   const top = realpathSync(repo.work);
-  installed(configDir, top, '0.1.5');
+  // Another clone on this machine that exists; /elsewhere does not.
+  const others: string[] = [];
+  installed(configDir, top, '0.1.5', others);
   const fake = new FakeGitHub(repo.origin, repo.env);
   const calls: string[][] = [];
   const claude: Runner = async (_command, args) => {
@@ -82,7 +85,7 @@ async function world(t: TestContext) {
       s.extraKnownMarketplaces.egon.source.ref = String(args[3]).split('@')[1] ?? '';
       writeFileSync(path, `${JSON.stringify({ extraKnownMarketplaces: s.extraKnownMarketplaces, enabledPlugins: s.enabledPlugins }, null, 2)}\n`);
     }
-    if (args[1] === 'update') installed(configDir, top, '0.1.10');
+    if (args[1] === 'update') installed(configDir, top, '0.1.10', others);
     return result('done\n');
   };
   const ctx = testCtx({ cwd: repo.work, env: { ...repo.env, CLAUDE_CONFIG_DIR: configDir }, gh: fake.runner, claude });
@@ -90,42 +93,70 @@ async function world(t: TestContext) {
   const gh = new GitHub(ctx, { owner: 'o', name: 'r' }, async () => undefined);
   const profile = parseProfile(profileText(''));
   const run = () => update(ctx, r, profile, gh, { tagsUrl: () => tagsUrl, configDir });
-  return { repo, fake, calls, r, run, configDir, top };
+  return { repo, fake, calls, r, run, configDir, top, others };
 }
 
-test('egon update: a PR that raises the pin; again it names that PR; after the merge it installs the pin here', async (t) => {
+test('egon update: where the clone stands, what it did, and the one step left (FR 0013)', async (t) => {
   const w = await world(t);
+  const url = 'https://github.test/o/r/pull/1';
 
-  const first = (await w.run()).join('\n');
+  // T1: the pin is installed, a newer release exists: the PR, and what to do with it.
+  const first = await w.run();
+  assert.deepEqual(first, [
+    'egon here:       v0.1.5',
+    'pinned on main:  v0.1.5',
+    'newest release:  v0.1.10',
+    `Opened ${url} (pin v0.1.5 → v0.1.10).`,
+    `Next: merge ${url}, then egon update installs v0.1.10 here.`,
+  ]);
   const pr = w.fake.prs[0];
   assert.ok(pr);
-  assert.equal(w.fake.prs.length, 1);
   assert.equal(pr.title, 'chore: pin egon v0.1.10');
   assert.equal(pr.head, 'chore/pin-egon-v0.1.10');
   assert.match(pr.body, /from v0\.1\.5 to v0\.1\.10/);
   assert.match(pr.body, /https:\/\/github\.com\/o\/egon\/compare\/v0\.1\.5\.\.\.v0\.1\.10/);
   const pinned = await w.fake.git.out(['show', 'refs/heads/chore/pin-egon-v0.1.10:.claude/settings.json'], { cwd: w.repo.origin });
   assert.equal(`${pinned}\n`, settings('v0.1.10'), 'only the ref changed');
-  assert.match(first, /opened https:\/\/github\.test\/o\/r\/pull\/1: egon v0\.1\.5 -> v0\.1\.10/);
-  assert.match(first, /after its merge, run egon update in each clone/);
   assert.deepEqual(w.calls, [], 'nothing to install: the pin is installed');
   assert.equal(existsSync(join(w.r.worktreesDir, 'chore-pin-egon-v0.1.10')), false, 'no worktree left behind');
 
-  assert.match((await w.run()).join('\n'), /the PR for egon v0\.1\.10 is open: https:\/\/github\.test\/o\/r\/pull\/1/);
+  // T2: again: the open PR, the same next step.
+  assert.deepEqual((await w.run()).slice(3), [`The PR for v0.1.10 is open: ${url}.`, `Next: merge ${url}, then egon update installs v0.1.10 here.`]);
   assert.equal(w.fake.prs.length, 1);
 
+  // T3: after the merge: installed here; git pull, and the other clone that exists.
   const head = (await w.fake.refSha('refs/heads/chore/pin-egon-v0.1.10')) ?? '';
   await w.fake.runner('gh', ['pr', 'merge', '1', '--repo', 'o/r', '--squash', '--match-head-commit', head, '--subject', 'chore: pin egon v0.1.10 (#1)', '--body-file', '-'], { input: 'merged by hand' });
+  const other = realpathSync(tempDir(t));
+  w.others.push(other);
   const before = readFileSync(join(w.repo.work, '.claude', 'settings.json'), 'utf8');
-  const third = (await w.run()).join('\n');
+  const third = await w.run();
   assert.deepEqual(w.calls, [
     ['plugin', 'marketplace', 'add', 'o/egon@v0.1.10', '--scope', 'project'],
     ['plugin', 'update', 'egon@egon', '--scope', 'project'],
   ]);
-  assert.match(third, /installed egon v0\.1\.10 for this clone \(was 0\.1\.5\)/);
+  assert.deepEqual(third, [
+    'egon here:       v0.1.5',
+    'pinned on main:  v0.1.10',
+    'newest release:  v0.1.10',
+    'Installed v0.1.10 here.',
+    'Next: git pull brings the new pin into this checkout.',
+    `Next: egon update in ${other} (it runs v0.0.1; it installs what that repository pins).`,
+  ]);
   assert.equal(readFileSync(join(w.repo.work, '.claude', 'settings.json'), 'utf8'), before, 'the checkout keeps its committed file; git pull brings the pin');
-  assert.match(third, /this checkout is behind origin\/main; git pull brings the new pin into it/);
-  assert.doesNotMatch(third, /note: claude changed/);
   assert.equal(installedVersion(w.configDir, w.top), '0.1.10');
-  assert.match((await w.run()).join('\n'), /egon v0\.1\.10 is installed and the newest release/);
+
+  // T4: up to date: no next step.
+  const fourth = await w.run();
+  assert.equal(fourth.at(-1), 'egon v0.1.10 is installed and the newest release.');
+  assert.equal(fourth.filter((l) => l.startsWith('Next:')).length, 0);
+});
+
+test('T8 (FR 0013): an installed release runs from the plugin cache, with the version of its plugin.json', (t) => {
+  const configDir = tempDir(t);
+  const root = join(configDir, 'plugins', 'cache', 'egon', 'egon', '0.6.0');
+  mkdirSync(join(root, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(root, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'egon', version: '0.6.0' }));
+  assert.equal(runningRelease(root, configDir), '0.6.0');
+  assert.equal(runningRelease(tempDir(t), configDir), undefined, 'a working tree is no installed release');
 });
