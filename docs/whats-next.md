@@ -74,8 +74,9 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   stranger could decide every requirement), with the ID from `egon id` and the template
   `templates/fr.md`; `/egon:ready` and `egon ready <id>` open the pull request that moves it to
   `ready/`, which a person merges. `draft/` and `ready/` keep a `.gitkeep`.
-- **Updating egon:** `egon update` installs the pinned version in a clone and, for a newer
-  release, opens the pull request that raises the pin; a code owner merges it (ADR-006 2.6).
+- **Updating egon:** `egon update` shows where a clone stands, installs the pinned version in it
+  and, for a newer release, opens the pull request that raises the pin; a code owner merges it
+  (ADR-006 2.6). An installed release that the base does not pin refuses to run (FR 0013).
 - **Releases of egon** come from CI: tests, type check and `claude plugin validate` on every
   pull request and push; after a green push to `main`, semantic-release makes the release from
   the Conventional Commits, raises the version in its four files and tags it.

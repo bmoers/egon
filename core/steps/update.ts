@@ -103,6 +103,46 @@ export function installedVersion(configDir: string, top: string): string | undef
   return manifest && existsSync(manifest) ? (JSON.parse(readFileSync(manifest, 'utf8')) as { version?: string }).version : undefined;
 }
 
+/** Claude Code's configuration directory, with plugins/installed_plugins.json. */
+export function claudeConfigDir(ctx: Ctx): string {
+  return ctx.config.env['CLAUDE_CONFIG_DIR'] ?? join(homedir(), '.claude');
+}
+
+/**
+ * The version of egon running from `pluginRoot` when that is an installed release, a copy in
+ * Claude Code's plugin cache; undefined from a working tree (a person developing egon).
+ */
+export function runningRelease(pluginRoot: string, configDir: string): string | undefined {
+  const cache = real(join(configDir, 'plugins', 'cache'));
+  const root = real(pluginRoot);
+  if (!root.startsWith(`${cache}/`)) return undefined;
+  const manifest = join(root, '.claude-plugin', 'plugin.json');
+  if (!existsSync(manifest)) return undefined;
+  const version = (JSON.parse(readFileSync(manifest, 'utf8')) as { version?: unknown }).version;
+  return typeof version === 'string' ? version : undefined;
+}
+
+/** The pin of egon on the base, or undefined when the base pins none or its settings do not read. */
+export async function basePin(ctx: Ctx, repo: Repo, base: string): Promise<Pin | undefined> {
+  const bytes = await readAtRef(ctx, repo, `origin/${base}`, SETTINGS);
+  if (!bytes) return undefined;
+  try {
+    return readPin(bytes.toString('utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Other clones on this machine with egon installed in another version, whose folder still exists. */
+function otherClones(configDir: string, top: string, version: string): { readonly path: string; readonly version: string }[] {
+  const file = join(configDir, 'plugins', 'installed_plugins.json');
+  if (!existsSync(file)) return [];
+  const data = JSON.parse(readFileSync(file, 'utf8')) as { plugins?: Record<string, { scope?: string; projectPath?: string; version?: string }[]> };
+  return (data.plugins?.[PLUGIN] ?? [])
+    .filter((e) => e.scope === 'project' && e.projectPath !== undefined && real(e.projectPath) !== real(top) && existsSync(e.projectPath) && e.version !== undefined && e.version !== version)
+    .map((e) => ({ path: e.projectPath ?? '', version: e.version ?? '' }));
+}
+
 export interface UpdateOptions {
   /** Where the release tags come from: GitHub, or a local repository in tests. */
   readonly tagsUrl?: (repo: string) => string;
@@ -120,25 +160,39 @@ export async function update(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub,
   if (text === undefined || !pin) throw new UsageError(`${SETTINGS} on ${base} pins no egon release; pin one first (README, Installation)`);
   if (!TAG.test(pin.ref)) throw new UsageError(`the pin ${pin.ref} in ${SETTINGS} is not a release tag vX.Y.Z`);
 
-  const lines: string[] = [];
-  const configDir = options.configDir ?? ctx.config.env['CLAUDE_CONFIG_DIR'] ?? join(homedir(), '.claude');
+  const configDir = options.configDir ?? claudeConfigDir(ctx);
   const was = installedVersion(configDir, repo.main);
-  if (was !== pin.ref.slice(1)) lines.push(...(await install(ctx, repo, profile, pin, text, configDir, was)));
-
   const url = (options.tagsUrl ?? ((name) => `https://github.com/${name}.git`))(pin.repo);
   const listed = await ctx.git.run(['ls-remote', '--tags', url], { cwd: repo.main, timeoutMs: 60_000 });
   if (listed.code !== 0) throw new Failure(`cannot read the releases of egon from ${url}: ${listed.stderr.trim()}`);
   const newest = newestTag(listed.stdout);
-  if (!newest || compareTags(newest, pin.ref) <= 0) {
-    lines.push(`egon ${pin.ref} is installed and the newest release`);
-    return lines;
+
+  // Where this clone stands, in three lines; then what egon did; then what is left (FR 0013).
+  const state: [string, string][] = [
+    ['egon here:', was === undefined ? 'none' : `v${was}`],
+    [`pinned on ${profile.base}:`, pin.ref],
+    ['newest release:', newest ?? 'none'],
+  ];
+  const width = Math.max(...state.map(([label]) => label.length)) + 2;
+  const lines = state.map(([label, value]) => `${label.padEnd(width)}${value}`);
+  const next: string[] = [];
+  if (was !== pin.ref.slice(1)) {
+    const done = await install(ctx, repo, profile, pin, text, configDir, was);
+    lines.push(...done.lines);
+    next.push(...done.next);
   }
-  lines.push(await proposePin(ctx, repo, profile, gh, text, pin, newest));
-  return lines;
+  if (newest && compareTags(newest, pin.ref) > 0) {
+    const pr = await proposePin(ctx, repo, profile, gh, text, pin, newest);
+    lines.push(pr.line);
+    next.push(`merge ${pr.url}, then egon update installs ${newest} here.`);
+  } else if (was === pin.ref.slice(1)) {
+    lines.push(`egon ${pin.ref} is installed and the newest release.`);
+  }
+  return [...lines, ...next.map((n) => `Next: ${n}`)];
 }
 
 /** Claude Code's own two commands (README, A new release), with the person's own setup. */
-async function install(ctx: Ctx, repo: Repo, profile: Profile, pin: Pin, baseText: string, configDir: string, was: string | undefined): Promise<string[]> {
+async function install(ctx: Ctx, repo: Repo, profile: Profile, pin: Pin, baseText: string, configDir: string, was: string | undefined): Promise<{ lines: string[]; next: string[] }> {
   const path = join(repo.main, SETTINGS);
   const before = existsSync(path) ? readFileSync(path) : undefined;
   const clean = before !== undefined && (await ctx.git.ok(['diff', '--quiet', 'HEAD', '--', SETTINGS], { cwd: repo.main }));
@@ -150,6 +204,7 @@ async function install(ctx: Ctx, repo: Repo, profile: Profile, pin: Pin, baseTex
     if (r.code !== 0) throw new Failure(`claude ${args.join(' ')} failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ')}`);
   }
   const lines: string[] = [];
+  const next: string[] = [];
   // `marketplace add` writes the declaration with the tag into the checkout's settings and may
   // re-sort the keys. When the result is the committed file or the one on the base, put the
   // committed bytes back: a checkout behind the base would otherwise hold the new pin as a local
@@ -162,7 +217,7 @@ async function install(ctx: Ctx, repo: Repo, profile: Profile, pin: Pin, baseTex
       if (behind || isDeepStrictEqual(now, JSON.parse(before.toString('utf8')))) {
         writeFileSync(path, before);
         if (behind && !isDeepStrictEqual(now, JSON.parse(before.toString('utf8')))) {
-          lines.push(`this checkout is behind origin/${profile.base}; git pull brings the new pin into it`);
+          next.push('git pull brings the new pin into this checkout.');
         }
       } else {
         lines.push(`note: claude changed ${SETTINGS} in this clone; look at git diff before you commit anything`);
@@ -172,12 +227,15 @@ async function install(ctx: Ctx, repo: Repo, profile: Profile, pin: Pin, baseTex
   const now = installedVersion(configDir, repo.main);
   if (now !== pin.ref.slice(1)) throw new Failure(`after claude plugin update this clone runs ${now ?? 'no egon'}, not ${pin.ref}; see claude plugin list`);
   appendEvent(repo, ctx.now(), { event: 'updated', detail: `${was ?? 'none'} -> ${pin.ref}` });
-  lines.unshift(`installed egon ${pin.ref} for this clone (was ${was ?? 'none'}); the marketplace is registered per machine, so run egon update in the other clones on this machine too`);
-  return lines;
+  lines.unshift(`Installed ${pin.ref} here.`);
+  // The marketplace is registered per machine: the other clones go on with what they have.
+  // There it installs what that clone's base pins, which may still be an older release.
+  for (const other of otherClones(configDir, repo.main, pin.ref.slice(1))) next.push(`egon update in ${other.path} (it runs v${other.version}; it installs what that repository pins).`);
+  return { lines, next };
 }
 
 /** A pull request that raises the pin, or the one that is open already. */
-async function proposePin(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, text: string, pin: Pin, to: string): Promise<string> {
+async function proposePin(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, text: string, pin: Pin, to: string): Promise<{ line: string; url: string }> {
   const body = [
     `Raises the pin of egon from ${pin.ref} to ${to} in \`${SETTINGS}\`; nothing else changes.`,
     '',
@@ -187,7 +245,7 @@ async function proposePin(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, te
     `After the merge, run \`egon update\` in each clone: it installs ${to} there.`,
   ].join('\n');
   const proposed = await propose(ctx, repo, profile, gh, { branch: `chore/pin-egon-${to}`, changes: new Map([[SETTINGS, raisePin(text, to)]]), title: `chore: pin egon ${to}`, body });
-  if (proposed.existed) return `the PR for egon ${to} is open: ${proposed.url}; after its merge, run egon update in each clone`;
+  if (proposed.existed) return { line: `The PR for ${to} is open: ${proposed.url}.`, url: proposed.url };
   appendEvent(repo, ctx.now(), { event: 'pin-proposed', detail: `${pin.ref} -> ${to}: ${proposed.url}` });
-  return `opened ${proposed.url}: egon ${pin.ref} -> ${to}; a code owner merges it; after its merge, run egon update in each clone`;
+  return { line: `Opened ${proposed.url} (pin ${pin.ref} → ${to}).`, url: proposed.url };
 }

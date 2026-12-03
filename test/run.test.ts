@@ -317,6 +317,48 @@ test('T10 (FR 0012): an FR in progress whose worktree is gone: run names egon do
   await assert.rejects(w.run(), /FR 0001 has no worktree at .*; egon doctor --fix recreates it from fr\/0001/);
 });
 
+const pinSettings = (ref: string) => `${JSON.stringify({ enabledPlugins: { 'egon@egon': true }, extraKnownMarketplaces: { egon: { source: { source: 'github', repo: 'o/egon', ref } } } }, null, 2)}\n`;
+
+test('T5 (FR 0013): an installed release the base does not pin refuses to run, and names egon update', async (t) => {
+  const w = await makeWorld(t);
+  await w.pushToBase({ '.claude/settings.json': pinSettings('v0.1.10') }, 'chore: pin egon v0.1.10');
+  const r = await w.run(undefined, { installedRelease: '0.1.5' });
+  assert.equal(r.end, 'refused');
+  assert.match(r.message, /main pins egon v0\.1\.10; this run is egon v0\.1\.5/);
+  const notice = w.channel.notices.at(-1);
+  assert.equal(notice?.next, 'egon update, then egon run');
+  assert.equal(readFrState(w.r, '0001'), undefined, 'no FR reserved');
+  assert.deepEqual(w.sessions, []);
+});
+
+test('T6 (FR 0013): a pin raised while the run watches ends it at the next look', async (t) => {
+  const w = await makeWorld(t, { frs: {} });
+  await w.pushToBase({ '.claude/settings.json': pinSettings('v0.1.5') }, 'chore: pin egon v0.1.5');
+  let pauses = 0;
+  const r = await w.run(undefined, {
+    installedRelease: '0.1.5',
+    once: false,
+    sleep: async (ms) => {
+      w.clock.t += ms;
+      if (ms !== 120_000) return;
+      pauses += 1;
+      if (pauses === 1) await w.pushToBase({ '.claude/settings.json': pinSettings('v0.1.10') }, 'chore: pin egon v0.1.10');
+    },
+    stopWatching: () => pauses >= 3,
+  });
+  assert.equal(r.end, 'refused');
+  assert.equal(pauses, 1);
+  assert.match(r.message, /main pins egon v0\.1\.10; this run is egon v0\.1\.5/);
+});
+
+test('T7 (FR 0013): from a working tree the pin is not checked', async (t) => {
+  const w = await makeWorld(t);
+  await w.pushToBase({ '.claude/settings.json': pinSettings('v0.1.10') }, 'chore: pin egon v0.1.10');
+  const r = await w.run();
+  assert.equal(r.end, 'idle', r.message);
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+});
+
 test('base moved outside the FR folder: merged in (no rebase), checks and review again, then merged', async (t) => {
   const { w, pr } = await waitingForOwner(t);
   await w.pushToBase({ 'docs/other.md': 'other\n' });
