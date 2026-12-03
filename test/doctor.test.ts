@@ -124,10 +124,11 @@ test('the pin of this version is fine', async (t) => {
   assert.equal(find(checks, 'plugin')[0]?.level, 'ok');
 });
 
-test('autonomous needs a channel besides the terminal, and is not built yet', async (t) => {
+test('autonomous needs a channel besides the terminal, and the repository where egon host install puts it', async (t) => {
   const s = await setup(t, { local: '---\noperation: autonomous\nclaude_token: keychain\nclaude_token_created: 2026-12-01\n---\n' });
   const checks = await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect });
-  assert.equal(find(checks, 'identity')[0]?.level, 'error');
+  assert.equal(find(checks, 'agent')[0]?.level, 'error');
+  assert.match(find(checks, 'agent')[0]?.detail ?? '', /operation: autonomous needs the repository at \/var\/egon\/<project>\/repo/);
   assert.match(find(checks, 'channels').find((c) => c.level === 'error')?.detail ?? '', /needs at least one channel besides the terminal/);
 });
 

@@ -19,12 +19,17 @@ export interface TestRepo {
   push(): Promise<void>;
 }
 
-export async function makeRepo(t: TestContext): Promise<TestRepo> {
+export interface RepoOptions {
+  /** Where the clone lies below the root (default `work`); `host/o-r/repo` for autonomous operation. */
+  readonly at?: string;
+}
+
+export async function makeRepo(t: TestContext, options: RepoOptions = {}): Promise<TestRepo> {
   const root = tempDir(t);
   const env = gitEnv(root);
   const git = new Git('git', env);
   const origin = join(root, 'origin.git');
-  const work = join(root, 'work');
+  const work = join(root, options.at ?? 'work');
   await git.out(['init', '--bare', '--quiet', origin], { cwd: root });
   await git.out(['clone', '--quiet', origin, work], { cwd: root });
 

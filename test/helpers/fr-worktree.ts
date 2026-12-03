@@ -7,6 +7,7 @@ import type { Ctx } from '../../core/context.ts';
 import { openFr, type FrContext } from '../../core/frctx.ts';
 import { locateRepo, type Repo } from '../../core/repo.ts';
 import { initialFrState, saveProfileSnapshot, writeFrState, type AgentConfigBaseline } from '../../core/state.ts';
+import { prepareWork } from '../../core/work.ts';
 import { testCtx } from './ctx.ts';
 import { frText, profileText } from './fr.ts';
 import { makeRepo, type TestRepo } from './repo.ts';
@@ -24,6 +25,11 @@ export interface FrWorktree {
   /** Stages everything in the worktree and commits; returns the sha. */
   commit(message: string): Promise<string>;
   open(): Promise<FrContext>;
+  /**
+   * A Ctx as a session has it (ADR-010 §2.4): in the FR's clone, which the core prepares first,
+   * with EGON_SESSION, EGON_STATE and EGON_WORK. Returns it with the clone's path.
+   */
+  session(env?: Record<string, string>): Promise<{ ctx: ReturnType<typeof testCtx>; work: string }>;
 }
 
 export interface FrWorktreeOptions {
@@ -83,5 +89,11 @@ export async function makeFrWorktree(t: TestContext, options: FrWorktreeOptions 
       return repo.git.out(['rev-parse', 'HEAD'], { cwd: worktree });
     },
     open: () => openFr(ctx, '0001', r),
+    async session(env = {}) {
+      const frc = await openFr(ctx, '0001', r);
+      await prepareWork(ctx, frc);
+      const session = testCtx({ cwd: frc.work, env: { ...repo.env, ...options.env, EGON_SESSION: 'build', EGON_FR: '0001', EGON_STATE: r.stateDir, EGON_WORK: frc.work, EGON_BASE: 'main', ...env } });
+      return { ctx: session, work: frc.work };
+    },
   };
 }

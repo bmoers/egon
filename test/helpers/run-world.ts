@@ -96,10 +96,12 @@ export const VERIFY = 'commands:\n  verify: "test ! -e src/a.test.ts || test -f 
 export interface WorldOptions {
   readonly profile?: string;
   readonly frs?: Record<string, string>;
+  /** Where the main checkout lies below the test's root (makeRepo); `host/o-r/repo` for autonomous. */
+  readonly at?: string;
 }
 
 export async function makeWorld(t: TestContext, options: WorldOptions = {}): Promise<World> {
-  const repo = await makeRepo(t);
+  const repo = await makeRepo(t, options.at ? { at: options.at } : {});
   repo.write({
     '.claude/egon.md': options.profile ?? profileText(VERIFY),
     ...(options.frs ?? { 'docs/features/ready/0001-a-small-feature.md': frText() }),
