@@ -115,12 +115,8 @@ takes it over. FR 0011 adds `egon cleanup`, which lists and removes leftovers of
 
 None.
 
-## Review record
+## Implementation notes
 
-- Asked for by Boris on 2026-12-03, after a run stopped on a missing worktree that one git
-  command fixed.
-- Repairs only, no deletions of work: removing leftovers stays with `egon cleanup` and its list
-  (FR 0011); doctor only points at it.
-- A halt and Failed stay with `egon resume`: deciding a stop is never egon's (CLAUDE.md, hard
-  rules).
-- The lock is no repair: `acquireLock` already takes over the lock of a dead process.
+Built by hand in this repository on request (Boris, 2026-12-03), not by a run of egon; checked with `npm test`, the type check and `/code-review`.
+
+`egon run` stops with an error when an FR has no worktree (`openFr` throws); T10 checks that error's message, which the CLI prints as `egon run: …`. With `--json`, `--fix` prints `{ repairs, checks }`; without `--fix` the JSON stays the list of checks that `/egon:setup` reads.
