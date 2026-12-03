@@ -31,8 +31,10 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   checks the `init` event for foreign plugins, skills, agents and MCP servers.
 - **Testing and review** (ADR-004): the project's commands instead of frameworks; tests before
   code; `verify` on the base once per base commit; review before the first push with
-  `/code-review` (level from the size of the diff) and `/security-review`, triaged against the
-  FR; fix rounds up to the limit.
+  `/code-review` on the exact range (level from the size of the diff) and `/security-review`
+  (skipped for documentation only), triaged against the FR; findings `fix`, `polish` (form
+  only, never a round of its own) and `note`; fix rounds up to the limit, each followed by a
+  follow-up review of the fix when the review has seen every file it changed.
 - **Merge** (ADR-006): the merge gate with code PRs and blocking PRs; squash with
   `--match-head-commit`, never `--admin`; `merge: auto` only on a protected base with a required
   check and the dismissal of stale approvals; `merge: manual` stops before the merge; a conflict

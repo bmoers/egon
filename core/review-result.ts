@@ -12,7 +12,8 @@ import { quote } from './steps/files.ts';
 export function saveReview(repo: Repo, id: string, sha: string, review: ReviewDone, at: string): string {
   const file = join(frStateDir(repo, id), `review-${sha.slice(0, 12)}.json`);
   writeAtomic(file, `${JSON.stringify({ sha, at, review }, null, 2)}\n`);
-  updateFrState(repo, id, (s) => ({ ...s, reviewed: { sha, at, file, clean: review.clean, title: review.title } }));
+  // A follow-up review comes only after a fix round since this review (ADR-004 §2.7).
+  updateFrState(repo, id, ({ lastRound: _round, ...s }) => ({ ...s, reviewed: { sha, at, file, clean: review.clean, title: review.title } }));
   return file;
 }
 

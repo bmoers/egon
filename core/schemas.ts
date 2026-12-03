@@ -32,10 +32,12 @@ export interface BuildDone {
 }
 
 /**
- * fix: can be fixed within the FR, so a fix round; note: a hint in the PR. What cannot be
- * fixed within the FR is a stop with its number, never a level (Boris, 01.12.2026).
+ * fix: can be fixed within the FR, so a fix round; polish: form only (whitespace, alignment, a
+ * typo), never a fix round on its own, but fixed along when one comes (Boris, 2026-12-03);
+ * note: a hint in the PR. What cannot be fixed within the FR is a stop with its number, never
+ * a level (Boris, 01.12.2026).
  */
-export const FINDING_LEVELS = ['fix', 'note'] as const;
+export const FINDING_LEVELS = ['fix', 'polish', 'note'] as const;
 export type FindingLevel = (typeof FINDING_LEVELS)[number];
 
 export interface Finding {
@@ -252,7 +254,7 @@ function readDone(kind: SessionKind, v: Obj, expect: ReviewExpectation | undefin
   if (tests.some((t) => typeof t.id !== 'string' || !/^T[1-9][0-9]*$/.test(t.id) || !nonEmpty(t.where))) problems.push('review: every test names Tn and where it is');
   // The schema allows no other level; one that comes anyway is a broken status: Failed.
   if (findings.some((f) => !(FINDING_LEVELS as readonly string[]).includes(f.level) || !nonEmpty(f.text) || !nonEmpty(f.where) || !nonEmpty(f.source))) {
-    problems.push('review: every finding has a level (fix, note), source, where and text');
+    problems.push(`review: every finding has a level (${FINDING_LEVELS.join(', ')}), source, where and text`);
   }
   if (triaged.some((t) => !nonEmpty(t.finding) || !nonEmpty(t.frReference) || !nonEmpty(t.reason))) problems.push('review: every triaged finding names the FR text and why');
   if (weakening.some((w) => typeof w.justified !== 'boolean' || !nonEmpty(w.hit) || !nonEmpty(w.reason))) problems.push('review: every weakening hit is judged with a reason');

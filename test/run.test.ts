@@ -141,7 +141,54 @@ test('review findings: a fix round with the findings in the brief, then a clean 
   assert.equal(state?.fixRound, 1);
   const brief = readFileSync(join(frStateDir(w.r, '0001'), 'briefs', 'build-1.md'), 'utf8');
   assert.match(brief, /fix round 1 of 2[\s\S]*- \[fix\] tests, src\/a\.test\.ts:\n\n> T2 is missing/);
+  // The fix stayed in a file the first review saw: a follow-up of the fix, without the built-ins.
+  const first = readFileSync(join(frStateDir(w.r, '0001'), 'briefs', 'review-0.md'), 'utf8');
+  assert.match(first, /- Review: full \(no earlier review of this FR\)\n- Target of \/code-review: [0-9a-f]{40}\.\.[0-9a-f]{40}\n/);
+  const followUp = readFileSync(join(frStateDir(w.r, '0001'), 'briefs', 'review-1.md'), 'utf8');
+  assert.match(followUp, /- Review: follow-up of the review of [0-9a-f]{40}; no \/code-review, no \/security-review\n- Range of the fix: [0-9a-f]{40}\.\.[0-9a-f]{40}\n- Files the fix changed: "src\/a\.ts"\n/);
+  assert.match(followUp, /### Its findings\n\n- \[fix\]\n\n> tests, src\/a\.test\.ts:\n> T2 is missing/);
+  assert.equal(state?.lastRound, undefined, 'saving the review drops what the round was for');
   assert.equal(w.fake.prs[0]?.state, 'MERGED');
+});
+
+test('a fix in a file the review did not see: the review runs in full again', async (t) => {
+  const w = await makeWorld(t);
+  let reviews = 0;
+  w.script = async (s) => {
+    if (s.kind === 'review') {
+      reviews += 1;
+      return reviews === 1 ? { ...REVIEW_CLEAN, clean: false, evidence: [], tests: [], findings: [{ level: 'fix', source: 'code-review', where: 'src/a.ts', text: 'move it out' }] } : REVIEW_CLEAN;
+    }
+    await w.build(s.cwd, reviews === 0 ? undefined : { 'src/b.ts': 'export const b = 1;\n' });
+    return { status: 'done', summary: 'built' };
+  };
+  assert.equal((await w.run()).end, 'idle');
+  const again = readFileSync(join(frStateDir(w.r, '0001'), 'briefs', 'review-1.md'), 'utf8');
+  assert.match(again, /- Review: full \(the fix changed file\(s\) the last review did not see: "src\/b\.ts"\)\n/);
+  assert.equal(w.fake.prs[0]?.state, 'MERGED');
+});
+
+test('polish: never a fix round of its own; it rides along when a round comes anyway', async (t) => {
+  const polish = { level: 'polish' as const, source: 'code-review', where: 'README.md:3', text: 'a missing space in the table' };
+  const alone = await makeWorld(t);
+  alone.script = async (s) => (s.kind === 'review' ? { ...REVIEW_CLEAN, findings: [polish] } : (await alone.build(s.cwd), { status: 'done', summary: 'built' }));
+  assert.equal((await alone.run()).end, 'idle');
+  assert.deepEqual(alone.sessions.map((s) => s.kind), ['build', 'review']);
+  assert.match(alone.fake.prs[0]?.comments[0] ?? '', /- \*\*polish\*\* \(code-review, README\.md:3\): a missing space in the table/);
+
+  const along = await makeWorld(t);
+  let reviews = 0;
+  along.script = async (s) => {
+    if (s.kind === 'review') {
+      reviews += 1;
+      return reviews === 1 ? { ...REVIEW_CLEAN, clean: false, evidence: [], tests: [], findings: [polish, { level: 'fix', source: 'tests', where: 'src/a.test.ts', text: 'T2 is missing' }] } : REVIEW_CLEAN;
+    }
+    await along.build(s.cwd, reviews === 0 ? undefined : { 'src/a.ts': 'export const a = 2;\n' });
+    return { status: 'done', summary: 'built' };
+  };
+  assert.equal((await along.run()).end, 'idle');
+  const brief = readFileSync(join(frStateDir(along.r, '0001'), 'briefs', 'build-1.md'), 'utf8');
+  assert.match(brief, /- \[fix\] tests, src\/a\.test\.ts:\n\n> T2 is missing\n\n- \[polish\] code-review, README\.md:3:\n\n> a missing space in the table/);
 });
 
 test('fix rounds used up: stop 7', async (t) => {
@@ -309,6 +356,8 @@ test('a foreign push to the branch comes in; checks and review run again, the fi
   assert.equal(pr.state, 'MERGED');
   assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'review', 'review']);
   assert.equal(readFrState(w.r, '0001')?.fixRound, 0);
+  // Not a fix round: the review of a foreign push is a full one.
+  assert.match(readFileSync(join(frStateDir(w.r, '0001'), 'briefs', 'review-0.md'), 'utf8'), /- Review: full \(no fix round since the last review\)\n/);
   assert.match(await w.fake.git.out(['ls-tree', '-r', '--name-only', 'main', 'src'], { cwd: w.repo.origin }), /src\/b\.ts/);
 });
 

@@ -68,6 +68,15 @@ first:
 The core checks the merge commit against the base commit it merged; a merge commit that
 changes anything else, leaves markers or is missing loses the round.
 
+## A fix round
+
+The brief lists what sent the FR back: review findings with their level, paths outside
+`touches`, red checks. Fix every finding with level `fix`, every weakening hit and every red
+check. A finding with level `polish` is form only (whitespace, alignment, a typo): fix it
+along in the same round, within `touches`; it never needs a test. A fix that has to reach a
+file the review has not seen is fine when it is needed, but the review then runs in full
+again: keep the fix where the problem is.
+
 ## Before you end with done
 
 - `egon exec verify` is green on your last commit.

@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { verifyBase } from './base-verify.ts';
-import { writeBrief, type QuotedText } from './brief.ts';
+import { writeBrief, type QuotedText, type ReviewBriefMode } from './brief.ts';
 import { notifyAll, awaitAnswer, type Channel, type Notice } from './channels.ts';
 import { hashFile } from './checks/agent-config.ts';
 import { MESSAGES, type Messages } from './i18n.ts';
@@ -25,7 +25,7 @@ import { loadLocal, readClaudeToken } from './local.ts';
 import type { Profile } from './profile.ts';
 import { queueView } from './queue.ts';
 import { fetchOrigin, loadBaseProfile, remoteFrBranches, type Repo } from './repo.ts';
-import { changedLines, reviewLevel } from './review-level.ts';
+import { changedLines, reviewLevel, reviewMode, securityReview, type ReviewMode } from './review-level.ts';
 import { prBody, readReview, reviewComment, saveReview } from './review-result.ts';
 import { dropRound, resolutionProblem, resolved, startMerge } from './steps/conflict.ts';
 import { appendEvent, clearWatch, readHalt, readLock, setWatch } from './runstate.ts';
@@ -457,7 +457,9 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   const review = readReview(state.reviewed.file);
   if (!review.clean) {
     const weak = review.weakening.filter((w) => !w.justified).map((w) => ({ level: 'fix' as const, source: 'weakening', where: w.hit, text: w.reason }));
-    return fixRound(run, frc, state, { findings: [...review.findings.filter((f) => f.level === 'fix'), ...weak], scope: [], quoted: [] });
+    // polish never sends the FR back on its own, but rides along when a round comes anyway (ADR-004 §2.6).
+    const polish = review.findings.filter((f) => f.level === 'polish');
+    return fixRound(run, frc, state, { findings: [...review.findings.filter((f) => f.level === 'fix'), ...weak, ...polish], scope: [], quoted: [] });
   }
 
   // 9. pr, with the title from the review.
@@ -574,26 +576,39 @@ async function onlyFrFiles(ctx: Ctx, frc: FrContext, from: string, to: string): 
   return true;
 }
 
+/** Full or follow-up (ADR-004 §2.7); for a full review the level and whether /security-review runs. */
+async function reviewBriefMode(run: Run, frc: FrContext, state: FrState, base: string, sha: string): Promise<ReviewBriefMode> {
+  const { ctx, repo } = run;
+  // Only after a fix round: its build keeps lastRound, and saving a review drops it again.
+  const mode: ReviewMode = state.lastRound
+    ? await reviewMode(ctx, frc.worktree, frc.profile, base, state.reviewed?.sha, sha)
+    : { kind: 'full', reason: state.reviewed ? 'no fix round since the last review' : 'no earlier review of this FR' };
+  if (mode.kind === 'follow-up' && state.reviewed) {
+    return { ...mode, last: readReview(state.reviewed.file), ...(state.lastRound ? { round: state.lastRound } : {}) };
+  }
+  const reason = mode.kind === 'full' ? mode.reason : 'no earlier review of this FR';
+  const lines = await changedLines(ctx, frc.worktree, base, frc.profile);
+  const chosen = reviewLevel(lines, frc.profile, state.reviewLevel);
+  updateFrState(repo, frc.id, (s) => ({ ...s, reviewLevel: chosen }));
+  const kept = chosen !== reviewLevel(lines, frc.profile, undefined);
+  return {
+    kind: 'full',
+    reason,
+    level: chosen,
+    levelReason:
+      frc.profile.review.codeReview !== 'auto'
+        ? 'fixed in the profile'
+        : `${lines} changed line(s) without ${frc.profile.paths.features}/ and the lockfiles${kept ? '; kept from an earlier round, it never sinks' : ''}`,
+    security: await securityReview(ctx, frc.worktree, frc.profile, base, sha),
+  };
+}
+
 /** Starts or resumes a session of an FR, with its brief. */
 async function session(run: Run, frc: FrContext, kind: SessionKind, round: number, launch: { kind: 'start'; sessionId: string } | { kind: 'resume'; sessionId: string; answer?: string }): Promise<SessionOutcome<SessionKind>> {
   const { ctx, repo } = run;
   const state = readFrState(repo, frc.id) as FrState;
   const sha = await head(ctx, frc.worktree);
   const base = await mergeBase(ctx, frc.worktree, frc.baseRef);
-  let level = { level: '', reason: '' };
-  if (kind === 'review') {
-    const lines = await changedLines(ctx, frc.worktree, base, frc.profile);
-    const chosen = reviewLevel(lines, frc.profile, state.reviewLevel);
-    updateFrState(repo, frc.id, (s) => ({ ...s, reviewLevel: chosen }));
-    const kept = chosen !== reviewLevel(lines, frc.profile, undefined);
-    level = {
-      level: chosen,
-      reason:
-        frc.profile.review.codeReview !== 'auto'
-          ? 'fixed in the profile'
-          : `${lines} changed line(s) without ${frc.profile.paths.features}/ and the lockfiles${kept ? '; kept from an earlier round, it never sinks' : ''}`,
-    };
-  }
   const brief =
     kind === 'review'
       ? writeBrief(repo, {
@@ -602,9 +617,7 @@ async function session(run: Run, frc: FrContext, kind: SessionKind, round: numbe
           frPath: donePath(frc.fr, frc.profile),
           worktree: frc.worktree,
           base: frc.profile.base,
-          branch: `fr/${frc.id}`,
-          level: level.level,
-          levelReason: level.reason,
+          mode: await reviewBriefMode(run, frc, state, base, sha),
           head: sha,
           mergeBase: base,
           testsCommit: state.testsCommit ?? '',
@@ -680,8 +693,9 @@ async function handle(run: Run, frc: FrContext, kind: SessionKind, round: number
       repo,
       id,
       (s) => {
-        const { next: _done, ...rest } = s;
-        return { ...rest, stage: 'build', status: 'running' };
+        // What the round was for stays, for a follow-up review (ADR-004 §2.7).
+        const { next, ...rest } = s;
+        return { ...rest, ...(next ? { lastRound: next } : {}), stage: 'build', status: 'running' };
       },
       ctx.now(),
     );
@@ -694,7 +708,7 @@ async function fixRound(run: Run, frc: FrContext, state: FrState, next: NextRoun
   if (state.fixRound >= frc.profile.limits.fixRounds) {
     const evidence =
       [
-        ...next.findings.map((f) => `${f.source}, ${f.where}: ${f.text}`),
+        ...next.findings.filter((f) => f.level !== 'polish').map((f) => `${f.source}, ${f.where}: ${f.text}`),
         ...next.scope,
         ...next.quoted.map((q) => q.title),
         ...(next.conflict ? [`merging the base at ${next.conflict.base.slice(0, 7)} conflicts in ${next.conflict.files.join(', ')}${next.conflict.lost ? ` (last round lost: ${next.conflict.lost})` : ''}`] : []),
