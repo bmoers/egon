@@ -14,6 +14,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import { agentEnv, agentOf, agentProbe, asAgent } from './agent.ts';
 import { cleanupPlan } from './cleanup.ts';
+import { defaultSystem, markedAccounts } from './host/system.ts';
 import { frStates } from './run.ts';
 import type { Ctx } from './context.ts';
 import { claudeEnv, gitIdentity, isolation } from './env.ts';
@@ -344,7 +345,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
       add({ area: 'channels', level: 'warn', detail: 'only the terminal: questions show there, but cannot be answered', fix: `channels:\\n  local: {} in ${LOCAL_PATH}` });
       return;
     }
-    if (local.telegram) await telegramChecks(ctx, r, local.telegram, options, add);
+    if (local.telegram) await telegramChecks(ctx, r, local.telegram, local.operation, options, add);
     if (!local.localChannel) return;
     const notifier = resolveNotifier(ctx, local.localChannel.notify, { group: 'egon', url: () => 'http://127.0.0.1/' });
     const tn = notifier.description.startsWith('terminal-notifier (') ? findOnPath('terminal-notifier', ctx.config.env['PATH'] ?? '') : undefined;
@@ -579,7 +580,7 @@ export function formatChecks(checks: readonly Check[]): string {
 }
 
 /** channels.telegram: the token, the bot it belongs to, no webhook (getUpdates needs none). */
-async function telegramChecks(ctx: Ctx, repo: Repo, settings: TelegramSettings, options: DoctorOptions, add: (c: Check) => void): Promise<void> {
+async function telegramChecks(ctx: Ctx, repo: Repo, settings: TelegramSettings, operation: LocalSettings['operation'], options: DoctorOptions, add: (c: Check) => void): Promise<void> {
   const name = options.repoName ?? (await originRepoName(ctx, repo));
   const account = telegramAccount(name);
   if (settings.userId === undefined) {
@@ -610,6 +611,20 @@ async function telegramChecks(ctx: Ctx, repo: Repo, settings: TelegramSettings, 
   const hook = await api.getWebhookInfo();
   if (hook.url !== '') {
     add({ area: 'telegram', level: 'error', detail: 'the bot has a webhook; getUpdates does not work while one is set', fix: 'delete it with the Bot API method deleteWebhook (the bot belongs to this repository alone)' });
+  }
+  // One poller per bot (ADR-008 §2.2): an autonomous project of this repository polls it as well,
+  // and two pollers take each other's answers away.
+  if (operation === 'attended' && process.platform === 'darwin') {
+    const marked = await markedAccounts({ ...defaultSystem(), runner: options.run ?? defaultRun }).catch(() => []);
+    const other = marked.find((m) => m.role === 'core' && m.repoName === `${name.owner}/${name.name}`);
+    if (other) {
+      add({
+        area: 'telegram',
+        level: 'warn',
+        detail: `${other.name} runs this repository autonomously on this Mac and polls the same bot; while both run, each takes the other's answers`,
+        fix: 'run attended only while its daemon is not loaded (egon host list shows it), or give the attended checkout a bot of its own',
+      });
+    }
   }
 }
 

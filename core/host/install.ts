@@ -1,0 +1,395 @@
+// `sudo egon host install` (ADR-010 §2.2): one autonomous project for the repository it is run
+// in. It plans first and does nothing without --yes; what exists and is right stays. It makes
+// the pair of users and their group, /var/egon/<project>/ with the core's repository (a clone
+// of this checkout, origin on GitHub), the core's egon.local.md, the plugin at the pin, the
+// sudoers rule and the LaunchDaemon. It copies no secret: it names the command for each, and it
+// loads the daemon only once the core's doctor passes.
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { hostProject } from '../agent.ts';
+import type { Ctx } from '../context.ts';
+import { Failure } from '../errors.ts';
+import { originRepoName } from '../github/client.ts';
+import { loadLocal, type LocalSettings } from '../local.ts';
+import { parseProfile, PROFILE_PATH } from '../profile.ts';
+import { readAtRef, type Repo } from '../repo.ts';
+import { installedVersion, readPin, type Pin } from '../steps/update.ts';
+import {
+  accounts,
+  chown,
+  createGroup,
+  createUser,
+  freeIds,
+  loaded,
+  markedAccounts,
+  onPath,
+  openHomes,
+  project,
+  sh,
+  writeSafely,
+  type HostSystem,
+  type Marked,
+  type Project,
+} from './system.ts';
+
+export type ItemState = 'keep' | 'make' | 'refuse';
+
+export interface InstallItem {
+  readonly what: string;
+  readonly state: ItemState;
+  /** Why it is refused, or what keeping means. */
+  readonly why?: string;
+  readonly apply?: () => Promise<void>;
+}
+
+/** A secret the core needs as a file (ADR-010 §2.3), and the command that puts it there. */
+export interface SecretItem {
+  readonly name: SecretName;
+  readonly path: string;
+  readonly present: boolean;
+  readonly how: string;
+}
+
+export const SECRET_NAMES = ['claude-token', 'app-key', 'telegram-token'] as const;
+export type SecretName = (typeof SECRET_NAMES)[number];
+export const SECRET_FILES: Record<SecretName, string> = { 'claude-token': 'claude-token', 'app-key': 'app.pem', 'telegram-token': 'telegram-token' };
+
+export interface InstallPlan {
+  readonly project?: Project;
+  readonly items: InstallItem[];
+  readonly secrets: SecretItem[];
+}
+
+const PROJECT = /^[a-z0-9][a-z0-9-]{0,19}$/;
+const SETTINGS = '.claude/settings.json';
+const EXCLUDE = ['.egon/', '.claude/egon.local.md'];
+
+/** The project name for a repository: `owner-name`, lower case, at most 20 characters (§2.1). */
+export function projectName(repoName: string): string {
+  return repoName.replace('/', '-').toLowerCase().replace(/[^a-z0-9-]/g, '-');
+}
+
+/** The project of `repoName` on this Mac, from its marked core user; undefined when there is none. */
+export function markedProject(marked: readonly Marked[], repoName: string): string | undefined {
+  const core = marked.find((m) => m.repoName === repoName && m.role === 'core');
+  return core?.name.replace(/^_egon_/, '');
+}
+
+/** The core's own settings, from the person's (ADR-010 §2.3, §2.6): secrets as files, telegram only. */
+export function coreLocal(p: Project, mine: LocalSettings): string {
+  const lines = [
+    '---',
+    `# The core's settings of the autonomous project ${p.project} (egon host install, ADR-010).`,
+    'operation: autonomous',
+    ...(mine.language ? [`language: ${mine.language}`] : []),
+    `claude_token: file:${join(p.secrets, SECRET_FILES['claude-token'])}`,
+    `claude_token_created: ${mine.claudeToken?.created ?? ''}`,
+    `app_id: "${mine.app?.id ?? ''}"`,
+    `app_key: file:${join(p.secrets, SECRET_FILES['app-key'])}`,
+    `notify_repeat: ${mine.notifyRepeat}`,
+    'channels:',
+    '  telegram:',
+    `    user_id: "${mine.telegram?.userId ?? ''}"`,
+    ...(mine.telegram?.bot ? [`    bot: ${mine.telegram.bot}`] : []),
+    `    token: file:${join(p.secrets, SECRET_FILES['telegram-token'])}`,
+    '---',
+    '',
+  ];
+  return lines.join('\n');
+}
+
+/** One rule: the core may run anything as its agent, nothing else (§2.5). */
+export function sudoersText(p: Project): string {
+  return [`# ${`egon:${p.repoName}`} (egon host install; egon host absent removes it)`, `${p.coreUser} ALL=(${p.agentUser}) NOPASSWD: ALL`, ''].join('\n');
+}
+
+function xml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/** The LaunchDaemon (§2.6): egon run as the core user, kept alive, at most one start in five minutes. */
+export function plistText(p: Project, path: string): string {
+  const s = (v: string) => `<string>${xml(v)}</string>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- egon:${xml(p.repoName)} (egon host install; egon host absent removes it) -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>${s(p.label)}
+  <key>ProgramArguments</key><array>${s(join(p.root, 'bin', 'egon'))}${s('run')}</array>
+  <key>UserName</key>${s(p.coreUser)}
+  <key>GroupName</key>${s(p.group)}
+  <key>WorkingDirectory</key>${s(p.repo)}
+  <key>EnvironmentVariables</key><dict><key>PATH</key>${s(path)}<key>DISABLE_AUTOUPDATER</key>${s('1')}</dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>300</integer>
+  <key>Umask</key>${s('027')}
+  <key>StandardOutPath</key>${s(join(p.logs, 'run.log'))}
+  <key>StandardErrorPath</key>${s(join(p.logs, 'run.log'))}
+</dict>
+</plist>
+`;
+}
+
+/** The command that puts a secret into its file, its value only on stdin. */
+function secretHow(name: SecretName, mine: LocalSettings, account: { user: string; repo: string }): string {
+  const put = `sudo "$(command -v egon)" host secret ${name}`;
+  const source = name === 'claude-token' ? mine.claudeToken?.source : name === 'app-key' ? mine.app?.key : mine.telegram?.token;
+  if (source?.kind === 'file') return `${put} < ${source.path}`;
+  if (name === 'claude-token') return `security find-generic-password -s egon-claude-token -a "${account.user}" -w | ${put}`;
+  if (name === 'app-key') return `security find-generic-password -s egon-github-app-key -a "${mine.app?.id ?? ''}" -w | base64 -D | ${put}`;
+  return `security find-generic-password -s egon-telegram-token -a "${account.repo}" -w | ${put}`;
+}
+
+/** The base branch as this checkout knows it: origin's HEAD, then the profile there. */
+async function baseOf(ctx: Ctx, repo: Repo): Promise<string> {
+  const head = (await ctx.git.run(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], { cwd: repo.main })).stdout.trim().replace(/^origin\//, '') || 'main';
+  const bytes = await readAtRef(ctx, repo, `origin/${head}`, PROFILE_PATH);
+  if (!bytes) return head;
+  return parseProfile(bytes.toString('utf8'), `origin/${head}:${PROFILE_PATH}`).base;
+}
+
+function folder(path: string, owner: string, mode: number, sys: HostSystem): InstallItem {
+  const ensure = async () => {
+    if (!existsSync(path)) mkdirSync(path);
+    chmodSync(path, mode);
+    await chown(sys, owner, path);
+  };
+  const what = `${path} (${owner}, ${mode.toString(8).padStart(4, '0')})`;
+  return existsSync(path) ? { what, state: 'keep', why: 'there; owner and mode are set again', apply: ensure } : { what, state: 'make', apply: ensure };
+}
+
+export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options: { name?: string } = {}): Promise<InstallPlan> {
+  const items: InstallItem[] = [];
+  const refuse = (what: string, why: string) => items.push({ what, state: 'refuse', why });
+  const name = await originRepoName(ctx, repo);
+  const repoName = `${name.owner}/${name.name}`;
+  if (hostProject(repo.main, ctx.config.hostRoot)) refuse(repo.main, 'this is the core\'s repository already; run install in your own checkout');
+
+  // Before anything is made (§2.7): the homes closed, the tools from outside them.
+  for (const home of openHomes(sys)) refuse(home, `others can read or enter it, and so could the agent: chmod o-rx ${home}`);
+  const node = onPath(sys, 'node');
+  const claude = onPath(sys, 'claude');
+  if (!node) refuse('node', `not on ${sys.path}: brew install node`);
+  if (!claude) refuse('claude', `not on ${sys.path}: brew install --cask claude-code`);
+
+  const mine = loadLocal(repo).settings;
+  if (!mine.app) refuse('app_id and app_key', 'autonomous operation acts as the GitHub App (ADR-006); set it up attended first, /egon:setup guides through it');
+  if (!mine.telegram?.userId) refuse('channels.telegram', 'autonomous operation needs Telegram (ADR-010 §2.6); egon telegram link, then user_id in .claude/egon.local.md');
+  if (!mine.claudeToken) refuse('claude_token', 'no long-lived token in .claude/egon.local.md; egon doctor names the steps');
+  const base = await baseOf(ctx, repo);
+  const settings = await readAtRef(ctx, repo, `origin/${base}`, SETTINGS);
+  const pin: Pin | undefined = settings ? readPin(settings.toString('utf8')) : undefined;
+  if (!pin) refuse(SETTINGS, `origin/${base} pins no release of egon; pin one first (README, Installation)`);
+
+  // The project: the one the markers name, or a new name nobody has.
+  const marked = await markedAccounts(sys);
+  const known = markedProject(marked, repoName);
+  const wanted = options.name ?? known ?? projectName(repoName);
+  if (known && options.name && options.name !== known) refuse(`--name ${options.name}`, `${repoName} is project ${known} on this Mac already`);
+  if (!PROJECT.test(wanted)) {
+    refuse(`project ${wanted}`, 'a project name is lower case letters, digits and -, at most 20 characters: pick one with --name');
+    return { items, secrets: [] };
+  }
+  const p = project(ctx, sys, wanted, repoName);
+  const used = await accounts(sys);
+  const ours = (n: string, role: Marked['role']) => marked.some((m) => m.name === n && m.role === role && m.repoName === repoName);
+  for (const [n, role, there] of [
+    [p.group, 'group', used.groups.has(p.group)],
+    [p.coreUser, 'core', used.users.has(p.coreUser)],
+    [p.agentUser, 'agent', used.users.has(p.agentUser)],
+  ] as const) {
+    if (there && !ours(n, role)) refuse(n, `the name exists without egon's marker for ${repoName}; egon never touches it: pick another project with --name`);
+  }
+  if (!known && existsSync(p.root)) refuse(p.root, 'it exists, but no user of this repository; pick another project with --name');
+  if (items.some((i) => i.state === 'refuse') || !pin || !mine.app || !mine.telegram) return { project: p, items, secrets: [] };
+
+  // Users and group (§2.2): IDs from 450 to 499, the core's equal to the group's.
+  const ids = freeIds(used.ids);
+  const gidOf = async () => Number((await sh(sys, 'dscl', ['.', '-read', `/Groups/${p.group}`, 'PrimaryGroupID'])).replace(/^PrimaryGroupID:\s*/, '').trim());
+  if (!used.groups.has(p.group) || !used.users.has(p.coreUser) || !used.users.has(p.agentUser)) {
+    if (!ids) refuse('user IDs', 'no two IDs free from 450 to 499');
+  }
+  if (!used.groups.has(p.group)) items.push({ what: `group ${p.group} (ID ${ids?.[0] ?? '?'})`, state: 'make', apply: async () => createGroup(sys, p, ids?.[0] ?? 0) });
+  else items.push({ what: `group ${p.group}`, state: 'keep' });
+  if (!used.users.has(p.coreUser)) items.push({ what: `user ${p.coreUser}, hidden, no login (ID ${ids?.[0] ?? '?'})`, state: 'make', apply: async () => createUser(sys, p, 'core', ids?.[0] ?? 0, await gidOf()) });
+  else items.push({ what: `user ${p.coreUser}`, state: 'keep' });
+  if (!used.users.has(p.agentUser)) items.push({ what: `user ${p.agentUser}, hidden, no login (ID ${ids?.[1] ?? '?'})`, state: 'make', apply: async () => createUser(sys, p, 'agent', ids?.[1] ?? 0, await gidOf()) });
+  else items.push({ what: `user ${p.agentUser}`, state: 'keep' });
+  if (items.some((i) => i.state === 'make')) items.push({ what: 'the directory cache', state: 'make', why: 'flushed after the accounts', apply: async () => void (await sh(sys, 'dscacheutil', ['-flushcache'])) });
+
+  // The folders (§2.2): nobody else enters the project; the agent writes only work/ and its home.
+  const core = `${p.coreUser}:${p.group}`;
+  const agent = `${p.agentUser}:${p.group}`;
+  items.push(folder(ctx.config.hostRoot, 'root:wheel', 0o755, sys));
+  items.push(folder(p.root, `root:${p.group}`, 0o750, sys));
+  items.push(folder(join(p.root, 'bin'), 'root:wheel', 0o755, sys));
+  items.push(folder(join(p.root, 'home'), `root:${p.group}`, 0o750, sys));
+  items.push(folder(p.coreHome, core, 0o750, sys));
+  items.push(folder(p.agentHome, agent, 0o700, sys));
+  items.push(folder(p.secrets, core, 0o700, sys));
+  items.push(folder(p.logs, core, 0o750, sys));
+  items.push(folder(p.work, agent, 0o750, sys));
+
+  // The core's repository: a clone of this checkout at origin/<base>, then origin on GitHub.
+  if (existsSync(join(p.repo, '.git'))) items.push({ what: `${p.repo}, the core's repository`, state: 'keep', why: 'there; install never changes it' });
+  else {
+    items.push({
+      what: `${p.repo}, the core's repository: a clone of ${repo.main} at origin/${base}, origin https://github.com/${repoName}.git`,
+      state: 'make',
+      apply: async () => {
+        await ctx.git.out(['clone', '--quiet', '--no-local', '--no-checkout', '--no-tags', repo.main, p.repo], { cwd: p.root });
+        const at = { cwd: p.repo };
+        await ctx.git.out(['fetch', '--quiet', '--no-tags', repo.main, `+refs/remotes/origin/${base}:refs/remotes/origin/${base}`], at);
+        await ctx.git.out(['checkout', '--quiet', '-B', base, `refs/remotes/origin/${base}`], at);
+        await ctx.git.out(['remote', 'set-url', 'origin', `https://github.com/${repoName}.git`], at);
+        for (const key of ['user.name', 'user.email']) {
+          const value = await ctx.git.userConfig(key, repo.main);
+          if (value !== '') await ctx.git.out(['config', key, value], at);
+        }
+        const exclude = join(p.repo, '.git', 'info', 'exclude');
+        mkdirSync(join(exclude, '..'), { recursive: true });
+        writeFileSync(exclude, `${existsSync(exclude) ? readFileSync(exclude, 'utf8') : ''}${EXCLUDE.join('\n')}\n`);
+        await chown(sys, core, p.repo, true);
+      },
+    });
+  }
+  const local = join(p.repo, '.claude', 'egon.local.md');
+  if (existsSync(local)) items.push({ what: `${local}`, state: 'keep', why: 'there; install never changes it' });
+  else {
+    items.push({
+      what: `${local}: operation autonomous, the secrets as files, Telegram as the channel`,
+      state: 'make',
+      apply: async () => {
+        mkdirSync(join(local, '..'), { recursive: true });
+        await writeSafely(sys, local, coreLocal(p, mine), 0o640, core);
+      },
+    });
+  }
+
+  // The shim the daemon starts: root's, so neither user can change what runs.
+  const shim = join(p.root, 'bin', 'egon');
+  const shimText = readFileSync(join(ctx.config.pluginRoot, 'templates', 'egon-shim'), 'utf8');
+  const shimSame = existsSync(shim) && readFileSync(shim, 'utf8') === shimText;
+  items.push({ what: `${shim}, the shortcut the daemon starts`, state: shimSame ? 'keep' : 'make', apply: async () => writeSafely(sys, shim, shimText, 0o755, 'root:wheel') });
+
+  // The plugin at the pin, installed by the core user (P1, P2): its own registration.
+  const configDir = join(p.coreHome, '.claude');
+  const installed = existsSync(p.repo) ? installedVersion(configDir, p.repo) : undefined;
+  if (installed === pin.ref.slice(1)) items.push({ what: `egon ${pin.ref} for ${p.coreUser}`, state: 'keep' });
+  else {
+    items.push({
+      what: `egon ${pin.ref} for ${p.coreUser} (claude plugin marketplace add, install)`,
+      state: 'make',
+      apply: async () => {
+        const path = join(p.repo, SETTINGS);
+        const before = existsSync(path) ? readFileSync(path) : undefined;
+        for (const args of [
+          ['plugin', 'marketplace', 'add', `${pin.repo}@${pin.ref}`, '--scope', 'project'],
+          ['plugin', 'install', 'egon@egon', '--scope', 'project'],
+        ]) {
+          const r = await sys.runner(claude ?? 'claude', args, {
+            cwd: p.repo,
+            env: { PATH: sys.path, HOME: p.coreHome, DISABLE_AUTOUPDATER: '1' },
+            timeoutMs: 300_000,
+            asUser: { user: p.coreUser, sudo: ctx.config.bins.sudo },
+          });
+          if (r.code !== 0) throw new Failure(`claude ${args.join(' ')} as ${p.coreUser} failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ')}`);
+        }
+        // `marketplace add` writes the pin into the settings and may re-sort them (CLAUDE.md);
+        // put the committed bytes back, never through a link the core user may have placed.
+        const now = lstatSync(path, { throwIfNoEntry: false });
+        if (before !== undefined && now?.isFile() && !readFileSync(path).equals(before)) await writeSafely(sys, path, before, now.mode & 0o777, core);
+      },
+    });
+  }
+
+  // sudo (§2.5): checked with visudo before it is in place, and all of sudo's files after.
+  const rule = sudoersText(p);
+  if (existsSync(p.sudoers) && readFileSync(p.sudoers, 'utf8') === rule) items.push({ what: `${p.sudoers}: ${p.coreUser} may run anything as ${p.agentUser}, nothing else`, state: 'keep' });
+  else {
+    items.push({
+      what: `${p.sudoers}: ${p.coreUser} may run anything as ${p.agentUser}, nothing else`,
+      state: 'make',
+      apply: async () => {
+        // A name with a dot is one sudo's includedir skips: nothing half-written is ever read.
+        const tmp = join(sys.sudoersDir, `.egon-${p.project}.check`);
+        await writeSafely(sys, tmp, rule, 0o440, 'root:wheel');
+        try {
+          await sh(sys, 'visudo', ['-cf', tmp]);
+          renameSync(tmp, p.sudoers);
+        } finally {
+          rmSync(tmp, { force: true });
+        }
+        const all = await sys.runner('visudo', ['-c'], { env: { PATH: sys.path } });
+        if (all.code !== 0) {
+          rmSync(p.sudoers, { force: true });
+          throw new Failure(`visudo -c failed with ${p.sudoers}; removed it again: ${all.stderr.trim()}`);
+        }
+      },
+    });
+  }
+
+  // The LaunchDaemon (§2.6), written now and loaded only after the core's doctor passed.
+  const daemon = plistText(p, sys.path);
+  if (existsSync(p.plist) && readFileSync(p.plist, 'utf8') === daemon) items.push({ what: `${p.plist}`, state: 'keep' });
+  else {
+    items.push({
+      what: `${p.plist}: egon run as ${p.coreUser}, kept alive, logs in ${p.logs}`,
+      state: 'make',
+      apply: async () => {
+        if (await loaded(sys, p)) await sh(sys, 'launchctl', ['bootout', `system/${p.label}`]);
+        await writeSafely(sys, p.plist, daemon, 0o644, 'root:wheel');
+        await sh(sys, 'plutil', ['-lint', p.plist]);
+      },
+    });
+  }
+
+  const user = ctx.config.env['SUDO_USER'] ?? ctx.config.env['USER'] ?? '';
+  const secrets = SECRET_NAMES.map((n) => {
+    const path = join(p.secrets, SECRET_FILES[n]);
+    return { name: n, path, present: existsSync(path) && statSync(path).isFile(), how: secretHow(n, mine, { user, repo: repoName }) };
+  });
+  return { project: p, items, secrets };
+}
+
+export interface InstallResult {
+  readonly lines: string[];
+  readonly ok: boolean;
+}
+
+/** Makes what the plan says, in its order; then the secrets, the core's doctor and the daemon. */
+export async function applyInstall(ctx: Ctx, sys: HostSystem, plan: InstallPlan): Promise<InstallResult> {
+  const p = plan.project;
+  if (!p || plan.items.some((i) => i.state === 'refuse')) return { lines: [], ok: false };
+  const lines: string[] = [];
+  for (const item of plan.items) {
+    await item.apply?.();
+    if (item.state === 'make') lines.push(`made: ${item.what}`);
+  }
+  const missing = plan.secrets.filter((s) => !s.present);
+  if (missing.length > 0) {
+    lines.push(...missing.map((s) => `missing: ${s.path}; in your own terminal: ${s.how}`));
+    lines.push('The daemon is loaded once every secret is in place: then sudo egon host install --yes again.');
+    return { lines, ok: true };
+  }
+  // The core's doctor, as the core: only a project it passes runs.
+  const doctor = await sys.runner(join(p.root, 'bin', 'egon'), ['doctor'], {
+    cwd: p.repo,
+    env: { PATH: sys.path, HOME: p.coreHome, DISABLE_AUTOUPDATER: '1' },
+    timeoutMs: 600_000,
+    asUser: { user: p.coreUser, sudo: ctx.config.bins.sudo },
+  });
+  if (doctor.code !== 0) {
+    lines.push(`egon doctor as ${p.coreUser} found errors; the daemon is not loaded:`, doctor.stdout.trim(), doctor.stderr.trim());
+    lines.push('Fix them, then sudo egon host install --yes again.');
+    return { lines: lines.filter((l) => l !== ''), ok: false };
+  }
+  if (await loaded(sys, p)) lines.push(`keep: ${p.label} is loaded`);
+  else {
+    await sh(sys, 'launchctl', ['bootstrap', 'system', p.plist]);
+    lines.push(`loaded: ${p.label}; it runs egon run as ${p.coreUser} from now on, also after a restart`);
+  }
+  return { lines, ok: true };
+}
