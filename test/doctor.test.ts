@@ -1,9 +1,15 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig } from '../core/config.ts';
-import { codeownersGaps, doctor, formatChecks, type Check } from '../core/doctor.ts';
+import { main } from '../core/cli.ts';
+import { codeownersGaps, doctor, formatChecks, repairRunState, type Check } from '../core/doctor.ts';
+import { EXIT } from '../core/errors.ts';
+import { locateRepo, type Repo } from '../core/repo.ts';
+import { readHalt, setHalt } from '../core/runstate.ts';
+import { initialFrState, readFrState, updateFrState, writeFrState, type Status } from '../core/state.ts';
 import { LSREGISTER } from '../core/local-channel.ts';
 import { GitHub } from '../core/github/client.ts';
 import type { Fetch } from '../core/wrap/http.ts';
@@ -250,4 +256,140 @@ test('shortcut: the egon shim on PATH is fine; another egon on PATH is not it', 
   const o = await setup(t, { env: { PATH: `${other}:/usr/bin:/bin` } });
   const otherChecks = await doctor(o.ctx, { keychain: o.keychain, userSettings: o.userSettings, connect: o.connect });
   assert.equal(find(otherChecks, 'shortcut')[0]?.level, 'warn');
+});
+
+// --- doctor --fix (FR 0012) ----------------------------------------------------------------
+
+/** FR 0001 in progress with its worktree, as the core lays it out; then its folder taken away. */
+async function frInProgress(t: TestContext, status: Status = 'waiting_approval', options: Parameters<typeof setup>[1] = {}) {
+  const s = await setup(t, options);
+  const r: Repo = await locateRepo(s.ctx);
+  const git = (args: string[]) => s.repo.git.out(args, { cwd: s.repo.work });
+  const path = join(r.worktreesDir, '0001');
+  await git(['worktree', 'add', '--quiet', '-b', 'fr/0001', path, 'HEAD']);
+  writeFileSync(join(path, 'a.ts'), 'built\n');
+  await s.repo.git.out(['add', 'a.ts'], { cwd: path });
+  await s.repo.git.out(['commit', '--quiet', '-m', 'feat: a'], { cwd: path });
+  writeFrState(r, initialFrState({ id: '0001', base: 'main', baseSha: 'b', worktree: path, startedAt: '2026-12-03T09:00:00.000Z' }));
+  updateFrState(r, '0001', (x) => ({ ...x, status }), new Date('2026-12-03T10:00:00.000Z'));
+  const lose = async () => {
+    rmSync(path, { recursive: true, force: true });
+    await git(['worktree', 'prune']);
+  };
+  const checks = () => doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect });
+  return { ...s, r, git, path, lose, checks };
+}
+
+const branchAt = async (w: Awaited<ReturnType<typeof frInProgress>>) => w.repo.git.out(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: w.path });
+
+test('T1: an FR in progress without its worktree is an error naming --fix; --fix recreates it from the local branch', async (t) => {
+  const w = await frInProgress(t);
+  await w.lose();
+  const before = find(await w.checks(), 'run state').filter((c) => c.level === 'error');
+  assert.equal(before.length, 1);
+  assert.match(before[0]?.detail ?? '', /^FR 0001 \(waiting_approval\) has no worktree at /);
+  assert.equal(before[0]?.fix, 'egon doctor --fix recreates it from fr/0001');
+  assert.equal(existsSync(w.path), false, 'doctor alone changes nothing');
+  const lines = await repairRunState(w.ctx, w.r);
+  assert.deepEqual(lines, ['fixed: FR 0001: worktree .egon/worktrees/0001 again on fr/0001 (from the local branch)']);
+  assert.equal(await branchAt(w), 'fr/0001');
+  assert.ok(existsSync(join(w.path, 'a.ts')), 'the work of the branch is there');
+  assert.deepEqual(find(await w.checks(), 'run state').filter((c) => c.level === 'error'), []);
+});
+
+test('T2: only origin/fr/<id> left: --fix creates the local branch at its commit and the worktree on it', async (t) => {
+  const w = await frInProgress(t);
+  await w.git(['push', '--quiet', 'origin', 'fr/0001']);
+  await w.git(['fetch', '--quiet', 'origin']);
+  const remote = await w.git(['rev-parse', 'refs/remotes/origin/fr/0001']);
+  await w.lose();
+  await w.git(['branch', '-D', 'fr/0001']);
+  const lines = await repairRunState(w.ctx, w.r);
+  assert.deepEqual(lines, ['fixed: FR 0001: worktree .egon/worktrees/0001 again on fr/0001 (from origin/fr/0001)']);
+  assert.equal(await w.git(['rev-parse', 'refs/heads/fr/0001']), remote);
+  assert.equal(await branchAt(w), 'fr/0001');
+});
+
+test('T3: a folder in the way with only .DS_Store is replaced; one with a file of its own stays an error', async (t) => {
+  const w = await frInProgress(t);
+  await w.lose();
+  mkdirSync(w.path, { recursive: true });
+  writeFileSync(join(w.path, '.DS_Store'), 'finder');
+  assert.match((await repairRunState(w.ctx, w.r))[0] ?? '', /^fixed: FR 0001/);
+  assert.equal(await branchAt(w), 'fr/0001');
+
+  const v = await frInProgress(t);
+  await v.lose();
+  mkdirSync(v.path, { recursive: true });
+  writeFileSync(join(v.path, 'notes.txt'), 'mine');
+  const error = find(await v.checks(), 'run state').find((c) => c.level === 'error');
+  assert.match(error?.detail ?? '', /is no worktree of git, but holds files: notes\.txt/);
+  assert.deepEqual(await repairRunState(v.ctx, v.r), [`not fixed: FR 0001: ${error?.detail.replace(/^FR 0001 \(waiting_approval\): /, '')}`]);
+  assert.equal(readFileSync(join(v.path, 'notes.txt'), 'utf8'), 'mine');
+});
+
+test('T4: no branch fr/<id> anywhere: nothing changes, the error stays with the reason', async (t) => {
+  const w = await frInProgress(t);
+  await w.lose();
+  await w.git(['branch', '-D', 'fr/0001']);
+  const error = find(await w.checks(), 'run state').find((c) => c.level === 'error');
+  assert.match(error?.detail ?? '', /has no worktree at .* and no branch fr\/0001, here or on origin/);
+  assert.deepEqual(await repairRunState(w.ctx, w.r), [`not fixed: FR 0001: no branch fr/0001, here or on origin, to recreate the worktree from`]);
+  assert.equal(existsSync(w.path), false);
+  assert.equal(find(await w.checks(), 'run state').filter((c) => c.level === 'error').length, 1);
+});
+
+test('T5: --fix appends the missing exclude entries, once', async (t) => {
+  const s = await setup(t, { exclude: false });
+  const r = await locateRepo(s.ctx);
+  const exclude = join(r.commonDir, 'info', 'exclude');
+  const lines = await repairRunState(s.ctx, r);
+  assert.deepEqual(lines, [`fixed: ${exclude}: added .egon/, .claude/egon.local.md`]);
+  const after = readFileSync(exclude, 'utf8');
+  assert.deepEqual(after.split('\n').filter((l) => l === '.egon/' || l === '.claude/egon.local.md'), ['.egon/', '.claude/egon.local.md']);
+  assert.deepEqual(await repairRunState(s.ctx, r), []);
+  assert.equal(readFileSync(exclude, 'utf8'), after);
+});
+
+test('T6: a halt and a Failed FR stay as they are, and stay reported', async (t) => {
+  const w = await frInProgress(t, 'failed');
+  setHalt(w.r, { fr: '0001', reason: 'post_merge red', at: '2026-12-03T10:00:00.000Z' });
+  assert.deepEqual(await repairRunState(w.ctx, w.r), []);
+  assert.ok(readHalt(w.r));
+  assert.equal(readFrState(w.r, '0001')?.status, 'failed');
+  const details = find(await w.checks(), 'run state').map((c) => c.detail).join('\n');
+  assert.match(details, /the queue is halted: post_merge red/);
+  assert.match(details, /FR 0001 is Failed/);
+});
+
+test('T7: doctor --fix is refused inside a session; doctor itself is a reading command', async (t) => {
+  const w = await frInProgress(t, 'waiting_approval', { env: { EGON_SESSION: 'build' } });
+  await w.lose();
+  assert.equal(await main(['doctor', '--fix'], w.ctx), EXIT.refused);
+  assert.match(w.ctx.captured.stderr.join('\n'), /egon doctor: --fix is refused inside a session \(build\)/);
+  assert.equal(existsSync(w.path), false);
+  const { commands } = await import('../core/cli.ts');
+  assert.equal(commands.find((c) => c.name === 'doctor')?.writes, false);
+});
+
+test('T8: doctor --fix is refused while a living process holds the lock, and changes nothing', async (t) => {
+  const w = await frInProgress(t);
+  await w.lose();
+  mkdirSync(w.r.stateDir, { recursive: true });
+  writeFileSync(join(w.r.stateDir, 'lock'), JSON.stringify({ pid: process.ppid, host: hostname(), command: 'run', since: '2026-12-03T09:00:00.000Z' }));
+  assert.equal(await main(['doctor', '--fix'], w.ctx), EXIT.refused);
+  assert.match(w.ctx.captured.stderr.join('\n'), /another egon process holds this repository: 'run'/);
+  assert.equal(existsSync(w.path), false);
+});
+
+test('T9: what egon cleanup would remove is a warning naming it; --fix does not remove it', async (t) => {
+  const s = await setup(t);
+  const r = await locateRepo(s.ctx);
+  mkdirSync(join(r.worktreesDir, '0005'), { recursive: true });
+  writeFileSync(join(r.worktreesDir, '0005', '.DS_Store'), 'finder');
+  const warning = find(await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect }), 'run state').find((c) => c.level === 'warn');
+  assert.equal(warning?.detail, 'egon cleanup would remove 1 item(s) that finished FRs left behind');
+  assert.equal(warning?.fix, 'egon cleanup lists them; egon cleanup --yes removes them');
+  await repairRunState(s.ctx, r);
+  assert.ok(existsSync(join(r.worktreesDir, '0005', '.DS_Store')));
 });
