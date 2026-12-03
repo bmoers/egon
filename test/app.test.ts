@@ -8,7 +8,7 @@ import { main } from '../core/cli.ts';
 import { appKeyCommand } from '../core/commands/app-key.ts';
 import { doctor } from '../core/doctor.ts';
 import { EXIT, UsageError } from '../core/errors.ts';
-import { appFormUrl, appJwt, GitHubApp, keyFingerprint, missingPermissions, privateKey } from '../core/github/app.ts';
+import { appFormUrl, appJwt, GitHubApp, keyFingerprint, missingPermissions, privateKey, readAppKey } from '../core/github/app.ts';
 import { GitHub } from '../core/github/client.ts';
 import { tokenSource } from '../core/github/identity.ts';
 import { parseLocal } from '../core/local.ts';
@@ -18,6 +18,7 @@ import type { Fetch } from '../core/wrap/http.ts';
 import { fakeRunner, result, tempDir, testCtx, type Call } from './helpers/ctx.ts';
 import { FakeGitHub } from './helpers/fake-github.ts';
 import { profileText } from './helpers/fr.ts';
+import { secretFile, secretsDir } from './helpers/secret.ts';
 import { makeRepo } from './helpers/repo.ts';
 
 const { privateKey: KEY, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -159,7 +160,7 @@ test('identity app: the installation token goes to gh as GH_TOKEN; without app s
   assert.equal(fake.calls.at(-1)?.token, 'ghs_token1');
   assert.ok(!fake.calls.some((c) => c.args.join(' ').includes('ghs_')), 'the token is in no argument of gh');
   assert.equal(typeof source, 'function');
-  assert.throws(() => tokenSource(ctx, profile, parseLocal('---\n---\n'), { owner: 'o', name: 'r' }), /identity: app needs app_id and app_key: keychain/);
+  assert.throws(() => tokenSource(ctx, profile, parseLocal('---\n---\n'), { owner: 'o', name: 'r' }), /identity: app needs app_id and app_key \(keychain or file:<absolute path>\)/);
   assert.throws(() => tokenSource(ctx, profile, parseLocal('---\noperation: autonomous\n---\n'), { owner: 'o', name: 'r' }), /comes with Phase 3/);
   assert.equal(await tokenSource(ctx, parseProfile(profileText('')), parseLocal('---\n---\n'), { owner: 'o', name: 'r' })(), undefined, 'identity user: the gh login');
 });
@@ -185,6 +186,39 @@ test('doctor with identity app: the app, its installation, the token permissions
   assert.match(checks[1]?.detail ?? '', /installed on o\/r; token with contents: write/);
   assert.match(checks[2]?.detail ?? '', /CI logs are not readable \(HTTP 403\)/);
   assert.ok(!JSON.stringify(checks).includes('ghs_'), 'the token is never shown');
+});
+
+test('the app key in a file: the PEM read there and named by doctor, the Keychain not asked', async (t) => {
+  const path = secretFile(secretsDir(t), 'app.pem', PEM);
+  const kc = memoryKeychain();
+  assert.equal(keyFingerprint(await readAppKey(kc.keychain, { id: '42', key: { kind: 'file', path } })), keyFingerprint(privateKey(PEM)));
+
+  const repo = await makeRepo(t);
+  repo.write({ '.claude/egon.md': profileText('identity: app\nmerge: manual'), '.github/CODEOWNERS': '.claude/ @o\nCLAUDE.md @o\nAGENTS.md @o\n.mcp.json @o\n' });
+  await repo.commit('docs: profile');
+  await repo.push();
+  mkdirSync(join(repo.work, '.claude'), { recursive: true });
+  writeFileSync(join(repo.work, '.claude', 'egon.local.md'), `---\napp_id: "42"\napp_key: file:${path}\nclaude_token: keychain\nclaude_token_created: 2026-12-01\n---\n`);
+  await kc.keychain.write('egon-claude-token', 'boris', 'c2stYW50');
+  const gh = fakeRunner(async (call) => (call.args[0] === '--version' ? result('gh version 2\n') : result('')));
+  const ctx = testCtx({ cwd: repo.work, env: { ...repo.env, USER: 'boris' }, gh: gh.runner, claude: fakeRunner(async () => result('2.1.333\n')).runner, http: fakeApi().http, now: NOW });
+  const checks = (await doctor(ctx, { keychain: kc.keychain, userSettings: join(tempDir(t), 'none.json'), repoName: { owner: 'o', name: 'r' } })).filter((c) => c.area === 'github app');
+  assert.equal(checks[0]?.level, 'ok');
+  assert.ok(checks[0]?.detail.includes(`the key in ${path} has the fingerprint ${keyFingerprint(privateKey(PEM))}`), checks[0]?.detail);
+  assert.ok(!kc.calls.some((c) => c.args.includes('egon-github-app-key')), 'the Keychain is not asked for the key');
+});
+
+test('app-key import refuses when app_key names a file: the key goes there, not into the Keychain', async (t) => {
+  const path = secretFile(secretsDir(t), 'app.pem', PEM);
+  const repo = await repoWith(t, `---\napp_id: "42"\napp_key: file:${path}\n---\n`);
+  const file = join(tempDir(t), 'key.pem');
+  writeFileSync(file, PEM);
+  const kc = memoryKeychain();
+  const ctx = testCtx({ cwd: repo.work, env: repo.env, http: fakeApi().http, now: NOW });
+  assert.equal(await main(['app-key', 'import', file], ctx, [appKeyCommand(async () => false, () => kc.keychain)]), EXIT.usage);
+  assert.ok(ctx.captured.stderr.join('\n').includes(`app_key names the file ${path}`), ctx.captured.stderr.join('\n'));
+  assert.deepEqual(kc.calls, [], 'nothing went into the Keychain');
+  assert.ok(existsSync(file));
 });
 
 test('the key fingerprint is the one GitHub documents: openssl rsa -pubout -outform DER | openssl sha256 -binary | openssl base64', (t) => {

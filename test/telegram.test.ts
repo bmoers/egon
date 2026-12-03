@@ -1,18 +1,20 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { awaitAnswer, questionId, type AskedQuestion, type Channel, type ChannelAnswer } from '../core/channels.ts';
 import { MESSAGES } from '../core/i18n.ts';
 import { parseLocal } from '../core/local.ts';
 import { locateRepo } from '../core/repo.ts';
-import { BotApi, TelegramChannel, type TgUpdate } from '../core/telegram.ts';
+import { KEYCHAIN } from '../core/secret.ts';
+import { BotApi, openTelegram, TelegramChannel, type TgUpdate } from '../core/telegram.ts';
 import { Http, type Fetch } from '../core/wrap/http.ts';
 import { fakeRunner, result, testCtx } from './helpers/ctx.ts';
 import { telegramCommand } from '../core/commands/telegram.ts';
 import { EXIT } from '../core/errors.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
 import { makeRepo } from './helpers/repo.ts';
+import { secretFile, secretsDir } from './helpers/secret.ts';
 
 const TOKEN = '123456789:AAAbbbCCCdddEEEfffGGGhhhIIIjjjKKKlll';
 const USER = '4242';
@@ -250,7 +252,7 @@ test('awaitAnswer: a failed send is tried again, the message reference goes with
 
 test('local settings: channels.telegram needs the numeric user ID as a string; the bot name is optional', () => {
   const ok = parseLocal('---\nchannels:\n  telegram:\n    user_id: "4242"\n    bot: "@sandbox_bot"\n---\n');
-  assert.deepEqual(ok.telegram, { userId: '4242', bot: 'sandbox_bot' });
+  assert.deepEqual(ok.telegram, { userId: '4242', bot: 'sandbox_bot', token: { kind: 'keychain' } });
   assert.throws(() => parseLocal('---\nchannels:\n  telegram:\n    user_id: "me"\n---\n'), /channels\.telegram\.user_id must be the numeric Telegram user ID/);
 });
 
@@ -276,6 +278,29 @@ test('telegram link: names who sent /start in a private chat, with the user ID, 
   assert.ok(!out.includes(TOKEN));
   assert.deepEqual(s.bot.offsets, [0], 'read without confirming');
   assert.deepEqual(reads[0], ['find-generic-password', '-a', 'o/r', '-s', 'egon-telegram-token', '-w']);
+});
+
+test('telegram link with the token in a file: read there before user_id is known; the lines to copy name it', async (t) => {
+  const s = await setup(t);
+  await s.ctx.git.out(['remote', 'set-url', 'origin', 'https://github.com/o/r.git'], { cwd: s.r.main });
+  const path = secretFile(secretsDir(t), 'telegram', `${TOKEN}\n`);
+  mkdirSync(join(s.r.main, '.claude'), { recursive: true });
+  writeFileSync(join(s.r.main, '.claude', 'egon.local.md'), `---\nchannels:\n  telegram:\n    token: file:${path}\n---\n`);
+  s.bot.updates = [{ update_id: 1, message: { message_id: 1, from: { id: 4242, first_name: 'Bo' }, chat: private_, text: '/start' } }];
+  const { runner, calls } = fakeRunner(async () => result('', 44));
+  assert.equal(await telegramCommand(() => new Keychain({}, runner)).run(s.ctx, ['link']), EXIT.ok);
+  const out = s.ctx.captured.stdout.join('\n');
+  assert.ok(out.includes(`bot @sandbox_bot of o/r (token in ${path}, not shown)`), out);
+  assert.ok(out.includes(`    user_id: "4242"\n    bot: sandbox_bot\n    token: file:${path}`), out);
+  assert.ok(!out.includes(TOKEN));
+  assert.deepEqual(calls, [], 'the Keychain is not asked');
+});
+
+test('the channel without user_id: refused before anything is sent, with the command that finds it', async (t) => {
+  const s = await setup(t);
+  const keychain = new Keychain({}, fakeRunner(async () => result(`${TOKEN}\n`)).runner);
+  await assert.rejects(openTelegram(s.ctx, s.r, { token: KEYCHAIN }, MESSAGES.de, keychain), /channels\.telegram has no user_id; egon telegram link shows it/);
+  assert.deepEqual(s.bot.sent, []);
 });
 
 test('a button press too old to confirm: the answer counts, and "received" goes as a plain message', async (t) => {
