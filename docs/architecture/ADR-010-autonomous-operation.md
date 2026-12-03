@@ -92,6 +92,13 @@ without the app and Telegram, while a home under `/Users` is open to others, and
 `claude` is not on the daemon's PATH (`/opt/homebrew/bin` first). `doctor` warns when an attended
 checkout polls the bot an autonomous project of the same repository polls too.
 
+`/egon:setup` guides through it (Boris, 2026-12-03): it asks first whether egon runs attended or
+autonomously, and `egon doctor --autonomous` names in the person's checkout, without sudo, what
+`install` would refuse (the same list, from one function) and how far the project is. The skill
+runs no `sudo` and no `egon host` command but `list`; the person runs the rest in their own
+terminal. The project takes the Telegram bot of the checkout: one bot per repository and machine,
+whoever runs it, never both at once.
+
 ### 2.3 Secrets as files
 
 The core user has no unlocked Keychain under launchd (ADR-006 §2.4). In

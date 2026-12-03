@@ -121,7 +121,9 @@ terminal, `egon watch` follows a session step by step, and `egon status` shows w
 ## Run on its own (autonomous)
 
 On a Mac that runs egon for a project without a person at the keyboard (ADR-010), in your own
-checkout, with the GitHub App and Telegram set up attended first:
+checkout, with the GitHub App and Telegram set up attended first. `/egon:setup` guides through it
+when you choose the autonomous way, and `egon doctor --autonomous` names, without sudo, what
+`install` would refuse:
 
 ```sh
 sudo "$(command -v egon)" host install
