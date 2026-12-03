@@ -75,11 +75,22 @@ and the core user would hold the secrets of every project.
 - **`egon host`**, run by a person with `sudo` in a terminal, because it needs root. The skills
   show the command; no session ever runs it.
 
-| Command                  | Does                                                                                                                                                                                                                                                                                                                                  |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sudo egon host install` | for the repository it is run in: the two users, the group, `/var/egon/<project>/` (the core's repository, `work/` for the agent's clones, `secrets/` with mode 0700 for the core user, `logs/`, the users' homes), the sudoers file, the LaunchDaemon; then the core user's `egon doctor`. Idempotent: what exists and is right stays |
-| `egon host list`         | every egon project on this Mac: users, daemon loaded or not, last run, pin                                                                                                                                                                                                                                                            |
-| `sudo egon host absent`  | stops and removes the LaunchDaemon, the sudoers file, both users with their processes, the group and `/var/egon/<project>/`, after a list of what goes and a confirmation; unpushed work in the repository and the clones is named first                                                                                              |
+| Command                                     | Does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sudo egon host install [--yes]`            | for the repository it is run in: the two users, the group, `/var/egon/<project>/` (the core's repository, `work/` for the agent's clones, `secrets/` with mode 0700 for the core user, `logs/`, the users' homes, `bin/egon` owned by root), the core's `egon.local.md`, the plugin at the pin for the core user, the sudoers file, the LaunchDaemon; it loads the daemon only once every secret is in place and the core user's `egon doctor` passes. Idempotent: what exists and is right stays |
+| `egon host list`                            | every egon project on this Mac: users, daemon loaded or not; with sudo also the installed version and the last event                                                                                                                                                                                                                                                                                                                                                                              |
+| `sudo egon host absent [<project>] [--yes]` | stops and removes the LaunchDaemon, the sudoers file, both users with their processes, the group and `/var/egon/<project>/`, after a list of what goes and a confirmation; unpushed work in the repository and the clones is named first                                                                                                                                                                                                                                                          |
+| `sudo egon host do <command>`               | runs a command of egon as the project's core user, in its repository; a command that writes (`resume`, `update`, `cleanup`) stops the daemon first, which holds the run's lock, and starts it again after; `run` and `watch` are the daemon's                                                                                                                                                                                                                                                     |
+| `sudo egon host secret <name>`              | puts `claude-token`, `app-key` or `telegram-token` from stdin into its file in `secrets/` (0600, the core user's); the value is never an argument                                                                                                                                                                                                                                                                                                                                                 |
+
+As built (Boris, 2026-12-03): `install` and `absent` list first and act only with `--yes`, as
+`egon cleanup` does. The core's repository is a clone of the person's checkout at its
+`origin/<base>`, with `origin` then on GitHub and the person's git identity; the core's
+`egon.local.md` comes from the person's (`operation: autonomous`, the three secrets as `file:`
+in `secrets/`, the app, Telegram with its `user_id` and `bot`, no local page). `install` refuses
+without the app and Telegram, while a home under `/Users` is open to others, and while `node` or
+`claude` is not on the daemon's PATH (`/opt/homebrew/bin` first). `doctor` warns when an attended
+checkout polls the bot an autonomous project of the same repository polls too.
 
 ### 2.3 Secrets as files
 
@@ -93,8 +104,8 @@ the folder, opens the file without following one and checks it on the open descr
 use files too; the Keychain stays its default (Boris, 2026-12-03). ACLs are not checked (Node
 cannot read them): `egon host install` makes `secrets/` without one, and `chmod -N` removes
 one. `egon host install` creates `secrets/` and says which file goes where; the person
-copies the app's key there (the same key as the machine's other projects: one key per machine,
-ADR-006 §2.4) and stores the Claude token from `claude setup-token`. The agent user can read none
+pipes each value into `sudo egon host secret <name>` (from the Keychain, or the app's key file:
+the same key as the machine's other projects, one key per machine, ADR-006 §2.4). The agent user can read none
 of them (checked, D2; `doctor` checks it by trying, as the agent).
 
 ### 2.4 The agent's own clones, no shared repository
@@ -193,6 +204,11 @@ own directory under `.git/worktrees/`. Hence:
 - `operation: autonomous` in the core's `egon.local.md`: at least one channel besides the
   terminal (ADR-008), in practice `telegram`; no local page, no macOS notifications; `run` opens
   no browser.
+- As built (Boris, 2026-12-03): with `operation: autonomous` the run always watches and never
+  ends on its own. A refusal (a halt, an FR on `Failed`, a pin the running version is not) and an
+  end are said once and looked at again every two minutes, instead of a new start and the same
+  notice every five minutes. `sudo egon host do resume` stops the daemon, resumes, and starts
+  it again.
 
 ### 2.7 Binaries and the people's homes
 

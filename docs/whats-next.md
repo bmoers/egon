@@ -57,6 +57,11 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   finalizes and pushes, and takes a session's commits after it. With `operation: autonomous`
   they run as the project's agent user through `sudo -n`, and whatever they started ends after
   each; `doctor` proves the agent reads none of the secret files.
+- **Autonomous projects** (ADR-010 §2.2, §2.6): `sudo egon host install` sets one up for the
+  repository it is run in (two hidden users, `/var/egon/<project>/`, sudoers, a LaunchDaemon),
+  `sudo egon host secret` takes each secret from stdin, `egon host list` shows the projects,
+  `sudo egon host do <command>` runs a command as the core user, and `sudo egon host absent`
+  removes a project again. An autonomous run waits out a halt or a failed FR instead of ending.
 - **Watching** (ADR-002 §2.3, v0.1.3): where nothing is left to do, or an FR waits for an
   approval or a merge, `run` waits and looks at GitHub every two minutes instead of ending; it
   ends on a halt, on `Failed` and with Ctrl-C. `watch: false` or `egon run --once` end it. An
@@ -137,9 +142,9 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
 ### Not yet
 
 - **macOS only:** the Keychain and the notifications are macOS; no Linux, no Docker image.
-- **Autonomous not set up yet:** the core runs sessions and profile commands as the agent user
-  (`operation: autonomous`), but `egon host`, the LaunchDaemon and `/egon:setup` for it are
-  phase 3, steps 3 and 4, and it has not run live.
+- **Autonomous not run live yet:** `egon host` sets a project up and the core runs it as the
+  agent user, but `/egon:setup` for it is phase 3, step 4, and no project has run under launchd
+  yet.
 - `test_env` is `none` only; `local`, `remote`, `up`, `down`, `env_url` and `uat` are refused.
   The paths `builds` and `reviews` are `off` only.
 - No FRs written by egon itself (ADR-009 is not written), no design session (ADR-007 is
@@ -250,7 +255,7 @@ clones of its own and the core fetches from them. People's homes must be closed 
 1. Secrets as `file:<path>` (built 2026-12-03, also usable attended).
 2. Sessions and profile commands under the agent user, in clones of its own (built
    2026-12-03; attended operation works in clones too, as its own user).
-3. `egon host` and the LaunchDaemon.
+3. `egon host` and the LaunchDaemon (built 2026-12-03; not yet run with `sudo` on a Mac).
 4. `/egon:setup` for the autonomous way.
 5. A live run with the sandbox on the owner's Mac, then the Mac mini.
 

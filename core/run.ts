@@ -222,14 +222,30 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
   clearWatch(repo);
   if (lockTakenOver) await notify({ event: 'info', line: m.lockTakenOver(lockTakenOver), next: m.nothingToDo });
 
-  const refusal = runRefusal(repo);
-  if (refusal) {
-    await notify({ event: readHalt(repo) ? 'halted' : 'failed', line: refusal.split('\n')[0] ?? refusal, next: m.seeStatus });
-    return { end: 'refused', message: refusal };
-  }
-
   // egon.local.md is read once, here (ADR-004 §2.3).
   const local = loadLocal(repo);
+  // Autonomous, launchd starts a run that ended again five minutes later, and each start would
+  // say the same again: a refusal or an end is waited out instead, said once, and looked at
+  // again like watching (ADR-010 §2.6). `egon host do resume` stops the daemon for the person.
+  const autonomous = local.settings.operation === 'autonomous';
+  const pause = async (end: RunEnd, message: string) => {
+    const since = ctx.now();
+    setWatch(repo, { since: since.toISOString(), next: new Date(since.getTime() + deps.watchSeconds * 1000).toISOString(), end, message });
+    quiet.pause();
+    if (deps.look) await deps.look.pause(deps.watchSeconds * 1000, deps.sleep);
+    else await deps.sleep(deps.watchSeconds * 1000);
+    clearWatch(repo);
+  };
+
+  for (;;) {
+    const refusal = runRefusal(repo);
+    if (!refusal) break;
+    await notify({ event: readHalt(repo) ? 'halted' : 'failed', line: refusal.split('\n')[0] ?? refusal, next: m.seeStatus });
+    if (!autonomous || deps.once) return { end: 'refused', message: refusal };
+    await pause('refused', refusal);
+    if (deps.stopWatching?.()) return { end: 'refused', message: refusal };
+  }
+
   const start: RunStart = {
     local: local.settings,
     localHash: local.hash,
@@ -244,17 +260,12 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
   const { profile } = await loadBaseProfile(ctx, repo);
   // Watching (ADR-002 §2.3): where the run would end with nothing to do now, it waits and looks
   // again; undefined means go on, a result means end.
-  const watching = !deps.once && start.local.watch;
+  // Autonomous always watches: an end would only make launchd start it again.
+  const watching = !deps.once && (start.local.watch || autonomous);
   const run: Run = { notify, ctx, repo, deps, start, gh: await deps.connect(profile), watching };
   const settle = async (end: RunEnd, message: string): Promise<RunResult | undefined> => {
-    if (!watching || !WATCHED.has(end)) return { end, message };
-    const since = ctx.now();
-    const next = new Date(since.getTime() + deps.watchSeconds * 1000);
-    setWatch(repo, { since: since.toISOString(), next: next.toISOString(), end, message });
-    quiet.pause();
-    if (deps.look) await deps.look.pause(deps.watchSeconds * 1000, deps.sleep);
-    else await deps.sleep(deps.watchSeconds * 1000);
-    clearWatch(repo);
+    if (!watching || (!WATCHED.has(end) && !autonomous)) return { end, message };
+    await pause(end, message);
     return deps.stopWatching?.() ? { end, message } : undefined;
   };
 
@@ -265,7 +276,9 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     const pinned = await pinRefusal(ctx, repo, base.base, deps);
     if (pinned) {
       await notify({ event: 'failed', line: pinned, next: m.updateThenRun });
-      return { end: 'refused', message: pinned };
+      const ended = autonomous ? await settle('refused', pinned) : { end: 'refused' as const, message: pinned };
+      if (ended) return ended;
+      continue;
     }
 
     // The open FR first (ADR-002 §2.3: one at a time): a branch on origin, a blocking PR, or
@@ -289,7 +302,11 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     }
 
     const halt = readHalt(repo);
-    if (halt) return { end: 'halted', message: halt.reason };
+    if (halt) {
+      const ended = autonomous ? await settle('halted', halt.reason) : { end: 'halted' as const, message: halt.reason };
+      if (ended) return ended;
+      continue;
+    }
 
     const set = await loadFrSet(ctx, repo, ref, base);
     const view = queueView(set, await remoteFrBranches(ctx, repo));

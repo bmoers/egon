@@ -1,0 +1,401 @@
+// egon host (ADR-010 §2.2): install, list, absent, do and secret against a stand-in for macOS.
+// dscl keeps its directory in memory, launchctl its loaded jobs; the folders, the core's
+// repository, the sudoers file and the plist are real files below the test's own root.
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { main } from '../core/cli.ts';
+import { hostCommand } from '../core/commands/host.ts';
+import { frBranches } from '../core/host/absent.ts';
+import { EXIT } from '../core/errors.ts';
+import { parseLocal } from '../core/local.ts';
+import type { HostSystem } from '../core/host/system.ts';
+import type { RunOptions } from '../core/wrap/proc.ts';
+import { result, testCtx } from './helpers/ctx.ts';
+import { profileText } from './helpers/fr.ts';
+import { makeRepo } from './helpers/repo.ts';
+
+const PIN = '{\n  "extraKnownMarketplaces": { "egon": { "source": { "source": "github", "repo": "bmoers/egon", "ref": "v0.9.0" } } },\n  "enabledPlugins": { "egon@egon": true }\n}\n';
+const MINE = [
+  '---',
+  'operation: attended',
+  'language: de',
+  'claude_token: keychain',
+  'claude_token_created: 2026-12-01',
+  'app_id: "6011685"',
+  'app_key: keychain',
+  'channels:',
+  '  local:',
+  '    notify: "off"',
+  '  telegram:',
+  '    user_id: "9166362226"',
+  '    bot: egon_codes_bot',
+  '---',
+  '',
+].join('\n');
+
+interface Call {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly options: RunOptions;
+}
+
+/** macOS as `egon host` sees it, in memory. */
+class FakeMac {
+  readonly users = new Map<string, Map<string, string>>([
+    ['root', new Map([['UniqueID', '0']])],
+    ['taken', new Map([['UniqueID', '450']])],
+  ]);
+  readonly groups = new Map<string, Map<string, string>>([['wheel', new Map([['PrimaryGroupID', '0']])]]);
+  readonly loaded = new Set<string>();
+  readonly calls: Call[] = [];
+  doctorCode = 0;
+
+  readonly coreHomeOf: (user: string) => string | undefined;
+
+  constructor(coreHomeOf: (user: string) => string | undefined) {
+    this.coreHomeOf = coreHomeOf;
+  }
+
+  runner = async (command: string, args: readonly string[], options: RunOptions = {}) => {
+    this.calls.push({ command, args, options });
+    const kind = (path: string) => (path.startsWith('/Users/') ? this.users : this.groups);
+    if (command === 'dscl') {
+      const [, verb, path = '', key, value] = args;
+      const name = path.split('/')[2] ?? '';
+      if (verb === '-list') {
+        const map = path === '/Users' ? this.users : this.groups;
+        return result([...map].filter(([, a]) => a.has(key ?? '')).map(([n, a]) => `${n}    ${a.get(key ?? '')}`).join('\n'));
+      }
+      if (verb === '-create') {
+        const map = kind(path);
+        if (!map.has(name)) map.set(name, new Map());
+        if (key !== undefined) map.get(name)?.set(key, value ?? '');
+        return result();
+      }
+      if (verb === '-read') return result(`${key}: ${kind(path).get(name)?.get(key ?? '') ?? ''}\n`);
+      if (verb === '-delete') return result('', kind(path).delete(name) ? 0 : 1);
+    }
+    if (command === 'launchctl') {
+      const [verb, a, b] = args;
+      if (verb === 'print') return result('', this.loaded.has(a ?? '') ? 0 : 113);
+      if (verb === 'bootstrap') {
+        const label = (b ?? '').split('/').pop()?.replace(/\.plist$/, '') ?? '';
+        this.loaded.add(`system/${label}`);
+        return result();
+      }
+      if (verb === 'bootout') return result('', this.loaded.delete(a ?? '') ? 0 : 3);
+    }
+    if (command.endsWith('/bin/egon')) {
+      // The core's own egon, through sudo: doctor, or a command for `host do`.
+      return result(`egon ${args.join(' ')} as ${options.asUser?.user}\n`, args[0] === 'doctor' ? this.doctorCode : 0);
+    }
+    if (command.endsWith('/claude') && args[1] === 'install') {
+      // What Claude Code records for the project's install.
+      const home = this.coreHomeOf(options.asUser?.user ?? '');
+      if (home) {
+        mkdirSync(join(home, '.claude', 'plugins'), { recursive: true });
+        writeFileSync(join(home, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'egon@egon': [{ scope: 'project', projectPath: options.cwd, version: '0.9.0' }] } }));
+      }
+      return result();
+    }
+    if (command.endsWith('/claude') && args[1] === 'marketplace') {
+      // marketplace add re-sorts the project's settings (CLAUDE.md): install puts them back.
+      writeFileSync(join(options.cwd ?? '', '.claude', 'settings.json'), '{"enabledPlugins":{}}\n');
+      return result();
+    }
+    // chown, visudo, plutil, dscacheutil, dseditgroup, pkill: recorded, fine.
+    return result();
+  };
+
+  ran(command: string): Call[] {
+    return this.calls.filter((c) => c.command === command || c.command.endsWith(`/${command}`));
+  }
+}
+
+async function world(t: TestContext, mine = MINE) {
+  const repo = await makeRepo(t);
+  repo.write({ '.claude/egon.md': profileText('base: main'), '.claude/settings.json': PIN });
+  await repo.commit('chore: profile and pin');
+  await repo.push();
+  await repo.git.out(['fetch', '--quiet', 'origin'], { cwd: repo.work });
+  mkdirSync(join(repo.work, '.claude'), { recursive: true });
+  writeFileSync(join(repo.work, '.claude', 'egon.local.md'), mine);
+  // The person's checkout of a GitHub repository; install reads only what it has locally.
+  await repo.git.out(['remote', 'set-url', 'origin', 'https://github.com/o/r.git'], { cwd: repo.work });
+
+  const root = join(repo.root, 'sys');
+  const bin = join(root, 'opt-bin');
+  const users = join(root, 'Users');
+  for (const dir of [bin, users, join(root, 'LaunchDaemons'), join(root, 'sudoers.d'), join(users, 'bo')]) mkdirSync(dir, { recursive: true });
+  chmodSync(join(users, 'bo'), 0o750);
+  for (const tool of ['node', 'claude']) writeFileSync(join(bin, tool), '#!/bin/sh\n', { mode: 0o755 });
+  const hostRoot = join(repo.root, 'host');
+  const mac = new FakeMac((user) => (user === '_egon_o-r' ? join(hostRoot, 'o-r', 'home', 'core') : undefined));
+  let uid = 0;
+  const system: HostSystem = { runner: mac.runner, launchDaemons: join(root, 'LaunchDaemons'), sudoersDir: join(root, 'sudoers.d'), usersDir: users, path: `${bin}:/usr/bin:/bin`, uid: () => uid };
+  let stdin = Buffer.from('');
+  let tty = false;
+  const command = hostCommand({ system, stdin: () => stdin, stdinIsTTY: () => tty });
+  const host = async (...args: string[]) => {
+    const ctx = testCtx({ cwd: repo.work, env: { ...repo.env, SUDO_USER: 'bo' } });
+    Object.assign(ctx.config, { hostRoot });
+    const code = await command.run(ctx, args).catch(async (e: unknown) => {
+      // As the command line would: a refusal by exception is a usage error with its message.
+      ctx.captured.stderr.push((e as Error).message);
+      return EXIT.usage;
+    });
+    return { code, out: ctx.captured.stdout.join('\n'), err: ctx.captured.stderr.join('\n') };
+  };
+  const p = join(hostRoot, 'o-r');
+  return {
+    repo,
+    mac,
+    system,
+    host,
+    p,
+    hostRoot,
+    users,
+    setUid: (n: number) => (uid = n),
+    setStdin: (text: string, isTty = false) => ((stdin = Buffer.from(text)), (tty = isTty)),
+  };
+}
+
+test('install lists first and changes nothing without --yes; it says which secrets go where', async (t) => {
+  const w = await world(t);
+  w.setUid(501);
+  // Only root sees into /var/egon/<project>/: the list too needs sudo.
+  assert.match((await w.host('install')).err, /run it with sudo/);
+  w.setUid(0);
+  const r = await w.host('install');
+  assert.equal(r.code, EXIT.ok, r.err);
+  assert.match(r.out, /^would make: group _egon_o-r \(ID 451\)$/m);
+  assert.match(r.out, /^would make: user _egon_o-r_agent, hidden, no login \(ID 452\)$/m);
+  assert.match(r.out, /^would make: .*\/host\/o-r\/repo, the core's repository: a clone of .* at origin\/main, origin https:\/\/github\.com\/o\/r\.git$/m);
+  assert.match(r.out, /^missing: .*\/secrets\/claude-token; after install, in your own terminal: security find-generic-password -s egon-claude-token -a "bo" -w \| sudo "\$\(command -v egon\)" host secret claude-token$/m);
+  assert.match(r.out, /security find-generic-password -s egon-github-app-key -a "6011685" -w \| base64 -D \| sudo .* host secret app-key/);
+  assert.match(r.out, /-s egon-telegram-token -a "o\/r" -w \| sudo .* host secret telegram-token/);
+  assert.equal(w.mac.ran('dscl').filter((c) => c.args[1] !== '-list').length, 0, 'nothing created');
+  assert.ok(!existsSync(w.p));
+});
+
+test('install refuses before anything: an open home, a missing tool, no app or Telegram, a name without the marker', async (t) => {
+  const w = await world(t, MINE.replace(/app_id.*\napp_key.*\n/, '').replace(/  telegram:\n.*\n.*\n/, ''));
+  chmodSync(join(w.users, 'bo'), 0o755);
+  rmTool(w.system, 'claude');
+  w.mac.users.set('_egon_o-r', new Map([['UniqueID', '470'], ['Comment', 'someone else']]));
+  const r = await w.host('install', '--yes');
+  assert.equal(r.code, EXIT.refused);
+  assert.match(r.out, /refused: .*\/Users\/bo \(others can read or enter it, and so could the agent: chmod o-rx .*\/Users\/bo\)/);
+  assert.match(r.out, /refused: claude \(not on .*: brew install --cask claude-code\)/);
+  assert.match(r.out, /refused: app_id and app_key/);
+  assert.match(r.out, /refused: channels\.telegram/);
+  assert.match(r.out, /refused: _egon_o-r \(the name exists without egon's marker for o\/r; egon never touches it: pick another project with --name\)/);
+  assert.match(r.out, /Nothing was changed\.$/);
+  assert.ok(!existsSync(w.p));
+});
+
+function rmTool(sys: HostSystem, tool: string): void {
+  // onPath looks for the file: gone means not installed.
+  rmSync(join(sys.path.split(':')[0] ?? '', tool), { force: true });
+}
+
+test('install --yes: the users with the marker, the folders, the core\'s repository and settings, sudo and the daemon', async (t) => {
+  const w = await world(t);
+  const r = await w.host('install', '--yes');
+  assert.equal(r.code, EXIT.ok, `${r.out}\n${r.err}`);
+
+  // Accounts, hidden and marked; the core's ID is the group's.
+  const core = w.mac.users.get('_egon_o-r');
+  const agent = w.mac.users.get('_egon_o-r_agent');
+  assert.deepEqual([core?.get('Comment'), core?.get('UniqueID'), core?.get('UserShell'), core?.get('IsHidden'), core?.get('Password')], ['egon:o/r:core', '451', '/usr/bin/false', '1', '*']);
+  assert.deepEqual([agent?.get('Comment'), agent?.get('UniqueID'), agent?.get('PrimaryGroupID'), agent?.get('NFSHomeDirectory')], ['egon:o/r:agent', '452', '451', join(w.p, 'home', 'agent')]);
+  assert.equal(w.mac.groups.get('_egon_o-r')?.get('Comment'), 'egon:o/r:group');
+
+  // Folders and their modes; owners through chown.
+  const mode = (path: string) => (statSync(path).mode & 0o777).toString(8);
+  assert.deepEqual(['', 'secrets', 'work', 'logs', 'home/agent', 'home/core', 'bin'].map((d) => mode(join(w.p, d))), ['750', '700', '750', '750', '700', '750', '755']);
+  const owners = w.mac.ran('chown').map((c) => `${c.args.at(-2)} ${c.args.at(-1)}`);
+  assert.ok(owners.includes(`_egon_o-r_agent:_egon_o-r ${join(w.p, 'work')}`));
+  assert.ok(owners.includes(`_egon_o-r:_egon_o-r ${join(w.p, 'secrets')}`));
+  assert.ok(owners.includes(`root:_egon_o-r ${w.p}`));
+
+  // The core's repository: at origin/main, origin on GitHub, the person's identity, excludes.
+  const repo = join(w.p, 'repo');
+  const git = (args: string[]) => w.repo.git.out(args, { cwd: repo });
+  assert.equal(await git(['rev-parse', 'HEAD']), await w.repo.git.out(['rev-parse', 'origin/main'], { cwd: w.repo.work }));
+  assert.equal(await git(['remote', 'get-url', 'origin']), 'https://github.com/o/r.git');
+  assert.equal(await git(['config', 'user.name']), 'Test Owner');
+  assert.match(readFileSync(join(repo, '.git', 'info', 'exclude'), 'utf8'), /^\.egon\/\n\.claude\/egon\.local\.md$/m);
+  // The settings marketplace add rewrote are back as committed.
+  assert.equal(readFileSync(join(repo, '.claude', 'settings.json'), 'utf8'), PIN);
+
+  // The core's settings: autonomous, the secrets as files, Telegram only.
+  const local = parseLocal(readFileSync(join(repo, '.claude', 'egon.local.md'), 'utf8'));
+  assert.equal(local.operation, 'autonomous');
+  assert.deepEqual(local.claudeToken, { source: { kind: 'file', path: join(w.p, 'secrets', 'claude-token') }, created: '2026-12-01' });
+  assert.deepEqual(local.app, { id: '6011685', key: { kind: 'file', path: join(w.p, 'secrets', 'app.pem') } });
+  assert.deepEqual(local.telegram, { userId: '9166362226', bot: 'egon_codes_bot', token: { kind: 'file', path: join(w.p, 'secrets', 'telegram-token') } });
+  assert.equal(local.localChannel, undefined);
+
+  // The plugin, installed by the core user at the pin.
+  const claude = w.mac.ran('claude');
+  assert.deepEqual(claude.map((c) => c.args.join(' ')), ['plugin marketplace add bmoers/egon@v0.9.0 --scope project', 'plugin install egon@egon --scope project']);
+  assert.ok(claude.every((c) => c.options.asUser?.user === '_egon_o-r' && c.options.env?.['HOME'] === join(w.p, 'home', 'core')));
+
+  // sudo: one rule, checked before it is in place; the daemon written and linted, not loaded.
+  const sudoers = join(w.system.sudoersDir, 'egon-o-r');
+  assert.equal(readFileSync(sudoers, 'utf8'), '# egon:o/r (egon host install; egon host absent removes it)\n_egon_o-r ALL=(_egon_o-r_agent) NOPASSWD: ALL\n');
+  assert.equal(mode(sudoers), '440');
+  assert.deepEqual(w.mac.ran('visudo').map((c) => c.args[0]), ['-cf', '-c']);
+  const plist = readFileSync(join(w.system.launchDaemons, 'works.egon.o-r.plist'), 'utf8');
+  assert.match(plist, /<key>UserName<\/key><string>_egon_o-r<\/string>/);
+  assert.match(plist, /<key>ProgramArguments<\/key><array><string>.*\/o-r\/bin\/egon<\/string><string>run<\/string><\/array>/);
+  assert.match(plist, /<key>ThrottleInterval<\/key><integer>300<\/integer>/);
+  assert.match(plist, /<key>Umask<\/key><string>027<\/string>/);
+  assert.equal(readFileSync(join(w.p, 'bin', 'egon'), 'utf8'), readFileSync(join(import.meta.dirname, '..', 'templates', 'egon-shim'), 'utf8'));
+  assert.equal(w.mac.loaded.size, 0);
+  assert.match(r.out, /^missing: .*claude-token; in your own terminal: /m);
+  assert.match(r.out, /The daemon is loaded once every secret is in place/);
+});
+
+test('the secrets from stdin, then install again: doctor as the core passes, the daemon loads; once more, all kept', async (t) => {
+  const w = await world(t);
+  await w.host('install', '--yes');
+
+  w.setStdin('sk-ant-oat01-x', true);
+  assert.match((await w.host('secret', 'claude-token')).err, /reads the value from stdin/);
+  w.setStdin('\n');
+  assert.match((await w.host('secret', 'claude-token')).err, /stdin was empty/);
+  w.setStdin('not a key');
+  assert.match((await w.host('secret', 'app-key')).err, /no private key in PEM form/);
+  const pem = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
+  for (const [name, value] of [['claude-token', 'sk-ant-oat01-secret\n'], ['app-key', pem], ['telegram-token', '123:abc']] as const) {
+    w.setStdin(value);
+    const r = await w.host('secret', name);
+    assert.equal(r.code, EXIT.ok, r.err);
+    assert.doesNotMatch(r.out, /sk-ant-oat01-secret|123:abc|PRIVATE KEY/, 'the value is never shown');
+  }
+  const token = join(w.p, 'secrets', 'claude-token');
+  assert.equal(readFileSync(token, 'utf8'), 'sk-ant-oat01-secret\n');
+  assert.equal(statSync(token).mode & 0o777, 0o600);
+  assert.ok(w.mac.ran('chown').some((c) => c.args.join(' ') === `-h _egon_o-r:_egon_o-r ${token}`));
+
+  // A link the core user placed is replaced, never written through.
+  const outside = join(w.p, '..', 'outside.txt');
+  writeFileSync(outside, 'root\'s file\n');
+  rmSync(token);
+  symlinkSync(outside, token);
+  symlinkSync(outside, join(w.p, 'secrets', '.claude-token.egon-tmp'));
+  w.setStdin('sk-ant-oat01-again');
+  assert.equal((await w.host('secret', 'claude-token')).code, EXIT.ok);
+  assert.equal(readFileSync(outside, 'utf8'), 'root\'s file\n');
+  assert.ok(lstatSync(token).isFile());
+  assert.equal(readFileSync(token, 'utf8'), 'sk-ant-oat01-again\n');
+
+  w.mac.doctorCode = 1;
+  const failed = await w.host('install', '--yes');
+  assert.equal(failed.code, EXIT.refused);
+  assert.match(failed.out, /egon doctor as _egon_o-r found errors; the daemon is not loaded/);
+  assert.equal(w.mac.loaded.size, 0);
+
+  w.mac.doctorCode = 0;
+  const ok = await w.host('install', '--yes');
+  assert.equal(ok.code, EXIT.ok, ok.out);
+  assert.match(ok.out, /^loaded: works\.egon\.o-r; it runs egon run as _egon_o-r from now on/m);
+  const doctor = w.mac.calls.filter((c) => c.command.endsWith('/bin/egon')).at(-1);
+  assert.deepEqual([doctor?.args[0], doctor?.options.asUser?.user, doctor?.options.cwd], ['doctor', '_egon_o-r', join(w.p, 'repo')]);
+
+  const again = await w.host('install', '--yes');
+  assert.equal(again.code, EXIT.ok);
+  assert.doesNotMatch(again.out, /^made: /m, 'what exists and is right stays');
+  assert.match(again.out, /keep: works\.egon\.o-r is loaded/);
+});
+
+test('list: every project with its users and daemon', async (t) => {
+  const w = await world(t);
+  assert.match((await w.host('list')).out, /No autonomous project/);
+  await w.host('install', '--yes');
+  const r = await w.host('list');
+  assert.match(r.out, /^o-r: o\/r; users _egon_o-r, _egon_o-r_agent; daemon not loaded; egon v0\.9\.0; no events yet$/m);
+  w.setUid(501);
+  assert.match((await w.host('list')).out, /^o-r: o\/r; users _egon_o-r, _egon_o-r_agent; daemon not loaded; more with sudo$/m);
+});
+
+test('do: a reading command as the core; a writing one stops the daemon and starts it again; run and watch are refused', async (t) => {
+  const w = await world(t);
+  await w.host('install', '--yes');
+  w.mac.loaded.add('system/works.egon.o-r');
+  const status = await w.host('do', 'status');
+  assert.equal(status.code, EXIT.ok);
+  assert.match(status.out, /egon status as _egon_o-r/);
+  assert.equal(w.mac.ran('launchctl').filter((c) => c.args[0] === 'bootout').length, 0);
+
+  const resume = await w.host('do', 'resume', '0003');
+  assert.equal(resume.code, EXIT.ok);
+  assert.deepEqual(w.mac.ran('launchctl').filter((c) => c.args[0] !== 'print').map((c) => c.args[0]), ['bootout', 'bootstrap']);
+  assert.match(resume.err, /stopped works\.egon\.o-r for egon resume/);
+  assert.ok(w.mac.loaded.has('system/works.egon.o-r'));
+
+  // doctor --fix writes the run state and takes the lock the daemon holds.
+  await w.host('do', 'doctor', '--fix');
+  assert.equal(w.mac.ran('launchctl').filter((c) => c.args[0] === 'bootout').length, 2);
+  for (const cmd of ['run', 'watch', 'host']) assert.equal((await w.host('do', cmd)).code, EXIT.usage, cmd);
+  w.setUid(501);
+  assert.match((await w.host('do', 'status')).err, /run it with sudo/);
+});
+
+test('absent: names the work first, removes only what carries the marker, with --yes', async (t) => {
+  const w = await world(t);
+  await w.host('install', '--yes');
+  w.mac.loaded.add('system/works.egon.o-r');
+  await w.repo.git.out(['branch', 'fr/0003'], { cwd: join(w.p, 'repo') });
+  mkdirSync(join(w.p, 'work', '0003'), { recursive: true });
+  mkdirSync(join(w.p, 'work', 'base'), { recursive: true });
+
+  const dry = await w.host('absent');
+  assert.equal(dry.code, EXIT.ok);
+  assert.match(dry.out, /^work that may be nowhere else: branch fr\/0003 in /m);
+  assert.match(dry.out, /^work that may be nowhere else: the agent's clone .*\/work\/0003$/m);
+  assert.doesNotMatch(dry.out, /work\/base/);
+  assert.match(dry.out, /^would remove: user _egon_o-r_agent$/m);
+  assert.ok(existsSync(w.p));
+
+  const r = await w.host('absent', 'o-r', '--yes');
+  assert.equal(r.code, EXIT.ok, r.out);
+  assert.ok(!existsSync(w.p));
+  assert.ok(!existsSync(join(w.system.sudoersDir, 'egon-o-r')));
+  assert.ok(!existsSync(join(w.system.launchDaemons, 'works.egon.o-r.plist')));
+  assert.equal(w.mac.loaded.size, 0);
+  assert.ok(!w.mac.users.has('_egon_o-r') && !w.mac.users.has('_egon_o-r_agent') && !w.mac.groups.has('_egon_o-r'));
+  assert.ok(w.mac.users.has('taken'), 'nobody else is touched');
+  assert.deepEqual(w.mac.ran('pkill').map((c) => c.args.at(-1)), ['_egon_o-r_agent', '_egon_o-r']);
+});
+
+test('absent refuses a plist or sudoers file without the marker', async (t) => {
+  const w = await world(t);
+  await w.host('install', '--yes');
+  writeFileSync(join(w.system.launchDaemons, 'works.egon.o-r.plist'), '<plist>someone else</plist>');
+  const r = await w.host('absent', '--yes');
+  assert.equal(r.code, EXIT.refused);
+  assert.match(r.out, /refused: .*works\.egon\.o-r\.plist \(it carries no marker of o\/r; egon leaves it\)/);
+  assert.ok(existsSync(w.p));
+});
+
+test('egon host is refused inside a session, like every writing command', async (t) => {
+  const repo = await makeRepo(t);
+  const ctx = testCtx({ cwd: repo.work, env: { ...repo.env, EGON_SESSION: 'build' } });
+  assert.equal(await main(['host', 'list'], ctx), EXIT.refused);
+});
+
+test('frBranches: the fr/ branches of a git directory, loose and packed, without git', async (t) => {
+  const repo = await makeRepo(t);
+  await repo.git.out(['branch', 'fr/0001'], { cwd: repo.work });
+  await repo.git.out(['branch', 'fr/0002'], { cwd: repo.work });
+  await repo.git.out(['pack-refs', '--all'], { cwd: repo.work });
+  await repo.git.out(['branch', 'fr/0003-blocked-1'], { cwd: repo.work });
+  await repo.git.out(['branch', 'other'], { cwd: repo.work });
+  assert.deepEqual(frBranches(join(repo.work, '.git')), ['fr/0001', 'fr/0002', 'fr/0003-blocked-1']);
+});

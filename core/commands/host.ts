@@ -1,0 +1,242 @@
+// egon host install [--name <project>] [--yes] | list | absent [<project>] [--yes]
+//         | do [--project <project>] <command> [args] | secret <name> [--project <project>]
+//
+// The autonomous projects of this Mac (ADR-010 §2.2): two hidden users each, /var/egon/<project>/
+// and a LaunchDaemon. A person runs these with sudo in a terminal; no session ever does. install
+// and absent list first and act only with --yes. `do` runs a command of egon as the project's
+// core user, in its repository; a command that writes stops the daemon first, because the daemon
+// holds the run's lock, and starts it again after. `secret` puts a secret from stdin into its
+// file, so its value is never an argument.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Command } from '../cli.ts';
+import { EXIT, UsageError } from '../errors.ts';
+import { privateKey } from '../github/app.ts';
+import { originRepoName } from '../github/client.ts';
+import { absentPlan } from '../host/absent.ts';
+import { applyInstall, installPlan, markedProject, SECRET_FILES, SECRET_NAMES, type InstallItem, type SecretName } from '../host/install.ts';
+import { defaultSystem, loaded, markedAccounts, project, sh, writeSafely, type HostSystem, type Project } from '../host/system.ts';
+import { locateRepo } from '../repo.ts';
+import { WRITING_COMMANDS } from '../sessions.ts';
+import { installedVersion } from '../steps/update.ts';
+import type { Ctx } from '../context.ts';
+
+export interface HostDeps {
+  readonly system: HostSystem;
+  /** stdin, for `secret`; whether it is a terminal. */
+  readonly stdin: () => Buffer;
+  readonly stdinIsTTY: () => boolean;
+}
+
+const USAGE = 'host install [--name <project>] [--yes] | list | absent [<project>] [--yes] | do [--project <project>] <command> [args] | secret <name> [--project <project>]';
+
+/** Commands `do` does not run: the daemon runs the queue, and watch never ends. */
+const NOT_THROUGH_DO = ['run', 'watch', 'host'];
+
+function asRoot(sys: HostSystem, what: string): void {
+  if (sys.uid() !== 0) throw new UsageError(`egon host ${what} changes the system: run it with sudo`);
+}
+
+function line(item: InstallItem, verb: string): string {
+  return `${verb}: ${item.what}${item.why ? ` (${item.why})` : ''}`;
+}
+
+/** The project named, or the one this checkout's repository has on this Mac. */
+async function findProject(ctx: Ctx, sys: HostSystem, name: string | undefined): Promise<Project> {
+  const marked = await markedAccounts(sys);
+  if (name !== undefined) {
+    const core = marked.find((m) => m.role === 'core' && m.name === `_egon_${name}`);
+    if (!core) throw new UsageError(`no project ${name} of egon on this Mac; egon host list shows them`);
+    return project(ctx, sys, name, core.repoName);
+  }
+  const repo = await locateRepo(ctx);
+  const repoName = Object.values(await originRepoName(ctx, repo)).join('/');
+  const known = markedProject(marked, repoName);
+  if (!known) throw new UsageError(`${repoName} is no autonomous project on this Mac; egon host install sets it up`);
+  return project(ctx, sys, known, repoName);
+}
+
+/** A process of the core user, in its repository, with the daemon's environment. */
+function asCore(ctx: Ctx, sys: HostSystem, p: Project, args: readonly string[]) {
+  return sys.runner(join(p.root, 'bin', 'egon'), args, {
+    cwd: p.repo,
+    env: { PATH: sys.path, HOME: p.coreHome, DISABLE_AUTOUPDATER: '1', LANG: ctx.config.env['LANG'] ?? 'en_US.UTF-8' },
+    timeoutMs: 3_600_000,
+    asUser: { user: p.coreUser, sudo: ctx.config.bins.sudo },
+  });
+}
+
+export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: () => readFileSync(0), stdinIsTTY: () => process.stdin.isTTY === true }): Command {
+  return {
+    name: 'host',
+    usage: USAGE,
+    summary: 'set up, list, run commands in and remove the autonomous projects of this Mac (with sudo)',
+    writes: true,
+    async run(ctx, args) {
+      const sys = deps.system;
+      const action = args[0];
+      const rest = args.slice(1);
+      const flag = (name: string): string | undefined => {
+        const at = rest.indexOf(`--${name}`);
+        if (at === -1) return undefined;
+        const value = rest[at + 1];
+        if (value === undefined || value.startsWith('--')) throw new UsageError(`--${name} takes a value`);
+        rest.splice(at, 2);
+        return value;
+      };
+      const yes = () => {
+        const at = rest.indexOf('--yes');
+        if (at !== -1) rest.splice(at, 1);
+        return at !== -1;
+      };
+      const noMore = (max: number) => {
+        if (rest.length > max) throw new UsageError(`egon host ${action} takes ${max} argument(s); see egon help`);
+      };
+
+      switch (action) {
+        case 'install': {
+          const name = flag('name');
+          const apply = yes();
+          noMore(0);
+          // Also the list: only root sees into /var/egon/<project>/.
+          asRoot(sys, 'install');
+          const repo = await locateRepo(ctx);
+          const plan = await installPlan(ctx, repo, sys, name === undefined ? {} : { name });
+          const refused = plan.items.filter((i) => i.state === 'refuse');
+          if (refused.length > 0) {
+            ctx.out.print([...refused.map((i) => line(i, 'refused')), 'Nothing was changed.'].join('\n'));
+            return EXIT.refused;
+          }
+          if (!apply) {
+            const making = plan.items.filter((i) => i.state === 'make');
+            ctx.out.print(
+              [
+                ...making.map((i) => line(i, 'would make')),
+                ...plan.items.filter((i) => i.state === 'keep').map((i) => line(i, 'keep')),
+                ...plan.secrets.map((s) => (s.present ? `keep: ${s.path} (not shown)` : `missing: ${s.path}; after install, in your own terminal: ${s.how}`)),
+                `sudo egon host install --yes makes ${making.length} item(s) for project ${plan.project?.project ?? '?'}; the daemon loads once the secrets are in place and egon doctor passes as the core.`,
+              ].join('\n'),
+            );
+            return EXIT.ok;
+          }
+          const result = await applyInstall(ctx, sys, plan);
+          ctx.out.print(result.lines.join('\n'));
+          return result.ok ? EXIT.ok : EXIT.refused;
+        }
+
+        case 'list': {
+          noMore(0);
+          const marked = await markedAccounts(sys);
+          const cores = marked.filter((m) => m.role === 'core');
+          if (cores.length === 0) {
+            ctx.out.print('No autonomous project of egon on this Mac.');
+            return EXIT.ok;
+          }
+          for (const core of cores) {
+            const p = project(ctx, sys, core.name.replace(/^_egon_/, ''), core.repoName);
+            const agent = marked.some((m) => m.role === 'agent' && m.name === p.agentUser);
+            const parts = [`${p.project}: ${p.repoName}`, `users ${p.coreUser}${agent ? `, ${p.agentUser}` : ` (no ${p.agentUser})`}`, (await loaded(sys, p)) ? 'daemon loaded' : 'daemon not loaded'];
+            // What only root may read: the version installed and the last event.
+            if (sys.uid() !== 0) parts.push('more with sudo');
+            else try {
+              const version = installedVersion(join(p.coreHome, '.claude'), p.repo);
+              parts.push(`egon ${version ? `v${version}` : 'not installed'}`);
+              const events = readFileSync(join(p.repo, '.git', 'egon', 'events.jsonl'), 'utf8').trimEnd().split('\n');
+              const last = JSON.parse(events.at(-1) ?? '{}') as { at?: string; event?: string };
+              if (last.at) parts.push(`last: ${last.event ?? '?'} at ${last.at}`);
+            } catch {
+              parts.push('no events yet');
+            }
+            ctx.out.print(parts.join('; '));
+          }
+          return EXIT.ok;
+        }
+
+        case 'absent': {
+          const apply = yes();
+          noMore(1);
+          asRoot(sys, 'absent');
+          const p = await findProject(ctx, sys, rest[0]);
+          const plan = await absentPlan(ctx, sys, p);
+          const refused = plan.items.filter((i) => i.state === 'refuse');
+          const work = plan.work.map((w) => `work that may be nowhere else: ${w}`);
+          if (!apply || refused.length > 0) {
+            ctx.out.print(
+              [
+                ...work,
+                ...plan.items.filter((i) => i.state === 'make').map((i) => line(i, 'would remove')),
+                ...refused.map((i) => line(i, 'refused')),
+                refused.length > 0 ? 'Nothing was changed.' : `sudo egon host absent ${p.project} --yes removes all of it; push or copy the work above first.`,
+              ].join('\n'),
+            );
+            return refused.length > 0 ? EXIT.refused : EXIT.ok;
+          }
+          const lines: string[] = [];
+          for (const item of plan.items) {
+            await item.apply?.();
+            lines.push(line(item, 'removed'));
+          }
+          ctx.out.print([...lines, `Project ${p.project} is gone.`].join('\n'));
+          return EXIT.ok;
+        }
+
+        case 'do': {
+          const name = flag('project');
+          asRoot(sys, 'do');
+          const command = rest[0];
+          if (command === undefined) throw new UsageError('egon host do takes the command of egon to run, such as status or resume');
+          if (NOT_THROUGH_DO.includes(command)) throw new UsageError(`egon host do does not run ${command}: ${command === 'host' ? 'it is a command of the person' : command === 'run' ? 'the daemon runs it' : 'it never ends'}`);
+          const p = await findProject(ctx, sys, name);
+          // The daemon holds the run's lock while it runs: a writing command needs it stopped.
+          const writes = (WRITING_COMMANDS as readonly string[]).includes(command) || (command === 'doctor' && rest.includes('--fix'));
+          const stop = writes && (await loaded(sys, p));
+          if (stop) {
+            await sh(sys, 'launchctl', ['bootout', `system/${p.label}`]);
+            ctx.out.error(`egon host: stopped ${p.label} for egon ${command}`);
+          }
+          let code: number | null = null;
+          try {
+            const r = await asCore(ctx, sys, p, rest);
+            code = r.code;
+            if (r.stdout !== '') ctx.out.print(r.stdout.trimEnd());
+            if (r.stderr !== '') ctx.out.error(r.stderr.trimEnd());
+          } finally {
+            if (stop) {
+              await sh(sys, 'launchctl', ['bootstrap', 'system', p.plist]);
+              ctx.out.error(`egon host: started ${p.label} again`);
+            }
+          }
+          return code === 0 ? EXIT.ok : code === 2 ? EXIT.usage : code === 3 ? EXIT.failed : EXIT.refused;
+        }
+
+        case 'secret': {
+          const name = flag('project');
+          noMore(1);
+          asRoot(sys, 'secret');
+          const which = rest[0] as SecretName | undefined;
+          if (!which || !SECRET_NAMES.includes(which)) throw new UsageError(`egon host secret takes one of ${SECRET_NAMES.join(', ')}`);
+          if (deps.stdinIsTTY()) throw new UsageError('egon host secret reads the value from stdin, never from the terminal or an argument: pipe it in');
+          const p = await findProject(ctx, sys, name);
+          const value = deps.stdin().toString('utf8').trimEnd();
+          if (value.trim() === '') throw new UsageError('stdin was empty; nothing stored');
+          if (which === 'app-key') {
+            try {
+              privateKey(value);
+            } catch {
+              throw new UsageError('that is no private key in PEM form; the app\'s key file from GitHub is one');
+            }
+          }
+          const path = join(p.secrets, SECRET_FILES[which]);
+          // secrets/ is the core user's: root writes there never through a link.
+          await writeSafely(sys, path, `${value}\n`, 0o600, `${p.coreUser}:${p.group}`);
+          ctx.out.print(`stored ${path} (not shown), for ${p.coreUser} only`);
+          return EXIT.ok;
+        }
+
+        default:
+          throw new UsageError(`egon host knows install, list, absent, do and secret; usage: egon ${USAGE}`);
+      }
+    },
+  };
+}
+

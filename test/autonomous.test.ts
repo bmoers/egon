@@ -2,17 +2,19 @@
 // of its own, through a stand-in for sudo (helpers/sudo.ts). Every session, profile command and
 // git call in a clone runs as the agent, with its HOME, in its clones; whatever it started ends
 // after each; the core's own worktree and run state stay the core's.
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setHalt } from '../core/runstate.ts';
 import { readFrState } from '../core/state.ts';
 import { makeWorld } from './helpers/run-world.ts';
 import { fakeSudo } from './helpers/sudo.ts';
 
 const AGENT = '_egon_o-r_agent';
 
-test('autonomous: build, review and merge with every session and profile command as the agent', async (t) => {
+/** A run world as `egon host install` lays a project out: /…/host/o-r/repo, the agent through sudo. */
+async function autonomousWorld(t: TestContext) {
   const w = await makeWorld(t, { at: 'host/o-r/repo' });
   const host = join(w.repo.root, 'host', 'o-r');
   const home = join(host, 'home', 'agent');
@@ -23,6 +25,11 @@ test('autonomous: build, review and merge with every session and profile command
   const sudo = fakeSudo(t);
   Object.assign(w.ctx.config, { hostRoot: join(w.repo.root, 'host'), bins: { ...w.ctx.config.bins, sudo: sudo.path } });
   Object.assign(w.ctx.config.env, { USER: '_egon_o-r', LOGNAME: '_egon_o-r', SHELL: '/bin/zsh' });
+  return { w, host, home, sudo };
+}
+
+test('autonomous: build, review and merge with every session and profile command as the agent', async (t) => {
+  const { w, host, home, sudo } = await autonomousWorld(t);
 
   const r = await w.run();
   assert.deepEqual(r, { end: 'idle', message: 'nothing to take' });
@@ -61,4 +68,25 @@ test('autonomous: build, review and merge with every session and profile command
   // finish removed the FR's clone; the clone of the base stays for the next base commit.
   assert.ok(!existsSync(join(host, 'work', '0001')));
   assert.ok(existsSync(join(host, 'work', 'base', '.git')));
+});
+
+test('autonomous: a halt is said once and waited out; launchd would only start the run again', async (t) => {
+  const { w } = await autonomousWorld(t);
+  setHalt(w.r, { fr: '0001', reason: 'stop condition 9: red on main', at: '2026-12-01T08:00:00.000Z', cause: 'post_merge' });
+  let looks = 0;
+  const before = w.clock.t;
+  const r = await w.run(undefined, { once: false, stopWatching: () => ++looks >= 3 });
+  assert.equal(r.end, 'refused');
+  assert.equal(looks, 3);
+  assert.equal(w.channel.notices.filter((n) => n.event === 'halted').length, 1, 'said once');
+  assert.equal(w.clock.t - before, 3 * 120_000, 'it looked again every two minutes');
+  assert.equal(w.sessions.length, 0);
+});
+
+test('attended, a halt still ends the run at once', async (t) => {
+  const w = await makeWorld(t);
+  setHalt(w.r, { fr: '0001', reason: 'stop condition 9: red on main', at: '2026-12-01T08:00:00.000Z', cause: 'post_merge' });
+  const r = await w.run(undefined, { once: false, stopWatching: () => true });
+  assert.equal(r.end, 'refused');
+  assert.equal(w.channel.notices.length, 1);
 });
