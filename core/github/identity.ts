@@ -5,8 +5,9 @@ import { UsageError } from '../errors.ts';
 import { loadLocal, LOCAL_PATH, type LocalSettings } from '../local.ts';
 import type { Profile } from '../profile.ts';
 import type { Repo } from '../repo.ts';
+import { SECRET_FORMS } from '../secret.ts';
 import { Keychain } from '../wrap/keychain.ts';
-import { appKeyFromKeychain, GitHubApp } from './app.ts';
+import { GitHubApp, readAppKey } from './app.ts';
 import { GitHub, originRepoName, type RepoName, type TokenSource } from './client.ts';
 
 export type Operation = 'attended' | 'autonomous';
@@ -24,8 +25,8 @@ export function tokenSource(ctx: Ctx, profile: Profile, local: LocalSettings, re
   }
   if (!usesApp(profile, local.operation)) return async () => undefined;
   const app = local.app;
-  if (!app) throw new UsageError(`identity: app needs app_id and app_key: keychain in ${LOCAL_PATH}`);
-  const github = new GitHubApp(ctx, app.id, () => appKeyFromKeychain(new Keychain(ctx.config.env), app.id));
+  if (!app) throw new UsageError(`identity: app needs app_id and app_key (${SECRET_FORMS}) in ${LOCAL_PATH}`);
+  const github = new GitHubApp(ctx, app.id, () => readAppKey(new Keychain(ctx.config.env), app));
   return async () => (await github.token(repo)).token;
 }
 

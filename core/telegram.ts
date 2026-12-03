@@ -16,9 +16,10 @@ import type { Ctx } from './context.ts';
 import { Failure, UsageError } from './errors.ts';
 import { originRepoName, type RepoName } from './github/client.ts';
 import type { Messages } from './i18n.ts';
-import { TELEGRAM_TOKEN_SERVICE, type TelegramSettings } from './local.ts';
+import { LOCAL_PATH, TELEGRAM_TOKEN_SERVICE, type TelegramSettings } from './local.ts';
 import type { Repo } from './repo.ts';
 import { appendEvent } from './runstate.ts';
+import { readSecret, type SecretSource } from './secret.ts';
 import { redact, type Http } from './wrap/http.ts';
 import type { Keychain } from './wrap/keychain.ts';
 
@@ -35,8 +36,8 @@ export function telegramAccount(repo: RepoName): string {
   return `${repo.owner}/${repo.name}`;
 }
 
-export async function readBotToken(keychain: Keychain, account: string): Promise<string> {
-  const token = await keychain.read(TELEGRAM_TOKEN_SERVICE, account);
+export async function readBotToken(keychain: Keychain, account: string, source: SecretSource): Promise<string> {
+  const token = await readSecret(source, keychain, TELEGRAM_TOKEN_SERVICE, account);
   if (token === undefined || token.trim() === '') {
     throw new UsageError(
       `the Keychain has no Telegram bot token for ${account}; store it with: security add-generic-password -U -a ${account} -s ${TELEGRAM_TOKEN_SERVICE} -w`,
@@ -45,15 +46,16 @@ export async function readBotToken(keychain: Keychain, account: string): Promise
   return token.trim();
 }
 
-/** The bot API of this repository, with its token from the Keychain. */
-export async function botApi(ctx: Ctx, repo: Repo, keychain: Keychain, name?: RepoName): Promise<BotApi> {
+/** The bot API of this repository, with its token from the Keychain or its file. */
+export async function botApi(ctx: Ctx, repo: Repo, keychain: Keychain, token: SecretSource, name?: RepoName): Promise<BotApi> {
   const account = telegramAccount(name ?? (await originRepoName(ctx, repo)));
-  return new BotApi(ctx.http, await readBotToken(keychain, account));
+  return new BotApi(ctx.http, await readBotToken(keychain, account, token));
 }
 
 /** The channel of `channels.telegram`, ready for `run` and `notify-test`. */
 export async function openTelegram(ctx: Ctx, repo: Repo, settings: TelegramSettings, m: Messages, keychain: Keychain): Promise<TelegramChannel> {
-  return new TelegramChannel(ctx, repo, { api: await botApi(ctx, repo, keychain), userId: settings.userId, bot: settings.bot ?? 'bot', m });
+  if (settings.userId === undefined) throw new UsageError(`channels.telegram has no user_id; egon telegram link shows it, then user_id in ${LOCAL_PATH}`);
+  return new TelegramChannel(ctx, repo, { api: await botApi(ctx, repo, keychain, settings.token), userId: settings.userId, bot: settings.bot ?? 'bot', m });
 }
 
 /** A refusal of the Bot API, with its HTTP status and description (never the token). */

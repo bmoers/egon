@@ -3,14 +3,16 @@
 // Shows who has sent /start to this repository's bot in a private chat, with name and user ID,
 // so the person can confirm the ID before it goes into .claude/egon.local.md (ADR-008;
 // Boris, 01.12.2026). Reads updates without confirming any (offset 0, no long wait), so the
-// next run still sees them. The token comes from the Keychain and is never shown; the setup
-// skill runs this and never sees it either. Read-only.
+// next run still sees them. The token comes from the Keychain, or from the file
+// channels.telegram.token names, and is never shown; the setup skill runs this and never sees it
+// either. Read-only.
 import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';
 import { EXIT, UsageError } from '../errors.ts';
 import { originRepoName } from '../github/client.ts';
-import { LOCAL_PATH, TELEGRAM_TOKEN_SERVICE } from '../local.ts';
+import { loadLocal, LOCAL_PATH, TELEGRAM_TOKEN_SERVICE } from '../local.ts';
 import { locateRepo } from '../repo.ts';
+import { KEYCHAIN } from '../secret.ts';
 import { botApi, telegramAccount, type TgUser } from '../telegram.ts';
 import { Keychain } from '../wrap/keychain.ts';
 
@@ -26,7 +28,9 @@ export function telegramCommand(keychainOf: (env: Readonly<Record<string, string
       const repo = await locateRepo(ctx);
       const name = await originRepoName(ctx, repo);
       const account = telegramAccount(name);
-      const api = await botApi(ctx, repo, keychainOf(ctx.config.env), name);
+      // Before user_id is known: channels.telegram may hold only the token.
+      const token = loadLocal(repo).settings.telegram?.token ?? KEYCHAIN;
+      const api = await botApi(ctx, repo, keychainOf(ctx.config.env), token, name);
       const me = await api.getMe();
       if ((await api.getWebhookInfo()).url !== '') {
         throw new UsageError(`the bot @${me.username} has a webhook; getUpdates does not work while one is set (delete it with deleteWebhook)`);
@@ -37,7 +41,7 @@ export function telegramCommand(keychainOf: (env: Readonly<Record<string, string
         const msg = u.message;
         if (msg?.from && msg.chat.type === 'private' && /^\/start\b/.test(msg.text ?? '')) people.set(msg.from.id, msg.from);
       }
-      ctx.out.print(`bot @${me.username} of ${account} (token in the Keychain as ${TELEGRAM_TOKEN_SERVICE}, not shown)`);
+      ctx.out.print(`bot @${me.username} of ${account} (token ${token.kind === 'file' ? `in ${token.path}` : `in the Keychain as ${TELEGRAM_TOKEN_SERVICE}`}, not shown)`);
       if (people.size === 0) {
         ctx.out.print(`nobody has sent /start yet: open https://t.me/${me.username ?? ''} in Telegram, send /start, then run egon telegram link again`);
         return EXIT.refused;
@@ -47,7 +51,8 @@ export function telegramCommand(keychainOf: (env: Readonly<Record<string, string
         ctx.out.print(`/start from ${full || '(no name)'}${p.username ? ` (@${p.username})` : ''}, user ID ${p.id}`);
       }
       const first = [...people.values()][0];
-      ctx.out.print(`after the person confirms the name, in ${LOCAL_PATH}:\nchannels:\n  telegram:\n    user_id: "${first?.id ?? ''}"\n    bot: ${me.username ?? ''}`);
+      const tokenLine = token.kind === 'file' ? `\n    token: file:${token.path}` : '';
+      ctx.out.print(`after the person confirms the name, in ${LOCAL_PATH}:\nchannels:\n  telegram:\n    user_id: "${first?.id ?? ''}"\n    bot: ${me.username ?? ''}${tokenLine}`);
       return EXIT.ok;
     },
   };

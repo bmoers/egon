@@ -8,6 +8,7 @@ import { UsageError } from './errors.ts';
 import { splitFrontmatter } from './frontmatter.ts';
 import { Fields, PERMISSION_MODES, type PermissionMode, type Profile } from './profile.ts';
 import type { Repo } from './repo.ts';
+import { KEYCHAIN, parseSecretSource, readSecret, SECRET_FORMS, type SecretSource } from './secret.ts';
 import type { Keychain } from './wrap/keychain.ts';
 import { parseYaml, type YamlValue } from './yaml.ts';
 
@@ -31,26 +32,31 @@ export interface LocalSettings {
   /** run waits for the next thing to do instead of ending when there is none (ADR-002 §2.3). */
   readonly watch: boolean;
   /** The long-lived token; sessions do not start without it (Boris, 01.12.2026). */
-  readonly claudeToken?: { readonly source: 'keychain'; readonly created: string };
+  readonly claudeToken?: { readonly source: SecretSource; readonly created: string };
   /** The channels of this machine (ADR-008 §2.2); telegram and command come later. */
   readonly channels: { readonly [name: string]: YamlValue };
   /** The local page, when `channels.local` is set. */
   readonly localChannel?: LocalChannelSettings;
-  /** The GitHub App of this machine (ADR-006 §2.3): its ID, and its key in the Keychain. */
-  readonly app?: { readonly id: string; readonly key: 'keychain' };
+  /** The GitHub App of this machine (ADR-006 §2.3): its ID, and where its key is. */
+  readonly app?: { readonly id: string; readonly key: SecretSource };
   /** The Telegram bot of this repository on this machine, when `channels.telegram` is set. */
   readonly telegram?: TelegramSettings;
 }
 
 /**
  * One bot per repository and machine (ADR-008 §2.2): getUpdates allows one poller per token.
- * The token is in the Keychain (service TELEGRAM_TOKEN_SERVICE, account `<owner>/<repo>`).
+ * The token is in the Keychain (service TELEGRAM_TOKEN_SERVICE, account `<owner>/<repo>`) or in
+ * the file `token` names (ADR-010 §2.3).
  */
 export interface TelegramSettings {
-  /** The one person whose answers count: their Telegram user ID, in a private chat. */
-  readonly userId: string;
+  /**
+   * The one person whose answers count: their Telegram user ID, in a private chat. Absent only
+   * until `egon telegram link` has named it; run and doctor refuse the channel without it.
+   */
+  readonly userId?: string;
   /** The bot's username, as getMe gives it; doctor checks that the token belongs to it. */
   readonly bot?: string;
+  readonly token: SecretSource;
 }
 
 /** Keychain service of the Telegram bot token; the account is `<owner>/<repo>`. */
@@ -95,15 +101,20 @@ export function parseLocal(text: string, source: string = LOCAL_PATH): LocalSett
   const watch = top['watch'] === undefined || top['watch'] === 'true' ? true : top['watch'] === 'false' ? false : (f.problem('watch', 'must be true or false'), true);
   const language = top['language'] === undefined ? undefined : f.string(top['language'], 'language', 'en');
   if (language !== undefined && !/^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(language)) f.problem('language', 'must be a language code such as en or de-CH');
+  const secret = (value: YamlValue | undefined, field: string, hint = ''): SecretSource => {
+    const source = typeof value === 'string' ? parseSecretSource(value) : undefined;
+    if (!source) f.problem(field, `must be ${SECRET_FORMS}${hint}`);
+    return source ?? KEYCHAIN;
+  };
 
   let claudeToken: LocalSettings['claudeToken'];
   if (top['claude_token'] !== undefined && top['claude_token'] !== '') {
-    if (top['claude_token'] !== 'keychain') f.problem('claude_token', `must be keychain (service ${CLAUDE_TOKEN_SERVICE})`);
+    const source = secret(top['claude_token'], 'claude_token', ` (the Keychain item: service ${CLAUDE_TOKEN_SERVICE})`);
     const created = f.string(top['claude_token_created'], 'claude_token_created', '');
     if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(created) || Number.isNaN(Date.parse(`${created}T00:00:00Z`))) {
       f.problem('claude_token_created', 'must be the date the token was made, as YYYY-MM-DD');
     }
-    claudeToken = { source: 'keychain', created };
+    claudeToken = { source, created };
   } else if (top['claude_token_created'] !== undefined) {
     f.problem('claude_token_created', 'is set, but claude_token is not');
   }
@@ -112,8 +123,8 @@ export function parseLocal(text: string, source: string = LOCAL_PATH): LocalSett
   if (top['app_id'] !== undefined || top['app_key'] !== undefined) {
     const id = f.string(top['app_id'], 'app_id', '');
     if (!/^[0-9]+$/.test(id)) f.problem('app_id', 'must be the App ID of the GitHub App, a number in quotes ("123456")');
-    if (top['app_key'] !== 'keychain') f.problem('app_key', `must be keychain (service ${APP_KEY_SERVICE}; import it with egon app-key import <file>)`);
-    app = { id, key: 'keychain' };
+    const key = secret(top['app_key'], 'app_key', ` (into the Keychain with egon app-key import <file>; a file holds the PEM)`);
+    app = { id, key };
   }
 
   const channels = f.map(top['channels'], 'channels', ['local', 'telegram', 'command']);
@@ -127,11 +138,12 @@ export function parseLocal(text: string, source: string = LOCAL_PATH): LocalSett
   }
   let telegram: TelegramSettings | undefined;
   if (channels['telegram'] !== undefined) {
-    const raw = channels['telegram'] === '' ? {} : f.map(channels['telegram'], 'channels.telegram', ['user_id', 'bot']);
-    const userId = f.string(raw['user_id'], 'channels.telegram.user_id', '');
-    if (!/^[1-9][0-9]{0,19}$/.test(userId)) f.problem('channels.telegram.user_id', 'must be the numeric Telegram user ID, as a string ("123456789"); egon telegram link shows it');
+    const raw = channels['telegram'] === '' ? {} : f.map(channels['telegram'], 'channels.telegram', ['user_id', 'bot', 'token']);
+    const userId = raw['user_id'] === undefined ? undefined : f.string(raw['user_id'], 'channels.telegram.user_id', '');
+    if (userId !== undefined && !/^[1-9][0-9]{0,19}$/.test(userId)) f.problem('channels.telegram.user_id', 'must be the numeric Telegram user ID, as a string ("123456789"); egon telegram link shows it');
     const bot = raw['bot'] === undefined ? undefined : f.string(raw['bot'], 'channels.telegram.bot', '').replace(/^@/, '');
-    telegram = { userId, ...(bot ? { bot } : {}) };
+    const token = raw['token'] === undefined ? KEYCHAIN : secret(raw['token'], 'channels.telegram.token');
+    telegram = { ...(userId === undefined ? {} : { userId }), ...(bot ? { bot } : {}), token };
   }
   if (f.problems.length > 0) throw new UsageError(f.problems.join('\n'));
   return {
@@ -184,7 +196,7 @@ export function effectivePermissionMode(profile: Profile, local: LocalSettings):
 }
 
 /**
- * The token from the Keychain; never printed or logged. Sessions run with their own
+ * The token from the Keychain or its file; never printed or logged. Sessions run with their own
  * CLAUDE_CONFIG_DIR, where no stored login exists, so there is no session without it.
  */
 export async function readClaudeToken(keychain: Keychain, local: LocalSettings, account: string): Promise<string> {
@@ -193,7 +205,7 @@ export async function readClaudeToken(keychain: Keychain, local: LocalSettings, 
       `sessions need the long-lived Claude token: make one with claude setup-token, store it in the Keychain as ${CLAUDE_TOKEN_SERVICE}, and set claude_token: keychain and claude_token_created in ${LOCAL_PATH} (/egon:setup shows how)`,
     );
   }
-  const token = await keychain.read(CLAUDE_TOKEN_SERVICE, account);
+  const token = await readSecret(local.claudeToken.source, keychain, CLAUDE_TOKEN_SERVICE, account);
   if (token === undefined) {
     throw new UsageError(`${LOCAL_PATH} names claude_token: keychain, but the Keychain has no item ${CLAUDE_TOKEN_SERVICE} for ${account}`);
   }

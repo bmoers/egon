@@ -18,7 +18,7 @@ import type { Ctx } from './context.ts';
 import { claudeEnv, gitIdentity, isolation } from './env.ts';
 import { baseProtection } from './github/ci.ts';
 import { GitHub } from './github/client.ts';
-import { appFormUrl, appKeyFromKeychain, GitHubApp, keyFingerprint, missingPermissions } from './github/app.ts';
+import { appFormUrl, GitHubApp, keyFingerprint, missingPermissions, readAppKey } from './github/app.ts';
 import { originRepoName, type RepoName } from './github/client.ts';
 import { connect, usesApp } from './github/identity.ts';
 import { loadLocal, readClaudeToken, tokenExpiry, LOCAL_PATH, CLAUDE_TOKEN_SERVICE, TELEGRAM_TOKEN_SERVICE, type LocalSettings, type NotifyMethod, type TelegramSettings } from './local.ts';
@@ -26,6 +26,7 @@ import { findOnPath, LSREGISTER, resolveNotifier } from './local-channel.ts';
 import { keeperPaths } from './fr.ts';
 import { PROFILE_PATH, type Profile } from './profile.ts';
 import { loadBaseProfile, readAtRef, locateRepo, type Repo } from './repo.ts';
+import { describeSecret } from './secret.ts';
 import { readHalt, readLock } from './runstate.ts';
 import type { FrState, Status } from './state.ts';
 import { isWorktree, strayFiles } from './worktree.ts';
@@ -179,10 +180,10 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
         return;
       }
       const keychain = options.keychain ?? new Keychain(ctx.config.env);
-      const key = await appKeyFromKeychain(keychain, app.id);
+      const key = await readAppKey(keychain, app);
       const github = new GitHubApp(ctx, app.id, async () => key);
       const info = await github.info();
-      add({ area: 'github app', level: 'ok', detail: `${info.name} (${info.slug}, ID ${info.id}); the key in the Keychain has the fingerprint ${keyFingerprint(key)}; compare it on the app's page (Private keys): one key per machine, a key no machine uses can go` });
+      add({ area: 'github app', level: 'ok', detail: `${info.name} (${info.slug}, ID ${info.id}); the key ${describeSecret(app.key)} has the fingerprint ${keyFingerprint(key)}; compare it on the app's page (Private keys): one key per machine, a key no machine uses can go` });
       const token = await github.token(name);
       const missing = missingPermissions(token.permissions);
       add(
@@ -215,7 +216,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     add(
       expiry?.warning
         ? { area: 'claude token', level: Date.parse(expiry.expires.toISOString()) < ctx.now().getTime() ? 'error' : 'warn', detail: expiry.warning, fix: 'claude setup-token, store it again, update claude_token_created' }
-        : { area: 'claude token', level: 'ok', detail: `in the Keychain (not shown), valid until ${expiry?.expires.toISOString().slice(0, 10) ?? '?'}` },
+        : { area: 'claude token', level: 'ok', detail: `${describeSecret(local.claudeToken.source)} (not shown), valid until ${expiry?.expires.toISOString().slice(0, 10) ?? '?'}` },
     );
   });
 
@@ -560,11 +561,21 @@ export function formatChecks(checks: readonly Check[]): string {
 async function telegramChecks(ctx: Ctx, repo: Repo, settings: TelegramSettings, options: DoctorOptions, add: (c: Check) => void): Promise<void> {
   const name = options.repoName ?? (await originRepoName(ctx, repo));
   const account = telegramAccount(name);
+  if (settings.userId === undefined) {
+    add({ area: 'telegram', level: 'error', detail: "channels.telegram has no user_id: nobody's answers would count", fix: `egon telegram link, then user_id in ${LOCAL_PATH}` });
+    return;
+  }
   let api: BotApi;
   try {
-    api = await botApi(ctx, repo, options.keychain ?? new Keychain(ctx.config.env), name);
+    api = await botApi(ctx, repo, options.keychain ?? new Keychain(ctx.config.env), settings.token, name);
   } catch (error) {
-    add({ area: 'telegram', level: 'error', detail: (error as Error).message.split(';')[0] ?? '', fix: `security add-generic-password -U -a ${account} -s ${TELEGRAM_TOKEN_SERVICE} -w` });
+    const message = (error as Error).message;
+    // A file's message names its own fix (chmod, a missing file); the Keychain's gets the command that stores the token.
+    add(
+      settings.token.kind === 'file'
+        ? { area: 'telegram', level: 'error', detail: message }
+        : { area: 'telegram', level: 'error', detail: message.split(';')[0] ?? '', fix: `security add-generic-password -U -a ${account} -s ${TELEGRAM_TOKEN_SERVICE} -w` },
+    );
     return;
   }
   const me = await api.getMe();
@@ -572,7 +583,7 @@ async function telegramChecks(ctx: Ctx, repo: Repo, settings: TelegramSettings, 
   add({
     area: 'telegram',
     level: wrong ? 'error' : 'ok',
-    detail: wrong ? `the token belongs to @${me.username}, not to @${settings.bot}` : `bot @${me.username} (token in the Keychain, not shown); answers only from user ${settings.userId}, in a private chat`,
+    detail: wrong ? `the token belongs to @${me.username}, not to @${settings.bot}` : `bot @${me.username} (token ${describeSecret(settings.token)}, not shown); answers only from user ${settings.userId}, in a private chat`,
     ...(wrong ? { fix: `one bot per repository and machine: store the token of @${settings.bot} for ${account}, or correct bot in ${LOCAL_PATH}` } : {}),
   });
   const hook = await api.getWebhookInfo();
