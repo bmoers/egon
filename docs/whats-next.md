@@ -12,8 +12,8 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 ### What v0.3.0 does
 
 - **The core** (`bin/egon`, TypeScript on Node ≥ 22.18, no build step, one vendored dependency):
-  `run` (the loop without a model), `status`, `watch`, `resume`, `doctor`, and the steps it is
-  made of:
+  `run` (the loop without a model), `status`, `watch`, `resume`, `doctor`, `cleanup`, and the
+  steps it is made of:
   `validate`, `next`, `reserve`, `block`, `finish`, `brief`, `exec`, `scope`, `weakening`,
   `verify`, `finalize`, `merge-gate`, `merge`; `notify-test`, `telegram link`,
   `app-key import`.

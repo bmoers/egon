@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { appKey } from './commands/app-key.ts';
 import { brief } from './commands/brief.ts';
+import { cleanup } from './commands/cleanup.ts';
 import { doctor } from './commands/doctor.ts';
 import { exec } from './commands/exec.ts';
 import { finalize } from './commands/finalize.ts';
@@ -47,6 +48,7 @@ export const commands: readonly Command[] = [
   id,
   ready,
   doctor,
+  cleanup,
   notifyTest,
   telegramCommand(),
   appKey,

@@ -1,0 +1,162 @@
+// egon cleanup (FR 0011): what finished FRs left behind. The core removes an FR's worktree and
+// branch in finish and block; older versions, crashes and Finder (a .DS_Store written while git
+// deleted the folder) left some behind. The plan lists everything under .egon/worktrees/ and
+// every local fr/ branch, each to remove or to keep with the reason; only what holds no work and
+// belongs to a finished FR is removed. A Failed FR keeps its worktree for a person (ADR-005),
+// and a blocked FR its work in fr/<id>-blocked-<n> (block.ts), always (Boris, 2026-12-03).
+import { existsSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
+import type { Ctx } from './context.ts';
+import { Failure } from './errors.ts';
+import type { Repo } from './repo.ts';
+import { frStates } from './run.ts';
+import type { Status } from './state.ts';
+import { isWorktree, removeWorktree, strayFiles, workInProgress } from './worktree.ts';
+
+export interface CleanupItem {
+  readonly kind: 'folder' | 'branch';
+  /** The folder's path or the branch's name. */
+  readonly target: string;
+  readonly remove: boolean;
+  readonly reason: string;
+}
+
+/** The core's worktree for `verify` on the base (base-verify.ts). */
+const BASE = 'base';
+const FINISHED: readonly Status[] = ['complete', 'blocked'];
+const BRANCH = /^fr\/([0-9]{4})(-blocked-[1-9][0-9]*)?$/;
+
+/** A path as the file system names it, so git's spelling and the core's compare equal. */
+function norm(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/** The worktrees git lists: folder and checked-out branch. */
+async function worktrees(ctx: Ctx, repo: Repo): Promise<{ path: string; branch?: string }[]> {
+  const out = await ctx.git.out(['worktree', 'list', '--porcelain', '-z'], { cwd: repo.main });
+  const list: { path: string; branch?: string }[] = [];
+  for (const field of out.split('\0')) {
+    if (field.startsWith('worktree ')) list.push({ path: norm(field.slice('worktree '.length)) });
+    else if (field.startsWith('branch refs/heads/') && list.length > 0) {
+      const last = list[list.length - 1];
+      if (last) last.branch = field.slice('branch refs/heads/'.length);
+    }
+  }
+  return list;
+}
+
+/** The branch names origin has, or undefined when origin cannot be read. */
+async function originBranches(ctx: Ctx, repo: Repo): Promise<Set<string> | undefined> {
+  const r = await ctx.git.run(['ls-remote', '--heads', 'origin'], { cwd: repo.main });
+  if (r.code !== 0) return undefined;
+  return new Set(
+    r.stdout
+      .split('\n')
+      .map((line) => line.split('\t')[1] ?? '')
+      .filter((ref) => ref.startsWith('refs/heads/'))
+      .map((ref) => ref.slice('refs/heads/'.length)),
+  );
+}
+
+/** What `egon cleanup` would remove and what it keeps, with the reasons. */
+export async function cleanupPlan(ctx: Ctx, repo: Repo): Promise<CleanupItem[]> {
+  const status = new Map(frStates(repo).map((s) => [s.id, s.status]));
+  const listed = await worktrees(ctx, repo);
+  const items: CleanupItem[] = [];
+  const shown = (path: string) => relative(norm(repo.main), path);
+  const leaving = new Set<string>();
+
+  const names = existsSync(repo.worktreesDir) ? readdirSync(repo.worktreesDir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort() : [];
+  for (const name of names) {
+    const path = join(repo.worktreesDir, name);
+    const folder = (remove: boolean, reason: string) => items.push({ kind: 'folder', target: path, remove, reason });
+    if (name === BASE) {
+      folder(false, "the core's worktree for verify on the base");
+      continue;
+    }
+    if (!(await isWorktree(ctx, repo, path))) {
+      const stray = strayFiles(path);
+      if (stray.length > 0) folder(false, `git does not list it, but it holds files: ${stray.slice(0, 10).join(', ')}`);
+      else {
+        folder(true, "git does not list it; only macOS's own files");
+        leaving.add(norm(path));
+      }
+      continue;
+    }
+    const s = /^[0-9]{4}$/.test(name) ? status.get(name) : undefined;
+    if (s === undefined) {
+      folder(false, /^[0-9]{4}$/.test(name) ? 'no run state' : 'not the worktree of an FR');
+      continue;
+    }
+    if (!FINISHED.includes(s)) {
+      folder(false, `FR ${name} is ${s}`);
+      continue;
+    }
+    const work = await workInProgress(ctx, path);
+    if (work.length > 0) {
+      folder(false, `uncommitted changes: ${work.slice(0, 10).map((c) => c.slice(3)).join(', ')}`);
+      continue;
+    }
+    folder(true, `FR ${name} is ${s}`);
+    leaving.add(norm(path));
+  }
+
+  const local = (await ctx.git.out(['for-each-ref', '--format=%(refname:short)', 'refs/heads/fr/'], { cwd: repo.main })).split('\n').filter((b) => BRANCH.test(b)).sort();
+  const origin = local.length > 0 ? await originBranches(ctx, repo) : new Set<string>();
+  for (const name of local) {
+    const branch = (remove: boolean, reason: string) => items.push({ kind: 'branch', target: name, remove, reason });
+    const id = BRANCH.exec(name)?.[1] ?? '';
+    const holder = listed.find((w) => w.branch === name && !leaving.has(w.path));
+    const s = status.get(id);
+    if (holder) branch(false, `checked out in ${shown(holder.path)}`);
+    // block() renames fr/<id> to keep the build's commits, which may exist nowhere else.
+    else if (BRANCH.exec(name)?.[2]) branch(false, 'the work of a blocked FR, kept for a person');
+    else if (origin === undefined) branch(false, 'origin cannot be read');
+    else if (origin.has(name)) branch(false, 'origin still has it');
+    else if (s === undefined) branch(false, 'no run state');
+    else if (s !== 'complete') branch(false, `FR ${id} is ${s}`);
+    else branch(true, `FR ${id} is complete; origin no longer has it`);
+  }
+  return items;
+}
+
+/** One line of the list, as the person reads it. */
+export function cleanupLine(repo: Repo, item: CleanupItem, verb: string): string {
+  const target = item.kind === 'folder' ? relative(norm(repo.main), norm(item.target)) : `branch ${item.target}`;
+  return `${verb}: ${target} (${item.reason})`;
+}
+
+/**
+ * Removes what the plan says to remove: folders first (a branch a removed worktree had checked
+ * out is free afterwards), then branches, then `git worktree prune`. Returns the items it
+ * could not remove after all, with why.
+ */
+export async function applyCleanup(ctx: Ctx, repo: Repo, items: readonly CleanupItem[]): Promise<CleanupItem[]> {
+  const kept: CleanupItem[] = [];
+  for (const item of items.filter((i) => i.remove && i.kind === 'folder')) {
+    try {
+      if (await isWorktree(ctx, repo, item.target)) {
+        const dirty = await removeWorktree(ctx, repo, item.target);
+        if (dirty.length > 0) kept.push({ ...item, remove: false, reason: `uncommitted changes: ${dirty.slice(0, 10).map((c) => c.slice(3)).join(', ')}` });
+      } else if (strayFiles(item.target).length === 0) {
+        rmSync(item.target, { recursive: true, force: true });
+      } else {
+        kept.push({ ...item, remove: false, reason: `it holds files now: ${strayFiles(item.target).slice(0, 10).join(', ')}` });
+      }
+    } catch (error) {
+      // One folder that cannot go (Finder, a file written meanwhile) must not stop the rest.
+      if (!(error instanceof Failure)) throw error;
+      kept.push({ ...item, remove: false, reason: error.message });
+    }
+  }
+  for (const item of items.filter((i) => i.remove && i.kind === 'branch')) {
+    const r = await ctx.git.run(['branch', '-D', item.target], { cwd: repo.main });
+    if (r.code !== 0) kept.push({ ...item, remove: false, reason: r.stderr.trim() || `git branch -D failed (${r.code})` });
+  }
+  await ctx.git.out(['worktree', 'prune'], { cwd: repo.main });
+  return kept;
+}
