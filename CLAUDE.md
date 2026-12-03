@@ -476,6 +476,27 @@ review, `merge: manual`):
   (#14), the sandbox jumped from v0.1.5 (#39); both installs left the checkouts clean, `doctor`
   0 errors, 0 warnings in both. The checks of both PRs started only after a GitHub incident
   with Actions and webhooks (16:26 UTC) was over; a PR opened during one gets no run until then.
+- On 2026-12-03 in egon.works (pinned v0.2.0; egon v0.6.0 run from egon's working tree):
+  FR 0005 hung halfway through a block. Stop 7 had started `block()`, which deleted
+  `origin/fr/0005`; then the Finder race before v0.2.2 made `removeWorktree` throw, so the local
+  branch was never renamed and no blocking PR came. The run state stayed `running` (stage
+  `review`, fix round 2), `.egon/worktrees/0005` held only a `.DS_Store`, and the build's
+  commits lived only in the local `fr/0005`. `egon doctor` named it ("FR 0005 (running) has no
+  worktree … fix: egon doctor --fix recreates it from fr/0005"); `egon doctor --fix` recreated
+  the worktree from the local branch, and doctor's warning about leftovers went with it.
+  `egon cleanup` then listed nothing to remove. `fr/0002-blocked-1` is not a leftover but the
+  kept work of FR 0002's blocked attempt: `block()` renames `fr/<id>` so that commits that may
+  exist nowhere else stay. `egon cleanup` never deletes such a branch (Boris); a person deletes
+  it once the FR is done.
+- The same day `egon update` (the installed v0.2.0) opened egon.works #20 with one line that
+  asked for a second `egon update` after the merge, without saying why. Since v0.7.0 (FR 0013)
+  it shows where the clone stands, what it did and every step left as `Next:`, and `egon run`
+  as an installed release refuses when the base pins another release tag.
+- Merges to egon's `main` in quick succession (#6, #8, #9): the job `release` has the
+  concurrency group `release` without cancelling a running job, and GitHub keeps one running and
+  one pending job per group; #8's job waited behind #6's and was cancelled when #9's came. The
+  last run released both `feat` commits as one version, v0.3.0: semantic-release takes every
+  commit since the last tag, so nothing is lost.
 
 Notifications on macOS, checked live on 2026-12-02 (macOS 15.7.4, terminal-notifier 3.1.0 from
 Homebrew, signed ad hoc):
