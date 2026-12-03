@@ -13,6 +13,7 @@ import { initialFrState, readFrState, updateFrState, writeFrState, type Status }
 import { LSREGISTER } from '../core/local-channel.ts';
 import { GitHub } from '../core/github/client.ts';
 import type { Fetch } from '../core/wrap/http.ts';
+import type { Runner } from '../core/wrap/proc.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
 import { fakeRunner, result, tempDir, testCtx } from './helpers/ctx.ts';
 import { FakeGitHub } from './helpers/fake-github.ts';
@@ -164,6 +165,25 @@ test('telegram: the bot of the token, no webhook; a wrong bot and a webhook are 
   assert.match(bad[0]?.detail ?? '', /the token belongs to @other_bot, not to @sandbox_bot/);
   assert.match(bad[1]?.detail ?? '', /webhook/);
   assert.ok(!JSON.stringify(bad).includes('sk-ant'));
+});
+
+test('telegram: an autonomous project of the same repository polls the bot too: a warning', async (t) => {
+  const http: Fetch = async (url) => {
+    const method = url.split('/').pop();
+    const result = method === 'getMe' ? { id: 1, is_bot: true, username: 'sandbox_bot' } : { url: '' };
+    return { status: 200, text: async () => JSON.stringify({ ok: true, result }) };
+  };
+  const local = LOCAL_OK.replace('channels:\n', 'channels:\n  telegram:\n    user_id: "4242"\n    bot: sandbox_bot\n');
+  const s = await setup(t, { local, http });
+  const dscl = (marked: string): Runner => async (command, args) =>
+    command === 'dscl' && args[2] === '/Users' && args[3] === 'Comment' ? { code: 0, signal: null, timedOut: false, stdout: marked, stderr: '', stdoutBytes: Buffer.from(marked) } : { code: 0, signal: null, timedOut: false, stdout: '', stderr: '', stdoutBytes: Buffer.alloc(0) };
+  const opts = { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect, repoName: { owner: 'o', name: 'r' } };
+  const alone = find(await doctor(s.ctx, { ...opts, run: dscl('_egon_x-y    egon:x/y:core\n') }), 'telegram');
+  assert.deepEqual(alone.map((c) => c.level), ['ok']);
+  const both = find(await doctor(s.ctx, { ...opts, run: dscl('_egon_o-r    egon:o/r:core\n_egon_o-r_agent    egon:o/r:agent\n') }), 'telegram');
+  if (process.platform !== 'darwin') return;
+  assert.deepEqual(both.map((c) => c.level), ['ok', 'warn']);
+  assert.match(both[1]?.detail ?? '', /_egon_o-r runs this repository autonomously on this Mac and polls the same bot/);
 });
 
 test('telegram: no token in the Keychain is an error with the command to store it', async (t) => {
