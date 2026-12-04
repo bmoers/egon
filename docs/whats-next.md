@@ -267,7 +267,12 @@ clones of its own and the core fetches from them. People's homes must be closed 
    origin before the profile was read. Since then the core reaches origin with the app's token
    from its first fetch on; the commands for the person's terminal start egon with Homebrew's
    `node` first and stand apart in `install`'s output; and `install` closes the person's own
-   home and gets `node` and `claude` from Homebrew itself.
+   home and gets `node` and `claude` from Homebrew itself. Second attempt (v0.11.0): the daemon
+   loaded, and the pick session failed, since the agent could not read the run state the core
+   kept private. Since v0.11.1 that state is the project group's to read. With it:
+   - `install` updates the core's plugin to a new pin and checks that it runs it;
+   - the core's doctor fetches `origin` before it checks;
+   - notices of an autonomous project name `egon host do status`.
 
 ### Phase 4: extensions
 
