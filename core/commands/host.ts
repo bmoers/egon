@@ -76,7 +76,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
   return {
     name: 'host',
     usage: USAGE,
-    summary: 'set up, list, run commands in and remove the autonomous projects of this Mac (with sudo)',
+    summary: 'set up, list, run commands in and remove the autonomous projects of this Mac',
     writes: true,
     async run(ctx, args) {
       const sys = deps.system;
