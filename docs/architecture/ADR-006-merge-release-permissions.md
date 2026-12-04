@@ -290,7 +290,13 @@ for the next:
   `.claude/settings.json` and nothing else, with a link to the changes. **This is the one
   change to the agent configuration egon makes**: a person starts it, the PR changes only the
   pin, and a code owner merges it; egon never merges it (`.claude/` is under CODEOWNERS). An
-  open PR for the tag is named instead of a second one.
+  open PR for the tag is named instead of a second one. An open pin PR of its own for an older
+  tag is superseded: closed with a word that names the new one, its branch deleted (Boris,
+  2026-12-04).
+- After installing, the clone's checkout follows the base where that is safe (on the base
+  branch, no uncommitted change, a fast-forward), as `run` does after a merge; otherwise it
+  says why and that `git pull` brings the pin. The core's checkout of an autonomous project
+  has nobody to run `git pull` (2026-12-04).
 - It takes the run lock and is refused inside a session, like every writing command.
 
 ### 2.7 Never

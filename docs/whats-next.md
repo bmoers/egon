@@ -279,7 +279,8 @@ clones of its own and the core fetches from them. People's homes must be closed 
    - the shortcut calls sudo for `egon host` itself;
    - `egon host do watch` follows the sessions;
    - an answer taken is said back in the chat and in `run.log`;
-   - `egon update` renews an older shortcut by its number.
+   - `egon update` renews an older shortcut by its number, lets the checkout follow the base,
+     and closes a pin PR it supersedes.
 
    Left of this step: a restart of the Mac (the daemon starts by itself), `egon host absent`,
    then the Mac mini.
