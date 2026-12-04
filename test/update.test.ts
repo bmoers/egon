@@ -2,7 +2,7 @@
 // pinned version in this clone once the pin is on the base.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { GitHub } from '../core/github/client.ts';
 import { parseProfile } from '../core/profile.ts';
@@ -93,8 +93,35 @@ async function world(t: TestContext) {
   const gh = new GitHub(ctx, { owner: 'o', name: 'r' }, async () => undefined);
   const profile = parseProfile(profileText(''));
   const run = () => update(ctx, r, profile, gh, { tagsUrl: () => tagsUrl, configDir });
-  return { repo, fake, calls, r, run, configDir, top, others };
+  return { repo, fake, calls, r, run, configDir, top, others, ctx };
 }
+
+test('egon update renews an older shortcut with the one of the release installed here, never a newer one', async (t) => {
+  const w = await world(t);
+  const template = readFileSync(join(import.meta.dirname, '..', 'templates', 'egon-shim'), 'utf8');
+  // The release installed here, as a folder with its template.
+  const cache = tempDir(t);
+  mkdirSync(join(cache, 'templates'));
+  writeFileSync(join(cache, 'templates', 'egon-shim'), template);
+  writeFileSync(join(w.configDir, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'egon@egon': [{ scope: 'project', projectPath: w.top, installPath: cache, version: '0.1.5' }] } }));
+  // The person's shortcut, from before the numbers: no sudo for egon host.
+  const bin = tempDir(t);
+  const shortcut = join(bin, 'egon');
+  const older = template.replace(/^# egon-shim \d+\n/m, '').replace(/\nif \[ "\$1" = host \][\s\S]*?\nfi\n/, '\n');
+  writeFileSync(shortcut, older, { mode: 0o755 });
+  Object.assign(w.ctx.config.env, { PATH: `${bin}:${w.ctx.config.env['PATH'] ?? ''}` });
+
+  const lines = await w.run();
+  assert.ok(lines.includes(`Renewed the shortcut ${shortcut} (egon-shim 1 → 2).`), lines.join('\n'));
+  assert.equal(readFileSync(shortcut, 'utf8'), template);
+  assert.equal(lstatSync(shortcut).mode & 0o777, 0o755);
+
+  // A newer shortcut, as another project on this machine installed it, stays.
+  const newer = template.replace(/^# egon-shim \d+$/m, '# egon-shim 9');
+  writeFileSync(shortcut, newer);
+  assert.ok(!(await w.run()).some((l) => l.startsWith('Renewed')));
+  assert.equal(readFileSync(shortcut, 'utf8'), newer);
+});
 
 test('egon update: where the clone stands, what it did, and the one step left (FR 0013)', async (t) => {
   const w = await world(t);

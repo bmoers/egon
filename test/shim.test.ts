@@ -1,13 +1,32 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadConfig } from '../core/config.ts';
+import { findShortcut, shimNumber } from '../core/shortcut.ts';
 import { run } from '../core/wrap/proc.ts';
 import { tempDir } from './helpers/ctx.ts';
 import { makeRepo } from './helpers/repo.ts';
 
 const SHIM = join(loadConfig({}).pluginRoot, 'templates', 'egon-shim');
+
+test('the shortcut carries its number; one from before the numbers is 1, a file of someone else 0', () => {
+  const template = readFileSync(SHIM, 'utf8');
+  assert.equal(shimNumber(template), 2);
+  assert.equal(shimNumber(template.replace(/^# egon-shim \d+\n/m, '')), 1);
+  assert.equal(shimNumber('#!/bin/sh\necho hi\n'), 0);
+});
+
+test('findShortcut: the first egon on PATH that is the shortcut; a folder or another egon is passed over', (t) => {
+  const a = tempDir(t);
+  const b = tempDir(t);
+  const c = tempDir(t);
+  mkdirSync(join(a, 'egon'));
+  writeFileSync(join(b, 'egon'), '#!/bin/sh\necho another egon\n');
+  writeFileSync(join(c, 'egon'), readFileSync(SHIM, 'utf8'));
+  assert.equal(findShortcut(`${a}:${b}:${c}`), join(c, 'egon'));
+  assert.equal(findShortcut(`${a}:${b}`), undefined);
+});
 
 test('egon host install, absent, do and secret go through sudo by themselves, with Homebrew\'s node first; host list does not', async (t) => {
   const repo = await makeRepo(t);

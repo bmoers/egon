@@ -26,7 +26,30 @@ test('help lists the commands and exits 0', async () => {
   const ctx = testCtx();
   const registry = [command('status', false, async () => EXIT.ok)];
   assert.equal(await main(['help'], ctx, registry), EXIT.ok);
-  assert.match(ctx.captured.stdout.join(''), /status\s+status summary/);
+  assert.match(ctx.captured.stdout.join(''), /^  status\n      status summary$/m);
+});
+
+test('help: every command in one group, its usage on a line of its own, nothing wider than 80 columns', async () => {
+  const ctx = testCtx();
+  assert.equal(await main(['help'], ctx), EXIT.ok);
+  const out = ctx.captured.stdout.join('\n');
+  const lines = out.split('\n');
+  // Live, 2026-12-04: one column for every summary, after the widest usage (host, 158
+  // characters), made lines of up to 271 characters that wrapped into each other.
+  for (const line of lines) assert.ok(line.length <= 80, `${line.length}: ${line}`);
+  assert.deepEqual(
+    lines.filter((l) => /^\S/.test(l) && !l.startsWith('usage:') && !l.startsWith('egon --version')),
+    ['Every day', 'Set up and keep up', 'Autonomous on this Mac (the shortcut calls sudo)', 'For the core and its sessions, not for people'],
+  );
+  // host: one line for each of its commands.
+  for (const sub of ['host install [--name <project>] [--yes]', 'host list', 'host absent [<project>] [--yes]', 'host do [--project <project>] <command> [args]', 'host secret <name> [--project <project>]']) {
+    assert.ok(lines.includes(`  ${sub}`), sub);
+  }
+  // Every command once, under a group: the first word of a usage line is its name.
+  const names = lines.filter((l) => /^  \S/.test(l)).map((l) => l.trim().split(' ')[0]);
+  for (const c of (await import('../core/cli.ts')).commands) assert.ok(names.includes(c.name), c.name);
+  // A summary wraps at a word, indented below its usage.
+  assert.match(out, /^  run \[--once\]\n      work the queue FR by FR, then wait for more \(watch: false or --once: end\n      instead\)$/m);
 });
 
 test('--version prints the version from plugin.json', async () => {
