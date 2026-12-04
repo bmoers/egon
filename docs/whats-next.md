@@ -261,7 +261,13 @@ clones of its own and the core fetches from them. People's homes must be closed 
 4. `/egon:setup` for the autonomous way (built 2026-12-03): the skill asks for the way first,
    `egon doctor --autonomous` names what `install` would refuse, and the person runs every
    `sudo` command in their own terminal. The project takes the Telegram bot of the checkout.
-5. A live run with the sandbox on the owner's Mac, then the Mac mini.
+5. A live run with the sandbox on the owner's Mac, then the Mac mini. First attempt
+   (2026-12-04, v0.10.0): `install` made the project, and the core's doctor kept the daemon
+   from loading. The core user has no gh login, and in a private repository git could not reach
+   origin before the profile was read. Since then the core reaches origin with the app's token
+   from its first fetch on; the commands for the person's terminal start egon with Homebrew's
+   `node` first and stand apart in `install`'s output; and `install` closes the person's own
+   home and gets `node` and `claude` from Homebrew itself.
 
 ### Phase 4: extensions
 
