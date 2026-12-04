@@ -376,9 +376,11 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
       apply: async () => {
         const path = join(p.repo, SETTINGS);
         const before = existsSync(path) ? readFileSync(path) : undefined;
+        // plugin install does nothing where egon is installed already: a new pin is an update,
+        // as egon update does it (live, 2026-12-04: the core stayed on the release before).
         for (const args of [
           ['plugin', 'marketplace', 'add', `${pin.repo}@${pin.ref}`, '--scope', 'project'],
-          ['plugin', 'install', 'egon@egon', '--scope', 'project'],
+          ['plugin', installed === undefined ? 'install' : 'update', 'egon@egon', '--scope', 'project'],
         ]) {
           const r = await sys.runner(onPath(sys, 'claude') ?? 'claude', args, {
             cwd: p.repo,
@@ -392,6 +394,9 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
         // put the committed bytes back, never through a link the core user may have placed.
         const now = lstatSync(path, { throwIfNoEntry: false });
         if (before !== undefined && now?.isFile() && !readFileSync(path).equals(before)) await writeSafely(sys, path, before, now.mode & 0o777, core);
+        // made only once the core runs the pinned release.
+        const runs = installedVersion(configDir, p.repo);
+        if (runs !== pin.ref.slice(1)) throw new Failure(`after claude plugin ${installed === undefined ? 'install' : 'update'}, ${p.coreUser} runs egon ${runs ?? 'none'}, not ${pin.ref}; see claude plugin list as ${p.coreUser}`);
       },
     });
   }
