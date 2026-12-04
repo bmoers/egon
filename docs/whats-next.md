@@ -57,11 +57,11 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   finalizes and pushes, and takes a session's commits after it. With `operation: autonomous`
   they run as the project's agent user through `sudo -n`, and whatever they started ends after
   each; `doctor` proves the agent reads none of the secret files.
-- **Autonomous projects** (ADR-010 §2.2, §2.6): `sudo egon host install` sets one up for the
+- **Autonomous projects** (ADR-010 §2.2, §2.6): `egon host install` sets one up for the
   repository it is run in (two hidden users, `/var/egon/<project>/`, sudoers, a LaunchDaemon),
-  `sudo egon host secret` takes each secret from stdin, `egon host list` shows the projects,
-  `sudo egon host do <command>` runs a command as the core user, and `sudo egon host absent`
-  removes a project again. An autonomous run waits out a halt or a failed FR instead of ending.
+  `egon host secret` takes each secret from stdin, `egon host list` shows the projects,
+  `egon host do <command>` runs a command as the core user (`watch` follows its sessions), and
+  `egon host absent` removes a project again; the shortcut `egon` calls sudo for them. An autonomous run waits out a halt or a failed FR instead of ending.
   `/egon:setup` guides through it; `egon doctor --autonomous` names, without sudo, what
   `install` would refuse and how far the project is.
 - **Watching** (ADR-002 §2.3, v0.1.3): where nothing is left to do, or an FR waits for an
@@ -273,6 +273,15 @@ clones of its own and the core fetches from them. People's homes must be closed 
    - `install` updates the core's plugin to a new pin and checks that it runs it;
    - the core's doctor fetches `origin` before it checks;
    - notices of an autonomous project name `egon host do status`.
+
+   Third attempt (v0.11.1) ran. FR 0001 and FR 0003 were merged by the app, the question of
+   0003 was answered over Telegram, and it cost 0.63 USD for both. Since then:
+   - the shortcut calls sudo for `egon host` itself;
+   - `egon host do watch` follows the sessions;
+   - an answer taken is said back in the chat and in `run.log`.
+
+   Left of this step: a restart of the Mac (the daemon starts by itself), `egon host absent`,
+   then the Mac mini.
 
 ### Phase 4: extensions
 
