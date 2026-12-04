@@ -15,7 +15,7 @@ import { basename, dirname, join, relative } from 'node:path';
 import { agentEnv, agentOf, agentProbe, asAgent } from './agent.ts';
 import { cleanupPlan } from './cleanup.ts';
 import { markedProject, prerequisites } from './host/install.ts';
-import { defaultSystem, loaded as daemonLoaded, markedAccounts, project, SUDO_EGON, type HostSystem } from './host/system.ts';
+import { defaultSystem, loaded as daemonLoaded, markedAccounts, project, EGON_HOST, type HostSystem } from './host/system.ts';
 import { frStates } from './run.ts';
 import type { Ctx } from './context.ts';
 import { claudeEnv, gitIdentity, isolation } from './env.ts';
@@ -73,7 +73,7 @@ function hostSystem(options: DoctorOptions): HostSystem {
 }
 
 /** How the person starts `egon host` in their own terminal. */
-const HOST = `${SUDO_EGON} host`;
+const HOST = EGON_HOST;
 
 const MIN_NODE = [22, 18] as const;
 const MIN_GIT = [2, 38] as const;
@@ -351,19 +351,26 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
   // the pinned version, which changes with every release (Boris, 2026-12-02).
   // Autonomous, the daemon and egon host do start the core by its full path.
   if (local?.operation !== 'autonomous') await guard('shortcut', async () => {
+    const template = join(ctx.config.pluginRoot, 'templates', 'egon-shim');
     const found = (ctx.config.env['PATH'] ?? '')
       .split(':')
       .filter((dir) => dir !== '')
       .map((dir) => join(dir, 'egon'))
       .find((path) => existsSync(path) && readFileSync(path, 'utf8').includes('installed_plugins.json'));
+    // An older copy still runs egon, but egon host install, absent, do and secret need sudo by hand.
+    // One shortcut serves every project on the machine, each with its own pin: what counts is
+    // that it calls sudo, not that it is this release's text.
+    const current = found !== undefined && readFileSync(found, 'utf8').includes('exec sudo PATH=');
     add(
-      found
+      found && current
         ? { area: 'shortcut', level: 'ok', detail: `${found} runs the version this repository pins: egon run` }
-        : {
+        : found
+          ? { area: 'shortcut', level: 'warn', detail: `${found} is an older copy of the shortcut: egon host install, absent, do and secret do not go through sudo by themselves`, fix: `copy ${template} to ${found} (/egon:setup does it after a yes)` }
+          : {
             area: 'shortcut',
             level: 'warn',
             detail: 'no shortcut egon on PATH: a run starts with the full path of the pinned version, which changes with every release',
-            fix: `copy ${join(ctx.config.pluginRoot, 'templates', 'egon-shim')} to ~/.local/bin/egon and make it executable (/egon:setup does it after a yes)`,
+            fix: `copy ${template} to ~/.local/bin/egon and make it executable (/egon:setup does it after a yes)`,
           },
     );
   });

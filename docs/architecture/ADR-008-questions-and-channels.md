@@ -159,6 +159,12 @@ Implementation of `telegram` (Boris, 2026-12-01):
   after the entry in the run state). Until then, `getUpdates` delivers seen updates again;
   the channel skips them by their `update_id`. If a run breaks off in between, the
   next run gets the answer again (Telegram keeps unconfirmed updates for 24 hours).
+- **An answer taken is said back** (2026-12-04): a button's own confirmation
+  (`answerCallbackQuery`) shows only for a moment, and the buttons stayed, so an answer looked
+  lost. Once the core has the answer in the run state, the bot replies to the question with what
+  it took and that the FR goes on, and takes the buttons off; a reply by text gets no other
+  message before. The terminal, and with it an autonomous project's `run.log`, prints
+  `[answered] FR <id>: <answer> (<channel>)`.
 - **What goes out leaves the machine:** notices only from the catalog, with FR ID and
   PR link; error and stop details stay local (`egon status`). Questions with text,
   options and context, shortened. Never a diff, logs or command output. No `parse_mode`:

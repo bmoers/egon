@@ -560,6 +560,36 @@ Autonomous operation, checked live on 2026-12-02 on the owner's Mac (macOS 15.7.
   `~/.docker/config.json` and ran `claude` from `~/.local`. `brew install --cask claude-code`
   exists (2.1.330 against the native 2.1.334 that day).
 
+The first autonomous live run, 2026-12-04 on the owner's Mac (macOS 15.7.4, Homebrew 7.0.19, the
+cask `claude-code` 2.1.332 against the native 2.1.335), the sandbox (private), in three attempts:
+
+- v0.10.0: `install` made the project, and the core's doctor kept the daemon from loading. The
+  core user has no gh login, and git reached origin with the app's token only after the profile,
+  which comes from origin ("could not read Username"). Since v0.11.0 git gets the token from
+  the first fetch on.
+- sudo keeps the person's PATH and HOME: `host secret` ran `node` through the person's mise
+  shim, as root. Homebrew refuses root (`brew.sh`); `brew as-brew-user install --yes <formula>`
+  is its way from a root process (not run live: node and claude were there). A person's own
+  Little Snitch blocked Homebrew's curl (`/opt/homebrew/opt/curl`) to downloads.claude.ai while
+  `/usr/bin/curl` passed: their firewall, never worked around.
+- v0.11.0: `claude plugin install` does nothing where the plugin is installed: the core stayed on
+  v0.10.0 while `install` said made. A new pin is `claude plugin update`. The core's repository
+  kept the `origin/main` of the first install; its doctor checked an old pin until it fetched.
+- The run state 0700/0600 kept the agent out: `claude --settings` as the agent refused
+  "Refusing to read a file whose path could not be vetted (a component that could not be
+  examined …)". Since v0.11.1 an autonomous project's run state is 0750/0640, the project
+  group's to read. A failed run sent "Der Lauf ist Failed. Details auf dem Rechner: egon
+  status" to Telegram every five minutes (launchd's ThrottleInterval), naming a command that
+  does not reach /var/egon.
+- v0.11.1 ran: pick (11 s), build (16 s), review (18 s), PR #48 opened and merged by the app
+  43 s later after the required check; FR 0003 asked over Telegram, the owner tapped 80, the core
+  resumed the same session, build 27 s, review 19 s, PR #49; 0.63 USD for both, about seven
+  minutes from loading the daemon. A button's `answerCallbackQuery` shows only a toast and the
+  buttons stay: the answer looked lost, and `run.log` said nothing either.
+- `!` commands of Claude Code run in its own terminal pane in the session's folder, not the
+  person's terminal: a sudo there asked for the password only where the person typed into
+  that pane.
+
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
 - **Headless runs** (`claude -p`) do not load plugins from project settings: use

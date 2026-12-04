@@ -79,6 +79,8 @@ export interface Messages {
     readonly loose: string;
     readonly alreadyAnswered: string;
     readonly taken: string;
+    /** Once the core has taken the answer: what it took, and that the FR goes on. */
+    readonly accepted: (answer: string, fr: string) => string;
     readonly test: string;
   };
   readonly answerInChannelBefore: (deadline: string) => string;
@@ -473,6 +475,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
       loose: 'Not taken as an answer: reply to the question message, or tap one of its options.',
       alreadyAnswered: 'This question is answered already or no longer open.',
       taken: 'Answer received.',
+      accepted: (a, fr) => `Answer taken: ${a}. FR ${fr} goes on.`,
       test: 'egon: test message. This channel works.',
     },
     answerInChannelBefore: (d) => `answer in a channel before ${d}`,
@@ -558,6 +561,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
       loose: 'Nicht als Antwort übernommen: Antworte auf die Nachricht mit der Frage oder tippe eine ihrer Optionen an.',
       alreadyAnswered: 'Diese Frage ist schon beantwortet oder nicht mehr offen.',
       taken: 'Antwort erhalten.',
+      accepted: (a, fr) => `Antwort übernommen: ${a}. FR ${fr} geht weiter.`,
       test: 'egon: Testnachricht. Dieser Kanal funktioniert.',
     },
     answerInChannelBefore: (d) => `in einem Kanal antworten bis ${d}`,

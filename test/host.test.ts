@@ -102,8 +102,11 @@ class FakeMac {
       return result(`==> Installing ${formula}\n`, this.brewCode, this.brewCode === 0 ? '' : 'Error: Unknown command: as-brew-user');
     }
     if (command.endsWith('/bin/egon')) {
-      // The core's own egon, through sudo: doctor, or a command for `host do`.
-      return result(`egon ${args.join(' ')} as ${options.asUser?.user}\n`, args[0] === 'doctor' ? this.doctorCode : 0);
+      // The core's own egon, through sudo: doctor, or a command for `host do`, its output as it
+      // comes where the caller follows it.
+      const out = `egon ${args.join(' ')} as ${options.asUser?.user}\n`;
+      options.onStdout?.(Buffer.from(out));
+      return result(out, args[0] === 'doctor' ? this.doctorCode : 0);
     }
     if (command.endsWith('/claude') && (args[1] === 'install' || args[1] === 'update')) {
       // What Claude Code records for the project's install. plugin install does nothing where
@@ -163,7 +166,7 @@ async function world(t: TestContext, mine = MINE) {
       ctx.captured.stderr.push((e as Error).message);
       return EXIT.usage;
     });
-    return { code, out: ctx.captured.stdout.join('\n'), err: ctx.captured.stderr.join('\n') };
+    return { code, out: ctx.captured.stdout.join('\n'), err: ctx.captured.stderr.join('\n'), raw: ctx.captured.raw.join('') };
   };
   const p = join(hostRoot, 'o-r');
   return {
@@ -183,7 +186,7 @@ test('install lists first and changes nothing without --yes; it says which secre
   const w = await world(t);
   w.setUid(501);
   // Only root sees into /var/egon/<project>/: the list too needs sudo.
-  assert.match((await w.host('install')).err, /run it with sudo/);
+  assert.match((await w.host('install')).err, /run it as root\. The shortcut egon does that itself/);
   w.setUid(0);
   const r = await w.host('install');
   assert.equal(r.code, EXIT.ok, r.err);
@@ -193,7 +196,7 @@ test('install lists first and changes nothing without --yes; it says which secre
   assert.match(r.out, /^missing: .*\/secrets\/claude-token \(install --yes names the command that puts it there\)$/m);
   // What the person runs next stands apart, indented, as it is to be copied: sudo with Homebrew's
   // node first, as the daemon has it, and the person's own shortcut.
-  assert.ok(r.out.endsWith(`\n\nNext, in your own terminal:\n\n    sudo PATH="/opt/homebrew/bin:$PATH" "$(command -v egon)" host install --yes`), r.out);
+  assert.ok(r.out.endsWith(`\n\nNext, in your own terminal:\n\n    egon host install --yes`), r.out);
   assert.doesNotMatch(r.out, /host secret/, 'a secret\'s command only once its folder is there');
   assert.equal(w.mac.ran('dscl').filter((c) => c.args[1] !== '-list').length, 0, 'nothing created');
   assert.ok(!existsSync(w.p));
@@ -307,7 +310,7 @@ test('doctor --autonomous: ready names install; set up names the secrets and ins
   w.setUid(501);
   const ready = await doctorAutonomous(t, w);
   assert.deepEqual(ready.mine.map((c) => [c.level, c.detail]), [['warn', 'o/r is no autonomous project on this Mac yet']]);
-  assert.match(ready.mine[0]?.fix ?? '', /^in your own terminal: sudo PATH="\/opt\/homebrew\/bin:\$PATH" "\$\(command -v egon\)" host install; /);
+  assert.match(ready.mine[0]?.fix ?? '', /^in your own terminal: egon host install; /);
   // Autonomous, the core acts as the app whatever the profile says: its checks run here too.
   assert.ok(ready.all.some((c) => c.area === 'github app'), 'the app is checked');
 
@@ -382,17 +385,17 @@ test('install --yes: the users with the marker, the folders, the core\'s reposit
   assert.equal(w.mac.loaded.size, 0);
   assert.match(r.out, /^missing: .*\/secrets\/claude-token$/m);
   assert.match(r.out, /^The daemon is loaded once every secret is in place and egon doctor passes as the core\.$/m);
-  const sudo = 'sudo PATH="/opt/homebrew/bin:$PATH" "$(command -v egon)"';
+  const egon = 'egon';
   assert.ok(
     r.out.endsWith(
       [
         '',
         'Next, in your own terminal, one command at a time:',
         '',
-        `    security find-generic-password -s egon-claude-token -a "bo" -w | ${sudo} host secret claude-token`,
-        `    security find-generic-password -s egon-github-app-key -a "6011685" -w | base64 -D | ${sudo} host secret app-key`,
-        `    security find-generic-password -s egon-telegram-token -a "o/r" -w | ${sudo} host secret telegram-token`,
-        `    ${sudo} host install --yes`,
+        `    security find-generic-password -s egon-claude-token -a "bo" -w | ${egon} host secret claude-token`,
+        `    security find-generic-password -s egon-github-app-key -a "6011685" -w | base64 -D | ${egon} host secret app-key`,
+        `    security find-generic-password -s egon-telegram-token -a "o/r" -w | ${egon} host secret telegram-token`,
+        `    ${egon} host install --yes`,
       ].join('\n'),
     ),
     r.out,
@@ -437,7 +440,7 @@ test('the secrets from stdin, then install again: doctor as the core passes, the
   const failed = await w.host('install', '--yes');
   assert.equal(failed.code, EXIT.refused);
   assert.match(failed.out, /egon doctor as _egon_o-r found errors; the daemon is not loaded/);
-  assert.ok(failed.out.endsWith('\n\nNext, once they are fixed, in your own terminal:\n\n    sudo PATH="/opt/homebrew/bin:$PATH" "$(command -v egon)" host install --yes'), failed.out);
+  assert.ok(failed.out.endsWith('\n\nNext, once they are fixed, in your own terminal:\n\n    egon host install --yes'), failed.out);
   assert.equal(w.mac.loaded.size, 0);
 
   w.mac.doctorCode = 0;
@@ -476,7 +479,7 @@ test('install with a new pin updates the core\'s plugin, and says made only once
   assert.equal(r.code, EXIT.ok, `${r.out}\n${r.err}`);
   // plugin install does nothing where egon is installed already (live, 2026-12-04).
   assert.deepEqual(w.mac.ran('claude').slice(2).map((c) => c.args.join(' ')), ['plugin marketplace add bmoers/egon@v0.10.0 --scope project', 'plugin update egon@egon --scope project']);
-  assert.match(r.out, /^made: egon v0\.10\.0 for _egon_o-r /m);
+  assert.match(r.out, /^made: egon v0\.10\.0 for _egon_o-r \(claude plugin marketplace add, update\)$/m);
 
   await pin('v0.11.0');
   w.mac.updateStale = true;
@@ -496,13 +499,13 @@ test('list: every project with its users and daemon', async (t) => {
   assert.match((await w.host('list')).out, /^o-r: o\/r; users _egon_o-r, _egon_o-r_agent; daemon not loaded; more with sudo$/m);
 });
 
-test('do: a reading command as the core; a writing one stops the daemon and starts it again; run and watch are refused', async (t) => {
+test('do: a reading command as the core; a writing one stops the daemon and starts it again; run is refused, watch streams', async (t) => {
   const w = await world(t);
   await w.host('install', '--yes');
   w.mac.loaded.add('system/works.egon.o-r');
   const status = await w.host('do', 'status');
   assert.equal(status.code, EXIT.ok);
-  assert.match(status.out, /egon status as _egon_o-r/);
+  assert.match(status.raw, /egon status as _egon_o-r/, 'as it comes');
   assert.equal(w.mac.ran('launchctl').filter((c) => c.args[0] === 'bootout').length, 0);
 
   const resume = await w.host('do', 'resume', '0003');
@@ -514,9 +517,16 @@ test('do: a reading command as the core; a writing one stops the daemon and star
   // doctor --fix writes the run state and takes the lock the daemon holds.
   await w.host('do', 'doctor', '--fix');
   assert.equal(w.mac.ran('launchctl').filter((c) => c.args[0] === 'bootout').length, 2);
-  for (const cmd of ['run', 'watch', 'host']) assert.equal((await w.host('do', cmd)).code, EXIT.usage, cmd);
+  for (const cmd of ['run', 'host']) assert.equal((await w.host('do', cmd)).code, EXIT.usage, cmd);
+  // watch only reads and ends with Ctrl-C: it runs, its output as it comes, without a time limit.
+  const watch = await w.host('do', 'watch', '0003');
+  assert.equal(watch.code, EXIT.ok);
+  assert.equal(watch.raw, 'egon watch 0003 as _egon_o-r\n');
+  assert.equal(watch.out, '', 'not printed twice');
+  const call = w.mac.calls.filter((c) => c.command.endsWith('/bin/egon')).at(-1);
+  assert.equal(call?.options.timeoutMs, undefined);
   w.setUid(501);
-  assert.match((await w.host('do', 'status')).err, /run it with sudo/);
+  assert.match((await w.host('do', 'status')).err, /run it as root\. The shortcut egon does that itself/);
 });
 
 test('absent: names the work first, removes only what carries the marker, with --yes', async (t) => {
@@ -534,7 +544,7 @@ test('absent: names the work first, removes only what carries the marker, with -
   assert.doesNotMatch(dry.out, /work\/base/);
   assert.match(dry.out, /^would remove: user _egon_o-r_agent$/m);
   assert.match(dry.out, /^absent --yes removes all of it; push or copy the work above first\.$/m);
-  assert.ok(dry.out.endsWith('\n\nNext, in your own terminal:\n\n    sudo PATH="/opt/homebrew/bin:$PATH" "$(command -v egon)" host absent o-r --yes'), dry.out);
+  assert.ok(dry.out.endsWith('\n\nNext, in your own terminal:\n\n    egon host absent o-r --yes'), dry.out);
   assert.ok(existsSync(w.p));
 
   const r = await w.host('absent', 'o-r', '--yes');

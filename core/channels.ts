@@ -64,10 +64,13 @@ export interface Channel {
   ask(question: AskedQuestion): Promise<string | void>;
   /** The first valid answer from a registered sender, or undefined. */
   poll(question: AskedQuestion): Promise<ChannelAnswer | undefined>;
-  /** The answer this channel gave is in the run state now; the channel may let it go. */
-  accepted?(question: AskedQuestion): Promise<void>;
-  /** Tells the other channels that the question is answered. */
-  answered(question: AskedQuestion, by: string): Promise<void>;
+  /**
+   * The answer this channel gave is in the run state now; the channel may let it go. `taken`:
+   * it is the answer the core took, not a second one of the same round.
+   */
+  accepted?(question: AskedQuestion, taken: boolean): Promise<void>;
+  /** Tells the other channels that the question is answered, by which channel and with what. */
+  answered(question: AskedQuestion, by: string, answer: string): Promise<void>;
 }
 
 /** The ID of a question in a channel: eight hex characters, the same in every run. */
@@ -104,7 +107,11 @@ export class ConsoleChannel implements Channel {
     return undefined;
   }
 
-  async answered(): Promise<void> {}
+  /** The answer that came over another channel: in the daemon's run.log too (live, 2026-12-04). */
+  async answered(q: AskedQuestion, by: string, answer: string): Promise<void> {
+    const text = answer.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim();
+    this.#ctx.out.print(`[answered] FR ${q.fr}: ${text.length > 200 ? `${text.slice(0, 199)}…` : text} (${by})`);
+  }
 }
 
 /** Sends a notice to every channel; a channel that fails is logged, the others still get it. */
@@ -195,8 +202,8 @@ export async function awaitAnswer(
       appendEvent(repo, ctx.now(), { event: 'answered', fr: question.fr, detail: `${channel.name}, ${answer.sender}` });
       // Only now, with the answer in the run state, may a channel let it go (telegram: offset);
       // a second answer in the same round is let go too, the question is closed.
-      for (const p of polled) if (p.answer) await p.channel.accepted?.(q);
-      for (const other of channels) if (other !== channel) await other.answered(q, channel.name).catch(() => undefined);
+      for (const p of polled) if (p.answer) await p.channel.accepted?.(q, p.channel === channel);
+      for (const other of channels) if (other !== channel) await other.answered(q, channel.name, answer.text).catch(() => undefined);
       return { answered: true, answer, channel: channel.name };
     }
     const now = ctx.now().getTime();

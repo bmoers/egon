@@ -26,7 +26,7 @@ import {
   openHomes,
   project,
   sh,
-  SUDO_EGON,
+  EGON_HOST,
   writeSafely,
   type HostSystem,
   type Marked,
@@ -137,7 +137,7 @@ export function plistText(p: Project, path: string): string {
 
 /** The command that puts a secret into its file, its value only on stdin. */
 function secretHow(name: SecretName, mine: LocalSettings, account: { user: string; repo: string }): string {
-  const put = `${SUDO_EGON} host secret ${name}`;
+  const put = `${EGON_HOST} secret ${name}`;
   const source = name === 'claude-token' ? mine.claudeToken?.source : name === 'app-key' ? mine.app?.key : mine.telegram?.token;
   if (source?.kind === 'file') return `${put} < ${source.path}`;
   if (name === 'claude-token') return `security find-generic-password -s egon-claude-token -a "${account.user}" -w | ${put}`;
@@ -371,7 +371,7 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
   if (installed === pin.ref.slice(1)) items.push({ what: `egon ${pin.ref} for ${p.coreUser}`, state: 'keep' });
   else {
     items.push({
-      what: `egon ${pin.ref} for ${p.coreUser} (claude plugin marketplace add, install)`,
+      what: `egon ${pin.ref} for ${p.coreUser} (claude plugin marketplace add, ${installed === undefined ? 'install' : 'update'})`,
       state: 'make',
       apply: async () => {
         const path = join(p.repo, SETTINGS);
@@ -458,7 +458,7 @@ export function nextInTerminal(commands: readonly string[], when = ''): string[]
 
 /** `install --yes` as the person runs it again, in their own terminal. */
 export function installAgain(plan: InstallPlan): string {
-  return `${SUDO_EGON} host install --yes${plan.name === undefined ? '' : ` --name ${plan.name}`}`;
+  return `${EGON_HOST} install --yes${plan.name === undefined ? '' : ` --name ${plan.name}`}`;
 }
 
 export interface InstallResult {

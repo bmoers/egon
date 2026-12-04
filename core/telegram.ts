@@ -123,6 +123,11 @@ export class BotApi {
   answerCallbackQuery(id: string, text: string): Promise<boolean> {
     return this.call('answerCallbackQuery', { callback_query_id: id, text });
   }
+
+  /** Takes the buttons off a message: the question is answered. */
+  removeButtons(chatId: string, messageId: number): Promise<unknown> {
+    return this.call('editMessageReplyMarkup', { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [] } });
+  }
 }
 
 const cut = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
@@ -153,8 +158,8 @@ export class TelegramChannel implements Channel {
   #ids: number[] = [];
   /** Updates handled (dropped, hinted, refused); skipped when delivered again. */
   readonly #seen = new Set<number>();
-  /** Answers given to the core and not accepted yet: question ID to update ID. */
-  readonly #pending = new Map<string, number>();
+  /** Answers given to the core and not accepted yet: question ID to update ID and the answer. */
+  readonly #pending = new Map<string, { update: number; text: string }>();
   #backoffMs = 0;
   #retryAt = 0;
   #conflictTold = false;
@@ -220,7 +225,7 @@ export class TelegramChannel implements Channel {
     for (const u of [...updates].sort((a, b) => a.update_id - b.update_id)) {
       if (u.update_id < this.#offset) continue;
       if (!this.#ids.includes(u.update_id)) this.#ids.push(u.update_id);
-      if (this.#seen.has(u.update_id) || [...this.#pending.values()].includes(u.update_id)) continue;
+      if (this.#seen.has(u.update_id) || [...this.#pending.values()].some((p) => p.update === u.update_id)) continue;
       answer = await this.#handle(u, q);
       if (answer) break;
     }
@@ -229,17 +234,26 @@ export class TelegramChannel implements Channel {
     return answer;
   }
 
-  async accepted(q: AskedQuestion): Promise<void> {
-    const id = this.#pending.get(q.id);
-    if (id === undefined) return;
+  async accepted(q: AskedQuestion, taken = true): Promise<void> {
+    const pending = this.#pending.get(q.id);
+    if (pending === undefined) return;
     this.#pending.delete(q.id);
-    this.#seen.add(id);
+    this.#seen.add(pending.update);
     this.#advance();
+    // Said in the chat, as a reply to the question, and its buttons go: a button's own
+    // confirmation shows only for a moment (live, 2026-12-04: it looked as if it got lost).
+    // A second answer of the same round is let go: answered() says another one was taken.
+    if (!taken) return;
+    const ref = q.refs[this.name];
+    await this.#quietly(() => this.#api.sendMessage(this.#user, this.#m.tg.accepted(cut(pending.text, 200), q.fr), ref ? { reply_parameters: { message_id: Number(ref), allow_sending_without_reply: true } } : {}));
+    if (ref && q.options.length > 0) await this.#quietly(() => this.#api.removeButtons(this.#user, Number(ref)));
   }
 
   async answered(q: AskedQuestion): Promise<void> {
     const ref = q.refs[this.name];
     await this.#api.sendMessage(this.#user, this.#m.tg.alreadyAnswered, ref ? { reply_parameters: { message_id: Number(ref), allow_sending_without_reply: true } } : {});
+    // The question is closed here too: its buttons go.
+    if (ref && q.options.length > 0) await this.#quietly(() => this.#api.removeButtons(this.#user, Number(ref)));
   }
 
   /** Sends one message to the registered person: `egon notify-test`. */
@@ -260,7 +274,7 @@ export class TelegramChannel implements Channel {
         await this.#quietly(() => this.#api.answerCallbackQuery(cq.id, this.#m.tg.alreadyAnswered));
         return this.#drop(u);
       }
-      this.#pending.set(q.id, u.update_id);
+      this.#pending.set(q.id, { update: u.update_id, text: option });
       try {
         await this.#api.answerCallbackQuery(cq.id, this.#m.tg.taken);
       } catch (error) {
@@ -276,8 +290,8 @@ export class TelegramChannel implements Channel {
     const ref = q.refs[this.name];
     const text = (msg.text ?? '').trim();
     if (ref !== undefined && msg.reply_to_message?.message_id === Number(ref) && text !== '') {
-      this.#pending.set(q.id, u.update_id);
-      await this.#quietly(() => this.#api.sendMessage(this.#user, this.#m.tg.taken, { reply_parameters: { message_id: msg.message_id } }));
+      // Confirmed once the core has taken it (accepted).
+      this.#pending.set(q.id, { update: u.update_id, text });
       return { text, sender: this.#user, at };
     }
     // /start is how the person began the chat (setup); it needs no answer.
@@ -294,7 +308,7 @@ export class TelegramChannel implements Channel {
 
   /** Moves the offset over handled updates, never past one that waits for acceptance. */
   #advance(): void {
-    const waiting = new Set(this.#pending.values());
+    const waiting = new Set([...this.#pending.values()].map((p) => p.update));
     let next = this.#offset;
     for (const id of this.#ids) {
       if (waiting.has(id) || !this.#seen.has(id)) break;

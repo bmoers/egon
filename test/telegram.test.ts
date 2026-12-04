@@ -2,7 +2,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { awaitAnswer, questionId, type AskedQuestion, type Channel, type ChannelAnswer } from '../core/channels.ts';
+import { awaitAnswer, ConsoleChannel, questionId, type AskedQuestion, type Channel, type ChannelAnswer } from '../core/channels.ts';
 import { MESSAGES } from '../core/i18n.ts';
 import { parseLocal } from '../core/local.ts';
 import { locateRepo } from '../core/repo.ts';
@@ -156,8 +156,46 @@ test('a reply to the question message is the answer; a loose message gets a hint
   const channel = s.channel();
   const answer = await channel.poll(q);
   assert.equal(answer?.text, 'count bytes');
-  assert.deepEqual(s.bot.messages(), [MESSAGES.de.tg.loose, MESSAGES.de.tg.taken]);
+  // The confirmation comes once the core has taken it (accepted), not twice.
+  assert.deepEqual(s.bot.messages(), [MESSAGES.de.tg.loose]);
   assert.deepEqual(s.bot.sent.find((x) => x.method === 'answerCallbackQuery')?.body, { callback_query_id: 'c3', text: MESSAGES.de.tg.alreadyAnswered });
+});
+
+test('an accepted answer is confirmed in the chat as a reply to the question, and its buttons go', async (t) => {
+  const s = await setup(t);
+  const q = { ...QUESTION, refs: { telegram: '100' } };
+  s.bot.updates = [{ update_id: 1, callback_query: { id: 'c1', from: me, data: 'q:a1b2c3d4:1', message: { message_id: 100, chat: private_ } } }];
+  const channel = s.channel();
+  assert.equal((await channel.poll(q))?.text, 'bytes');
+  // The press is confirmed at once, briefly (live, 2026-12-04: it looked as if it got lost).
+  assert.deepEqual(s.bot.sent.map((x) => x.method), ['answerCallbackQuery']);
+  await channel.accepted(q);
+  assert.deepEqual(s.bot.sent.slice(1), [
+    { method: 'sendMessage', body: { chat_id: USER, text: 'Antwort übernommen: bytes. FR 0003 geht weiter.', reply_parameters: { message_id: 100, allow_sending_without_reply: true } } },
+    { method: 'editMessageReplyMarkup', body: { chat_id: USER, message_id: 100, reply_markup: { inline_keyboard: [] } } },
+  ]);
+
+  // Neither failing ends the run: logged, and the answer stays taken.
+  const t2 = await setup(t);
+  t2.bot.refuse.add('sendMessage');
+  t2.bot.refuse.add('editMessageReplyMarkup');
+  t2.bot.updates = [{ update_id: 1, callback_query: { id: 'c1', from: me, data: 'q:a1b2c3d4:0', message: { message_id: 100, chat: private_ } } }];
+  const other = t2.channel();
+  await other.poll(q);
+  await other.accepted(q);
+  assert.equal(other.offset, 2);
+  assert.match(t2.events(), /channel-failed/);
+
+  // A second answer of the same round, while another channel's was taken: let go, not confirmed;
+  // answered() says so and takes the buttons off.
+  const t3 = await setup(t);
+  t3.bot.updates = [{ update_id: 1, callback_query: { id: 'c1', from: me, data: 'q:a1b2c3d4:0', message: { message_id: 100, chat: private_ } } }];
+  const late = t3.channel();
+  await late.poll(q);
+  await late.accepted(q, false);
+  await late.answered(q);
+  assert.equal(late.offset, 2);
+  assert.deepEqual(t3.bot.sent.slice(1).map((x) => [x.method, x.body['text'] ?? '']), [['sendMessage', MESSAGES.de.tg.alreadyAnswered], ['editMessageReplyMarkup', '']]);
 });
 
 test('the offset never passes an answer that is not accepted: answer as update 4, a foreign message as 5, the run ends before accepted; the next run gets the answer again', async (t) => {
@@ -244,13 +282,13 @@ test('awaitAnswer: a failed send is tried again, the message reference goes with
       calls.push(`poll ${q.refs['telegram'] ?? '-'}`);
       return q.refs['telegram'] === '77' ? { text: 'bytes', sender: USER, at: 'now' } : undefined;
     },
-    async accepted(q) {
-      calls.push(`accepted ${q.id}`);
+    async accepted(q, taken) {
+      calls.push(`accepted ${q.id}${taken ? '' : ' (not taken)'}`);
     },
     async answered() {},
   };
   const s = await setup(t);
-  const out = await awaitAnswer(s.ctx, s.r, [channel], { fr: '0003', session: 's', stage: 'build', askedAt: '2026-12-01T09:00:00Z', text: 'q', context: '', options: [] }, 24, {
+  const out = await awaitAnswer(s.ctx, s.r, [channel, new ConsoleChannel(s.ctx, MESSAGES.en)], { fr: '0003', session: 's', stage: 'build', askedAt: '2026-12-01T09:00:00Z', text: 'q', context: '', options: [] }, 24, {
     sleep: async () => {},
     pollSeconds: 1,
     repeatMinutes: 60,
@@ -258,6 +296,8 @@ test('awaitAnswer: a failed send is tried again, the message reference goes with
   assert.equal(out.answered, true);
   assert.deepEqual(calls, ['ask 1', 'ask 2', 'poll 77', `accepted ${questionId('0003', 's', '2026-12-01T09:00:00Z')}`]);
   assert.match(s.events(), /channel-failed.*telegram: network/);
+  // The terminal, and with it the daemon's run.log, says that it came and what it was.
+  assert.match(s.ctx.captured.stdout.join('\n'), /^\[answered\] FR 0003: bytes \(telegram\)$/m);
 });
 
 test('local settings: channels.telegram needs the numeric user ID as a string; the bot name is optional', () => {

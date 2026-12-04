@@ -200,11 +200,11 @@ Ask first how egon is to run for this repository on this Mac:
 ## The autonomous way
 
 Everything here that needs root is the person's, in their own terminal: you never run `sudo`
-and no `egon host` command but `egon host list` (ADR-010 §2.2). `sudo` may not see
-`~/.local/bin`, hence `"$(command -v egon)"` in every command; sudo keeps the person's PATH,
-and `PATH="/opt/homebrew/bin:$PATH"` puts Homebrew's `node` first, the one the daemon runs, so no
-version manager's shim runs as root. `install` names the commands it wants next apart from its
-list, indented: give them to the person as they are.
+and no `egon host` command but `egon host list` (ADR-010 §2.2). The shortcut `egon` runs
+`egon host install`, `absent`, `do` and `secret` through sudo by itself, with Homebrew's `node`
+first; sudo asks for the person's password. It needs the current shortcut: where doctor names an
+older copy, update it first (step 1 above). `install` names the commands it wants next apart from
+its list, indented: give them to the person as they are.
 
 1. Go through the findings of area `autonomous` of `egon doctor --autonomous --json` with the
    others, one by one:
@@ -222,17 +222,17 @@ list, indented: give them to the person as they are.
 2. When no error is left in `autonomous` and the repository is no autonomous project yet, give
    the person these steps for their own terminal, one at a time, and wait after each.
    When doctor says the project is set up but its daemon is not loaded, start at the second.
-   1. `sudo PATH="/opt/homebrew/bin:$PATH" "$(command -v egon)" host install`: it lists what it
-      would make (two hidden users, `/var/egon/<project>/`, a sudo rule, a LaunchDaemon, and what
-      it sees to itself) and changes nothing. Go through the list with the person; a refusal there names its fix. A
-      refused project name (more than 20 characters, or taken by an account egon did not make)
-      is fixed with `--name <project>` on this and the following `install` commands: lower case
-      letters, digits and `-`.
-   2. `… host install --yes`: it makes all of it and names, apart from its list, one command per
-      secret that pipes it from the Keychain into `… host secret <name>`, and `install --yes`
-      again. The person runs the three secret commands; the values go from the Keychain through
+   1. `egon host install`: it lists what it would make (two hidden users,
+      `/var/egon/<project>/`, a sudo rule, a LaunchDaemon, and what it sees to itself) and changes
+      nothing. Go through the list with the person; a refusal there names its fix. A refused
+      project name (more than 20 characters, or taken by an account egon did not make) is fixed
+      with `--name <project>` on this and the following `install` commands: lower case letters,
+      digits and `-`.
+   2. `egon host install --yes`: it makes all of it and names, apart from its list, one command
+      per secret that pipes it from the Keychain into `egon host secret <name>`, and
+      `install --yes` again. The person runs the three secret commands; the values go from the Keychain through
       stdin into files only the project's core user reads, and never show.
-   3. `… host install --yes` again: it runs `egon doctor` as the core user and loads the daemon
+   3. `egon host install --yes` again: it runs `egon doctor` as the core user and loads the daemon
       only when that passes. When it lists errors instead, go through them with the person.
 3. Check with `${CLAUDE_PLUGIN_ROOT}/bin/egon host list` and
    `${CLAUDE_PLUGIN_ROOT}/bin/egon doctor --autonomous --json`: the project runs, its daemon
@@ -241,9 +241,9 @@ list, indented: give them to the person as they are.
 4. End by saying how it goes on: FRs written in this checkout reach the daemon through GitHub,
    once they are on the base in `ready/`; the questions and notices come over Telegram; nobody
    runs `egon run` in this checkout while the daemon runs. In their own terminal,
-   `sudo PATH="/opt/homebrew/bin:$PATH" "$(command -v egon)" host do status` shows the run,
-   `… host do resume` lifts a halt, `… host do update` installs a new pin, `… host absent` takes
-   the project away again.
+   `egon host do status` shows the run, `egon host do watch` follows its sessions (Ctrl-C ends
+   it), `egon host do resume` lifts a halt, `egon host do update` installs a new pin, and
+   `egon host absent` takes the project away again.
 
 ## Never
 
