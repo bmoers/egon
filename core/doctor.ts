@@ -31,6 +31,7 @@ import { PROFILE_PATH, type Profile } from './profile.ts';
 import { fetchOrigin, loadBaseProfile, readAtRef, locateRepo, type Repo } from './repo.ts';
 import { describeSecret } from './secret.ts';
 import { readHalt, readLock } from './runstate.ts';
+import { findShortcut, shimNumber, shimTemplate } from './shortcut.ts';
 import { shareRunState, stateDirOf, stateModes, type FrState, type Status } from './state.ts';
 import { isWorktree, strayFiles } from './worktree.ts';
 import { loadTree } from './store.ts';
@@ -351,21 +352,17 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
   // the pinned version, which changes with every release (Boris, 2026-12-02).
   // Autonomous, the daemon and egon host do start the core by its full path.
   if (local?.operation !== 'autonomous') await guard('shortcut', async () => {
-    const template = join(ctx.config.pluginRoot, 'templates', 'egon-shim');
-    const found = (ctx.config.env['PATH'] ?? '')
-      .split(':')
-      .filter((dir) => dir !== '')
-      .map((dir) => join(dir, 'egon'))
-      .find((path) => existsSync(path) && readFileSync(path, 'utf8').includes('installed_plugins.json'));
-    // An older copy still runs egon, but egon host install, absent, do and secret need sudo by hand.
-    // One shortcut serves every project on the machine, each with its own pin: what counts is
-    // that it calls sudo, not that it is this release's text.
-    const current = found !== undefined && readFileSync(found, 'utf8').includes('exec sudo PATH=');
+    const template = shimTemplate(ctx.config.pluginRoot);
+    const found = findShortcut(ctx.config.env['PATH'] ?? '');
+    // One shortcut serves every project on the machine, each with its own pin: only one older
+    // than this release's counts, by its number (core/shortcut.ts).
+    const has = found !== undefined ? shimNumber(readFileSync(found, 'utf8')) : 0;
+    const want = shimNumber(readFileSync(template, 'utf8'));
     add(
-      found && current
+      found && has >= want
         ? { area: 'shortcut', level: 'ok', detail: `${found} runs the version this repository pins: egon run` }
         : found
-          ? { area: 'shortcut', level: 'warn', detail: `${found} is an older copy of the shortcut: egon host install, absent, do and secret do not go through sudo by themselves`, fix: `copy ${template} to ${found} (/egon:setup does it after a yes)` }
+          ? { area: 'shortcut', level: 'warn', detail: `${found} is an older copy of the shortcut (egon-shim ${has}, this release's is ${want})`, fix: `egon update renews it; or copy ${template} to ${found} (/egon:setup does it after a yes)` }
           : {
             area: 'shortcut',
             level: 'warn',

@@ -170,12 +170,15 @@ test('shortcut: the current copy is fine; an older one, without sudo for egon ho
   // A later release's text, as another project on this machine may have installed: still fine.
   writeFileSync(join(bin, 'egon'), `${template}# a comment of a later release\n`);
   assert.deepEqual(find(await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect }), 'shortcut').map((c) => c.level), ['ok']);
-  // Before v0.12 the shortcut had no sudo for egon host.
-  writeFileSync(join(bin, 'egon'), template.replace(/\nif \[ "\$1" = host \][\s\S]*?\nfi\n/, '\n'));
+  // A newer number, from a later release another project installed: fine too.
+  writeFileSync(join(bin, 'egon'), template.replace(/^# egon-shim \d+$/m, '# egon-shim 9'));
+  assert.deepEqual(find(await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect }), 'shortcut').map((c) => c.level), ['ok']);
+  // Before v0.12 the shortcut had no number and no sudo for egon host.
+  writeFileSync(join(bin, 'egon'), template.replace(/^# egon-shim \d+\n/m, '').replace(/\nif \[ "\$1" = host \][\s\S]*?\nfi\n/, '\n'));
   const older = find(await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect }), 'shortcut');
   assert.deepEqual(older.map((c) => c.level), ['warn']);
-  assert.match(older[0]?.detail ?? '', /is an older copy of the shortcut: egon host install, absent, do and secret do not go through sudo by themselves$/);
-  assert.match(older[0]?.fix ?? '', /^copy .*templates\/egon-shim to .*\/egon \(\/egon:setup does it after a yes\)$/);
+  assert.match(older[0]?.detail ?? '', /is an older copy of the shortcut \(egon-shim 1, this release's is 2\)$/);
+  assert.match(older[0]?.fix ?? '', /^egon update renews it; or copy .*templates\/egon-shim to .*\/egon \(\/egon:setup does it after a yes\)$/);
 });
 
 test('codeowners: the agent configuration at any depth; a rule at the root only does not cover', () => {

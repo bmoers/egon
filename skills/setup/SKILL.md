@@ -203,7 +203,7 @@ Everything here that needs root is the person's, in their own terminal: you neve
 and no `egon host` command but `egon host list` (ADR-010 §2.2). The shortcut `egon` runs
 `egon host install`, `absent`, `do` and `secret` through sudo by itself, with Homebrew's `node`
 first; sudo asks for the person's password. It needs the current shortcut: where doctor names an
-older copy, update it first (step 1 above). `install` names the commands it wants next apart from
+older copy, `egon update` renews it, or you copy it after a yes (step 1 above). `install` names the commands it wants next apart from
 its list, indented: give them to the person as they are.
 
 1. Go through the findings of area `autonomous` of `egon doctor --autonomous --json` with the

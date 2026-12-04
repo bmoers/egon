@@ -188,5 +188,5 @@ test('git worktree prune runs after removing: a worktree whose folder is gone is
 test('egon help lists cleanup', async () => {
   const ctx = testCtx();
   assert.equal(await main(['help'], ctx), EXIT.ok);
-  assert.match(ctx.captured.stdout.join('\n'), /^ {2}cleanup \[--yes\] +remove what finished FRs left behind/m);
+  assert.match(ctx.captured.stdout.join('\n'), /^ {2}cleanup \[--yes\]\n {6}remove what finished FRs left behind/m);
 });

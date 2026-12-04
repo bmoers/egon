@@ -76,6 +76,11 @@ next step, and names what is left as `Next:` lines:
 2. After the merge, `egon update` again, in each clone: it installs the pinned version. Until
    then `egon run` refuses there and says so.
 
+The shortcut `egon` in `~/.local/bin` serves every project on the machine. Where the release
+installed brings a newer one, `egon update` puts it in place (`Renewed the shortcut …`). Each
+copy carries a number (`# egon-shim 2`), so a project that pins an older release never turns
+it back.
+
 From a version without `egon update` (before v0.1.8), raise `ref` through a pull request
 yourself, then in each clone, with the new tag:
 

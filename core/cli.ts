@@ -81,14 +81,47 @@ export function pluginVersion(ctx: Ctx): string {
   return typeof manifest.version === 'string' ? manifest.version : 'unknown';
 }
 
+/**
+ * The groups of `egon help`, for a person: what they use every day first, what only the core and
+ * its sessions run last. A command in none of them goes to the end.
+ */
+const HELP_GROUPS: readonly { readonly title: string; readonly names: readonly string[] }[] = [
+  { title: 'Every day', names: ['run', 'status', 'watch', 'next', 'id', 'ready', 'validate'] },
+  { title: 'Set up and keep up', names: ['doctor', 'update', 'cleanup', 'resume', 'notify-test', 'telegram', 'app-key'] },
+  { title: 'Autonomous on this Mac (the shortcut calls sudo)', names: ['host'] },
+  { title: 'For the core and its sessions, not for people', names: ['reserve', 'block', 'finish', 'brief', 'exec', 'scope', 'weakening', 'verify', 'finalize', 'merge-gate', 'merge'] },
+];
+
+/** The width of `egon help`: a terminal of 80 columns never wraps it. */
+const HELP_WIDTH = 80;
+
+/** Words of `text` in lines of at most `width` characters, each after `indent`. */
+function wrap(text: string, indent: string, width: number): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const word of text.split(/\s+/).filter((w) => w !== '')) {
+    if (line !== '' && indent.length + line.length + 1 + word.length > width) {
+      lines.push(`${indent}${line}`);
+      line = word;
+    } else line = line === '' ? word : `${line} ${word}`;
+  }
+  if (line !== '') lines.push(`${indent}${line}`);
+  return lines;
+}
+
+/** One command: each form of its usage on a line of its own, the summary below, wrapped. */
+function helpOf(c: Command): string[] {
+  const forms = c.usage.split(' | ').map((form) => (form.startsWith(`${c.name} `) || form === c.name ? form : `${c.name} ${form}`));
+  return [...forms.map((form) => `  ${form}`), ...wrap(c.summary, '      ', HELP_WIDTH)];
+}
+
 function help(ctx: Ctx, registry: readonly Command[]): void {
-  const width = Math.max(0, ...registry.map((c) => c.usage.length));
-  const lines = registry.map((c) => `  ${c.usage.padEnd(width)}  ${c.summary}`);
-  ctx.out.print(
-    ['usage: egon <command> [args]', '', 'commands:', ...lines, '', 'egon --version'].join(
-      '\n',
-    ),
-  );
+  const grouped = HELP_GROUPS.map((g) => ({ title: g.title, commands: g.names.flatMap((n) => registry.filter((c) => c.name === n)) }));
+  const rest = registry.filter((c) => !HELP_GROUPS.some((g) => g.names.includes(c.name)));
+  const groups = [...grouped, { title: 'Other', commands: rest }].filter((g) => g.commands.length > 0);
+  const lines = ['usage: egon <command> [args]'];
+  for (const g of groups) lines.push('', g.title, ...g.commands.flatMap(helpOf));
+  ctx.out.print([...lines, '', 'egon --version'].join('\n'));
 }
 
 export async function main(
