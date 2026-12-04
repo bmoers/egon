@@ -9,6 +9,22 @@ import { makeRepo } from './helpers/repo.ts';
 
 const SHIM = join(loadConfig({}).pluginRoot, 'templates', 'egon-shim');
 
+test('egon host install, absent, do and secret go through sudo by themselves, with Homebrew\'s node first; host list does not', async (t) => {
+  const repo = await makeRepo(t);
+  const bin = tempDir(t);
+  // sudo as a stand-in that says what it was given.
+  writeFileSync(join(bin, 'sudo'), '#!/bin/sh\necho "sudo: $*"\n');
+  chmodSync(join(bin, 'sudo'), 0o755);
+  const env = { ...repo.env, PATH: `${bin}:${repo.env['PATH'] ?? ''}` };
+  for (const action of ['install', 'absent', 'do', 'secret']) {
+    const r = await run('sh', [SHIM, 'host', action, 'x'], { cwd: repo.work, env });
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(r.stdout, `sudo: PATH=/opt/homebrew/bin:${env.PATH} ${SHIM} host ${action} x\n`);
+  }
+  const list = await run('sh', [SHIM, 'host', 'list'], { cwd: repo.work, env });
+  assert.doesNotMatch(list.stdout + list.stderr, /^sudo:/m, 'list reads without root');
+});
+
 test('the egon shortcut runs the version the repository pins, also from a worktree; elsewhere it says why not', async (t) => {
   const repo = await makeRepo(t);
   const plugin = tempDir(t);
