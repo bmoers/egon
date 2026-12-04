@@ -1,4 +1,5 @@
 #!/bin/sh
+# egon-shim 2
 # egon: runs the version of egon that the repository you are in pins. /egon:setup copies this
 # file to ~/.local/bin/egon after a yes. It looks the project's install up in Claude Code's
 # installed_plugins.json, so every project keeps its own pin and a new release changes nothing

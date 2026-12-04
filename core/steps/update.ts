@@ -13,6 +13,7 @@ import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
 import { fetchOrigin, readAtRef, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
+import { findShortcut, renewShortcut, shimTemplate } from '../shortcut.ts';
 import { propose } from './propose.ts';
 
 const SETTINGS = '.claude/settings.json';
@@ -86,17 +87,34 @@ function real(path: string): string {
   }
 }
 
-/** The version Claude Code installed for the project at `top` (installed_plugins.json). */
-export function installedVersion(configDir: string, top: string): string | undefined {
+interface InstalledEntry {
+  readonly scope?: string;
+  readonly projectPath?: string;
+  readonly installPath?: string;
+  readonly version?: string;
+}
+
+/** Claude Code's record of egon for the project at `top` (installed_plugins.json). */
+function installedEntry(configDir: string, top: string): InstalledEntry | undefined {
   const file = join(configDir, 'plugins', 'installed_plugins.json');
   if (!existsSync(file)) return undefined;
-  let data: { plugins?: Record<string, { scope?: string; projectPath?: string; installPath?: string; version?: string }[]> };
+  let data: { plugins?: Record<string, InstalledEntry[]> };
   try {
     data = JSON.parse(readFileSync(file, 'utf8')) as typeof data;
   } catch (error) {
     throw new Failure(`cannot read ${file}: ${(error as Error).message}`);
   }
-  const entry = (data.plugins?.[PLUGIN] ?? []).find((e) => e.scope === 'project' && e.projectPath !== undefined && real(e.projectPath) === real(top));
+  return (data.plugins?.[PLUGIN] ?? []).find((e) => e.scope === 'project' && e.projectPath !== undefined && real(e.projectPath) === real(top));
+}
+
+/** Where Claude Code installed egon for the project at `top`. */
+export function installedPath(configDir: string, top: string): string | undefined {
+  return installedEntry(configDir, top)?.installPath;
+}
+
+/** The version Claude Code installed for the project at `top` (installed_plugins.json). */
+export function installedVersion(configDir: string, top: string): string | undefined {
+  const entry = installedEntry(configDir, top);
   if (!entry) return undefined;
   if (entry.version) return entry.version;
   const manifest = entry.installPath ? join(entry.installPath, '.claude-plugin', 'plugin.json') : '';
@@ -188,6 +206,11 @@ export async function update(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub,
   } else if (was === pin.ref.slice(1)) {
     lines.push(`egon ${pin.ref} is installed and the newest release.`);
   }
+  // The shortcut, one per machine: renewed where the release installed here brings a newer one.
+  const at = installedPath(configDir, repo.main);
+  const shortcut = findShortcut(ctx.config.env['PATH'] ?? '');
+  const renewed = at !== undefined && shortcut !== undefined ? renewShortcut(shortcut, shimTemplate(at)) : undefined;
+  if (renewed) lines.push(`Renewed the shortcut ${shortcut} (egon-shim ${renewed.from} → ${renewed.to}).`);
   return [...lines, ...next.map((n) => `Next: ${n}`)];
 }
 
