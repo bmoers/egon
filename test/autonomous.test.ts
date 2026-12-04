@@ -4,7 +4,7 @@
 // after each; the core's own worktree and run state stay the core's.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setHalt } from '../core/runstate.ts';
 import { readFrState } from '../core/state.ts';
@@ -12,6 +12,18 @@ import { makeWorld } from './helpers/run-world.ts';
 import { fakeSudo } from './helpers/sudo.ts';
 
 const AGENT = '_egon_o-r_agent';
+
+/** Every folder and file below `dir` with its mode. */
+function modes(dir: string): [string, number, boolean][] {
+  const out: [string, number, boolean][] = [];
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    const st = lstatSync(path);
+    out.push([path, st.mode & 0o777, st.isDirectory()]);
+    if (st.isDirectory()) out.push(...modes(path));
+  }
+  return out;
+}
 
 /** A run world as `egon host install` lays a project out: /…/host/o-r/repo, the agent through sudo. */
 async function autonomousWorld(t: TestContext) {
@@ -79,8 +91,36 @@ test('autonomous: a halt is said once and waited out; launchd would only start t
   assert.equal(r.end, 'refused');
   assert.equal(looks, 3);
   assert.equal(w.channel.notices.filter((n) => n.event === 'halted').length, 1, 'said once');
+  // The run state is the core's, in /var/egon: a person sees it through egon host do.
+  assert.match(w.channel.notices[0]?.next ?? '', /egon host do status \(with sudo\)/);
   assert.equal(w.clock.t - before, 3 * 120_000, 'it looked again every two minutes');
   assert.equal(w.sessions.length, 0);
+});
+
+test('autonomous: the agent\'s group reads the run state, never writes it, also what an earlier version left private (ADR-010 §2.4)', async (t) => {
+  const { w } = await autonomousWorld(t);
+  // Left by a version before: the core's alone, so the agent could not read the session's
+  // settings or brief (live, 2026-12-04: "Refusing to read a file whose path could not be vetted").
+  mkdirSync(join(w.r.stateDir, 'pick'), { recursive: true, mode: 0o700 });
+  chmodSync(w.r.stateDir, 0o700);
+  writeFileSync(join(w.r.stateDir, 'pick', 'brief.md'), 'old\n', { mode: 0o600 });
+  const r = await w.run();
+  assert.equal(r.end, 'idle');
+  assert.equal(lstatSync(w.r.stateDir).mode & 0o777, 0o750);
+  const all = modes(w.r.stateDir);
+  assert.ok(all.some(([path]) => path.endsWith('session-settings.json')), 'the session settings are in it');
+  assert.ok(all.some(([path]) => path.includes('/briefs/')), 'the briefs are in it');
+  // docker's credential helper runs: the agent's group may execute it.
+  for (const [path, mode, dir] of all) assert.equal(mode, dir || path.includes('/isolated/bin/') ? 0o750 : 0o640, path);
+});
+
+test('attended, the run state stays the core\'s alone', async (t) => {
+  const w = await makeWorld(t);
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(lstatSync(w.r.stateDir).mode & 0o777, 0o700);
+  const all = modes(w.r.stateDir);
+  assert.ok(all.length > 5);
+  for (const [path, mode, dir] of all) assert.equal(mode, dir || path.includes('/isolated/bin/') ? 0o700 : 0o600, path);
 });
 
 test('attended, a halt still ends the run at once', async (t) => {

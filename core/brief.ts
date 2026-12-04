@@ -3,10 +3,10 @@
 // `egon brief <id>`. A brief holds data, never rules (those live in the skills), and
 // everything from outside the core (command output, CI logs) is a marked quote. PR comments
 // never reach a brief.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Finding, ReviewDone } from './schemas.ts';
-import { frStateDir, type ConflictRound, type NextRound, type ResolvedConflict } from './state.ts';
+import { frStateDir, stateDirOf, stateModes, type ConflictRound, type NextRound, type ResolvedConflict } from './state.ts';
 import type { Repo } from './repo.ts';
 import { quote } from './steps/files.ts';
 
@@ -248,8 +248,8 @@ export function briefPath(repo: Repo, brief: Brief): string {
 
 export function writeBrief(repo: Repo, brief: Brief): string {
   const path = briefPath(repo, brief);
-  mkdirSync(join(path, '..'), { recursive: true });
-  writeFileSync(path, renderBrief(brief));
+  stateDirOf(repo, join(path, '..'));
+  writeFileSync(path, renderBrief(brief), { mode: stateModes(repo).file });
   return path;
 }
 

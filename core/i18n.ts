@@ -39,6 +39,10 @@ export interface Messages {
   readonly baseRed: (ref: string, sha: string, ended: string) => string;
   readonly fixBase: (base: string) => string;
   readonly seeStatusRunAgain: string;
+  /** Autonomous the run state is the core user's, in /var/egon (ADR-010): a person sees it so. */
+  readonly hostStatus: string;
+  readonly seeHostStatus: string;
+  readonly seeHostStatusDaemon: string;
   readonly unexpected: (error: string) => string;
   readonly conflictRoundLost: (reason: string, dropped: string | undefined) => string;
   readonly notReserved: (reason: string) => string;
@@ -68,7 +72,8 @@ export interface Messages {
   readonly stillOpen: (text: string) => string;
   /** Telegram (ADR-008): what leaves the machine is catalog text, FR and PR link only. */
   readonly tg: {
-    readonly notice: (event: NoticeEvent, fr?: string) => string | undefined;
+    /** `status`: the command that shows the details on the machine. */
+    readonly notice: (event: NoticeEvent, fr?: string, status?: string) => string | undefined;
     readonly question: (fr: string, stage: string) => string;
     readonly howToAnswer: (deadline: string, withOptions: boolean) => string;
     readonly loose: string;
@@ -414,6 +419,9 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     baseRed: (ref, sha, ended) => `verify is red on ${ref} at ${sha} (${ended}); no FR starts`,
     fixBase: (base) => `fix ${base}; a new commit there runs verify again`,
     seeStatusRunAgain: 'see egon status; start egon run again',
+    hostStatus: 'egon host do status (with sudo)',
+    seeHostStatus: 'see egon host do status (with sudo)',
+    seeHostStatusDaemon: 'see egon host do status (with sudo); the daemon starts egon run again',
     unexpected: (error) => `the run ended on an unexpected error: ${error}`,
     conflictRoundLost: (reason, dropped) => `conflict round lost: ${reason}${dropped ? `; what the session tried: git show ${dropped}` : ''}`,
     notReserved: (r) => `not reserved: ${r}`,
@@ -439,21 +447,21 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     checklistBeforeMerge: 'the owner checklist below is for a person: what it names for before the merge comes first',
     stillOpen: (t) => `still open: ${t}`,
     tg: {
-      notice: (event, fr) => {
+      notice: (event, fr, status = 'egon status') => {
         const of = fr ? `FR ${fr}` : 'the run';
         switch (event) {
           case 'question':
             return `The question about ${of} is still open.`;
           case 'stopped':
-            return `${of} stopped. Details on the machine: egon status.`;
+            return `${of} stopped. Details on the machine: ${status}.`;
           case 'waiting_approval':
             return `${of} waits for an approval.`;
           case 'failed':
-            return `${of} is Failed. Details on the machine: egon status.`;
+            return `${of} is Failed. Details on the machine: ${status}.`;
           case 'merged':
             return `${of} is merged.`;
           case 'halted':
-            return 'The queue is halted. Details on the machine: egon status.';
+            return `The queue is halted. Details on the machine: ${status}.`;
           case 'report':
             return 'A report is ready on the machine.';
           default:
@@ -496,6 +504,9 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     baseRed: (ref, sha, ended) => `verify ist rot auf ${ref} bei ${sha} (${ended}); kein FR startet`,
     fixBase: (base) => `${base} reparieren; ein neuer Commit dort prüft verify neu`,
     seeStatusRunAgain: 'siehe egon status; egon run neu starten',
+    hostStatus: 'egon host do status (mit sudo)',
+    seeHostStatus: 'siehe egon host do status (mit sudo)',
+    seeHostStatusDaemon: 'siehe egon host do status (mit sudo); der Daemon startet egon run wieder',
     unexpected: (error) => `der Lauf endete mit einem unerwarteten Fehler: ${error}`,
     conflictRoundLost: (reason, dropped) => `Konflikt-Runde verloren: ${reason}${dropped ? `; was die Session versucht hat: git show ${dropped}` : ''}`,
     notReserved: (r) => `nicht reserviert: ${r}`,
@@ -521,21 +532,21 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     checklistBeforeMerge: 'die Owner-Checkliste unten ist für einen Menschen: was sie vor dem Merge nennt, kommt zuerst',
     stillOpen: (t) => `noch offen: ${t}`,
     tg: {
-      notice: (event, fr) => {
+      notice: (event, fr, status = 'egon status') => {
         const of = fr ? `FR ${fr}` : 'Der Lauf';
         switch (event) {
           case 'question':
             return `Die Frage zu ${fr ? `FR ${fr}` : 'einem FR'} ist noch offen.`;
           case 'stopped':
-            return `${of} ist gestoppt. Details auf dem Rechner: egon status.`;
+            return `${of} ist gestoppt. Details auf dem Rechner: ${status}.`;
           case 'waiting_approval':
             return `${of} wartet auf eine Freigabe.`;
           case 'failed':
-            return `${of} ist Failed. Details auf dem Rechner: egon status.`;
+            return `${of} ist Failed. Details auf dem Rechner: ${status}.`;
           case 'merged':
             return `${of} ist gemergt.`;
           case 'halted':
-            return 'Die Warteschlange ist angehalten. Details auf dem Rechner: egon status.';
+            return `Die Warteschlange ist angehalten. Details auf dem Rechner: ${status}.`;
           case 'report':
             return 'Ein Bericht liegt auf dem Rechner bereit.';
           default:

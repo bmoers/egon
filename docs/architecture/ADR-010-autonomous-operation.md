@@ -171,7 +171,11 @@ own directory under `.git/worktrees/`. Hence:
   Profile commands, verify on the base (in a clone of the base) and the pick session run in the
   agent's clones as well. A session's own commands (`egon brief`, `exec`, `scope`, `weakening`)
   read the core's run state through `EGON_STATE` and never write it; `egon exec` logs into the
-  clone's git directory.
+  clone's git directory. The session's settings (`claude --settings`) and its brief lie there
+  too. So the run state of an autonomous project has folders 0750 and files 0640: the
+  project's group reads it, never writes it. Attended it stays 0700 and 0600. A run fixes what
+  a version before left private (live, 2026-12-04: "Refusing to read a file whose path could not
+  be vetted", the pick session as the agent).
 - The agent's `verify` result is the agent's word: a session could make the clone look clean
   while it is not. The core checks scope, commits and the agent configuration in its own
   repository; the required checks of the merge gate on GitHub stay the proof the code holds.

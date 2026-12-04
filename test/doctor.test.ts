@@ -135,13 +135,25 @@ test('autonomous needs a channel besides the terminal, and the repository where 
 
 test('autonomous: no gh login of its own and no shortcut, since the core acts as the app and the daemon starts egon by its path', async (t) => {
   const s = await setup(t, { local: '---\noperation: autonomous\nclaude_token: keychain\nclaude_token_created: 2026-12-01\n---\n', ghLogin: false });
+  // A commit on origin the core's repository has not fetched yet: autonomous, nothing else
+  // fetches before the daemon runs (live, 2026-12-04: a pin one release behind).
+  const other = join(tempDir(t), 'other');
+  await s.repo.git.out(['clone', '--quiet', s.repo.origin, other], { cwd: tempDir(t) });
+  writeFileSync(join(other, 'x.txt'), 'x\n');
+  await s.repo.git.out(['add', 'x.txt'], { cwd: other });
+  await s.repo.git.out(['commit', '--quiet', '-m', 'chore: x'], { cwd: other });
+  await s.repo.git.out(['push', '--quiet', 'origin', 'main'], { cwd: other });
+  const head = await s.repo.git.out(['rev-parse', 'HEAD'], { cwd: other });
   const checks = await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect });
+  assert.deepEqual(find(checks, 'origin').map((c) => [c.level, c.detail]), [['ok', 'fetched: the checks below read what GitHub has']]);
+  assert.equal(await s.repo.git.out(['rev-parse', 'origin/main'], { cwd: s.repo.work }), head);
   assert.deepEqual(find(checks, 'gh').map((c) => [c.level, c.detail]), [['ok', 'gh version 2.106.0; no login of its own: autonomous, the core acts as the GitHub App']]);
   assert.ok(!s.gh.calls.some((c) => c.args[0] === 'auth'), 'gh auth status is not asked');
   assert.deepEqual(find(checks, 'shortcut'), []);
 
   const attended = await setup(t, { ghLogin: false });
   const without = await doctor(attended.ctx, { keychain: attended.keychain, userSettings: attended.userSettings, connect: attended.connect });
+  assert.deepEqual(find(without, 'origin'), [], 'attended, doctor only reads');
   assert.deepEqual(find(without, 'gh').map((c) => [c.level, c.fix]), [['error', 'gh auth login (in your own terminal)']]);
   assert.equal(find(without, 'shortcut')[0]?.level, 'warn');
 });

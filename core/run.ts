@@ -22,7 +22,7 @@ import { acceptanceItems, ownerChecklist, SECTION, testCount, type Fr } from './
 import { openFr, readyFrAt, type FrContext } from './frctx.ts';
 import { failedJobLog, baseProtection, waitForChecks } from './github/ci.ts';
 import type { GitHub } from './github/client.ts';
-import { loadLocal, readClaudeToken } from './local.ts';
+import { loadLocal, operationOf, readClaudeToken } from './local.ts';
 import type { LookAgain, Sleep } from './look.ts';
 import type { Profile } from './profile.ts';
 import { queueView } from './queue.ts';
@@ -34,7 +34,7 @@ import { catchUpMessage, dropRound, resolutionProblem, resolved, startMerge } fr
 import { appendEvent, clearWatch, readHalt, readLock, setWatch } from './runstate.ts';
 import type { ReviewDone, StopReport } from './schemas.ts';
 import { runSession, settingsLocalPath, type RunStart, type SessionOutcome } from './session-run.ts';
-import { readFrState, updateFrState, type FrState, type NextRound, type PendingConflict, type SessionKind, type SessionRecord } from './state.ts';
+import { readFrState, shareRunState, updateFrState, type FrState, type NextRound, type PendingConflict, type SessionKind, type SessionRecord } from './state.ts';
 import { block, finishBlock, readBlockState } from './steps/block.ts';
 import { finalize } from './steps/finalize.ts';
 import { finish } from './steps/finish.ts';
@@ -163,6 +163,12 @@ export function runRefusal(repo: Repo): string | undefined {
   return undefined;
 }
 
+/** Where a person sees the details: autonomous the run state is the core user's (ADR-010). */
+function seeStatus(m: Messages, repo: Repo, again: boolean): string {
+  if (operationOf(repo) === 'autonomous') return again ? m.seeHostStatusDaemon : m.seeHostStatus;
+  return again ? m.seeStatusRunAgain : m.seeStatus;
+}
+
 /** The run, inside the lock the caller holds for its whole length. */
 export async function runQueue(ctx: Ctx, repo: Repo, deps: RunDeps, lockTakenOver?: string): Promise<RunResult> {
   // Every unexpected error reaches the channels before the run ends: a stop nobody sees is a
@@ -172,7 +178,7 @@ export async function runQueue(ctx: Ctx, repo: Repo, deps: RunDeps, lockTakenOve
     return await work(ctx, repo, deps, at, lockTakenOver);
   } catch (error) {
     const text = ((error as Error).message || String(error)).trim().split('\n').map((l) => l.trim()).filter((l) => l !== '').join('; ');
-    await notifyAll(ctx, repo, deps.channels, { event: 'failed', ...(at.fr ? { fr: at.fr } : {}), line: deps.m.unexpected(text.slice(0, 600)), next: deps.m.seeStatusRunAgain });
+    await notifyAll(ctx, repo, deps.channels, { event: 'failed', ...(at.fr ? { fr: at.fr } : {}), line: deps.m.unexpected(text.slice(0, 600)), next: seeStatus(deps.m, repo, true) });
     throw error;
   }
 }
@@ -240,7 +246,7 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
   for (;;) {
     const refusal = runRefusal(repo);
     if (!refusal) break;
-    await notify({ event: readHalt(repo) ? 'halted' : 'failed', line: refusal.split('\n')[0] ?? refusal, next: m.seeStatus });
+    await notify({ event: readHalt(repo) ? 'halted' : 'failed', line: refusal.split('\n')[0] ?? refusal, next: seeStatus(m, repo, false) });
     if (!autonomous || deps.once) return { end: 'refused', message: refusal };
     await pause('refused', refusal);
     if (deps.stopWatching?.()) return { end: 'refused', message: refusal };
@@ -255,6 +261,8 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
 
   // What an earlier run of the agent left ends, and its folders are there (ADR-010 §2.5).
   await prepareAgent(ctx, agentOf(ctx, repo, start.local));
+  // Autonomous, the agent's group reads the run state (§2.4), also what a version before left.
+  if (start.local.operation === 'autonomous') shareRunState(repo);
 
   await fetchOrigin(ctx, repo);
   const { profile } = await loadBaseProfile(ctx, repo);
@@ -334,7 +342,7 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
 
     const picked = await choose(run, base, ref, view.eligible);
     if (!picked.ok) {
-      await notify({ event: 'failed', line: picked.message, next: m.seeStatusRunAgain });
+      await notify({ event: 'failed', line: picked.message, next: seeStatus(m, repo, true) });
       return { end: 'failed', message: picked.message };
     }
     at.fr = picked.id;

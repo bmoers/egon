@@ -1,9 +1,10 @@
 // The run state under <git common dir>/egon/ (ADR-001 §2). For folders, branches and PRs
 // it is a log; for four values it is the only source: fix rounds, the reviewed commit with
 // its result, tests_commit, and the halt of the queue. Nothing here is ever reset to zero.
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Failure } from './errors.ts';
+import { operationOf } from './local.ts';
 import type { Repo } from './repo.ts';
 
 export const STATE_VERSION = 1;
@@ -228,10 +229,50 @@ export function frStateDir(repo: Repo, id: string): string {
   return join(repo.stateDir, 'fr', id);
 }
 
+export interface StateModes {
+  readonly dir: number;
+  readonly file: number;
+  /** A file that runs, such as docker's credential helper. */
+  readonly exec: number;
+}
+
+/**
+ * Modes of the run state. Attended the core's alone. Autonomous the agent's group reads it,
+ * never writes it (ADR-010 §2.4): the session's settings and brief, and what its own commands
+ * read through EGON_STATE, lie there; the group is the project's, core and agent only.
+ */
+export function stateModes(repo: Repo): StateModes {
+  return operationOf(repo) === 'autonomous' ? { dir: 0o750, file: 0o640, exec: 0o750 } : { dir: 0o700, file: 0o600, exec: 0o700 };
+}
+
+/** A folder of the run state, with the modes `stateModes` names for every folder it makes. */
+export function stateDirOf(repo: Repo, dir: string): string {
+  mkdirSync(dir, { recursive: true, mode: stateModes(repo).dir });
+  return dir;
+}
+
+/**
+ * Autonomous, the run state a version before this one left private becomes the group's to read
+ * (live, 2026-12-04: the agent could not read the session's settings). Links are left alone;
+ * the group never gets write.
+ */
+export function shareRunState(repo: Repo): void {
+  const modes = stateModes(repo);
+  const walk = (path: string): void => {
+    const st = lstatSync(path, { throwIfNoEntry: false });
+    if (!st || st.isSymbolicLink()) return;
+    if (st.isDirectory()) {
+      chmodSync(path, modes.dir);
+      for (const name of readdirSync(path)) walk(join(path, name));
+    } else if (st.isFile()) chmodSync(path, st.mode & 0o100 ? modes.exec : modes.file);
+  };
+  walk(repo.stateDir);
+}
+
 /** Writes a file atomically: a reader sees the old or the new content, never half. */
-export function writeAtomic(path: string, content: string | Buffer): void {
+export function writeAtomic(path: string, content: string | Buffer, mode = 0o600): void {
   const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, content, { mode: 0o600 });
+  writeFileSync(temp, content, { mode });
   renameSync(temp, path);
 }
 
@@ -258,8 +299,8 @@ export function readFrState(repo: Repo, id: string): FrState | undefined {
 
 export function writeFrState(repo: Repo, state: FrState): void {
   const dir = frStateDir(repo, state.id);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writeAtomic(join(dir, 'state.json'), `${JSON.stringify(state, null, 2)}\n`);
+  stateDirOf(repo, dir);
+  writeAtomic(join(dir, 'state.json'), `${JSON.stringify(state, null, 2)}\n`, stateModes(repo).file);
 }
 
 /**
@@ -301,8 +342,8 @@ export function activeSeconds(s: FrState, now: Date): number {
 /** The profile as read from origin/<base> when the FR started; it holds for the whole FR. */
 export function saveProfileSnapshot(repo: Repo, id: string, bytes: Buffer): void {
   const dir = frStateDir(repo, id);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writeAtomic(join(dir, 'profile.md'), bytes);
+  stateDirOf(repo, dir);
+  writeAtomic(join(dir, 'profile.md'), bytes, stateModes(repo).file);
 }
 
 export function readProfileSnapshot(repo: Repo, id: string): Buffer | undefined {
@@ -316,7 +357,5 @@ export function readProfileSnapshot(repo: Repo, id: string): Buffer | undefined 
 
 /** A directory for the logs of one FR. */
 export function logDir(repo: Repo, id: string): string {
-  const dir = join(frStateDir(repo, id), 'logs');
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  return dir;
+  return stateDirOf(repo, join(frStateDir(repo, id), 'logs'));
 }

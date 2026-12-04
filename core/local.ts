@@ -160,6 +160,18 @@ export function parseLocal(text: string, source: string = LOCAL_PATH): LocalSett
   };
 }
 
+/**
+ * The operation this checkout's own settings name; attended where they do not parse, which
+ * the command that reads them reports itself. Read each time, not kept.
+ */
+export function operationOf(repo: Pick<Repo, 'main'>): LocalSettings['operation'] {
+  try {
+    return loadLocal(repo).settings.operation;
+  } catch {
+    return 'attended';
+  }
+}
+
 /** Reads the file of the main checkout; defaults when there is none. */
 export function loadLocal(repo: Pick<Repo, 'main'>): LoadedLocal {
   const path = join(repo.main, LOCAL_PATH);

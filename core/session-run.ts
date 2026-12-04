@@ -17,7 +17,7 @@ import type { Repo } from './repo.ts';
 import { appendEvent } from './runstate.ts';
 import { readStatus, statusSchema, type DoneOf, type ReviewExpectation, type SessionStatus, type StopReport } from './schemas.ts';
 import { claudeArgs, parseStream, sessionSettings, unexpectedLoad, type SessionInit } from './sessions.ts';
-import { logDir, readFrState, updateFrState, type PendingConflict, type SessionKind, type SessionLoaded, type SessionRecord, type TokenUsage } from './state.ts';
+import { logDir, readFrState, stateDirOf, stateModes, updateFrState, type PendingConflict, type SessionKind, type SessionLoaded, type SessionRecord, type TokenUsage } from './state.ts';
 import { quote } from './steps/files.ts';
 import { openConflictMerge, prepareBaseWork, prepareWork, takeWork, workState } from './work.ts';
 import type { RunResult } from './wrap/proc.ts';
@@ -152,11 +152,11 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
   const configDir = agent.claudeConfigDir;
   // The agent's own folder in autonomous operation, made by prepareAgent when the run started.
   if (!agent.user) mkdirSync(configDir, { recursive: true });
-  const settingsFile = join(repo.stateDir, 'session-settings.json');
-  mkdirSync(repo.stateDir, { recursive: true });
+  // The agent reads it (claude --settings): autonomous, the run state is its group's to read.
+  const settingsFile = join(stateDirOf(repo, repo.stateDir), 'session-settings.json');
   // The rules need the real path; the core may look into the agent's home, not below it.
   const realConfigDir = join(realpathSync(dirname(configDir)), basename(configDir));
-  writeFileSync(settingsFile, `${JSON.stringify(sessionSettings(realConfigDir, ctx.config.pluginRoot), null, 2)}\n`);
+  writeFileSync(settingsFile, `${JSON.stringify(sessionSettings(realConfigDir, ctx.config.pluginRoot), null, 2)}\n`, { mode: stateModes(repo).file });
 
   const env = agentEnv(
     agent,
@@ -178,8 +178,8 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
     schema: statusSchema(kind),
   });
 
-  const dir = id ? logDir(repo, id) : join(repo.stateDir, 'pick');
-  mkdirSync(dir, { recursive: true });
+  const dir = id ? logDir(repo, id) : stateDirOf(repo, join(repo.stateDir, 'pick'));
+  const logMode = { mode: stateModes(repo).file };
   const log = join(dir, `session-${kind}-${sessionId}.jsonl`);
   const startedAt = ctx.now().toISOString();
   // The record of this session: in the FR's run state, or, for pick, only here until run
@@ -203,7 +203,7 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
       timeoutMs: profile.limits.sessionMinutes * 60_000,
       onStdout: (chunk) => {
         streamed = true;
-        appendFileSync(log, chunk);
+        appendFileSync(log, chunk, logMode);
       },
       ...asAgent(agent),
     });
@@ -211,7 +211,7 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
     // Nothing the session started outlives it (ADR-010 §2.5).
     await sweep(ctx, agent);
   }
-  if (!streamed) appendFileSync(log, result.stdout);
+  if (!streamed) appendFileSync(log, result.stdout, logMode);
   const out = parseStream(result.stdout);
   const loaded = loadedOf(out.init);
   if (loaded && loaded.unexpected.length > 0) {

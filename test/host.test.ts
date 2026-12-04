@@ -55,6 +55,10 @@ class FakeMac {
   readonly calls: Call[] = [];
   doctorCode = 0;
   brewCode = 0;
+  /** The release the core's marketplace points at, from its last marketplace add. */
+  marketplace = '';
+  /** claude plugin update that leaves the version as it was. */
+  updateStale = false;
 
   readonly coreHomeOf: (user: string) => string | undefined;
 
@@ -101,16 +105,18 @@ class FakeMac {
       // The core's own egon, through sudo: doctor, or a command for `host do`.
       return result(`egon ${args.join(' ')} as ${options.asUser?.user}\n`, args[0] === 'doctor' ? this.doctorCode : 0);
     }
-    if (command.endsWith('/claude') && args[1] === 'install') {
-      // What Claude Code records for the project's install.
+    if (command.endsWith('/claude') && (args[1] === 'install' || args[1] === 'update')) {
+      // What Claude Code records for the project's install. plugin install does nothing where
+      // the plugin is installed already; plugin update takes what the marketplace points at.
       const home = this.coreHomeOf(options.asUser?.user ?? '');
-      if (home) {
-        mkdirSync(join(home, '.claude', 'plugins'), { recursive: true });
-        writeFileSync(join(home, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'egon@egon': [{ scope: 'project', projectPath: options.cwd, version: '0.9.0' }] } }));
-      }
+      const file = home ? join(home, '.claude', 'plugins', 'installed_plugins.json') : '';
+      if (!home || (args[1] === 'install' && existsSync(file)) || (args[1] === 'update' && this.updateStale)) return result();
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify({ plugins: { 'egon@egon': [{ scope: 'project', projectPath: options.cwd, version: this.marketplace }] } }));
       return result();
     }
     if (command.endsWith('/claude') && args[1] === 'marketplace') {
+      this.marketplace = (args[3] ?? '').split('@v')[1] ?? '';
       // marketplace add re-sorts the project's settings (CLAUDE.md): install puts them back.
       writeFileSync(join(options.cwd ?? '', '.claude', 'settings.json'), '{"enabledPlugins":{}}\n');
       return result();
@@ -142,7 +148,8 @@ async function world(t: TestContext, mine = MINE) {
   chmodSync(join(users, 'bo'), 0o750);
   for (const tool of ['node', 'claude', 'brew']) writeFileSync(join(bin, tool), '#!/bin/sh\n', { mode: 0o755 });
   const hostRoot = join(repo.root, 'host');
-  const mac = new FakeMac((user) => (user === '_egon_o-r' ? join(hostRoot, 'o-r', 'home', 'core') : undefined));
+  // The core user of any project: _egon_<project>, its home where install puts it.
+  const mac = new FakeMac((user) => (/^_egon_[a-z0-9-]+$/.test(user) ? join(hostRoot, user.slice('_egon_'.length), 'home', 'core') : undefined));
   let uid = 0;
   const system: HostSystem = { runner: mac.runner, launchDaemons: join(root, 'LaunchDaemons'), sudoersDir: join(root, 'sudoers.d'), usersDir: users, path: `${bin}:/usr/bin:/bin`, uid: () => uid };
   let stdin = Buffer.from('');
@@ -454,6 +461,29 @@ test('install --name: every install command it names for later carries the name'
   const r = await w.host('install', '--yes', '--name', 'sandbox');
   assert.equal(r.code, EXIT.ok, r.err);
   assert.ok(r.out.endsWith(' host install --yes --name sandbox'), r.out);
+});
+
+test('install with a new pin updates the core\'s plugin, and says made only once the core runs the pinned release', async (t) => {
+  const w = await world(t);
+  assert.equal((await w.host('install', '--yes')).code, EXIT.ok);
+  const pin = async (ref: string) => {
+    writeFileSync(join(w.repo.work, '.claude', 'settings.json'), PIN.replace('v0.9.0', ref));
+    await w.repo.git.out(['commit', '--quiet', '-m', `chore: pin egon ${ref}`, '--', '.claude/settings.json'], { cwd: w.repo.work });
+    await w.repo.git.out(['update-ref', 'refs/remotes/origin/main', 'HEAD'], { cwd: w.repo.work });
+  };
+  await pin('v0.10.0');
+  const r = await w.host('install', '--yes');
+  assert.equal(r.code, EXIT.ok, `${r.out}\n${r.err}`);
+  // plugin install does nothing where egon is installed already (live, 2026-12-04).
+  assert.deepEqual(w.mac.ran('claude').slice(2).map((c) => c.args.join(' ')), ['plugin marketplace add bmoers/egon@v0.10.0 --scope project', 'plugin update egon@egon --scope project']);
+  assert.match(r.out, /^made: egon v0\.10\.0 for _egon_o-r /m);
+
+  await pin('v0.11.0');
+  w.mac.updateStale = true;
+  const stale = await w.host('install', '--yes');
+  assert.notEqual(stale.code, EXIT.ok);
+  assert.match(stale.err, /after claude plugin update, _egon_o-r runs egon 0\.10\.0, not v0\.11\.0/);
+  assert.doesNotMatch(stale.out, /^made: egon v0\.11\.0/m);
 });
 
 test('list: every project with its users and daemon', async (t) => {

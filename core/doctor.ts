@@ -24,14 +24,14 @@ import { GitHub } from './github/client.ts';
 import { appFormUrl, GitHubApp, keyFingerprint, missingPermissions, readAppKey } from './github/app.ts';
 import { originRepoName, type RepoName } from './github/client.ts';
 import { connect, localHere, usesApp } from './github/identity.ts';
-import { loadLocal, readClaudeToken, tokenExpiry, LOCAL_PATH, CLAUDE_TOKEN_SERVICE, TELEGRAM_TOKEN_SERVICE, type LocalSettings, type NotifyMethod, type TelegramSettings } from './local.ts';
+import { loadLocal, operationOf, readClaudeToken, tokenExpiry, LOCAL_PATH, CLAUDE_TOKEN_SERVICE, TELEGRAM_TOKEN_SERVICE, type LocalSettings, type NotifyMethod, type TelegramSettings } from './local.ts';
 import { findOnPath, LSREGISTER, resolveNotifier } from './local-channel.ts';
 import { keeperPaths } from './fr.ts';
 import { PROFILE_PATH, type Profile } from './profile.ts';
-import { loadBaseProfile, readAtRef, locateRepo, type Repo } from './repo.ts';
+import { fetchOrigin, loadBaseProfile, readAtRef, locateRepo, type Repo } from './repo.ts';
 import { describeSecret } from './secret.ts';
 import { readHalt, readLock } from './runstate.ts';
-import type { FrState, Status } from './state.ts';
+import { shareRunState, stateDirOf, stateModes, type FrState, type Status } from './state.ts';
 import { isWorktree, strayFiles } from './worktree.ts';
 import { loadTree } from './store.ts';
 import { claudeArgs, parseStream, sessionSettings, unexpectedLoad } from './sessions.ts';
@@ -146,6 +146,16 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
   });
   if (!repo) return checks;
   const r = repo;
+
+  // Autonomous, nothing fetches before the daemon runs (install runs this doctor first): the
+  // checks below read what GitHub has, not what the core's repository last saw (live,
+  // 2026-12-04: a pin one release behind).
+  if (operationOf(r) === 'autonomous') {
+    await guard('origin', async () => {
+      await fetchOrigin(ctx, r);
+      add({ area: 'origin', level: 'ok', detail: 'fetched: the checks below read what GitHub has' });
+    });
+  }
 
   let profile: Profile | undefined;
   await guard('profile', async () => {
@@ -486,9 +496,11 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
       const agent = agentOf(ctx, r, l);
       const configDir = agent.claudeConfigDir;
       if (!agent.user) mkdirSync(configDir, { recursive: true });
-      const settingsFile = join(r.stateDir, 'doctor-settings.json');
-      mkdirSync(r.stateDir, { recursive: true });
-      writeFileSync(settingsFile, JSON.stringify(sessionSettings(join(realpathSync(dirname(configDir)), basename(configDir)), ctx.config.pluginRoot)));
+      // The agent reads it, as a session's (ADR-010 §2.4); what a version before left private
+      // is opened, as egon run does.
+      if (operationOf(r) === 'autonomous') shareRunState(r);
+      const settingsFile = join(stateDirOf(r, r.stateDir), 'doctor-settings.json');
+      writeFileSync(settingsFile, JSON.stringify(sessionSettings(join(realpathSync(dirname(configDir)), basename(configDir)), ctx.config.pluginRoot)), { mode: stateModes(r).file });
       const env = agentEnv(agent, claudeEnv(ctx.config, p.envPass, await isolation(ctx, r), { token, configDir }, { EGON_SESSION: 'doctor' }));
       const schema = { type: 'object', properties: { status: { enum: ['done'] } }, required: ['status'], additionalProperties: false };
       const args = claudeArgs('Reply with the final status done. Use no tool.', { kind: 'start', sessionId: randomUUID() }, {

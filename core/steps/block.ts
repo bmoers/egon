@@ -3,7 +3,7 @@
 // evidence and what it takes to go on; nothing else (ADR-005 §2.2). An open code PR is
 // closed with the reason as a comment (its commits stay reachable); the reservation fr/<id>
 // is deleted on origin; the local branch stays as fr/<id>-blocked-<n> until a person deletes it.
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { agentOf } from '../agent.ts';
 import type { Ctx } from '../context.ts';
@@ -13,7 +13,7 @@ import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
 import { fetchOrigin, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
-import { frStateDir, readFrState, updateFrState } from '../state.ts';
+import { frStateDir, readFrState, stateDirOf, stateModes, updateFrState } from '../state.ts';
 import { blockingStop } from '../stops.ts';
 import { removeWork, workPath } from '../work.ts';
 import { removeWorktree } from '../worktree.ts';
@@ -161,8 +161,8 @@ export interface BlockState {
 
 export function writeBlockState(repo: Repo, id: string, block: BlockState): void {
   const dir = frStateDir(repo, id);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writeFileSync(join(dir, 'block.json'), `${JSON.stringify(block, null, 2)}\n`, { mode: 0o600 });
+  stateDirOf(repo, dir);
+  writeFileSync(join(dir, 'block.json'), `${JSON.stringify(block, null, 2)}\n`, { mode: stateModes(repo).file });
 }
 
 export function readBlockState(repo: Repo, id: string): BlockState | undefined {

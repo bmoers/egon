@@ -16,7 +16,7 @@ import type { Ctx } from './context.ts';
 import { Failure, UsageError } from './errors.ts';
 import { originRepoName, type RepoName } from './github/client.ts';
 import type { Messages } from './i18n.ts';
-import { LOCAL_PATH, TELEGRAM_TOKEN_SERVICE, type TelegramSettings } from './local.ts';
+import { LOCAL_PATH, operationOf, TELEGRAM_TOKEN_SERVICE, type TelegramSettings } from './local.ts';
 import type { Repo } from './repo.ts';
 import { appendEvent } from './runstate.ts';
 import { readSecret, type SecretSource } from './secret.ts';
@@ -175,7 +175,8 @@ export class TelegramChannel implements Channel {
   }
 
   async notify(n: Notice): Promise<void> {
-    const line = this.#m.tg.notice(n.event, n.fr);
+    // Autonomous the details lie in the core user's run state, which only egon host do reaches.
+    const line = this.#m.tg.notice(n.event, n.fr, operationOf(this.#repo) === 'autonomous' ? this.#m.hostStatus : undefined);
     if (line === undefined) return;
     await this.#api.sendMessage(this.#user, n.link ? `${line}\n${n.link}` : line);
   }

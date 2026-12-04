@@ -2,7 +2,7 @@
 // 01.12.2026). Red is a state of the queue, bound to the base commit: no session starts, and a
 // new base commit runs it again by itself, without `resume`. So a red base never reaches an FR
 // as a finding.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { agentEnv, agentOf, asAgent, sweep } from './agent.ts';
 import type { Ctx } from './context.ts';
@@ -11,7 +11,7 @@ import { Failure } from './errors.ts';
 import type { Profile } from './profile.ts';
 import type { Repo } from './repo.ts';
 import { appendEvent } from './runstate.ts';
-import { writeAtomic } from './state.ts';
+import { stateDirOf, stateModes, writeAtomic } from './state.ts';
 import { prepareBaseWork } from './work.ts';
 import { describeEnd } from './wrap/proc.ts';
 
@@ -50,7 +50,7 @@ export async function verifyBase(ctx: Ctx, repo: Repo, profile: Profile, sha: st
   const worktree = await prepareBaseWork(ctx, repo, agent, `origin/${profile.base}`, sha);
   const env = agentEnv(agent, commandEnv(ctx.config, profile.envPass, await isolation(ctx, repo), { EGON_WORKTREE: worktree }));
   const logPath = join(repo.stateDir, `base-verify-${sha.slice(0, 12)}.log`);
-  mkdirSync(repo.stateDir, { recursive: true });
+  stateDirOf(repo, repo.stateDir);
   let output = '';
   let result: BaseVerify = { base: profile.base, sha, ok: true, at: ctx.now().toISOString(), ended: 'verify: not set', log: logPath };
   for (const name of ['setup', 'verify'] as const) {
@@ -67,8 +67,8 @@ export async function verifyBase(ctx: Ctx, repo: Repo, profile: Profile, sha: st
     result = { ...result, ok, ended: `${name}: ${describeEnd(r)}` };
     if (!ok) break;
   }
-  writeFileSync(logPath, output);
-  writeAtomic(statePath(repo), `${JSON.stringify(result, null, 2)}\n`);
+  writeFileSync(logPath, output, { mode: stateModes(repo).file });
+  writeAtomic(statePath(repo), `${JSON.stringify(result, null, 2)}\n`, stateModes(repo).file);
   appendEvent(repo, ctx.now(), { event: 'base-verify', detail: `${sha.slice(0, 7)}: ${result.ok ? 'green' : 'red'} (${result.ended})` });
   return result;
 }
