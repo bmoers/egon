@@ -3,6 +3,15 @@
 # file to ~/.local/bin/egon after a yes. It looks the project's install up in Claude Code's
 # installed_plugins.json, so every project keeps its own pin and a new release changes nothing
 # here. Works from a worktree too: the main checkout is what Claude Code installed into.
+#
+# egon host install, absent, do and secret change the system: they run as root, through sudo,
+# as this same file, with Homebrew's node first as the daemon has it. sudo keeps the person's
+# PATH, and a version manager's shim there would otherwise run as root (ADR-010 §2.7).
+if [ "$1" = host ] && [ "$(id -u)" != 0 ]; then
+  case "$2" in
+    install | absent | do | secret) exec sudo PATH="/opt/homebrew/bin:$PATH" "$0" "$@" ;;
+  esac
+fi
 common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || {
   echo "egon: not inside a git repository" >&2
   exit 2

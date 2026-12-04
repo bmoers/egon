@@ -15,7 +15,7 @@ import { privateKey } from '../github/app.ts';
 import { originRepoName } from '../github/client.ts';
 import { absentPlan } from '../host/absent.ts';
 import { applyInstall, installAgain, installPlan, markedProject, nextInTerminal, SECRET_FILES, SECRET_NAMES, type InstallItem, type SecretName } from '../host/install.ts';
-import { defaultSystem, loaded, markedAccounts, project, sh, SUDO_EGON, writeSafely, type HostSystem, type Project } from '../host/system.ts';
+import { defaultSystem, loaded, markedAccounts, project, sh, EGON_HOST, writeSafely, type HostSystem, type Project } from '../host/system.ts';
 import { locateRepo } from '../repo.ts';
 import { WRITING_COMMANDS } from '../sessions.ts';
 import { installedVersion } from '../steps/update.ts';
@@ -31,10 +31,11 @@ export interface HostDeps {
 const USAGE = 'host install [--name <project>] [--yes] | list | absent [<project>] [--yes] | do [--project <project>] <command> [args] | secret <name> [--project <project>]';
 
 /** Commands `do` does not run: the daemon runs the queue, and watch never ends. */
-const NOT_THROUGH_DO = ['run', 'watch', 'host'];
+const NOT_THROUGH_DO = ['run', 'host'];
 
 function asRoot(sys: HostSystem, what: string): void {
-  if (sys.uid() !== 0) throw new UsageError(`egon host ${what} changes the system: run it with sudo`);
+  // The shortcut egon calls sudo for it (templates/egon-shim); a copy from before v0.12 does not.
+  if (sys.uid() !== 0) throw new UsageError(`egon host ${what} changes the system: run it as root. The shortcut egon does that itself; with an older copy of it, run sudo "$(command -v egon)" host ${what}, and egon doctor names how to update the shortcut`);
 }
 
 function line(item: InstallItem, verb: string): string {
@@ -57,12 +58,17 @@ async function findProject(ctx: Ctx, sys: HostSystem, name: string | undefined):
 }
 
 /** A process of the core user, in its repository, with the daemon's environment. */
-function asCore(ctx: Ctx, sys: HostSystem, p: Project, args: readonly string[]) {
+/**
+ * egon as the project's core user, in its repository; what it prints shows as it comes, so
+ * egon watch can be followed. watch ends with Ctrl-C, every other command within an hour.
+ */
+function asCore(ctx: Ctx, sys: HostSystem, p: Project, args: readonly string[], onStdout?: (chunk: Buffer) => void) {
   return sys.runner(join(p.root, 'bin', 'egon'), args, {
     cwd: p.repo,
     env: { PATH: sys.path, HOME: p.coreHome, DISABLE_AUTOUPDATER: '1', LANG: ctx.config.env['LANG'] ?? 'en_US.UTF-8' },
-    timeoutMs: 3_600_000,
+    ...(args[0] === 'watch' ? {} : { timeoutMs: 3_600_000 }),
     asUser: { user: p.coreUser, sudo: ctx.config.bins.sudo },
+    ...(onStdout ? { onStdout } : {}),
   });
 }
 
@@ -170,7 +176,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
                 ...refused.map((i) => line(i, 'refused')),
                 ...(refused.length > 0
                   ? ['Nothing was changed.']
-                  : ['absent --yes removes all of it; push or copy the work above first.', ...nextInTerminal([`${SUDO_EGON} host absent ${p.project} --yes`])]),
+                  : ['absent --yes removes all of it; push or copy the work above first.', ...nextInTerminal([`${EGON_HOST} absent ${p.project} --yes`])]),
               ].join('\n'),
             );
             return refused.length > 0 ? EXIT.refused : EXIT.ok;
@@ -189,7 +195,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           asRoot(sys, 'do');
           const command = rest[0];
           if (command === undefined) throw new UsageError('egon host do takes the command of egon to run, such as status or resume');
-          if (NOT_THROUGH_DO.includes(command)) throw new UsageError(`egon host do does not run ${command}: ${command === 'host' ? 'it is a command of the person' : command === 'run' ? 'the daemon runs it' : 'it never ends'}`);
+          if (NOT_THROUGH_DO.includes(command)) throw new UsageError(`egon host do does not run ${command}: ${command === 'host' ? 'it is a command of the person' : 'the daemon runs it'}`);
           const p = await findProject(ctx, sys, name);
           // The daemon holds the run's lock while it runs: a writing command needs it stopped.
           const writes = (WRITING_COMMANDS as readonly string[]).includes(command) || (command === 'doctor' && rest.includes('--fix'));
@@ -200,9 +206,13 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           }
           let code: number | null = null;
           try {
-            const r = await asCore(ctx, sys, p, rest);
+            let streamed = false;
+            const r = await asCore(ctx, sys, p, rest, (chunk) => {
+              streamed = true;
+              ctx.out.raw(chunk.toString('utf8'));
+            });
             code = r.code;
-            if (r.stdout !== '') ctx.out.print(r.stdout.trimEnd());
+            if (!streamed && r.stdout !== '') ctx.out.print(r.stdout.trimEnd());
             if (r.stderr !== '') ctx.out.error(r.stderr.trimEnd());
           } finally {
             if (stop) {
