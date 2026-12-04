@@ -1,12 +1,12 @@
 // Run-level state under <git common dir>/egon/: the lock (one egon per repository,
 // ADR-002 §2.3), the halt of the queue after stop condition 9 (ADR-005 §2.2), and the event
 // log. The halt is one of the four values only the run state holds (ADR-001 §2).
-import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, openSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { Failure, Refused } from './errors.ts';
 import type { Repo } from './repo.ts';
-import { writeAtomic } from './state.ts';
+import { stateDirOf, stateModes, writeAtomic } from './state.ts';
 
 export interface LockInfo {
   readonly pid: number;
@@ -16,7 +16,7 @@ export interface LockInfo {
 }
 
 function ensureStateDir(repo: Repo): void {
-  mkdirSync(repo.stateDir, { recursive: true, mode: 0o700 });
+  stateDirOf(repo, repo.stateDir);
 }
 
 export function processAlive(pid: number): boolean {
@@ -105,7 +105,7 @@ export function readHalt(repo: Repo): Halt | undefined {
 
 export function setHalt(repo: Repo, halt: Halt): void {
   ensureStateDir(repo);
-  writeAtomic(join(repo.stateDir, 'halt.json'), `${JSON.stringify(halt, null, 2)}\n`);
+  writeAtomic(join(repo.stateDir, 'halt.json'), `${JSON.stringify(halt, null, 2)}\n`, stateModes(repo).file);
 }
 
 /** Lifts the halt; only `egon resume`, called by a person, does this. */
@@ -136,7 +136,7 @@ export function readWatch(repo: Repo): Watch | undefined {
 
 export function setWatch(repo: Repo, watch: Watch): void {
   ensureStateDir(repo);
-  writeAtomic(join(repo.stateDir, 'watch.json'), `${JSON.stringify(watch, null, 2)}\n`);
+  writeAtomic(join(repo.stateDir, 'watch.json'), `${JSON.stringify(watch, null, 2)}\n`, stateModes(repo).file);
 }
 
 export function clearWatch(repo: Repo): void {
@@ -199,6 +199,6 @@ export function readNoticeEvents(repo: Repo, limit: number): (EventEntry & { rea
 export function appendEvent(repo: Repo, now: Date, entry: EventEntry): void {
   ensureStateDir(repo);
   appendFileSync(join(repo.stateDir, 'events.jsonl'), `${JSON.stringify({ at: now.toISOString(), ...entry })}\n`, {
-    mode: 0o600,
+    mode: stateModes(repo).file,
   });
 }

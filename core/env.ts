@@ -9,6 +9,7 @@ import type { Config } from './config.ts';
 import type { Ctx } from './context.ts';
 import { UsageError } from './errors.ts';
 import type { Repo } from './repo.ts';
+import { stateModes, type StateModes } from './state.ts';
 
 /** Taken from the core's environment as they are. `LC_*` as well. */
 export const BASE_VARS = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TERM', 'TMPDIR'] as const;
@@ -153,11 +154,12 @@ export function claudeEnv(
  * session may only read the core's run state (ADR-010 §2.4).
  */
 export function prepareIsolatedPlaces(repo: Repo, work = ''): IsolatedPlaces {
-  return makeIsolatedPlaces(work !== '' ? join(work, '.git', 'egon', 'isolated') : join(repo.stateDir, 'isolated'));
+  // Autonomous, the agent reads them and runs docker's helper: they are the run state's.
+  return work !== '' ? makeIsolatedPlaces(join(work, '.git', 'egon', 'isolated')) : makeIsolatedPlaces(join(repo.stateDir, 'isolated'), stateModes(repo));
 }
 
 /** The places under `root`, made anew: empty, but for docker's config and helper. */
-export function makeIsolatedPlaces(root: string): IsolatedPlaces {
+export function makeIsolatedPlaces(root: string, modes: StateModes = { dir: 0o700, file: 0o600, exec: 0o700 }): IsolatedPlaces {
   const dir = (name: string) => join(root, name);
   const places = {
     ghConfigDir: dir('gh'),
@@ -166,14 +168,15 @@ export function makeIsolatedPlaces(root: string): IsolatedPlaces {
     azureConfigDir: dir('azure'),
     binDir: dir('bin'),
   };
+  mkdirSync(root, { recursive: true, mode: modes.dir });
   for (const path of Object.values(places)) {
     rmSync(path, { recursive: true, force: true });
-    mkdirSync(path, { recursive: true });
+    mkdirSync(path, { recursive: true, mode: modes.dir });
   }
-  writeFileSync(join(places.dockerConfigDir, 'config.json'), `${JSON.stringify({ auths: {}, credsStore: DOCKER_HELPER })}\n`);
+  writeFileSync(join(places.dockerConfigDir, 'config.json'), `${JSON.stringify({ auths: {}, credsStore: DOCKER_HELPER })}\n`, { mode: modes.file });
   const helper = join(places.binDir, `docker-credential-${DOCKER_HELPER}`);
   writeFileSync(helper, DOCKER_HELPER_SCRIPT);
-  chmodSync(helper, 0o755);
+  chmodSync(helper, modes.exec);
   return places;
 }
 

@@ -5,13 +5,13 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { acceptanceItems, ownerChecklist, type Fr } from './fr.ts';
 import type { ReviewDone } from './schemas.ts';
-import { frStateDir, updateFrState, writeAtomic, type FrState } from './state.ts';
+import { frStateDir, stateModes, updateFrState, writeAtomic, type FrState } from './state.ts';
 import type { Repo } from './repo.ts';
 import { quote } from './steps/files.ts';
 
 export function saveReview(repo: Repo, id: string, sha: string, review: ReviewDone, at: string): string {
   const file = join(frStateDir(repo, id), `review-${sha.slice(0, 12)}.json`);
-  writeAtomic(file, `${JSON.stringify({ sha, at, review }, null, 2)}\n`);
+  writeAtomic(file, `${JSON.stringify({ sha, at, review }, null, 2)}\n`, stateModes(repo).file);
   // A follow-up review comes only after a fix round since this review (ADR-004 §2.7).
   updateFrState(repo, id, ({ lastRound: _round, ...s }) => ({ ...s, reviewed: { sha, at, file, clean: review.clean, title: review.title } }));
   return file;

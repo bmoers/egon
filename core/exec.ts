@@ -10,7 +10,7 @@ import { commandEnv, isolation } from './env.ts';
 import type { FrContext } from './frctx.ts';
 import type { CommandName } from './profile.ts';
 import { head, uncommitted } from './checks/range.ts';
-import { logDir, readFrState, updateFrState, type CommandRecord } from './state.ts';
+import { logDir, readFrState, stateModes, updateFrState, type CommandRecord } from './state.ts';
 import { prepareWork, workState } from './work.ts';
 import { describeEnd, type RunResult } from './wrap/proc.ts';
 
@@ -83,7 +83,7 @@ export async function execProfileCommand(
   writeFileSync(
     log,
     `$ ${command}\n# fr ${frc.id}, commit ${sha}${clean ? '' : ' (uncommitted changes)'}, ${started.toISOString()}\n\n${result.stdout}${result.stderr}\n# ${ended}\n`,
-    { mode: 0o600 },
+    { mode: inSession ? 0o600 : stateModes(frc.repo).file },
   );
   const ok = result.code === 0 && !result.timedOut;
   if (!inSession && readFrState(frc.repo, frc.id)) {
