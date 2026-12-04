@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync, verify } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { main } from '../core/cli.ts';
+import { main, type Command } from '../core/cli.ts';
 import { appKeyCommand } from '../core/commands/app-key.ts';
 import { doctor } from '../core/doctor.ts';
 import { EXIT, UsageError } from '../core/errors.ts';
@@ -13,9 +13,11 @@ import { GitHub } from '../core/github/client.ts';
 import { tokenSource } from '../core/github/identity.ts';
 import { parseLocal } from '../core/local.ts';
 import { parseProfile } from '../core/profile.ts';
+import { Git } from '../core/wrap/git.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
 import type { Fetch } from '../core/wrap/http.ts';
-import { fakeRunner, result, tempDir, testCtx, type Call } from './helpers/ctx.ts';
+import { run as realRun } from '../core/wrap/proc.ts';
+import { fakeRunner, result, tempDir, testCtx, type Call, type TestCtxOptions } from './helpers/ctx.ts';
 import { FakeGitHub } from './helpers/fake-github.ts';
 import { profileText } from './helpers/fr.ts';
 import { secretFile, secretsDir } from './helpers/secret.ts';
@@ -164,6 +166,60 @@ test('identity app: the installation token goes to gh as GH_TOKEN; without app s
   // Autonomous, the app is the only identity, with identity: user as well (ADR-006 §2.3).
   assert.throws(() => tokenSource(ctx, parseProfile(profileText('')), parseLocal('---\noperation: autonomous\n---\n'), { owner: 'o', name: 'r' }), /identity: app needs app_id and app_key/);
   assert.equal(await tokenSource(ctx, parseProfile(profileText('')), parseLocal('---\n---\n'), { owner: 'o', name: 'r' })(), undefined, 'identity user: the gh login');
+});
+
+test('autonomous: git reaches origin with the app\'s token from the first call, before the profile; attended, in a session or outside a repository, gh\'s own login', async (t) => {
+  const key = secretFile(secretsDir(t), 'app.pem', PEM);
+  const repo = await repoWith(t, `---\noperation: autonomous\napp_id: "42"\napp_key: file:${key}\n---\n`);
+  await repo.git.out(['remote', 'set-url', 'origin', 'https://github.com/o/r.git'], { cwd: repo.work });
+  // What reaches GitHub is only recorded; everything else is real git.
+  const probe = (cwd: string, extra: Partial<TestCtxOptions> = {}) => {
+    const { runner, calls } = fakeRunner(async (call) => (['ls-remote', 'fetch'].includes(call.args[0] ?? '') ? result('') : realRun(call.command, call.args, call.options)));
+    const api = fakeApi();
+    const ctx = testCtx({ cwd, env: repo.env, http: api.http, now: NOW, ...extra });
+    Object.assign(ctx, { git: new Git('git', ctx.config.env, runner) });
+    const command: Command = {
+      name: 'probe',
+      summary: '',
+      usage: 'probe',
+      writes: false,
+      async run(c) {
+        await c.git.run(['ls-remote', '--symref', 'origin', 'HEAD'], { cwd });
+        await c.git.run(['status', '--porcelain'], { cwd });
+        await c.git.run(['fetch', 'origin'], { cwd, env: { GH_TOKEN: 'ghs_caller' } });
+        await c.git.run(['fetch', 'origin'], { cwd });
+        return EXIT.ok;
+      },
+    };
+    return { ctx, calls, api, go: () => main(['probe'], ctx, [command]) };
+  };
+  const token = (calls: readonly Call[], sub: string) => calls.filter((c) => c.args[0] === sub).map((c) => c.options.env?.['GH_TOKEN']);
+
+  const auto = probe(repo.work);
+  assert.equal(await auto.go(), EXIT.ok, auto.ctx.captured.stderr.join('\n'));
+  assert.deepEqual(token(auto.calls, 'ls-remote'), ['ghs_token1']);
+  assert.deepEqual(token(auto.calls, 'status'), [undefined]);
+  assert.deepEqual(token(auto.calls, 'fetch'), ['ghs_caller', 'ghs_token1']);
+  assert.equal(auto.api.tokenCount(), 1, 'one token, reused');
+  assert.ok(!auto.calls.some((c) => c.args.join(' ').includes('ghs_')), 'the token is in no argument of git');
+
+  // The default http of testCtx fails on any call: none of these asks the app.
+  writeFileSync(join(repo.work, '.claude', 'egon.local.md'), '---\noperation: attended\n---\n');
+  const attended = probe(repo.work, { http: undefined });
+  assert.equal(await attended.go(), EXIT.ok, attended.ctx.captured.stderr.join('\n'));
+  assert.deepEqual(token(attended.calls, 'ls-remote'), [undefined]);
+  writeFileSync(join(repo.work, '.claude', 'egon.local.md'), `---\noperation: autonomous\napp_id: "42"\napp_key: file:${key}\n---\n`);
+  const session = probe(repo.work, { http: undefined, env: { ...repo.env, EGON_SESSION: 'build' } });
+  assert.equal(await session.go(), EXIT.ok, session.ctx.captured.stderr.join('\n'));
+  assert.deepEqual(token(session.calls, 'ls-remote'), [undefined]);
+  const outside = probe(tempDir(t), { http: undefined });
+  await outside.go();
+  assert.deepEqual(token(outside.calls, 'ls-remote'), [undefined]);
+  // Settings that do not parse are the command's to report, not every git call's.
+  writeFileSync(join(repo.work, '.claude', 'egon.local.md'), '---\noperation: sometimes\n---\n');
+  const broken = probe(repo.work, { http: undefined });
+  assert.equal(await broken.go(), EXIT.ok, broken.ctx.captured.stderr.join('\n'));
+  assert.deepEqual(token(broken.calls, 'ls-remote'), [undefined]);
 });
 
 test('doctor with identity app: the app, its installation, the token permissions and the CI probe', async (t) => {

@@ -24,6 +24,7 @@ import { watch } from './commands/watch.ts';
 import { weakening } from './commands/weakening.ts';
 import { createContext, type Ctx } from './context.ts';
 import { EgonError, EXIT, type ExitCode } from './errors.ts';
+import { originToken } from './github/identity.ts';
 
 export interface Command {
   readonly name: string;
@@ -115,6 +116,9 @@ export async function main(
     );
     return EXIT.refused;
   }
+  // Autonomous, the core user has no gh login: git reaches origin with the app's token
+  // (ADR-010 §2.2). Inside a session origin is the core's repository, and the key unreadable.
+  if (ctx.config.session === '') ctx.git.useToken(originToken(ctx));
   try {
     return await command.run(ctx, args);
   } catch (error) {

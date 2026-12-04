@@ -15,7 +15,7 @@ import { basename, dirname, join, relative } from 'node:path';
 import { agentEnv, agentOf, agentProbe, asAgent } from './agent.ts';
 import { cleanupPlan } from './cleanup.ts';
 import { markedProject, prerequisites } from './host/install.ts';
-import { defaultSystem, loaded as daemonLoaded, markedAccounts, project, type HostSystem } from './host/system.ts';
+import { defaultSystem, loaded as daemonLoaded, markedAccounts, project, SUDO_EGON, type HostSystem } from './host/system.ts';
 import { frStates } from './run.ts';
 import type { Ctx } from './context.ts';
 import { claudeEnv, gitIdentity, isolation } from './env.ts';
@@ -23,7 +23,7 @@ import { baseProtection } from './github/ci.ts';
 import { GitHub } from './github/client.ts';
 import { appFormUrl, GitHubApp, keyFingerprint, missingPermissions, readAppKey } from './github/app.ts';
 import { originRepoName, type RepoName } from './github/client.ts';
-import { connect, usesApp } from './github/identity.ts';
+import { connect, localHere, usesApp } from './github/identity.ts';
 import { loadLocal, readClaudeToken, tokenExpiry, LOCAL_PATH, CLAUDE_TOKEN_SERVICE, TELEGRAM_TOKEN_SERVICE, type LocalSettings, type NotifyMethod, type TelegramSettings } from './local.ts';
 import { findOnPath, LSREGISTER, resolveNotifier } from './local-channel.ts';
 import { keeperPaths } from './fr.ts';
@@ -72,8 +72,8 @@ function hostSystem(options: DoctorOptions): HostSystem {
   return options.system ?? { ...defaultSystem(), runner: options.run ?? defaultRun };
 }
 
-/** How the person starts `egon host` in their own terminal: sudo may not see ~/.local/bin. */
-const HOST = 'sudo "$(command -v egon)" host';
+/** How the person starts `egon host` in their own terminal. */
+const HOST = `${SUDO_EGON} host`;
 
 const MIN_NODE = [22, 18] as const;
 const MIN_GIT = [2, 38] as const;
@@ -112,10 +112,17 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
       add({ area: 'gh', level: 'error', detail: 'gh is not installed', fix: 'brew install gh' });
       return;
     }
+    const name = version.stdout.split('\n')[0] ?? 'gh';
+    // Autonomous, the core user has no login of its own (ADR-010 §2.2); the app is checked below.
+    // Settings that do not parse are the finding of 'local settings', not of gh.
+    if ((await localHere(ctx).catch(() => undefined))?.local.operation === 'autonomous') {
+      add({ area: 'gh', level: 'ok', detail: `${name}; no login of its own: autonomous, the core acts as the GitHub App` });
+      return;
+    }
     const auth = await ctx.gh.run(['auth', 'status', '--hostname', 'github.com']);
     add(
       auth.code === 0
-        ? { area: 'gh', level: 'ok', detail: `${version.stdout.split('\n')[0] ?? 'gh'}, logged in to github.com` }
+        ? { area: 'gh', level: 'ok', detail: `${name}, logged in to github.com` }
         : { area: 'gh', level: 'error', detail: 'gh is not logged in to github.com', fix: 'gh auth login (in your own terminal)' },
     );
   });
@@ -332,7 +339,8 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
 
   // The shortcut egon (templates/egon-shim): a run starts with `egon run` instead of the path of
   // the pinned version, which changes with every release (Boris, 2026-12-02).
-  await guard('shortcut', async () => {
+  // Autonomous, the daemon and egon host do start the core by its full path.
+  if (local?.operation !== 'autonomous') await guard('shortcut', async () => {
     const found = (ctx.config.env['PATH'] ?? '')
       .split(':')
       .filter((dir) => dir !== '')
@@ -416,6 +424,8 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     await guard('autonomous', async () => {
       const pre = await prerequisites(ctx, r, sys);
       for (const m of pre.missing) add({ area: 'autonomous', level: 'error', detail: `${m.what}: ${m.why}`, fix: m.fix });
+      // What install does itself; the fix is the person's own way, should they want it now.
+      for (const f of pre.fixes) add({ area: 'autonomous', level: 'warn', detail: `${f.what}: ${f.why}; ${f.byInstall}`, fix: f.fix });
       const marked = await markedAccounts(sys);
       const name = markedProject(marked, pre.repoName);
       if (!name) {

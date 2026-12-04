@@ -23,7 +23,7 @@ import { secretFile, secretsDir } from './helpers/secret.ts';
 
 const LOCAL_OK = '---\nclaude_token: keychain\nclaude_token_created: 2026-12-01\nchannels:\n  local:\n    notify: "off"\n---\n';
 
-async function setup(t: TestContext, options: { local?: string; profile?: string; files?: Record<string, string>; exclude?: boolean; token?: string; http?: Fetch; env?: Record<string, string> } = {}) {
+async function setup(t: TestContext, options: { local?: string; profile?: string; files?: Record<string, string>; exclude?: boolean; token?: string; http?: Fetch; env?: Record<string, string>; ghLogin?: boolean } = {}) {
   const repo = await makeRepo(t);
   repo.write({
     '.claude/egon.md': options.profile ?? profileText('commands:\n  verify: "true"'),
@@ -41,7 +41,7 @@ async function setup(t: TestContext, options: { local?: string; profile?: string
   fake.protection = { protected: true, requiredChecks: ['test'] };
   const gh = fakeRunner(async (call) => {
     if (call.args[0] === '--version') return result('gh version 2.106.0\n');
-    if (call.args[0] === 'auth') return result('');
+    if (call.args[0] === 'auth') return options.ghLogin === false ? result('', 1, 'You are not logged into any GitHub hosts.') : result('');
     return fake.runner(call.command, call.args, call.options);
   });
   const claude = fakeRunner(async () => result('2.1.333 (Claude Code)\n'));
@@ -55,7 +55,7 @@ async function setup(t: TestContext, options: { local?: string; profile?: string
   const rules = (list: { type: string; parameters?: unknown }[]) => {
     fake.rules = list;
   };
-  return { repo, ctx, keychain, userSettings, connect: github, rules };
+  return { repo, ctx, keychain, userSettings, connect: github, rules, gh };
 }
 
 const find = (checks: readonly Check[], area: string) => checks.filter((c) => c.area === area);
@@ -131,6 +131,19 @@ test('autonomous needs a channel besides the terminal, and the repository where 
   assert.equal(find(checks, 'agent')[0]?.level, 'error');
   assert.match(find(checks, 'agent')[0]?.detail ?? '', /operation: autonomous needs the repository at \/var\/egon\/<project>\/repo/);
   assert.match(find(checks, 'channels').find((c) => c.level === 'error')?.detail ?? '', /needs at least one channel besides the terminal/);
+});
+
+test('autonomous: no gh login of its own and no shortcut, since the core acts as the app and the daemon starts egon by its path', async (t) => {
+  const s = await setup(t, { local: '---\noperation: autonomous\nclaude_token: keychain\nclaude_token_created: 2026-12-01\n---\n', ghLogin: false });
+  const checks = await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect });
+  assert.deepEqual(find(checks, 'gh').map((c) => [c.level, c.detail]), [['ok', 'gh version 2.106.0; no login of its own: autonomous, the core acts as the GitHub App']]);
+  assert.ok(!s.gh.calls.some((c) => c.args[0] === 'auth'), 'gh auth status is not asked');
+  assert.deepEqual(find(checks, 'shortcut'), []);
+
+  const attended = await setup(t, { ghLogin: false });
+  const without = await doctor(attended.ctx, { keychain: attended.keychain, userSettings: attended.userSettings, connect: attended.connect });
+  assert.deepEqual(find(without, 'gh').map((c) => [c.level, c.fix]), [['error', 'gh auth login (in your own terminal)']]);
+  assert.equal(find(without, 'shortcut')[0]?.level, 'warn');
 });
 
 test('codeowners: the agent configuration at any depth; a rule at the root only does not cover', () => {

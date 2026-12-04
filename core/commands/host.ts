@@ -14,8 +14,8 @@ import { EXIT, UsageError } from '../errors.ts';
 import { privateKey } from '../github/app.ts';
 import { originRepoName } from '../github/client.ts';
 import { absentPlan } from '../host/absent.ts';
-import { applyInstall, installPlan, markedProject, SECRET_FILES, SECRET_NAMES, type InstallItem, type SecretName } from '../host/install.ts';
-import { defaultSystem, loaded, markedAccounts, project, sh, writeSafely, type HostSystem, type Project } from '../host/system.ts';
+import { applyInstall, installAgain, installPlan, markedProject, nextInTerminal, SECRET_FILES, SECRET_NAMES, type InstallItem, type SecretName } from '../host/install.ts';
+import { defaultSystem, loaded, markedAccounts, project, sh, SUDO_EGON, writeSafely, type HostSystem, type Project } from '../host/system.ts';
 import { locateRepo } from '../repo.ts';
 import { WRITING_COMMANDS } from '../sessions.ts';
 import { installedVersion } from '../steps/update.ts';
@@ -113,8 +113,10 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
               [
                 ...making.map((i) => line(i, 'would make')),
                 ...plan.items.filter((i) => i.state === 'keep').map((i) => line(i, 'keep')),
-                ...plan.secrets.map((s) => (s.present ? `keep: ${s.path} (not shown)` : `missing: ${s.path}; after install, in your own terminal: ${s.how}`)),
-                `sudo egon host install --yes makes ${making.length} item(s) for project ${plan.project?.project ?? '?'}; the daemon loads once the secrets are in place and egon doctor passes as the core.`,
+                // A secret's command only once its folder is there: install --yes names it.
+                ...plan.secrets.map((s) => (s.present ? `keep: ${s.path} (not shown)` : `missing: ${s.path} (install --yes names the command that puts it there)`)),
+                `install --yes makes ${making.length} item(s) for project ${plan.project?.project ?? '?'}; the daemon loads once the secrets are in place and egon doctor passes as the core.`,
+                ...nextInTerminal([installAgain(plan)]),
               ].join('\n'),
             );
             return EXIT.ok;
@@ -166,7 +168,9 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
                 ...work,
                 ...plan.items.filter((i) => i.state === 'make').map((i) => line(i, 'would remove')),
                 ...refused.map((i) => line(i, 'refused')),
-                refused.length > 0 ? 'Nothing was changed.' : `sudo egon host absent ${p.project} --yes removes all of it; push or copy the work above first.`,
+                ...(refused.length > 0
+                  ? ['Nothing was changed.']
+                  : ['absent --yes removes all of it; push or copy the work above first.', ...nextInTerminal([`${SUDO_EGON} host absent ${p.project} --yes`])]),
               ].join('\n'),
             );
             return refused.length > 0 ? EXIT.refused : EXIT.ok;

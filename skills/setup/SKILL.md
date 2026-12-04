@@ -201,47 +201,49 @@ Ask first how egon is to run for this repository on this Mac:
 
 Everything here that needs root is the person's, in their own terminal: you never run `sudo`
 and no `egon host` command but `egon host list` (ADR-010 §2.2). `sudo` may not see
-`~/.local/bin`, hence `"$(command -v egon)"` in every command.
+`~/.local/bin`, hence `"$(command -v egon)"` in every command; sudo keeps the person's PATH,
+and `PATH="/opt/homebrew/bin:$PATH"` puts Homebrew's `node` first, the one the daemon runs, so no
+version manager's shim runs as root. `install` names the commands it wants next apart from its
+list, indented: give them to the person as they are.
 
 1. Go through the findings of area `autonomous` of `egon doctor --autonomous --json` with the
-   others, one by one, after a yes each:
-   - **A home others can read or enter:** the agent user could read every project in it
-     (ADR-010 §2.7). For the person's own home, run the `chmod o-rx` of doctor's `fix` after a
-     yes, and say what it changes: other users of this Mac, and services that serve from it
-     (`~/Sites`), no longer read it. Another person's home is theirs: the person asks them and
-     runs `sudo chmod o-rx <home>` in their own terminal.
-   - **`node` or `claude` not on the daemon's PATH:** the daemon and both users take them from
-     Homebrew, never from a person's home. Run `brew install node` or
-     `brew install --cask claude-code` after a yes; then say which `node` and `claude` the
-     person's own terminal now finds (`command -v node claude`): the daemon takes Homebrew's,
-     the person's own stays as their PATH and version manager set it. Both are updated with
-     brew; the daemon has Claude Code's auto-updater off.
+   others, one by one:
+   - **Errors** are what `install` refuses without. Another person's home that others can read
+     or enter is theirs: the person asks them and runs `sudo chmod o-rx <home>` in their own
+     terminal. Without Homebrew, the person installs it from https://brew.sh.
+   - **Warnings that `install --yes` sees to itself:** the person's own open home, which it
+     closes (other users of this Mac, and services that serve from it such as `~/Sites`, no
+     longer read it), and `node` or `claude` missing from Homebrew, which it gets as Homebrew's
+     owner. The daemon and both users take them from Homebrew, never from a person's home; the
+     person's own `node` and `claude` stay as their PATH and version manager set them. Say so
+     and leave them to `install`; run the `fix` yourself only when the person wants it now,
+     after a yes.
    - The app, Telegram, the Claude token and the pin: as in the steps above.
-2. When the only finding left in `autonomous` is that the repository is no autonomous project
-   yet, give the person these steps for their own terminal, one at a time, and wait after each.
+2. When no error is left in `autonomous` and the repository is no autonomous project yet, give
+   the person these steps for their own terminal, one at a time, and wait after each.
    When doctor says the project is set up but its daemon is not loaded, start at the second.
-   1. `sudo "$(command -v egon)" host install`: it lists what it would make (two hidden users,
-      `/var/egon/<project>/`, a sudo rule, a LaunchDaemon) and changes nothing. Go through the
-      list with the person; a refusal there names its fix. A refused project name (more than 20
-      characters, or taken by an account egon did not make) is fixed with `--name <project>`
-      on this and the following `install` commands: lower case letters, digits and `-`.
-   2. `sudo "$(command -v egon)" host install --yes`: it makes all of it and names, for each
-      secret, the command that pipes it from the Keychain into
-      `sudo "$(command -v egon)" host secret <name>`. The person runs those three commands; the
-      values go from the Keychain through stdin into files only the project's core user reads,
-      and never show.
-   3. `sudo "$(command -v egon)" host install --yes` again: it runs `egon doctor` as the core
-      user and loads the daemon only when that passes. When it lists errors instead, go through
-      them with the person.
+   1. `sudo PATH="/opt/homebrew/bin:$PATH" "$(command -v egon)" host install`: it lists what it
+      would make (two hidden users, `/var/egon/<project>/`, a sudo rule, a LaunchDaemon, and what
+      it sees to itself) and changes nothing. Go through the list with the person; a refusal there names its fix. A
+      refused project name (more than 20 characters, or taken by an account egon did not make)
+      is fixed with `--name <project>` on this and the following `install` commands: lower case
+      letters, digits and `-`.
+   2. `… host install --yes`: it makes all of it and names, apart from its list, one command per
+      secret that pipes it from the Keychain into `… host secret <name>`, and `install --yes`
+      again. The person runs the three secret commands; the values go from the Keychain through
+      stdin into files only the project's core user reads, and never show.
+   3. `… host install --yes` again: it runs `egon doctor` as the core user and loads the daemon
+      only when that passes. When it lists errors instead, go through them with the person.
 3. Check with `${CLAUDE_PLUGIN_ROOT}/bin/egon host list` and
    `${CLAUDE_PLUGIN_ROOT}/bin/egon doctor --autonomous --json`: the project runs, its daemon
    is loaded. The core's doctor, which `install` ran before loading it, has checked the bot with
    the core's token.
 4. End by saying how it goes on: FRs written in this checkout reach the daemon through GitHub,
    once they are on the base in `ready/`; the questions and notices come over Telegram; nobody
-   runs `egon run` in this checkout while the daemon runs. In their own terminal:
-   `sudo "$(command -v egon)" host do status` shows the run, `… host do resume` lifts a halt,
-   `… host do update` installs a new pin, `… host absent` takes the project away again.
+   runs `egon run` in this checkout while the daemon runs. In their own terminal,
+   `sudo PATH="/opt/homebrew/bin:$PATH" "$(command -v egon)" host do status` shows the run,
+   `… host do resume` lifts a halt, `… host do update` installs a new pin, `… host absent` takes
+   the project away again.
 
 ## Never
 

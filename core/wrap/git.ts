@@ -3,7 +3,8 @@
 // credential helpers that open windows must not change what the core does. Global and system
 // config are off; what the core needs it sets here or passes per call: the credential helper
 // for github.com (gh, with the user's login or the app's token as GH_TOKEN), and author and
-// committer from the main checkout.
+// committer from the main checkout. Autonomous, a token source gives the app's token to every
+// call that may reach a remote, from the first fetch on (ADR-010 §2.2).
 import { Failure } from '../errors.ts';
 import { describeEnd, run as defaultRun, type AsUser, type RunResult, type Runner } from './proc.ts';
 
@@ -32,6 +33,25 @@ function withConfig(env: Readonly<Record<string, string>>, entries: readonly [st
   return out;
 }
 
+/** The app's token for github.com, asked for only when a call may reach a remote; undefined: gh's own login. */
+export type GitToken = () => Promise<string | undefined>;
+
+/** git commands that may reach a remote, and so github.com. */
+const REMOTE = new Set(['fetch', 'ls-remote', 'pull', 'push']);
+
+/** git's own options that take their value as the next argument. */
+const VALUED = new Set(['-c', '-C', '--git-dir', '--work-tree', '--namespace']);
+
+/** The git command of a call: the first argument that is no option, nor the value of one. */
+function gitCommand(args: readonly string[]): string | undefined {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] ?? '';
+    if (VALUED.has(arg)) i += 1;
+    else if (!arg.startsWith('-')) return arg;
+  }
+  return undefined;
+}
+
 export interface GitIdentity {
   readonly name: string;
   readonly email: string;
@@ -46,6 +66,7 @@ export class Git {
   #identity: Readonly<Record<string, string>> = {};
   readonly #extra: [string, string][] = [];
   readonly #run: Runner;
+  #token: GitToken | undefined;
 
   constructor(bin: string, env: Readonly<Record<string, string>>, runner: Runner = defaultRun) {
     this.#bin = bin;
@@ -69,6 +90,15 @@ export class Git {
       GIT_COMMITTER_EMAIL: identity.email,
     };
     this.#env = { ...this.#env, ...this.#identity };
+  }
+
+  /**
+   * GH_TOKEN from this source for every later call that may reach a remote and brings no
+   * GH_TOKEN of its own; gh's credential helper hands it to git for github.com. Never for the
+   * agent's git (runAs).
+   */
+  useToken(source: GitToken): void {
+    this.#token = source;
   }
 
   /** One more config entry for every later call. */
@@ -114,10 +144,15 @@ export class Git {
   }
 
   /** Runs git and returns the result, whatever the exit code. */
-  run(args: readonly string[], options: GitOptions): Promise<RunResult> {
+  async run(args: readonly string[], options: GitOptions): Promise<RunResult> {
+    const env: Record<string, string> = { ...this.#env, ...options.env };
+    if (this.#token && options.env?.['GH_TOKEN'] === undefined && REMOTE.has(gitCommand(args) ?? '')) {
+      const token = await this.#token();
+      if (token !== undefined) env['GH_TOKEN'] = token;
+    }
     return this.#run(this.#bin, args, {
       cwd: options.cwd,
-      env: { ...this.#env, ...options.env },
+      env,
       ...(options.input === undefined ? {} : { input: options.input }),
       ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
     });
