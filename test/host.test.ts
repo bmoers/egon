@@ -5,7 +5,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { main } from '../core/cli.ts';
 import { hostCommand } from '../core/commands/host.ts';
 import { doctor, type Check } from '../core/doctor.ts';
@@ -54,6 +54,7 @@ class FakeMac {
   readonly loaded = new Set<string>();
   readonly calls: Call[] = [];
   doctorCode = 0;
+  brewCode = 0;
 
   readonly coreHomeOf: (user: string) => string | undefined;
 
@@ -89,6 +90,12 @@ class FakeMac {
         return result();
       }
       if (verb === 'bootout') return result('', this.loaded.delete(a ?? '') ? 0 : 3);
+    }
+    if (command.endsWith('/brew')) {
+      // Homebrew as its owner: what it installs lands next to brew, as in /opt/homebrew/bin.
+      const formula = args.at(-1) ?? '';
+      if (this.brewCode === 0) writeFileSync(join(dirname(command), formula === 'claude-code' ? 'claude' : formula), '#!/bin/sh\n', { mode: 0o755 });
+      return result(`==> Installing ${formula}\n`, this.brewCode, this.brewCode === 0 ? '' : 'Error: Unknown command: as-brew-user');
     }
     if (command.endsWith('/bin/egon')) {
       // The core's own egon, through sudo: doctor, or a command for `host do`.
@@ -133,7 +140,7 @@ async function world(t: TestContext, mine = MINE) {
   const users = join(root, 'Users');
   for (const dir of [bin, users, join(root, 'LaunchDaemons'), join(root, 'sudoers.d'), join(users, 'bo')]) mkdirSync(dir, { recursive: true });
   chmodSync(join(users, 'bo'), 0o750);
-  for (const tool of ['node', 'claude']) writeFileSync(join(bin, tool), '#!/bin/sh\n', { mode: 0o755 });
+  for (const tool of ['node', 'claude', 'brew']) writeFileSync(join(bin, tool), '#!/bin/sh\n', { mode: 0o755 });
   const hostRoot = join(repo.root, 'host');
   const mac = new FakeMac((user) => (user === '_egon_o-r' ? join(hostRoot, 'o-r', 'home', 'core') : undefined));
   let uid = 0;
@@ -176,27 +183,70 @@ test('install lists first and changes nothing without --yes; it says which secre
   assert.match(r.out, /^would make: group _egon_o-r \(ID 451\)$/m);
   assert.match(r.out, /^would make: user _egon_o-r_agent, hidden, no login \(ID 452\)$/m);
   assert.match(r.out, /^would make: .*\/host\/o-r\/repo, the core's repository: a clone of .* at origin\/main, origin https:\/\/github\.com\/o\/r\.git$/m);
-  assert.match(r.out, /^missing: .*\/secrets\/claude-token; after install, in your own terminal: security find-generic-password -s egon-claude-token -a "bo" -w \| sudo "\$\(command -v egon\)" host secret claude-token$/m);
-  assert.match(r.out, /security find-generic-password -s egon-github-app-key -a "6011685" -w \| base64 -D \| sudo .* host secret app-key/);
-  assert.match(r.out, /-s egon-telegram-token -a "o\/r" -w \| sudo .* host secret telegram-token/);
+  assert.match(r.out, /^missing: .*\/secrets\/claude-token \(install --yes names the command that puts it there\)$/m);
+  // What the person runs next stands apart, indented, as it is to be copied: sudo with Homebrew's
+  // node first, as the daemon has it, and the person's own shortcut.
+  assert.ok(r.out.endsWith(`\n\nNext, in your own terminal:\n\n    sudo PATH="/opt/homebrew/bin:$PATH" "$(command -v egon)" host install --yes`), r.out);
+  assert.doesNotMatch(r.out, /host secret/, 'a secret\'s command only once its folder is there');
   assert.equal(w.mac.ran('dscl').filter((c) => c.args[1] !== '-list').length, 0, 'nothing created');
   assert.ok(!existsSync(w.p));
 });
 
-test('install refuses before anything: an open home, a missing tool, no app or Telegram, a name without the marker', async (t) => {
+test('install refuses before anything: another\'s open home, a tool without Homebrew, no app or Telegram, a name without the marker', async (t) => {
   const w = await world(t, MINE.replace(/app_id.*\napp_key.*\n/, '').replace(/  telegram:\n.*\n.*\n/, ''));
+  mkdirSync(join(w.users, 'eve'), { mode: 0o755 });
+  chmodSync(join(w.users, 'eve'), 0o755);
   chmodSync(join(w.users, 'bo'), 0o755);
   rmTool(w.system, 'claude');
+  rmTool(w.system, 'brew');
   w.mac.users.set('_egon_o-r', new Map([['UniqueID', '470'], ['Comment', 'someone else']]));
   const r = await w.host('install', '--yes');
   assert.equal(r.code, EXIT.refused);
-  assert.match(r.out, /refused: .*\/Users\/bo \(others can read or enter it, and so could the agent: chmod o-rx .*\/Users\/bo\)/);
-  assert.match(r.out, /refused: claude \(not on .*: brew install --cask claude-code\)/);
+  assert.match(r.out, /refused: .*\/Users\/eve \(others can read or enter it, and so could the agent: chmod o-rx .*\/Users\/eve\)/);
+  assert.doesNotMatch(r.out, /Users\/bo/, 'the person\'s own home install closes itself');
+  assert.match(r.out, /refused: claude \(not on .*, and neither is Homebrew there \(egon takes it from \/opt\/homebrew, Apple silicon's\): install Homebrew \(https:\/\/brew\.sh\), then brew install --cask claude-code\)/);
   assert.match(r.out, /refused: app_id and app_key/);
   assert.match(r.out, /refused: channels\.telegram/);
   assert.match(r.out, /refused: _egon_o-r \(the name exists without egon's marker for o\/r; egon never touches it: pick another project with --name\)/);
   assert.match(r.out, /Nothing was changed\.$/);
   assert.ok(!existsSync(w.p));
+  assert.equal((statSync(join(w.users, 'bo')).mode & 0o777).toString(8), '755', 'nothing was changed');
+  assert.equal(w.mac.ran('brew').length, 0);
+});
+
+test('install closes the person\'s own home and gets node and claude from Homebrew as its owner, before the plugin needs claude', async (t) => {
+  const w = await world(t);
+  chmodSync(join(w.users, 'bo'), 0o755);
+  rmTool(w.system, 'node');
+  rmTool(w.system, 'claude');
+  const plan = await w.host('install');
+  assert.equal(plan.code, EXIT.ok, plan.err);
+  assert.match(plan.out, /^would make: chmod o-rx .*\/Users\/bo, bo's own home \(others can read or enter it, and so could the agent\)$/m);
+  assert.match(plan.out, /^would make: node from Homebrew, as the owner of Homebrew: brew as-brew-user install --yes node \(not on .*\)$/m);
+  assert.match(plan.out, /^would make: claude from Homebrew, as the owner of Homebrew: brew as-brew-user install --yes --cask claude-code \(not on .*\)$/m);
+  assert.equal(w.mac.ran('brew').length, 0, 'the list changes nothing');
+
+  const r = await w.host('install', '--yes');
+  assert.equal(r.code, EXIT.ok, `${r.out}\n${r.err}`);
+  assert.equal((statSync(join(w.users, 'bo')).mode & 0o777).toString(8), '750');
+  const brew = w.mac.ran('brew');
+  assert.deepEqual(brew.map((c) => c.args.join(' ')), ['as-brew-user install --yes node', 'as-brew-user install --yes --cask claude-code']);
+  // As root: Homebrew itself switches to its owner, with that owner's home and a clean environment.
+  assert.ok(brew.every((c) => c.options.asUser === undefined && c.options.env?.['PATH'] === w.system.path));
+  const first = (pred: (c: { command: string; args: readonly string[] }) => boolean) => w.mac.calls.findIndex(pred);
+  assert.ok(first((c) => c.command.endsWith('/brew')) < first((c) => c.command.endsWith('/claude')), 'Homebrew before the plugin install');
+  assert.match(r.out, /^made: claude from Homebrew/m);
+
+  // Homebrew without as-brew-user: the failure says how to go on.
+  const old = await world(t);
+  chmodSync(join(old.users, 'bo'), 0o755);
+  rmTool(old.system, 'claude');
+  old.mac.brewCode = 1;
+  const failed = await old.host('install', '--yes');
+  assert.notEqual(failed.code, EXIT.ok);
+  assert.match(failed.err, /brew as-brew-user install --yes --cask claude-code failed .*brew update, or brew install --cask claude-code in your own terminal/);
+  // What was made before it failed is said, not lost with the error.
+  assert.match(failed.out, /^made: chmod o-rx .*\/Users\/bo, bo's own home$/m);
 });
 
 function rmTool(sys: HostSystem, tool: string): void {
@@ -206,7 +256,7 @@ function rmTool(sys: HostSystem, tool: string): void {
 
 /** egon doctor --autonomous in the person's checkout, as the person: no Keychain, no GitHub. */
 async function doctorAutonomous(t: TestContext, w: Awaited<ReturnType<typeof world>>): Promise<{ all: Check[]; mine: Check[] }> {
-  const ctx = testCtx({ cwd: w.repo.work, env: { ...w.repo.env } });
+  const ctx = testCtx({ cwd: w.repo.work, env: { ...w.repo.env, USER: 'bo' } });
   // origin's URL is GitHub's, the repository is not: the base is named, so nothing asks GitHub.
   Object.assign(ctx.config, { hostRoot: w.hostRoot, base: 'main' });
   const userSettings = join(tempDir(t), 'settings.json');
@@ -219,19 +269,28 @@ async function doctorAutonomous(t: TestContext, w: Awaited<ReturnType<typeof wor
 test('doctor --autonomous: what install would refuse is an error with its fix, found without sudo', async (t) => {
   const w = await world(t, MINE.replace(/app_id.*\napp_key.*\n/, '').replace(/  telegram:\n.*\n.*\n/, ''));
   w.setUid(501);
+  mkdirSync(join(w.users, 'eve'));
+  chmodSync(join(w.users, 'eve'), 0o755);
   chmodSync(join(w.users, 'bo'), 0o755);
   rmTool(w.system, 'claude');
   const { mine } = await doctorAutonomous(t, w);
   const errors = mine.filter((c) => c.level === 'error');
   assert.deepEqual(
     errors.map((c) => c.detail.split(': ')[0]),
-    [join(w.users, 'bo'), 'claude', 'app_id and app_key', 'channels.telegram'],
+    [join(w.users, 'eve'), 'app_id and app_key', 'channels.telegram'],
   );
   assert.match(errors[0]?.detail ?? '', /others can read or enter it, and so could the agent$/);
-  assert.equal(errors[0]?.fix, `chmod o-rx ${join(w.users, 'bo')}`);
-  assert.equal(errors[1]?.fix, 'brew install --cask claude-code');
-  assert.match(errors[2]?.fix ?? '', /\/egon:setup/);
-  assert.match(errors[3]?.fix ?? '', /egon telegram link/);
+  assert.equal(errors[0]?.fix, `chmod o-rx ${join(w.users, 'eve')}`);
+  assert.match(errors[1]?.fix ?? '', /\/egon:setup/);
+  assert.match(errors[2]?.fix ?? '', /egon telegram link/);
+  // What install does itself: a warning, with the person's own way as the fix.
+  assert.deepEqual(
+    mine.filter((c) => c.level === 'warn').map((c) => [c.detail, c.fix]),
+    [
+      [`${join(w.users, 'bo')}: others can read or enter it, and so could the agent; install --yes closes it, as bo's own home`, `chmod o-rx ${join(w.users, 'bo')}`],
+      [`claude: not on ${w.system.path}; install --yes gets it from Homebrew`, 'brew install --cask claude-code'],
+    ],
+  );
   assert.ok(!mine.some((c) => /host install/.test(c.fix ?? '')), 'install is named only once nothing refuses it');
   assert.equal(w.mac.ran('dscl').filter((c) => c.args[1] !== '-list').length, 0, 'it only reads');
 });
@@ -241,7 +300,7 @@ test('doctor --autonomous: ready names install; set up names the secrets and ins
   w.setUid(501);
   const ready = await doctorAutonomous(t, w);
   assert.deepEqual(ready.mine.map((c) => [c.level, c.detail]), [['warn', 'o/r is no autonomous project on this Mac yet']]);
-  assert.match(ready.mine[0]?.fix ?? '', /^in your own terminal: sudo "\$\(command -v egon\)" host install; /);
+  assert.match(ready.mine[0]?.fix ?? '', /^in your own terminal: sudo PATH="\/opt\/homebrew\/bin:\$PATH" "\$\(command -v egon\)" host install; /);
   // Autonomous, the core acts as the app whatever the profile says: its checks run here too.
   assert.ok(ready.all.some((c) => c.area === 'github app'), 'the app is checked');
 
@@ -314,8 +373,23 @@ test('install --yes: the users with the marker, the folders, the core\'s reposit
   assert.match(plist, /<key>Umask<\/key><string>027<\/string>/);
   assert.equal(readFileSync(join(w.p, 'bin', 'egon'), 'utf8'), readFileSync(join(import.meta.dirname, '..', 'templates', 'egon-shim'), 'utf8'));
   assert.equal(w.mac.loaded.size, 0);
-  assert.match(r.out, /^missing: .*claude-token; in your own terminal: /m);
-  assert.match(r.out, /The daemon is loaded once every secret is in place/);
+  assert.match(r.out, /^missing: .*\/secrets\/claude-token$/m);
+  assert.match(r.out, /^The daemon is loaded once every secret is in place and egon doctor passes as the core\.$/m);
+  const sudo = 'sudo PATH="/opt/homebrew/bin:$PATH" "$(command -v egon)"';
+  assert.ok(
+    r.out.endsWith(
+      [
+        '',
+        'Next, in your own terminal, one command at a time:',
+        '',
+        `    security find-generic-password -s egon-claude-token -a "bo" -w | ${sudo} host secret claude-token`,
+        `    security find-generic-password -s egon-github-app-key -a "6011685" -w | base64 -D | ${sudo} host secret app-key`,
+        `    security find-generic-password -s egon-telegram-token -a "o/r" -w | ${sudo} host secret telegram-token`,
+        `    ${sudo} host install --yes`,
+      ].join('\n'),
+    ),
+    r.out,
+  );
 });
 
 test('the secrets from stdin, then install again: doctor as the core passes, the daemon loads; once more, all kept', async (t) => {
@@ -356,6 +430,7 @@ test('the secrets from stdin, then install again: doctor as the core passes, the
   const failed = await w.host('install', '--yes');
   assert.equal(failed.code, EXIT.refused);
   assert.match(failed.out, /egon doctor as _egon_o-r found errors; the daemon is not loaded/);
+  assert.ok(failed.out.endsWith('\n\nNext, once they are fixed, in your own terminal:\n\n    sudo PATH="/opt/homebrew/bin:$PATH" "$(command -v egon)" host install --yes'), failed.out);
   assert.equal(w.mac.loaded.size, 0);
 
   w.mac.doctorCode = 0;
@@ -369,6 +444,16 @@ test('the secrets from stdin, then install again: doctor as the core passes, the
   assert.equal(again.code, EXIT.ok);
   assert.doesNotMatch(again.out, /^made: /m, 'what exists and is right stays');
   assert.match(again.out, /keep: works\.egon\.o-r is loaded/);
+});
+
+test('install --name: every install command it names for later carries the name', async (t) => {
+  const w = await world(t);
+  const plan = await w.host('install', '--name', 'sandbox');
+  assert.equal(plan.code, EXIT.ok, plan.err);
+  assert.ok(plan.out.endsWith(' host install --yes --name sandbox'), plan.out);
+  const r = await w.host('install', '--yes', '--name', 'sandbox');
+  assert.equal(r.code, EXIT.ok, r.err);
+  assert.ok(r.out.endsWith(' host install --yes --name sandbox'), r.out);
 });
 
 test('list: every project with its users and daemon', async (t) => {
@@ -418,6 +503,8 @@ test('absent: names the work first, removes only what carries the marker, with -
   assert.match(dry.out, /^work that may be nowhere else: the agent's clone .*\/work\/0003$/m);
   assert.doesNotMatch(dry.out, /work\/base/);
   assert.match(dry.out, /^would remove: user _egon_o-r_agent$/m);
+  assert.match(dry.out, /^absent --yes removes all of it; push or copy the work above first\.$/m);
+  assert.ok(dry.out.endsWith('\n\nNext, in your own terminal:\n\n    sudo PATH="/opt/homebrew/bin:$PATH" "$(command -v egon)" host absent o-r --yes'), dry.out);
   assert.ok(existsSync(w.p));
 
   const r = await w.host('absent', 'o-r', '--yes');

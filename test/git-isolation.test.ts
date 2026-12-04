@@ -33,6 +33,31 @@ test('the git wrapper: no global or system config, gh for github.com, env config
   assert.equal(calls[2]?.options.env?.['GIT_COMMITTER_EMAIL'], 'bo@example.test');
 });
 
+test('a token source: GH_TOKEN for what reaches a remote, only when the call brings none; never for local git or the agent', async () => {
+  const { runner, calls } = fakeRunner(async () => result(''));
+  const git = new Git('git', { PATH: '/bin' }, runner);
+  await git.run(['ls-remote', 'origin'], { cwd: '/' });
+  assert.equal(calls[0]?.options.env?.['GH_TOKEN'], undefined, 'without a source, gh\'s own login');
+  let asked = 0;
+  git.useToken(async () => (asked += 1, 'ghs_app'));
+  for (const args of [['fetch', '--quiet', 'origin'], ['ls-remote', '--symref', 'origin', 'HEAD'], ['push', 'origin', 'HEAD'], ['pull'], ['-c', 'a.b=c', 'fetch', 'origin'], ['--git-dir', '/x/.git', '--work-tree', '/x', 'fetch', 'origin']]) {
+    await git.run(args, { cwd: '/' });
+    assert.equal(calls.at(-1)?.options.env?.['GH_TOKEN'], 'ghs_app', args.join(' '));
+  }
+  for (const args of [['status'], ['rev-parse', 'HEAD'], ['-c', 'fetch.x=1', 'merge', 'origin/main'], ['remote', 'get-url', 'origin'], ['--git-dir', '/x/.git', 'status'], ['--namespace=fetch', 'status']]) {
+    await git.run(args, { cwd: '/' });
+    assert.equal(calls.at(-1)?.options.env?.['GH_TOKEN'], undefined, args.join(' '));
+  }
+  assert.equal(asked, 6, 'asked only for what reaches a remote');
+  await git.run(['fetch', 'origin'], { cwd: '/', env: { GH_TOKEN: 'ghs_caller' } });
+  assert.equal(calls.at(-1)?.options.env?.['GH_TOKEN'], 'ghs_caller', 'the caller\'s own token wins');
+  await git.runAs(['fetch', 'origin'], { cwd: '/' });
+  assert.equal(calls.at(-1)?.options.env?.['GH_TOKEN'], undefined, 'the agent never gets it');
+  git.useToken(async () => undefined);
+  await git.run(['fetch', 'origin'], { cwd: '/' });
+  assert.equal(calls.at(-1)?.options.env?.['GH_TOKEN'], undefined, 'a source without a token adds none');
+});
+
 test('push.followTags in the person\'s global config: the core pushes the branch, never a tag with it', async (t) => {
   const w = await makeFrWorktree(t, { state: true });
   w.write({ 'src/a.ts': 'export const a = 1;\n' });
