@@ -151,9 +151,10 @@ export class FakeGitHub {
       return this.#answer(201, { number: pr.number, html_url: this.#url(pr.number) });
     }
     if (method === 'GET' && rest === 'pulls') {
-      const head = (params.get('head') ?? '').split(':')[1];
-      const open = this.prs.filter((p) => p.state === 'OPEN' && p.head === head);
-      return this.#answer(200, open.map((p) => ({ number: p.number, html_url: this.#url(p.number) })));
+      // With head, the open PR of that branch; without, every open one, with its head branch.
+      const head = params.get('head');
+      const open = this.prs.filter((p) => p.state === 'OPEN' && (head === null || p.head === head.split(':')[1]));
+      return this.#answer(200, open.map((p) => ({ number: p.number, html_url: this.#url(p.number), head: { ref: p.head } })));
     }
     const pull = /^pulls\/([0-9]+)$/.exec(rest);
     if (method === 'PATCH' && pull) {

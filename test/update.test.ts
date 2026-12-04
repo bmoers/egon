@@ -61,6 +61,14 @@ async function releases(repo: TestRepo, tags: readonly string[]): Promise<string
   return bare;
 }
 
+/** One more release tag in the bare repository `releases` made. */
+async function addRelease(repo: TestRepo, tag: string): Promise<void> {
+  const work = join(repo.root, 'egon-work');
+  await repo.git.out(['commit', '--quiet', '--allow-empty', '-m', `chore: version ${tag}`], { cwd: work });
+  await repo.git.out(['tag', '-a', tag, '-m', tag], { cwd: work });
+  await repo.git.out(['push', '--quiet', 'origin', 'HEAD:refs/heads/main', '--tags'], { cwd: work });
+}
+
 async function world(t: TestContext) {
   const repo = await makeRepo(t);
   repo.write({ '.claude/egon.md': profileText(''), '.claude/settings.json': settings('v0.1.5') });
@@ -93,7 +101,7 @@ async function world(t: TestContext) {
   const gh = new GitHub(ctx, { owner: 'o', name: 'r' }, async () => undefined);
   const profile = parseProfile(profileText(''));
   const run = () => update(ctx, r, profile, gh, { tagsUrl: () => tagsUrl, configDir });
-  return { repo, fake, calls, r, run, configDir, top, others, ctx };
+  return { repo, fake, calls, r, run, configDir, top, others, ctx, release: (tag: string) => addRelease(repo, tag) };
 }
 
 test('egon update renews an older shortcut with the one of the release installed here, never a newer one', async (t) => {
@@ -151,12 +159,11 @@ test('egon update: where the clone stands, what it did, and the one step left (F
   assert.deepEqual((await w.run()).slice(3), [`The PR for v0.1.10 is open: ${url}.`, `Next: merge ${url}, then egon update installs v0.1.10 here.`]);
   assert.equal(w.fake.prs.length, 1);
 
-  // T3: after the merge: installed here; git pull, and the other clone that exists.
+  // T3: after the merge: installed here, the checkout follows the base, and the other clone.
   const head = (await w.fake.refSha('refs/heads/chore/pin-egon-v0.1.10')) ?? '';
   await w.fake.runner('gh', ['pr', 'merge', '1', '--repo', 'o/r', '--squash', '--match-head-commit', head, '--subject', 'chore: pin egon v0.1.10 (#1)', '--body-file', '-'], { input: 'merged by hand' });
   const other = realpathSync(tempDir(t));
   w.others.push(other);
-  const before = readFileSync(join(w.repo.work, '.claude', 'settings.json'), 'utf8');
   const third = await w.run();
   assert.deepEqual(w.calls, [
     ['plugin', 'marketplace', 'add', 'o/egon@v0.1.10', '--scope', 'project'],
@@ -167,16 +174,58 @@ test('egon update: where the clone stands, what it did, and the one step left (F
     'pinned on main:  v0.1.10',
     'newest release:  v0.1.10',
     'Installed v0.1.10 here.',
-    'Next: git pull brings the new pin into this checkout.',
     `Next: egon update in ${other} (it runs v0.0.1; it installs what that repository pins).`,
   ]);
-  assert.equal(readFileSync(join(w.repo.work, '.claude', 'settings.json'), 'utf8'), before, 'the checkout keeps its committed file; git pull brings the pin');
+  // No git pull for the person, and none the core could do in /var/egon (live, 2026-12-04):
+  // the checkout follows main where that is safe, as run does after a merge.
+  assert.equal(readFileSync(join(w.repo.work, '.claude', 'settings.json'), 'utf8'), settings('v0.1.10'));
+  assert.equal(await w.repo.git.out(['rev-parse', 'HEAD'], { cwd: w.repo.work }), await w.repo.git.out(['rev-parse', 'origin/main'], { cwd: w.repo.work }));
   assert.equal(installedVersion(w.configDir, w.top), '0.1.10');
 
   // T4: up to date: no next step.
   const fourth = await w.run();
   assert.equal(fourth.at(-1), 'egon v0.1.10 is installed and the newest release.');
   assert.equal(fourth.filter((l) => l.startsWith('Next:')).length, 0);
+});
+
+test('egon update: a checkout that cannot follow the base says why, and what brings the pin', async (t) => {
+  const w = await world(t);
+  await w.run();
+  const head = (await w.fake.refSha('refs/heads/chore/pin-egon-v0.1.10')) ?? '';
+  await w.fake.runner('gh', ['pr', 'merge', '1', '--repo', 'o/r', '--squash', '--match-head-commit', head, '--subject', 'chore: pin egon v0.1.10 (#1)', '--body-file', '-'], { input: 'merged by hand' });
+  writeFileSync(join(w.repo.work, 'README.md'), 'changed here\n');
+  const lines = await w.run();
+  assert.ok(lines.includes('Next: git pull brings the new pin into this checkout (it stayed: the checkout has uncommitted changes).'), lines.join('\n'));
+});
+
+test('egon update: a newer release closes the pin PR it supersedes, with a word, and deletes its branch', async (t) => {
+  const w = await world(t);
+  await w.run();
+  assert.equal(w.fake.prs[0]?.head, 'chore/pin-egon-v0.1.10');
+  await w.release('v0.1.12');
+  const lines = await w.run();
+  const url = 'https://github.test/o/r/pull/2';
+  assert.equal(w.fake.prs[1]?.head, 'chore/pin-egon-v0.1.12');
+  assert.ok(lines.includes(`Opened ${url} (pin v0.1.5 → v0.1.12).`), lines.join('\n'));
+  assert.ok(lines.includes('Closed https://github.test/o/r/pull/1 (pin v0.1.10): superseded.'), lines.join('\n'));
+  assert.equal(w.fake.prs[0]?.state, 'CLOSED');
+  assert.deepEqual(w.fake.prs[0]?.comments, [`Superseded by ${url}, which pins v0.1.12.`]);
+  assert.equal(await w.fake.refSha('refs/heads/chore/pin-egon-v0.1.10'), undefined);
+  assert.equal(w.fake.prs[1]?.state, 'OPEN', 'the new one stays open');
+});
+
+test('egon update: a pin PR left open after the pin was raised another way is closed as stale', async (t) => {
+  const w = await world(t);
+  await w.run();
+  assert.equal(w.fake.prs[0]?.state, 'OPEN');
+  // The pin raised by another commit, the PR of egon left open.
+  w.repo.write({ '.claude/settings.json': settings('v0.1.10') });
+  await w.repo.commit('chore: pin egon v0.1.10 by hand');
+  await w.repo.push();
+  const lines = await w.run();
+  assert.ok(lines.includes('Closed https://github.test/o/r/pull/1 (pin v0.1.10): superseded.'), lines.join('\n'));
+  assert.deepEqual(w.fake.prs[0]?.comments, ['Superseded: main pins v0.1.10 already.']);
+  assert.equal(w.fake.prs[0]?.state, 'CLOSED');
 });
 
 test('T8 (FR 0013): an installed release runs from the plugin cache, with the version of its plugin.json', (t) => {
