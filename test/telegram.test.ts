@@ -197,6 +197,16 @@ test('notices: catalog text, FR and PR link only; error and stop details stay on
   assert.deepEqual(s.bot.messages(), ['FR 0003 ist Failed. Details auf dem Rechner: egon status.\nhttps://github.com/o/r/pull/7', 'FR 0003 ist gemergt.']);
 });
 
+test('notices of an autonomous project name egon host do status: the run state lies in /var/egon, not in the person\'s checkout', async (t) => {
+  const s = await setup(t);
+  mkdirSync(join(s.r.main, '.claude'), { recursive: true });
+  writeFileSync(join(s.r.main, '.claude', 'egon.local.md'), '---\noperation: autonomous\n---\n');
+  const channel = s.channel();
+  await channel.notify({ event: 'failed', line: 'the pick session failed twice', next: 'x' });
+  await channel.notify({ event: 'halted', line: 'red on main', next: 'x' });
+  assert.deepEqual(s.bot.messages(), ['Der Lauf ist Failed. Details auf dem Rechner: egon host do status (mit sudo).', 'Die Warteschlange ist angehalten. Details auf dem Rechner: egon host do status (mit sudo).']);
+});
+
 test('a network error or a second poller never ends the run: logged without the token, then a growing pause; 409 is said once', async (t) => {
   const s = await setup(t);
   const channel = s.channel();
