@@ -1,5 +1,6 @@
 // Which GitHub identity the core acts as (ADR-006 §2.3). identity: user means no preference:
 // attended the user's gh login, autonomous the app. identity: app means the app, always.
+import { dirname } from 'node:path';
 import type { Ctx } from '../context.ts';
 import { UsageError } from '../errors.ts';
 import { loadLocal, LOCAL_PATH, type LocalSettings } from '../local.ts';
@@ -21,10 +22,46 @@ export function tokenSource(ctx: Ctx, profile: Profile, local: LocalSettings, re
   // Autonomous, the sessions run as the agent user and cannot read the app's key or token
   // (ADR-002 §2.5, ADR-010 §2.5); the app is then the only identity.
   if (!usesApp(profile, local.operation)) return async () => undefined;
+  return appToken(ctx, local, repo);
+}
+
+/** The app's installation token; the key is read at the first call, the token reused for its hour. */
+function appToken(ctx: Ctx, local: LocalSettings, repo: RepoName): TokenSource {
   const app = local.app;
   if (!app) throw new UsageError(`identity: app needs app_id and app_key (${SECRET_FORMS}) in ${LOCAL_PATH}`);
   const github = new GitHubApp(ctx, app.id, () => readAppKey(new Keychain(ctx.config.env), app));
   return async () => (await github.token(repo)).token;
+}
+
+/**
+ * The local settings of the repository a command runs in, or undefined outside one. Unlike
+ * locateRepo it sets nothing on the git wrapper.
+ */
+export async function localHere(ctx: Ctx): Promise<{ main: string; local: LocalSettings } | undefined> {
+  const r = await ctx.git.run(['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: ctx.config.cwd });
+  if (r.code !== 0) return undefined;
+  const main = dirname(r.stdout.trim());
+  return { main, local: loadLocal({ main }).settings };
+}
+
+/**
+ * Autonomous, the core user has no gh login of its own (ADR-010 §2.2): git reaches origin with
+ * the app's token, from the first fetch on, before the profile is read; usesApp needs no profile
+ * there. Attended, outside a repository or in one without app settings, gh's own login. Nothing
+ * is read before git first reaches a remote. Settings that do not parse give no token: the
+ * command reports them itself, not every git call it makes.
+ */
+export function originToken(ctx: Ctx): TokenSource {
+  let source: Promise<TokenSource> | undefined;
+  const none: TokenSource = async () => undefined;
+  return async () => {
+    source ??= (async () => {
+      const here = await localHere(ctx).catch(() => undefined);
+      if (here?.local.operation !== 'autonomous') return none;
+      return appToken(ctx, here.local, await originRepoName(ctx, here));
+    })();
+    return (await source)();
+  };
 }
 
 export async function connect(ctx: Ctx, repo: Repo, profile: Profile): Promise<GitHub> {

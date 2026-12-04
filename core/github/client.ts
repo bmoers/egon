@@ -12,7 +12,7 @@ export interface RepoName {
 }
 
 /** owner/name of origin, from its URL (github.com over https or ssh). */
-export async function originRepoName(ctx: Ctx, repo: Repo): Promise<RepoName> {
+export async function originRepoName(ctx: Ctx, repo: Pick<Repo, 'main'>): Promise<RepoName> {
   const url = await ctx.git.out(['remote', 'get-url', 'origin'], { cwd: repo.main });
   const match = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/?$/.exec(url);
   if (!match?.[1] || !match[2]) throw new UsageError(`origin is not a GitHub repository: ${url}`);

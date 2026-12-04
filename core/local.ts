@@ -161,7 +161,7 @@ export function parseLocal(text: string, source: string = LOCAL_PATH): LocalSett
 }
 
 /** Reads the file of the main checkout; defaults when there is none. */
-export function loadLocal(repo: Repo): LoadedLocal {
+export function loadLocal(repo: Pick<Repo, 'main'>): LoadedLocal {
   const path = join(repo.main, LOCAL_PATH);
   let bytes: Buffer;
   try {
