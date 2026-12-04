@@ -11,7 +11,7 @@ import type { Ctx } from '../context.ts';
 import { Failure, UsageError } from '../errors.ts';
 import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
-import { fetchOrigin, readAtRef, type Repo } from '../repo.ts';
+import { fetchOrigin, followBase, readAtRef, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
 import { findShortcut, renewShortcut, shimTemplate } from '../shortcut.ts';
 import { propose } from './propose.ts';
@@ -201,10 +201,12 @@ export async function update(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub,
   }
   if (newest && compareTags(newest, pin.ref) > 0) {
     const pr = await proposePin(ctx, repo, profile, gh, text, pin, newest);
-    lines.push(pr.line);
+    lines.push(pr.line, ...pr.closed);
     next.push(`merge ${pr.url}, then egon update installs ${newest} here.`);
-  } else if (was === pin.ref.slice(1)) {
-    lines.push(`egon ${pin.ref} is installed and the newest release.`);
+  } else {
+    // The pin is the newest release: a pin PR still open for it or an older one is stale.
+    lines.push(...(await closeStalePins(gh, profile.base, (tag) => compareTags(tag, pin.ref) <= 0, `Superseded: ${profile.base} pins ${pin.ref} already.`)));
+    if (was === pin.ref.slice(1)) lines.push(`egon ${pin.ref} is installed and the newest release.`);
   }
   // The shortcut, one per machine: renewed where the release installed here brings a newer one.
   const at = installedPath(configDir, repo.main);
@@ -240,7 +242,10 @@ async function install(ctx: Ctx, repo: Repo, profile: Profile, pin: Pin, baseTex
       if (behind || isDeepStrictEqual(now, JSON.parse(before.toString('utf8')))) {
         writeFileSync(path, before);
         if (behind && !isDeepStrictEqual(now, JSON.parse(before.toString('utf8')))) {
-          next.push('git pull brings the new pin into this checkout.');
+          // The checkout follows the base where that is safe, as run does after a merge; the
+          // core's in /var/egon has nobody to run git pull (live, 2026-12-04).
+          const stayed = await followBase(ctx, repo, profile.base);
+          if (stayed) next.push(`git pull brings the new pin into this checkout (it stayed: ${stayed}).`);
         }
       } else {
         lines.push(`note: claude changed ${SETTINGS} in this clone; look at git diff before you commit anything`);
@@ -258,7 +263,25 @@ async function install(ctx: Ctx, repo: Repo, profile: Profile, pin: Pin, baseTex
 }
 
 /** A pull request that raises the pin, or the one that is open already. */
-async function proposePin(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, text: string, pin: Pin, to: string): Promise<{ line: string; url: string }> {
+/**
+ * egon's own pin PRs, open on the base, for a tag `stale` calls old: closed with `word`, their
+ * branches deleted (live, 2026-12-04: one for v0.12.0 stayed open beside the one for v0.13.0).
+ */
+async function closeStalePins(gh: GitHub, base: string, stale: (tag: string) => boolean, word: string): Promise<string[]> {
+  const open = await gh.call<{ number: number; html_url: string; head: { ref: string } }[]>('GET', gh.path(`pulls?state=open&base=${encodeURIComponent(base)}&per_page=100`));
+  const lines: string[] = [];
+  for (const pr of open) {
+    const tag = /^chore\/pin-egon-(v\d+\.\d+\.\d+)$/.exec(pr.head.ref)?.[1];
+    if (!tag || !stale(tag)) continue;
+    await gh.call('POST', gh.path(`issues/${pr.number}/comments`), { body: word }, [201]);
+    await gh.call('PATCH', gh.path(`pulls/${pr.number}`), { state: 'closed' });
+    await gh.request('DELETE', gh.path(`git/refs/heads/${pr.head.ref}`));
+    lines.push(`Closed ${pr.html_url} (pin ${tag}): superseded.`);
+  }
+  return lines;
+}
+
+async function proposePin(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, text: string, pin: Pin, to: string): Promise<{ line: string; url: string; closed: string[] }> {
   const body = [
     `Raises the pin of egon from ${pin.ref} to ${to} in \`${SETTINGS}\`; nothing else changes.`,
     '',
@@ -268,7 +291,8 @@ async function proposePin(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, te
     `After the merge, run \`egon update\` in each clone: it installs ${to} there.`,
   ].join('\n');
   const proposed = await propose(ctx, repo, profile, gh, { branch: `chore/pin-egon-${to}`, changes: new Map([[SETTINGS, raisePin(text, to)]]), title: `chore: pin egon ${to}`, body });
-  if (proposed.existed) return { line: `The PR for ${to} is open: ${proposed.url}.`, url: proposed.url };
+  const closed = await closeStalePins(gh, profile.base, (tag) => compareTags(tag, to) < 0, `Superseded by ${proposed.url}, which pins ${to}.`);
+  if (proposed.existed) return { line: `The PR for ${to} is open: ${proposed.url}.`, url: proposed.url, closed };
   appendEvent(repo, ctx.now(), { event: 'pin-proposed', detail: `${pin.ref} -> ${to}: ${proposed.url}` });
-  return { line: `Opened ${proposed.url} (pin ${pin.ref} → ${to}).`, url: proposed.url };
+  return { line: `Opened ${proposed.url} (pin ${pin.ref} → ${to}).`, url: proposed.url, closed };
 }
