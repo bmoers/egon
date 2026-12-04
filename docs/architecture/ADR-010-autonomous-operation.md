@@ -115,6 +115,9 @@ From the first live attempt (2026-12-04, v0.10.0, the sandbox, a private reposit
   itself, `exec sudo PATH="/opt/homebrew/bin:$PATH" "$0" "$@"`, for `install`, `absent`, `do`
   and `secret`: the long command was one nobody could remember (Boris). A copy of the shortcut
   from before that has no sudo; `egon doctor` names it, and `egon host` says how to go on.
+  The shortcut carries a number (`# egon-shim 2`; a copy without one is 1). `egon update` puts
+  the template of the release it installed in place of a lower number, never of a higher one:
+  one shortcut serves every project on the machine, each with its own pin (Boris, 2026-12-04).
 - `install` names what the person runs next apart from its list, indented, one command a line,
   each install command with `--name` when the person gave one.
 - `claude` was missing from Homebrew, the person's own home open: each a refusal and a round

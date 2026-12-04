@@ -278,7 +278,8 @@ clones of its own and the core fetches from them. People's homes must be closed 
    0003 was answered over Telegram, and it cost 0.63 USD for both. Since then:
    - the shortcut calls sudo for `egon host` itself;
    - `egon host do watch` follows the sessions;
-   - an answer taken is said back in the chat and in `run.log`.
+   - an answer taken is said back in the chat and in `run.log`;
+   - `egon update` renews an older shortcut by its number.
 
    Left of this step: a restart of the Mac (the daemon starts by itself), `egon host absent`,
    then the Mac mini.
