@@ -23,6 +23,13 @@ export interface HostSystem {
 
 export const HOMEBREW_PATH = '/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin';
 
+/**
+ * How a person starts egon as root in their own terminal (§2.7): their shortcut, which sudo may
+ * not find in ~/.local/bin, with Homebrew's node first as the daemon has it. sudo keeps the
+ * person's PATH, and a version manager's shim there (mise, asdf) would run as root.
+ */
+export const SUDO_EGON = 'sudo PATH="/opt/homebrew/bin:$PATH" "$(command -v egon)"';
+
 export function defaultSystem(): HostSystem {
   return {
     runner: defaultRun,

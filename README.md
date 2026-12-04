@@ -126,13 +126,16 @@ when you choose the autonomous way, and `egon doctor --autonomous` names, withou
 `install` would refuse:
 
 ```sh
-sudo "$(command -v egon)" host install
+sudo PATH="/opt/homebrew/bin:$PATH" "$(command -v egon)" host install
 ```
 
-It lists what it would make: two hidden users for the project, `/var/egon/<project>/`, a sudo
-rule and a LaunchDaemon. `--yes` makes it, then names the command that puts each secret into its
-file through stdin (`sudo egon host secret <name>`); a second `install --yes` loads the daemon
-once `egon doctor` passes as the project's user. `egon host list` shows the projects,
+`"$(command -v egon)"` is your shortcut, which sudo may not find; `PATH=` puts Homebrew's `node`
+first, the one the daemon runs. It lists what it would make: two hidden users for the project,
+`/var/egon/<project>/`, a sudo rule and a LaunchDaemon, and, where needed, `chmod o-rx` on your
+home and `node` and `claude` from Homebrew. `--yes` makes it, then names the commands
+for your terminal: one per secret, which puts it into its file through stdin
+(`sudo egon host secret <name>`), and a second `install --yes`, which loads the daemon once
+`egon doctor` passes as the project's user. `egon host list` shows the projects,
 `sudo egon host do status` (or `resume`, `update`) runs a command as the project's user, and
 `sudo egon host absent` takes a project away again.
 

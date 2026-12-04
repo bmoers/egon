@@ -15,7 +15,7 @@ import { basename, dirname, join, relative } from 'node:path';
 import { agentEnv, agentOf, agentProbe, asAgent } from './agent.ts';
 import { cleanupPlan } from './cleanup.ts';
 import { markedProject, prerequisites } from './host/install.ts';
-import { defaultSystem, loaded as daemonLoaded, markedAccounts, project, type HostSystem } from './host/system.ts';
+import { defaultSystem, loaded as daemonLoaded, markedAccounts, project, SUDO_EGON, type HostSystem } from './host/system.ts';
 import { frStates } from './run.ts';
 import type { Ctx } from './context.ts';
 import { claudeEnv, gitIdentity, isolation } from './env.ts';
@@ -72,8 +72,8 @@ function hostSystem(options: DoctorOptions): HostSystem {
   return options.system ?? { ...defaultSystem(), runner: options.run ?? defaultRun };
 }
 
-/** How the person starts `egon host` in their own terminal: sudo may not see ~/.local/bin. */
-const HOST = 'sudo "$(command -v egon)" host';
+/** How the person starts `egon host` in their own terminal. */
+const HOST = `${SUDO_EGON} host`;
 
 const MIN_NODE = [22, 18] as const;
 const MIN_GIT = [2, 38] as const;
@@ -424,6 +424,8 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     await guard('autonomous', async () => {
       const pre = await prerequisites(ctx, r, sys);
       for (const m of pre.missing) add({ area: 'autonomous', level: 'error', detail: `${m.what}: ${m.why}`, fix: m.fix });
+      // What install does itself; the fix is the person's own way, should they want it now.
+      for (const f of pre.fixes) add({ area: 'autonomous', level: 'warn', detail: `${f.what}: ${f.why}; ${f.byInstall}`, fix: f.fix });
       const marked = await markedAccounts(sys);
       const name = markedProject(marked, pre.repoName);
       if (!name) {

@@ -26,6 +26,7 @@ import {
   openHomes,
   project,
   sh,
+  SUDO_EGON,
   writeSafely,
   type HostSystem,
   type Marked,
@@ -56,6 +57,8 @@ export const SECRET_FILES: Record<SecretName, string> = { 'claude-token': 'claud
 
 export interface InstallPlan {
   readonly project?: Project;
+  /** The project's name as the person gave it with --name; the install commands named for later carry it. */
+  readonly name?: string;
   readonly items: InstallItem[];
   readonly secrets: SecretItem[];
 }
@@ -134,7 +137,7 @@ export function plistText(p: Project, path: string): string {
 
 /** The command that puts a secret into its file, its value only on stdin. */
 function secretHow(name: SecretName, mine: LocalSettings, account: { user: string; repo: string }): string {
-  const put = `sudo "$(command -v egon)" host secret ${name}`;
+  const put = `${SUDO_EGON} host secret ${name}`;
   const source = name === 'claude-token' ? mine.claudeToken?.source : name === 'app-key' ? mine.app?.key : mine.telegram?.token;
   if (source?.kind === 'file') return `${put} < ${source.path}`;
   if (name === 'claude-token') return `security find-generic-password -s egon-claude-token -a "${account.user}" -w | ${put}`;
@@ -167,32 +170,78 @@ export interface Prerequisite {
   readonly fix: string;
 }
 
+/** What `install --yes` does itself, first, as `does` says; `fix` is the person's own way to do it. */
+export interface OwnFix extends Prerequisite {
+  /** The line install lists it with. */
+  readonly does: string;
+  /** What doctor --autonomous says install will do about it. */
+  readonly byInstall: string;
+  readonly apply: () => Promise<void>;
+}
+
 export interface Prerequisites {
   readonly missing: Prerequisite[];
+  readonly fixes: OwnFix[];
   readonly repoName: string;
   readonly base: string;
   readonly mine: LocalSettings;
   readonly pin?: Pin;
-  readonly claude?: string;
 }
+
+/** The tools of the daemon and both users, from Homebrew (§2.7). */
+const TOOLS = [
+  ['node', ['node']],
+  ['claude', ['--cask', 'claude-code']],
+] as const;
 
 /**
  * What `install` refuses without, all of it readable without root, so `egon doctor --autonomous`
- * names the same list in the person's checkout before anyone runs sudo (§2.2, §2.7).
+ * names the same list in the person's checkout before anyone runs sudo (§2.2, §2.7). What
+ * install can do itself is no refusal but a fix it makes first: the person's own open home, and
+ * node and claude from Homebrew, as Homebrew's owner (Boris, 2026-12-04).
  */
 export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Promise<Prerequisites> {
   const missing: Prerequisite[] = [];
+  const fixes: OwnFix[] = [];
   const need = (what: string, why: string, fix: string) => missing.push({ what, why, fix });
   const name = await originRepoName(ctx, repo);
   const repoName = `${name.owner}/${name.name}`;
   if (hostProject(repo.main, ctx.config.hostRoot)) need(repo.main, 'this is the core\'s repository already', 'run install in your own checkout');
 
-  // The homes closed, the tools from outside them (§2.7).
-  for (const home of openHomes(sys)) need(home, 'others can read or enter it, and so could the agent', `chmod o-rx ${home}`);
-  const node = onPath(sys, 'node');
-  const claude = onPath(sys, 'claude');
-  if (!node) need('node', `not on ${sys.path}`, 'brew install node');
-  if (!claude) need('claude', `not on ${sys.path}`, 'brew install --cask claude-code');
+  // The homes closed (§2.7): the person's own one install closes, another's is its owner's.
+  const person = ctx.config.env['SUDO_USER'] ?? ctx.config.env['USER'] ?? '';
+  for (const home of openHomes(sys)) {
+    const why = 'others can read or enter it, and so could the agent';
+    if (!isHomeOf(sys, home, person)) need(home, why, `chmod o-rx ${home}`);
+    else fixes.push({ what: home, why, fix: `chmod o-rx ${home}`, does: `chmod o-rx ${home}, ${person}'s own home`, byInstall: `install --yes closes it, as ${person}'s own home`, apply: async () => chmodSync(home, statSync(home).mode & 0o7777 & ~0o005) });
+  }
+
+  // The tools from outside every home (§2.7): Homebrew refuses root, as-brew-user is its way
+  // from an administrative script; it runs as the owner of the prefix, with a clean environment.
+  const brew = onPath(sys, 'brew');
+  for (const [tool, formula] of TOOLS) {
+    if (onPath(sys, tool)) continue;
+    const fix = `brew install ${formula.join(' ')}`;
+    if (!brew) {
+      // The daemon's PATH is Apple silicon's Homebrew; one in /usr/local (Intel) is not looked at.
+      need(tool, `not on ${sys.path}, and neither is Homebrew there (egon takes it from /opt/homebrew, Apple silicon's)`, `install Homebrew (https://brew.sh), then ${fix}`);
+      continue;
+    }
+    const args = ['as-brew-user', 'install', '--yes', ...formula];
+    fixes.push({
+      what: tool,
+      why: `not on ${sys.path}`,
+      fix,
+      does: `${tool} from Homebrew, as the owner of Homebrew: brew ${args.join(' ')}`,
+      byInstall: 'install --yes gets it from Homebrew',
+      apply: async () => {
+        // A cask of a few hundred MB: Homebrew's own progress, as it comes.
+        const r = await sys.runner(brew, args, { env: { PATH: sys.path, HOME: '/var/root' }, timeoutMs: 1_800_000, onStdout: (chunk) => ctx.out.raw(chunk.toString()) });
+        if (r.code !== 0) throw new Failure(`brew ${args.join(' ')} failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().split('\n').slice(-2).join(' ')}; with a Homebrew older than as-brew-user: brew update, or ${fix} in your own terminal`);
+        if (!onPath(sys, tool)) throw new Failure(`${tool} is still not on ${sys.path} after brew ${args.join(' ')}`);
+      },
+    });
+  }
 
   // What the core's settings are made from: the person's, set up attended first.
   const mine = loadLocal(repo).settings;
@@ -203,17 +252,27 @@ export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Prom
   const settings = await readAtRef(ctx, repo, `origin/${base}`, SETTINGS);
   const pin: Pin | undefined = settings ? readPin(settings.toString('utf8')) : undefined;
   if (!pin) need(SETTINGS, `origin/${base} pins no release of egon`, 'pin one first (README, Installation)');
-  return { missing, repoName, base, mine, ...(pin ? { pin } : {}), ...(claude ? { claude } : {}) };
+  return { missing, fixes, repoName, base, mine, ...(pin ? { pin } : {}) };
+}
+
+/** Whether `home` is the person's: the same folder as /Users/<person>, whatever its case. */
+function isHomeOf(sys: HostSystem, home: string, person: string): boolean {
+  if (person === '' || person === 'root') return false;
+  const theirs = statSync(join(sys.usersDir, person), { throwIfNoEntry: false });
+  const it = statSync(home);
+  return theirs !== undefined && theirs.dev === it.dev && theirs.ino === it.ino;
 }
 
 export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options: { name?: string } = {}): Promise<InstallPlan> {
   const items: InstallItem[] = [];
   const refuse = (what: string, why: string) => items.push({ what, state: 'refuse', why });
 
-  // Before anything is made: the same list egon doctor --autonomous names.
+  // Before anything is made: the same list egon doctor --autonomous names. What install does
+  // itself comes first: the plugin's install needs claude.
   const pre = await prerequisites(ctx, repo, sys);
   for (const m of pre.missing) refuse(m.what, `${m.why}: ${m.fix}`);
-  const { repoName, base, mine, pin, claude } = pre;
+  for (const f of pre.fixes) items.push({ what: f.does, state: 'make', why: f.why, apply: f.apply });
+  const { repoName, base, mine, pin } = pre;
 
   // The project: the one the markers name, or a new name nobody has.
   const marked = await markedAccounts(sys);
@@ -321,7 +380,7 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
           ['plugin', 'marketplace', 'add', `${pin.repo}@${pin.ref}`, '--scope', 'project'],
           ['plugin', 'install', 'egon@egon', '--scope', 'project'],
         ]) {
-          const r = await sys.runner(claude ?? 'claude', args, {
+          const r = await sys.runner(onPath(sys, 'claude') ?? 'claude', args, {
             cwd: p.repo,
             env: { PATH: sys.path, HOME: p.coreHome, DISABLE_AUTOUPDATER: '1' },
             timeoutMs: 300_000,
@@ -383,7 +442,18 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
     const path = join(p.secrets, SECRET_FILES[n]);
     return { name: n, path, present: existsSync(path) && statSync(path).isFile(), how: secretHow(n, mine, { user, repo: repoName }) };
   });
-  return { project: p, items, secrets };
+  return { project: p, items, secrets, ...(options.name === undefined ? {} : { name: options.name }) };
+}
+
+/** The commands a person runs next in their own terminal, set off and indented to be copied as they are. */
+export function nextInTerminal(commands: readonly string[], when = ''): string[] {
+  const intro = `Next, ${when}in your own terminal${commands.length > 1 ? ', one command at a time' : ''}:`;
+  return ['', intro, '', ...commands.map((c) => `    ${c}`)];
+}
+
+/** `install --yes` as the person runs it again, in their own terminal. */
+export function installAgain(plan: InstallPlan): string {
+  return `${SUDO_EGON} host install --yes${plan.name === undefined ? '' : ` --name ${plan.name}`}`;
 }
 
 export interface InstallResult {
@@ -397,13 +467,20 @@ export async function applyInstall(ctx: Ctx, sys: HostSystem, plan: InstallPlan)
   if (!p || plan.items.some((i) => i.state === 'refuse')) return { lines: [], ok: false };
   const lines: string[] = [];
   for (const item of plan.items) {
-    await item.apply?.();
+    try {
+      await item.apply?.();
+    } catch (error) {
+      // What was made before stays made: say so before the error does.
+      if (lines.length > 0) ctx.out.print(lines.join('\n'));
+      throw error;
+    }
     if (item.state === 'make') lines.push(`made: ${item.what}`);
   }
   const missing = plan.secrets.filter((s) => !s.present);
   if (missing.length > 0) {
-    lines.push(...missing.map((s) => `missing: ${s.path}; in your own terminal: ${s.how}`));
-    lines.push('The daemon is loaded once every secret is in place: then sudo egon host install --yes again.');
+    lines.push(...missing.map((s) => `missing: ${s.path}`));
+    lines.push('The daemon is loaded once every secret is in place and egon doctor passes as the core.');
+    lines.push(...nextInTerminal([...missing.map((s) => s.how), installAgain(plan)]));
     return { lines, ok: true };
   }
   // The core's doctor, as the core: only a project it passes runs.
@@ -414,9 +491,9 @@ export async function applyInstall(ctx: Ctx, sys: HostSystem, plan: InstallPlan)
     asUser: { user: p.coreUser, sudo: ctx.config.bins.sudo },
   });
   if (doctor.code !== 0) {
-    lines.push(`egon doctor as ${p.coreUser} found errors; the daemon is not loaded:`, doctor.stdout.trim(), doctor.stderr.trim());
-    lines.push('Fix them, then sudo egon host install --yes again.');
-    return { lines: lines.filter((l) => l !== ''), ok: false };
+    lines.push(`egon doctor as ${p.coreUser} found errors; the daemon is not loaded:`, ...[doctor.stdout.trim(), doctor.stderr.trim()].filter((l) => l !== ''));
+    lines.push(...nextInTerminal([installAgain(plan)], 'once they are fixed, '));
+    return { lines, ok: false };
   }
   if (await loaded(sys, p)) lines.push(`keep: ${p.label} is loaded`);
   else {
