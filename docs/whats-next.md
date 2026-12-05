@@ -313,6 +313,11 @@ clones of its own and the core fetches from them. People's homes must be closed 
      per check (✓ ! ✗, in colour on a terminal, not with NO_COLOR), wrapped at the terminal's
      width up to 100; the sessions as a table; `--json` unchanged;
    - `egon secret claude_token` and `telegram_token`, as the settings spell them, work too;
+   - sudo's files before egon's rule (the second Mac: Colima's `/etc/sudoers.d/colima`, 0644,
+     stopped `install` with visudo's words alone): a foreign file that is root's and written by
+     no one else but not 0440, `install --yes` sets to 0440 itself (listed first, and by doctor
+     `--autonomous`); one not root's or writable by others it refuses, with how to check it;
+     `visudo -c` runs before egon's rule too; every stop of `install` ends in a block "Your turn";
    - a fresh clone with the Keychain kept (the second Mac's setup, done twice): `egon update`
      installs the pin through the person's gh login while the app has no settings yet, and
      proposes the pin PR only with the app; doctor names a Claude token or an app's key the

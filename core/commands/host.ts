@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Command } from '../cli.ts';
-import { EXIT, UsageError } from '../errors.ts';
+import { EgonError, EXIT, UsageError } from '../errors.ts';
 import { privateKey } from '../github/app.ts';
 import { originRepoName } from '../github/client.ts';
 import { absentPlan } from '../host/absent.ts';
@@ -129,7 +129,17 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
             );
             return EXIT.ok;
           }
-          const result = await applyInstall(ctx, sys, plan);
+          let result;
+          try {
+            result = await applyInstall(ctx, sys, plan);
+          } catch (error) {
+            // A stop says what stopped it and how to go on, never visudo's, brew's or the file
+            // system's words alone (second Mac, 2026-12-05): what was made stays, install keeps
+            // it the next time.
+            const turn = yourTurn({ where: inCheckout(plan), steps: [{ say: 'Fix what the line above names. What install made stays and is kept. Then run install again:', copy: [installAgain(plan)] }] });
+            ctx.out.print([`install stopped: ${(error as Error).message}`, ...turn].join('\n'));
+            return error instanceof EgonError ? error.exitCode : EXIT.failed;
+          }
           ctx.out.print(result.lines.join('\n'));
           return result.ok ? EXIT.ok : EXIT.refused;
         }

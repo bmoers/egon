@@ -572,6 +572,10 @@ Autonomous operation, checked live on 2026-12-02 on the owner's Mac (macOS 15.7.
   the agent under launchd, the token from a file of the core, no login session, Keychain or
   `~/.claude`: answered in 2 s.
 - The core user installs the plugin (`claude plugin marketplace add`, `install`) without a login.
+- Colima leaves `/etc/sudoers.d/colima` with mode 0644 (root:wheel). `visudo -c` refuses it
+  ("bad permissions, should be mode 0440"), and so stopped `egon host install` on the second Mac
+  (2026-12-05) after egon's own rule had passed `visudo -cf`. 0440 is the mode sudo wants; root
+  reads the file either way.
 - The owner's home had mode 755: the agent read `~/Apps`, `~/.gitconfig`,
   `~/.docker/config.json` and ran `claude` from `~/.local`. `brew install --cask claude-code`
   exists (2.1.330 against the native 2.1.334 that day).

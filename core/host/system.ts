@@ -19,6 +19,8 @@ export interface HostSystem {
   readonly path: string;
   /** The user this process runs as; 0 for root. */
   readonly uid: () => number;
+  /** Whom sudo's files must belong to: root, 0; tests their own user. */
+  readonly rootUid: number;
 }
 
 export const HOMEBREW_PATH = '/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin';
@@ -38,6 +40,7 @@ export function defaultSystem(): HostSystem {
     usersDir: '/Users',
     path: HOMEBREW_PATH,
     uid: () => process.getuid?.() ?? -1,
+    rootUid: 0,
   };
 }
 
