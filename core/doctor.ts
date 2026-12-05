@@ -711,6 +711,10 @@ async function telegramChecks(ctx: Ctx, repo: Repo, settings: TelegramSettings, 
     detail: wrong ? `the token belongs to @${me.username}, not to @${settings.bot}` : `bot @${me.username} (token ${describeSecret(settings.token)}, not shown); answers only from user ${settings.userId}, in a private chat`,
     ...(wrong ? { fix: `one bot per repository and machine: egon secret telegram-token with the token of @${settings.bot} for ${account}, or correct bot in ${LOCAL_PATH}` } : {}),
   });
+  // egon takes nothing from groups; a bot nobody can add to one is one place less (Boris, 2026-12-05).
+  if (!wrong && me.can_join_groups === true) {
+    add({ area: 'telegram', level: 'warn', detail: `@${me.username} can be added to groups; egon takes nothing from them, so no one needs to`, fix: `in Telegram, @BotFather: /setjoingroups, choose @${me.username}, then Disable` });
+  }
   const hook = await api.getWebhookInfo();
   if (hook.url !== '') {
     add({ area: 'telegram', level: 'error', detail: 'the bot has a webhook; getUpdates does not work while one is set', fix: 'delete it with the Bot API method deleteWebhook (the bot belongs to this repository alone)' });

@@ -288,6 +288,10 @@ Fourth live run, 2026-12-01, the channel `telegram` (one bot for the sandbox), F
 - A blocked bot (checked live, 2026-12-01): `sendMessage` answers `403 Forbidden: bot was
   blocked by the user`, without the token; `notify-test` ends with exit 3 and says to unblock
   the bot or send `/start`. Not checked live: a person who never sent `/start`.
+- From the docs (Bot API 10.5, 2026-11-22; read 2026-12-05): `getMe` returns a `BotFullInfo`
+  whose `can_join_groups` says whether the bot can be added to groups; BotFather's
+  `/setjoingroups` toggles it (the default is not stated). Privacy mode is on by default.
+  Updates wait on Telegram's server at most 24 hours.
 
 Fifth live run, 2026-12-01, the target models as full IDs (pick `claude-sonnet-5-5`/medium,
 build and review `claude-opus-5-5`/high; `modelUsage` reports exactly these IDs), FRs 0001 to

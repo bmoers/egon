@@ -299,6 +299,8 @@ clones of its own and the core fetches from them. People's homes must be closed 
      that asked the person to copy them there was unclear); the template has both lines
      commented out, no placeholder date;
    - `egon secret claude_token` and `telegram_token`, as the settings spell them, work too;
+   - a bot that may join groups (`can_join_groups` from `getMe`, Bot API 10.5): doctor warns,
+     `egon secret telegram-token` names `/setjoingroups` in BotFather, and so does the skill;
    - `egon secret claude-token` and `egon secret telegram-token` store a token in the Keychain,
      asked once and hidden, checked first, instead of `security add-generic-password -w`, which
      asks twice and says nothing.

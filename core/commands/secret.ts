@@ -136,8 +136,11 @@ export function secretCommand(deps: SecretDeps = { keychainOf: (env) => new Keyc
       } else {
         if (!/^[0-9]{5,}:[A-Za-z0-9_-]{30,}$/.test(value)) throw new UsageError('that is no bot token from @BotFather (digits, a colon, then letters); nothing stored');
         let bot: string;
+        let groups: boolean;
         try {
-          bot = (await new BotApi(ctx.http, value).getMe()).username ?? '';
+          const me = await new BotApi(ctx.http, value).getMe();
+          bot = me.username ?? '';
+          groups = me.can_join_groups === true;
         } catch (error) {
           // The HTTP wrapper has blacked the token out of its message.
           throw new Refused(`Telegram did not confirm this token (${(error as Error).message}); nothing stored`);
@@ -145,10 +148,12 @@ export function secretCommand(deps: SecretDeps = { keychainOf: (env) => new Keyc
         const account = telegramAccount(await originRepoName(ctx, repo));
         await store(keychain, TELEGRAM_TOKEN_SERVICE, account, value);
         ctx.out.print(`Stored the token of the bot @${bot} for ${account} in the Keychain (${TELEGRAM_TOKEN_SERVICE}).`);
-        where = 'In Telegram, then in this terminal:';
+        // egon takes nothing from groups: keep the bot out of them while the person is in BotFather anyway.
+        if (groups) steps.push({ say: `In @BotFather, keep the bot out of groups: send /setjoingroups, choose @${bot}, then Disable.` });
         if (local.telegram?.userId === undefined) {
           steps.push({ say: `Open https://t.me/${bot} and send /start to the bot.` }, { say: 'Then see who sent it, to confirm your user ID:', copy: ['egon telegram link'] });
         }
+        where = steps.some((step) => step.copy) ? 'In Telegram, then in this terminal:' : 'In Telegram:';
       }
       ctx.out.print(steps.length > 0 ? yourTurn({ where, steps }).join('\n') : 'Nothing left to do here. egon doctor checks it; in /egon:setup, say done.');
       return EXIT.ok;

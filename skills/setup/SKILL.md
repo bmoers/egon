@@ -255,7 +255,11 @@ Ask first how egon is to run for this repository on this Mac:
      only one process poll a bot. An autonomous project takes the bot of this checkout; while
      its daemon runs, nobody runs `egon run` in this checkout (doctor warns). A block "Your
      turn" in Telegram: make the bot with @BotFather, `/newbot`, a name and a username
-     ending in `bot`; BotFather answers with the token. Then the person stores it in their own
+     ending in `bot` (no name of a confidential project: bot names are public); BotFather
+     answers with the token. Then keep it out of groups, which egon takes nothing from:
+     `/setjoingroups`, the bot, "Disable" (doctor warns otherwise; `egon secret` names it
+     too). The bot's real guard is the person's Telegram account: their user ID is what
+     counts, so two-step verification there is worth it. Then the person stores it in their own
      terminal with `egon secret telegram-token` (step 3): it checks the token with Telegram,
      names the bot and ends with its own block, which says to send the bot `/start`. Then run
      `${CLAUDE_PLUGIN_ROOT}/bin/egon telegram link`: it names the bot and who sent
