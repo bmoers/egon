@@ -317,7 +317,8 @@ clones of its own and the core fetches from them. People's homes must be closed 
      `egon host start` refused): post_merge green means the next run finishes it;
    - the daemon follows the pin itself (Boris, 2026-12-06): once a person merged the pin PR, the
      next look installs exactly that release as the core user, says so (Telegram names the
-     release) and ends, and launchd starts the new one; no `egon host do update` any more, which
+     release) and ends, and launchd starts the new one; only from the repository the daemon's
+     marketplace came from, a new source stays a person's; no `egon host do update` any more, which
      stays the way by hand when the install fails;
    - `egon host stop` and `start` (Boris, 2026-12-05), one project at a time, so several run on
      one Mac and the others run on: stop disables and boots out its daemon, which stays stopped

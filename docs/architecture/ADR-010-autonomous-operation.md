@@ -261,7 +261,11 @@ own directory under `.git/worktrees/`. Hence:
   user (`claude plugin marketplace add <repo>@<tag>`, `plugin update`, as `egon update` does),
   says so (Telegram: the release), and ends; launchd starts the new one. The decision stays a
   person's: a code owner merged the pin PR that `egon update` opened, and the daemon never
-  installs a newer release than the pin nor opens a pin PR. No root: the shortcut in
+  installs a newer release than the pin nor opens a pin PR. It follows only a release of the
+  repository its marketplace was registered from (`known_marketplaces.json` of the core user);
+  a pin that names another repository, or none it can read, is a person's to install with
+  `egon host do update`. A pin back to an older release it follows, as a code owner's rollback.
+  No root: the shortcut in
   `/var/egon/<project>/bin` is root's and stays. An install that fails is said and the run
   waits; `egon host do update` is the way by hand. Before, a raised pin stopped the run until a
   person ran `egon host do update`.
