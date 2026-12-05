@@ -584,6 +584,26 @@ test('T1: an FR in progress without its worktree is an error naming --fix; --fix
   assert.deepEqual(find(await w.checks(), 'run state').filter((c) => c.level === 'error'), []);
 });
 
+test('merged, post_merge green, cut off in finish (egon host stop): no error, the next run finishes it; --fix leaves it', async (t) => {
+  const w = await frInProgress(t);
+  updateFrState(w.r, '0001', (x) => ({ ...x, status: 'running', postMerged: { sha: 'm', ok: true } }), new Date('2026-12-06T00:00:00.000Z'));
+  // finish removed the worktree, and was cut off before the branch: still no error, no recreated worktree.
+  await w.lose();
+  assert.deepEqual(find(await w.checks(), 'run state').filter((c) => c.level === 'error'), []);
+  assert.deepEqual(await repairRunState(w.ctx, w.r), []);
+  assert.equal(existsSync(w.path), false);
+  // And with the branch gone too, before it wrote complete.
+  await w.git(['branch', '-D', 'fr/0001']);
+  const state = find(await w.checks(), 'run state');
+  assert.deepEqual(state.filter((c) => c.level === 'error'), []);
+  assert.ok(state.some((c) => c.level === 'ok' && /^FR 0001 \(running\) is merged and post_merge is green; .* the next run finishes it$/.test(c.detail)), JSON.stringify(state));
+  assert.deepEqual(await repairRunState(w.ctx, w.r), [], 'nothing to repair');
+
+  // Before post_merge is green, a missing worktree with no branch is still a person's to look at.
+  updateFrState(w.r, '0001', (x) => ({ ...x, postMerged: { sha: 'm', ok: false } }), new Date('2026-12-06T00:01:00.000Z'));
+  assert.equal(find(await w.checks(), 'run state').filter((c) => c.level === 'error').length, 1);
+});
+
 test('T2: only origin/fr/<id> left: --fix creates the local branch at its commit and the worktree on it', async (t) => {
   const w = await frInProgress(t);
   await w.git(['push', '--quiet', 'origin', 'fr/0001']);

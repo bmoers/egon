@@ -130,3 +130,57 @@ test('attended, a halt still ends the run at once', async (t) => {
   assert.equal(r.end, 'refused');
   assert.equal(w.channel.notices.length, 1);
 });
+
+const pinTo = (ref: string) => `${JSON.stringify({ enabledPlugins: { 'egon@egon': true }, extraKnownMarketplaces: { egon: { source: { source: 'github', repo: 'o/egon', ref } } } }, null, 2)}\n`;
+
+test('autonomous: the daemon follows a raised pin itself, installs exactly it and ends; launchd starts the new one (Boris, 2026-12-06)', async (t) => {
+  const { w } = await autonomousWorld(t);
+  await w.pushToBase({ '.claude/settings.json': pinTo('v0.1.10') }, 'chore: pin egon v0.1.10');
+  const installed: string[] = [];
+  const r = await w.run(undefined, {
+    installedRelease: '0.1.5',
+    once: false,
+    installPinned: async (profile) => {
+      installed.push(profile.base);
+      return ['Installed v0.1.10 here.'];
+    },
+  });
+  assert.deepEqual(r, { end: 'updated', message: 'egon follows the pin: installed v0.1.10 (it ran v0.1.5)' });
+  assert.deepEqual(installed, ['main'], 'the pin of the base, once');
+  const notice = w.channel.notices.at(-1);
+  assert.deepEqual([notice?.event, notice?.release, notice?.next], ['updated', 'v0.1.10', 'the daemon starts again with it within a few minutes']);
+  assert.equal(readFrState(w.r, '0001'), undefined, 'no FR started on the old code');
+  assert.deepEqual(w.sessions, []);
+});
+
+test('autonomous: an install of the pin that fails is said, and the run waits; egon host do update is the way by hand', async (t) => {
+  const { w } = await autonomousWorld(t);
+  await w.pushToBase({ '.claude/settings.json': pinTo('v0.1.10') }, 'chore: pin egon v0.1.10');
+  let looks = 0;
+  const r = await w.run(undefined, {
+    installedRelease: '0.1.5',
+    once: false,
+    installPinned: async () => {
+      throw new Error('claude plugin update egon@egon --scope project failed (exit 1): network');
+    },
+    stopWatching: () => ++looks >= 2,
+  });
+  assert.equal(r.end, 'refused');
+  const failed = w.channel.notices.filter((n) => n.event === 'failed');
+  assert.equal(failed.length, 1, 'said once while it waits');
+  assert.equal(failed[0]?.line, 'the pin asks for egon v0.1.10, and installing it failed: claude plugin update egon@egon --scope project failed (exit 1): network');
+  assert.equal(failed[0]?.next, 'egon host do update tries it by hand; egon host do status shows the run');
+  assert.deepEqual(w.sessions, []);
+});
+
+test('autonomous: the pinned release installed already, yet the old one runs: said once as a fault, never an update every few minutes', async (t) => {
+  const { w } = await autonomousWorld(t);
+  await w.pushToBase({ '.claude/settings.json': pinTo('v0.1.10') }, 'chore: pin egon v0.1.10');
+  let looks = 0;
+  const r = await w.run(undefined, { installedRelease: '0.1.5', once: false, installPinned: async () => [], stopWatching: () => ++looks >= 3 });
+  assert.equal(r.end, 'refused');
+  assert.equal(w.channel.notices.filter((n) => n.event === 'updated').length, 0);
+  const failed = w.channel.notices.filter((n) => n.event === 'failed');
+  assert.equal(failed.length, 1);
+  assert.equal(failed[0]?.line, 'the pin asks for egon v0.1.10, and installing it failed: it is installed already, but this run is still egon v0.1.5');
+});

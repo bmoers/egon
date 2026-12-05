@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { GitHub } from '../core/github/client.ts';
 import { parseProfile } from '../core/profile.ts';
 import { locateRepo } from '../core/repo.ts';
-import { installedVersion, newestTag, raisePin, readPin, runningRelease, update } from '../core/steps/update.ts';
+import { installedVersion, installPinned, newestTag, raisePin, readPin, runningRelease, update } from '../core/steps/update.ts';
 import { yourTurn } from '../core/text.ts';
 import type { Runner } from '../core/wrap/proc.ts';
 import { result, tempDir, testCtx } from './helpers/ctx.ts';
@@ -257,4 +257,22 @@ test('T8 (FR 0013): an installed release runs from the plugin cache, with the ve
   writeFileSync(join(root, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'egon', version: '0.6.0' }));
   assert.equal(runningRelease(root, configDir), '0.6.0');
   assert.equal(runningRelease(tempDir(t), configDir), undefined, 'a working tree is no installed release');
+});
+
+test('installPinned, the daemon following the pin: exactly the release the base pins, never a newer one, never a PR', async (t) => {
+  const w = await world(t);
+  const profile = parseProfile(profileText(''));
+  assert.deepEqual(await installPinned(w.ctx, w.r, profile, { configDir: w.configDir }), [], 'the pin runs already');
+  assert.equal(w.calls.length, 0);
+
+  // A person merged a pin PR to v0.1.7; v0.1.10 is out too. The run has fetched.
+  w.repo.write({ '.claude/settings.json': settings('v0.1.7') });
+  await w.repo.commit('chore: pin egon v0.1.7');
+  await w.repo.push();
+  await w.repo.git.out(['fetch', '--quiet', 'origin'], { cwd: w.repo.work });
+  const lines = await installPinned(w.ctx, w.r, profile, { configDir: w.configDir });
+  assert.equal(lines[0], 'Installed v0.1.7 here.');
+  assert.deepEqual(w.calls.map((c) => c.slice(0, 4).join(' ')), ['plugin marketplace add o/egon@v0.1.7', 'plugin update egon@egon --scope']);
+  assert.equal(installedVersion(w.configDir, w.top), '0.1.7');
+  assert.deepEqual(w.fake.prs, [], 'a pin PR stays a person\'s');
 });
