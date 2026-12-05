@@ -186,3 +186,8 @@ test('several results: the answer comes from the one with structured_output, the
   const later = parseStream(lines({ type: 'result', session_id: 'u', is_error: false, structured_output: { status: 'stop' } }, { type: 'result', session_id: 'u', is_error: false, structured_output: { status: 'done' } }));
   assert.deepEqual(later.result?.structured, { status: 'done' });
 });
+
+test('claudeArgs: a model that is no model name never reaches the command line', () => {
+  const bad = { ...flags, model: '--dangerously-skip-permissions' };
+  assert.throws(() => claudeArgs('/egon:build 0001', { kind: 'start', sessionId: 'u-1' }, bad), /'--dangerously-skip-permissions' is not a model name; no session starts with it/);
+});

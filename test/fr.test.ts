@@ -205,6 +205,19 @@ test('build: only values from build_allowed; an FR egon writes within its own li
   only(problemsOf(agent('{ effort: max }'), 'docs/features/draft/0001-x.md'), /build\.effort 'max' is not in sessions\.build_allowed_by_agent\.effort of the profile \(or build_allowed's, where it has none\)/);
 });
 
+test('build.model is a model name whatever the limit: nothing that claude would read as a flag', () => {
+  const free = parseProfile(profileText('commands:\n  verify: "true"'));
+  for (const model of ['--dangerously-skip-permissions', '-p', 'opus --settings /tmp/x', 'opus;rm', '']) {
+    const read = readFr('docs/features/ready/0001-a-small-feature.md', Buffer.from(frText({ frontmatter: `build: { model: ${JSON.stringify(model)} }` })), 'docs/features');
+    const problems = [...read.problems, ...(read.fr ? checkFr(read.fr, free) : [])];
+    assert.ok(problems.some((p) => /build\.model/.test(p)), `${model}: ${problems.join('; ')}`);
+  }
+  for (const model of ['opus', 'claude-opus-5-5', 'claude-sonnet-5-5[1m]']) {
+    const read = readFr('docs/features/ready/0001-a-small-feature.md', Buffer.from(frText({ frontmatter: `build: { model: ${JSON.stringify(model)} }` })), 'docs/features');
+    assert.deepEqual([...read.problems, ...(read.fr ? checkFr(read.fr, free) : [])], [], model);
+  }
+});
+
 test("build: without a list with values an FR chooses freely; egon's own FRs have a limit of their own", () => {
   const fr = read(frText({ frontmatter: 'build: { model: opus, effort: max }' })).fr;
   assert.ok(fr);
