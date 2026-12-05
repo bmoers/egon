@@ -8,6 +8,7 @@ import { main } from '../core/cli.ts';
 import { codeownersGaps, doctor, formatChecks, repairRunState, type Check } from '../core/doctor.ts';
 import { EXIT } from '../core/errors.ts';
 import { locateRepo, type Repo } from '../core/repo.ts';
+import { yourTurn } from '../core/text.ts';
 import { readHalt, setHalt } from '../core/runstate.ts';
 import { initialFrState, readFrState, updateFrState, writeFrState, type Status } from '../core/state.ts';
 import { LSREGISTER } from '../core/local-channel.ts';
@@ -73,6 +74,24 @@ test('a sound setup: no errors; the missing pin and the missing shortcut are war
   assert.match(find(checks, 'shortcut')[0]?.fix ?? '', /templates\/egon-shim to ~\/\.local\/bin\/egon/);
   assert.ok(!JSON.stringify(checks).includes('sk-ant'), 'the token is never shown');
   assert.match(formatChecks(checks), /0 error\(s\), 2 warning\(s\)$/);
+  // Warnings alone leave no step: a person may keep them.
+  assert.doesNotMatch(formatChecks(checks, { turn: true }), /Your turn/);
+});
+
+test('doctor for a person: errors end in the block "Your turn", with /egon:setup; never for the core', () => {
+  const checks: Check[] = [
+    { area: 'gh', level: 'ok', detail: 'logged in' },
+    { area: 'claude token', level: 'error', detail: 'no long-lived token', fix: 'in your own terminal: claude setup-token, then egon secret claude-token' },
+    { area: 'plugin', level: 'warn', detail: 'not pinned', fix: 'pin a tag' },
+  ];
+  const turn = yourTurn({
+    where: 'In Claude Code, in this checkout:',
+    steps: [{ say: '/egon:setup goes through the 1 error(s) and 1 warning(s) with you, one at a time:', copy: ['/egon:setup'] }],
+    after: 'Or fix each as its fix: line says, then check again with egon doctor.',
+  });
+  assert.ok(formatChecks(checks, { turn: true }).endsWith(`1 error(s), 1 warning(s)\n${turn.join('\n')}`), formatChecks(checks, { turn: true }));
+  // The core's doctor in an autonomous project: egon host install says what comes next.
+  assert.match(formatChecks(checks), /1 error\(s\), 1 warning\(s\)$/);
 });
 
 test('fr folders: draft/ and ready/, and their areas, keep a .gitkeep, or they vanish once empty', async (t) => {
@@ -91,7 +110,7 @@ test('no token, no channel, nothing excluded: an error and warnings, each with i
   const checks = await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect });
   const token = find(checks, 'claude token')[0];
   assert.equal(token?.level, 'error');
-  assert.match(token?.fix ?? '', /claude setup-token.*security add-generic-password -U -a "\$USER" -s egon-claude-token -w/);
+  assert.equal(token?.fix, 'in your own terminal: claude setup-token, then egon secret claude-token; it asks for the token, hidden, and names what goes into .claude/egon.local.md');
   assert.equal(find(checks, 'channels')[0]?.level, 'warn');
   const exclude = find(checks, 'git exclude')[0];
   assert.equal(exclude?.level, 'warn');
@@ -241,7 +260,7 @@ test('telegram: no token in the Keychain is an error with the command to store i
   const checks = await doctor(s.ctx, { keychain, userSettings: s.userSettings, connect: s.connect, repoName: { owner: 'o', name: 'r' } });
   const telegram = find(checks, 'telegram')[0];
   assert.equal(telegram?.level, 'error');
-  assert.equal(telegram?.fix, 'security add-generic-password -U -a o/r -s egon-telegram-token -w');
+  assert.equal(telegram?.fix, 'in your own terminal: egon secret telegram-token; it asks for the token, hidden, and checks it with Telegram');
 });
 
 test('the Claude token in a file: read there and named; a file others can read is an error', async (t) => {

@@ -24,7 +24,7 @@ import { GitHub } from './github/client.ts';
 import { appFormUrl, GitHubApp, keyFingerprint, missingPermissions, readAppKey } from './github/app.ts';
 import { originRepoName, type RepoName } from './github/client.ts';
 import { connect, localHere, usesApp } from './github/identity.ts';
-import { loadLocal, operationOf, readClaudeToken, tokenExpiry, LOCAL_PATH, CLAUDE_TOKEN_SERVICE, TELEGRAM_TOKEN_SERVICE, type LocalSettings, type NotifyMethod, type TelegramSettings } from './local.ts';
+import { loadLocal, operationOf, readClaudeToken, tokenExpiry, LOCAL_PATH, type LocalSettings, type NotifyMethod, type TelegramSettings } from './local.ts';
 import { findOnPath, LSREGISTER, resolveNotifier } from './local-channel.ts';
 import { keeperPaths } from './fr.ts';
 import { PROFILE_PATH, type Profile } from './profile.ts';
@@ -37,6 +37,7 @@ import { isWorktree, strayFiles } from './worktree.ts';
 import { loadTree } from './store.ts';
 import { claudeArgs, parseStream, sessionSettings, unexpectedLoad } from './sessions.ts';
 import { botApi, telegramAccount, type BotApi } from './telegram.ts';
+import { yourTurn } from './text.ts';
 import { Keychain } from './wrap/keychain.ts';
 import { run as defaultRun, type Runner } from './wrap/proc.ts';
 
@@ -235,7 +236,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
       const key = await readAppKey(keychain, app);
       const github = new GitHubApp(ctx, app.id, async () => key);
       const info = await github.info();
-      add({ area: 'github app', level: 'ok', detail: `${info.name} (${info.slug}, ID ${info.id}); the key ${describeSecret(app.key)} has the fingerprint ${keyFingerprint(key)}; compare it on the app's page (Private keys): one key per machine, a key no machine uses can go` });
+      add({ area: 'github app', level: 'ok', detail: `${info.name} (${info.slug}, ID ${info.id}); the key ${describeSecret(app.key)} has the fingerprint ${keyFingerprint(key)}; compare it on the app's page (Credentials, Key pairs): one key per machine, a key no machine uses can go` });
       const token = await github.token(name);
       const missing = missingPermissions(token.permissions);
       add(
@@ -259,7 +260,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
         area: 'claude token',
         level: 'error',
         detail: 'no long-lived token; sessions do not start without it',
-        fix: `in your own terminal: claude setup-token, then security add-generic-password -U -a "$USER" -s ${CLAUDE_TOKEN_SERVICE} -w, then claude_token: keychain and claude_token_created: <date> in ${LOCAL_PATH}`,
+        fix: `in your own terminal: claude setup-token, then egon secret claude-token; it asks for the token, hidden, and names what goes into ${LOCAL_PATH}`,
       });
       return;
     }
@@ -267,7 +268,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     const expiry = tokenExpiry(local, ctx.now());
     add(
       expiry?.warning
-        ? { area: 'claude token', level: Date.parse(expiry.expires.toISOString()) < ctx.now().getTime() ? 'error' : 'warn', detail: expiry.warning, fix: 'claude setup-token, store it again, update claude_token_created' }
+        ? { area: 'claude token', level: Date.parse(expiry.expires.toISOString()) < ctx.now().getTime() ? 'error' : 'warn', detail: expiry.warning, fix: 'in your own terminal: claude setup-token, then egon secret claude-token; it names the new claude_token_created' }
         : { area: 'claude token', level: 'ok', detail: `${describeSecret(local.claudeToken.source)} (not shown), valid until ${expiry?.expires.toISOString().slice(0, 10) ?? '?'}` },
     );
   });
@@ -642,12 +643,25 @@ export async function repairRunState(ctx: Ctx, repo: Repo): Promise<string[]> {
   return lines;
 }
 
-export function formatChecks(checks: readonly Check[]): string {
+/**
+ * The findings for a person. With `turn`, errors end in the block "Your turn": /egon:setup goes
+ * through them. Warnings alone leave no step, a person may keep them; and the core's doctor in an
+ * autonomous project leaves the step to egon host install, which ran it.
+ */
+export function formatChecks(checks: readonly Check[], options: { turn?: boolean } = {}): string {
   const width = Math.max(...checks.map((c) => c.area.length));
   const lines = checks.flatMap((c) => [`${c.level.padEnd(5)}  ${c.area.padEnd(width)}  ${c.detail}`, ...(c.fix ? [`${' '.repeat(7 + width)}  fix: ${c.fix}`] : [])]);
   const errors = checks.filter((c) => c.level === 'error').length;
   const warnings = checks.filter((c) => c.level === 'warn').length;
-  return [...lines, '', `${errors} error(s), ${warnings} warning(s)`].join('\n');
+  const turn =
+    options.turn === true && errors > 0
+      ? yourTurn({
+          where: 'In Claude Code, in this checkout:',
+          steps: [{ say: `/egon:setup goes through the ${errors} error(s) and ${warnings} warning(s) with you, one at a time:`, copy: ['/egon:setup'] }],
+          after: 'Or fix each as its fix: line says, then check again with egon doctor.',
+        })
+      : [];
+  return [...lines, '', `${errors} error(s), ${warnings} warning(s)`, ...turn].join('\n');
 }
 
 /** channels.telegram: the token, the bot it belongs to, no webhook (getUpdates needs none). */
@@ -667,7 +681,7 @@ async function telegramChecks(ctx: Ctx, repo: Repo, settings: TelegramSettings, 
     add(
       settings.token.kind === 'file'
         ? { area: 'telegram', level: 'error', detail: message }
-        : { area: 'telegram', level: 'error', detail: message.split(';')[0] ?? '', fix: `security add-generic-password -U -a ${account} -s ${TELEGRAM_TOKEN_SERVICE} -w` },
+        : { area: 'telegram', level: 'error', detail: message.split(';')[0] ?? '', fix: 'in your own terminal: egon secret telegram-token; it asks for the token, hidden, and checks it with Telegram' },
     );
     return;
   }
@@ -677,7 +691,7 @@ async function telegramChecks(ctx: Ctx, repo: Repo, settings: TelegramSettings, 
     area: 'telegram',
     level: wrong ? 'error' : 'ok',
     detail: wrong ? `the token belongs to @${me.username}, not to @${settings.bot}` : `bot @${me.username} (token ${describeSecret(settings.token)}, not shown); answers only from user ${settings.userId}, in a private chat`,
-    ...(wrong ? { fix: `one bot per repository and machine: store the token of @${settings.bot} for ${account}, or correct bot in ${LOCAL_PATH}` } : {}),
+    ...(wrong ? { fix: `one bot per repository and machine: egon secret telegram-token with the token of @${settings.bot} for ${account}, or correct bot in ${LOCAL_PATH}` } : {}),
   });
   const hook = await api.getWebhookInfo();
   if (hook.url !== '') {

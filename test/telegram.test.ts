@@ -15,6 +15,7 @@ import { EXIT } from '../core/errors.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
 import { makeRepo } from './helpers/repo.ts';
 import { secretFile, secretsDir } from './helpers/secret.ts';
+import { yourTurn } from '../core/text.ts';
 
 const TOKEN = '123456789:AAAbbbCCCdddEEEfffGGGhhhIIIjjjKKKlll';
 const USER = '4242';
@@ -328,6 +329,19 @@ test('telegram link: names who sent /start in a private chat, with the user ID, 
   assert.ok(!out.includes(TOKEN));
   assert.deepEqual(s.bot.offsets, [0], 'read without confirming');
   assert.deepEqual(reads[0], ['find-generic-password', '-a', 'o/r', '-s', 'egon-telegram-token', '-w']);
+});
+
+test('telegram link before anyone sent /start: the block "Your turn" says what to do in Telegram, then here', async (t) => {
+  const s = await setup(t);
+  await s.ctx.git.out(['remote', 'set-url', 'origin', 'https://github.com/o/r.git'], { cwd: s.r.main });
+  s.bot.updates = [];
+  const keychain = new Keychain({}, fakeRunner(async () => result(`${TOKEN}\n`)).runner);
+  assert.equal(await telegramCommand(() => keychain).run(s.ctx, ['link']), EXIT.refused);
+  const turn = yourTurn({
+    where: 'In Telegram, then in this terminal:',
+    steps: [{ say: 'Open https://t.me/sandbox_bot and send /start to the bot.' }, { say: 'Then see who sent it, to confirm your user ID:', copy: ['egon telegram link'] }],
+  });
+  assert.ok(s.ctx.captured.stdout.join('\n').endsWith(turn.join('\n')), s.ctx.captured.stdout.join('\n'));
 });
 
 test('telegram link with the token in a file: read there before user_id is known; the lines to copy name it', async (t) => {

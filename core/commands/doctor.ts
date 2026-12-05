@@ -11,6 +11,7 @@ import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';
 import { doctor as check, formatChecks, repairRunState } from '../doctor.ts';
 import { EXIT, Refused } from '../errors.ts';
+import { operationOf } from '../local.ts';
 import { locateRepo } from '../repo.ts';
 import { withLock } from '../runstate.ts';
 
@@ -32,7 +33,9 @@ export const doctor: Command = {
     if (flags['json'] === true) {
       ctx.out.print(JSON.stringify(repairs ? { repairs, checks } : checks, null, 2));
     } else {
-      ctx.out.print([...(repairs ? [repairs.length > 0 ? repairs.join('\n') : 'Nothing to repair.', ''] : []), formatChecks(checks)].join('\n'));
+      // The core's doctor in an autonomous project leaves the next step to egon host install, which ran it.
+      const turn = await locateRepo(ctx).then((repo) => operationOf(repo) !== 'autonomous', () => true);
+      ctx.out.print([...(repairs ? [repairs.length > 0 ? repairs.join('\n') : 'Nothing to repair.', ''] : []), formatChecks(checks, { turn })].join('\n'));
     }
     return checks.some((c) => c.level === 'error') ? EXIT.refused : EXIT.ok;
   },

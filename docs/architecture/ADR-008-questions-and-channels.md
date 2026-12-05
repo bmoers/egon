@@ -144,7 +144,8 @@ Implementation of `telegram` (Boris, 2026-12-01):
   clear notice; the run goes on. No webhook: `doctor` checks `getMe` (does the token
   belong to the bot in `bot`?) and that `getWebhookInfo` has no URL.
 - **Token** in the Keychain (service `egon-telegram-token`, account `<owner>/<repo>`), stored
-  there by the person themselves. It is in every API URL (`/bot<token>/…`): never in arguments,
+  there by the person themselves with `egon secret telegram-token`, which checks it with
+  `getMe` first. It is in every API URL (`/bot<token>/…`): never in arguments,
   logs, run state or error texts; the HTTP wrapper blacks it out of every text before passing
   it on, and the adapter does so once more.
 - **Sender:** only `from.id` equal to `user_id` in the private chat counts, also for

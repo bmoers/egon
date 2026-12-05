@@ -14,13 +14,29 @@ Status: v0.13.1, attended, on your own Mac. What this version does and does not 
 - **macOS.** egon keeps its tokens in the Keychain and notifies through macOS.
 - **Node 22.18 or later.** The core is TypeScript that Node runs directly: no build step, no
   `npm install`.
-- **Claude Code** with a subscription, and a token from `claude setup-token` in the Keychain.
-  No session starts without it.
+- **Claude Code** with a subscription, and a token from `claude setup-token` in the Keychain
+  (`egon secret claude-token` stores it). No session starts without it.
 - **The GitHub CLI** `gh`, logged in.
 - **A repository on GitHub** with a base branch. For `merge: auto`, the base must be protected
   and have at least one required check.
 
 ## Installation
+
+On a new Mac, in a terminal of your own:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/bmoers/egon/main/install.sh | sh
+```
+
+[`install.sh`](install.sh) installs node, gh and Claude Code from Homebrew where they are
+missing (and Homebrew itself, through its own installer), logs gh in to GitHub, and ends with
+the steps left to you, with the release to install: the one your repository pins, or the
+newest. It changes no settings and no repository.
+
+Whenever a step is yours (a command in your own terminal, a click on GitHub, a message in
+Telegram), egon sets it apart, last in its output, in a block "Your turn": where, the numbered
+steps, each command alone on its line to be copied as it is, and what comes after.
+`/egon:setup` does the same in Claude Code.
 
 Each project pins egon to a release tag, so every clone runs the same version. This repository
 is its own marketplace, `egon`.
@@ -68,7 +84,7 @@ egon update
 ```
 
 It shows where the clone stands (`egon here`, `pinned on main`, `newest release`), does the
-next step, and names what is left as `Next:` lines:
+next step, and names what is left in its block "Your turn":
 
 1. A release newer than the pin: it opens a pull request that raises `ref` in
    `.claude/settings.json` and changes nothing else. `.claude/` belongs to a code owner: you

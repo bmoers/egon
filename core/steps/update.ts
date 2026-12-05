@@ -13,7 +13,9 @@ import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
 import { fetchOrigin, followBase, readAtRef, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
+import { operationOf } from '../local.ts';
 import { findShortcut, renewShortcut, shimTemplate } from '../shortcut.ts';
+import { shellWord, yourTurn, type TurnStep } from '../text.ts';
 import { propose } from './propose.ts';
 
 const SETTINGS = '.claude/settings.json';
@@ -193,7 +195,8 @@ export async function update(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub,
   ];
   const width = Math.max(...state.map(([label]) => label.length)) + 2;
   const lines = state.map(([label, value]) => `${label.padEnd(width)}${value}`);
-  const next: string[] = [];
+  const next: TurnStep[] = [];
+  let merge = false;
   if (was !== pin.ref.slice(1)) {
     const done = await install(ctx, repo, profile, pin, text, configDir, was);
     lines.push(...done.lines);
@@ -202,7 +205,10 @@ export async function update(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub,
   if (newest && compareTags(newest, pin.ref) > 0) {
     const pr = await proposePin(ctx, repo, profile, gh, text, pin, newest);
     lines.push(pr.line, ...pr.closed);
-    next.push(`merge ${pr.url}, then egon update installs ${newest} here.`);
+    // The core's clone of an autonomous project is updated through the shortcut, as root.
+    const again = operationOf(repo) === 'autonomous' ? 'egon host do update' : 'egon update';
+    next.unshift({ say: `On GitHub, merge the pin PR ${pr.url}. Then install ${newest} here:`, copy: [again] });
+    merge = true;
   } else {
     // The pin is the newest release: a pin PR still open for it or an older one is stale.
     lines.push(...(await closeStalePins(gh, profile.base, (tag) => compareTags(tag, pin.ref) <= 0, `Superseded: ${profile.base} pins ${pin.ref} already.`)));
@@ -213,11 +219,12 @@ export async function update(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub,
   const shortcut = findShortcut(ctx.config.env['PATH'] ?? '');
   const renewed = at !== undefined && shortcut !== undefined ? renewShortcut(shortcut, shimTemplate(at)) : undefined;
   if (renewed) lines.push(`Renewed the shortcut ${shortcut} (egon-shim ${renewed.from} → ${renewed.to}).`);
-  return [...lines, ...next.map((n) => `Next: ${n}`)];
+  // What is left is the person's, last: on GitHub, or in their own terminal.
+  return [...lines, ...(next.length > 0 ? yourTurn({ ...(merge ? {} : { where: 'In your own terminal:' }), steps: next }) : [])];
 }
 
 /** Claude Code's own two commands (README, A new release), with the person's own setup. */
-async function install(ctx: Ctx, repo: Repo, profile: Profile, pin: Pin, baseText: string, configDir: string, was: string | undefined): Promise<{ lines: string[]; next: string[] }> {
+async function install(ctx: Ctx, repo: Repo, profile: Profile, pin: Pin, baseText: string, configDir: string, was: string | undefined): Promise<{ lines: string[]; next: TurnStep[] }> {
   const path = join(repo.main, SETTINGS);
   const before = existsSync(path) ? readFileSync(path) : undefined;
   const clean = before !== undefined && (await ctx.git.ok(['diff', '--quiet', 'HEAD', '--', SETTINGS], { cwd: repo.main }));
@@ -229,7 +236,7 @@ async function install(ctx: Ctx, repo: Repo, profile: Profile, pin: Pin, baseTex
     if (r.code !== 0) throw new Failure(`claude ${args.join(' ')} failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ')}`);
   }
   const lines: string[] = [];
-  const next: string[] = [];
+  const next: TurnStep[] = [];
   // `marketplace add` writes the declaration with the tag into the checkout's settings and may
   // re-sort the keys. When the result is the committed file or the one on the base, put the
   // committed bytes back: a checkout behind the base would otherwise hold the new pin as a local
@@ -245,7 +252,7 @@ async function install(ctx: Ctx, repo: Repo, profile: Profile, pin: Pin, baseTex
           // The checkout follows the base where that is safe, as run does after a merge; the
           // core's in /var/egon has nobody to run git pull (live, 2026-12-04).
           const stayed = await followBase(ctx, repo, profile.base);
-          if (stayed) next.push(`git pull brings the new pin into this checkout (it stayed: ${stayed}).`);
+          if (stayed) next.push({ say: `Bring the new pin into this checkout; it stayed where it was (${stayed}):`, copy: ['git pull'] });
         }
       } else {
         lines.push(`note: claude changed ${SETTINGS} in this clone; look at git diff before you commit anything`);
@@ -258,7 +265,9 @@ async function install(ctx: Ctx, repo: Repo, profile: Profile, pin: Pin, baseTex
   lines.unshift(`Installed ${pin.ref} here.`);
   // The marketplace is registered per machine: the other clones go on with what they have.
   // There it installs what that clone's base pins, which may still be an older release.
-  for (const other of otherClones(configDir, repo.main, pin.ref.slice(1))) next.push(`egon update in ${other.path} (it runs v${other.version}; it installs what that repository pins).`);
+  for (const other of otherClones(configDir, repo.main, pin.ref.slice(1))) {
+    next.push({ say: `${other.path} runs v${other.version}. There, egon update installs what that repository pins:`, copy: [`cd ${shellWord(other.path)}`, 'egon update'] });
+  }
   return { lines, next };
 }
 

@@ -14,11 +14,12 @@ import { EXIT, UsageError } from '../errors.ts';
 import { privateKey } from '../github/app.ts';
 import { originRepoName } from '../github/client.ts';
 import { absentPlan } from '../host/absent.ts';
-import { applyInstall, installAgain, installPlan, markedProject, nextInTerminal, SECRET_FILES, SECRET_NAMES, type InstallItem, type SecretName } from '../host/install.ts';
+import { applyInstall, inCheckout, installAgain, installPlan, markedProject, SECRET_FILES, SECRET_NAMES, type InstallItem, type SecretName } from '../host/install.ts';
 import { defaultSystem, loaded, markedAccounts, project, sh, EGON_HOST, writeSafely, type HostSystem, type Project } from '../host/system.ts';
 import { locateRepo } from '../repo.ts';
 import { WRITING_COMMANDS } from '../sessions.ts';
 import { installedVersion } from '../steps/update.ts';
+import { yourTurn } from '../text.ts';
 import type { Ctx } from '../context.ts';
 
 export interface HostDeps {
@@ -110,7 +111,8 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           const plan = await installPlan(ctx, repo, sys, name === undefined ? {} : { name });
           const refused = plan.items.filter((i) => i.state === 'refuse');
           if (refused.length > 0) {
-            ctx.out.print([...refused.map((i) => line(i, 'refused')), 'Nothing was changed.'].join('\n'));
+            const turn = yourTurn({ where: inCheckout(plan), steps: [{ say: 'Fix what is refused above; each line says how. Then look again:', copy: [installAgain(plan, false)] }] });
+            ctx.out.print([...refused.map((i) => line(i, 'refused')), 'Nothing was changed.', ...turn].join('\n'));
             return EXIT.refused;
           }
           if (!apply) {
@@ -122,7 +124,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
                 // A secret's command only once its folder is there: install --yes names it.
                 ...plan.secrets.map((s) => (s.present ? `keep: ${s.path} (not shown)` : `missing: ${s.path} (install --yes names the command that puts it there)`)),
                 `install --yes makes ${making.length} item(s) for project ${plan.project?.project ?? '?'}; the daemon loads once the secrets are in place and egon doctor passes as the core.`,
-                ...nextInTerminal([installAgain(plan)]),
+                ...yourTurn({ where: inCheckout(plan), steps: [{ say: making.length > 0 ? 'Make all of it; sudo may ask for your password:' : 'Nothing to make; check it all and load the daemon; sudo may ask for your password:', copy: [installAgain(plan)] }] }),
               ].join('\n'),
             );
             return EXIT.ok;
@@ -176,7 +178,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
                 ...refused.map((i) => line(i, 'refused')),
                 ...(refused.length > 0
                   ? ['Nothing was changed.']
-                  : ['absent --yes removes all of it; push or copy the work above first.', ...nextInTerminal([`${EGON_HOST} absent ${p.project} --yes`])]),
+                  : yourTurn({ where: 'In your own terminal:', steps: [{ say: work.length > 0 ? 'Push or copy the work above first, then remove all of it:' : 'Remove all of it:', copy: [`${EGON_HOST} absent ${p.project} --yes`] }] })),
               ].join('\n'),
             );
             return refused.length > 0 ? EXIT.refused : EXIT.ok;

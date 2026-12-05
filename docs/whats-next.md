@@ -1,6 +1,6 @@
 # What's next
 
-As of 2026-12-03. egon is at the end of phase 1 (attended, serial); v0.1.1 is the first public
+As of 2026-12-05. egon is at the end of phase 1 (attended, serial); v0.1.1 is the first public
 release, v0.13.1 the current one. The concept, its review and the decisions up to 2026-12-01 were
 worked out in an earlier private history; the decisions themselves are in the [ADRs](architecture/README.md), the
 facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
@@ -16,7 +16,7 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   steps it is made of:
   `validate`, `next`, `reserve`, `block`, `finish`, `brief`, `exec`, `scope`, `weakening`,
   `verify`, `finalize`, `merge-gate`, `merge`; `notify-test`, `telegram link`,
-  `app-key import`.
+  `app-key import`, `secret`.
 - **FRs as files** in `docs/features/<status>/` (ADR-001, ADR-003): the profile and the FRs are
   read from `origin/<base>`, never from a branch; reservation by creating `fr/<id>` on GitHub;
   run state, lock, halt and `events.jsonl` under `<git common dir>/egon/`; the core's worktrees
@@ -280,10 +280,18 @@ clones of its own and the core fetches from them. People's homes must be closed 
    - `egon host do watch` follows the sessions;
    - an answer taken is said back in the chat and in `run.log`;
    - `egon update` renews an older shortcut by its number, lets the checkout follow the base,
-     and closes a pin PR it supersedes.
+     and closes a pin PR it supersedes;
+   - for the start on a new Mac, `install.sh` (`curl … | sh`) installs node, gh and Claude Code
+     from Homebrew and logs gh in;
+   - every step left to the person stands apart, last in the output, in a block "Your turn"
+     (where, numbered steps, each command alone on its line), in egon's commands, `install.sh`
+     and `/egon:setup`, always in English (Boris, 2026-12-05);
+   - `egon secret claude-token` and `egon secret telegram-token` store a token in the Keychain,
+     asked once and hidden, checked first, instead of `security add-generic-password -w`, which
+     asks twice and says nothing.
 
-   Left of this step: a restart of the Mac (the daemon starts by itself), `egon host absent`,
-   then the Mac mini.
+   `egon host absent` removed the project again (2026-12-05); the restart of the Mac was left
+   out (Boris). Left of this step: the Mac mini, set up from `install.sh`.
 
 ### Phase 4: extensions
 

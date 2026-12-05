@@ -109,7 +109,7 @@ test('keychain write: the value on stdin of security -i, never as an argument', 
   assert.deepEqual(kc.calls[0]?.args, ['-i']);
   assert.equal(kc.calls[0]?.options.input, 'add-generic-password -U -a 42 -s egon-github-app-key -w QUJD\n');
   assert.equal(await kc.keychain.read('egon-github-app-key', '42'), 'QUJD');
-  await assert.rejects(kc.keychain.write('s', 'a', 'not base64 "quoted"'), /only base64 values/);
+  await assert.rejects(kc.keychain.write('s', 'a', 'not base64 "quoted"'), /keychain: only plain values/);
 });
 
 async function repoWith(t: TestContext, local: string) {

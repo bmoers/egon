@@ -10,10 +10,11 @@ import { hostProject } from '../agent.ts';
 import type { Ctx } from '../context.ts';
 import { Failure } from '../errors.ts';
 import { originRepoName } from '../github/client.ts';
-import { loadLocal, type LocalSettings } from '../local.ts';
+import { loadLocal, LOCAL_PATH, type LocalSettings } from '../local.ts';
 import { parseProfile, PROFILE_PATH } from '../profile.ts';
 import { readAtRef, type Repo } from '../repo.ts';
 import { installedVersion, readPin, type Pin } from '../steps/update.ts';
+import { yourTurn } from '../text.ts';
 import {
   accounts,
   chown,
@@ -56,6 +57,8 @@ export type SecretName = (typeof SECRET_NAMES)[number];
 export const SECRET_FILES: Record<SecretName, string> = { 'claude-token': 'claude-token', 'app-key': 'app.pem', 'telegram-token': 'telegram-token' };
 
 export interface InstallPlan {
+  /** The person's checkout, which install reads: its commands named for later run there. */
+  readonly checkout: string;
   readonly project?: Project;
   /** The project's name as the person gave it with --name; the install commands named for later carry it. */
   readonly name?: string;
@@ -281,7 +284,7 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
   if (known && options.name && options.name !== known) refuse(`--name ${options.name}`, `${repoName} is project ${known} on this Mac already`);
   if (!PROJECT.test(wanted)) {
     refuse(`project ${wanted}`, 'a project name is lower case letters, digits and -, at most 20 characters: pick one with --name');
-    return { items, secrets: [] };
+    return { checkout: repo.main, items, secrets: [] };
   }
   const p = project(ctx, sys, wanted, repoName);
   const used = await accounts(sys);
@@ -294,7 +297,7 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
     if (there && !ours(n, role)) refuse(n, `the name exists without egon's marker for ${repoName}; egon never touches it: pick another project with --name`);
   }
   if (!known && existsSync(p.root)) refuse(p.root, 'it exists, but no user of this repository; pick another project with --name');
-  if (items.some((i) => i.state === 'refuse') || !pin || !mine.app || !mine.telegram) return { project: p, items, secrets: [] };
+  if (items.some((i) => i.state === 'refuse') || !pin || !mine.app || !mine.telegram) return { checkout: repo.main, project: p, items, secrets: [] };
 
   // Users and group (§2.2): IDs from 450 to 499, the core's equal to the group's.
   const ids = freeIds(used.ids);
@@ -447,18 +450,17 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
     const path = join(p.secrets, SECRET_FILES[n]);
     return { name: n, path, present: existsSync(path) && statSync(path).isFile(), how: secretHow(n, mine, { user, repo: repoName }) };
   });
-  return { project: p, items, secrets, ...(options.name === undefined ? {} : { name: options.name }) };
+  return { checkout: repo.main, project: p, items, secrets, ...(options.name === undefined ? {} : { name: options.name }) };
 }
 
-/** The commands a person runs next in their own terminal, set off and indented to be copied as they are. */
-export function nextInTerminal(commands: readonly string[], when = ''): string[] {
-  const intro = `Next, ${when}in your own terminal${commands.length > 1 ? ', one command at a time' : ''}:`;
-  return ['', intro, '', ...commands.map((c) => `    ${c}`)];
+/** Where the person runs install's commands: their own terminal, in the checkout install reads. */
+export function inCheckout(plan: InstallPlan, more = ''): string {
+  return `In your own terminal, in ${plan.checkout}${more}:`;
 }
 
-/** `install --yes` as the person runs it again, in their own terminal. */
-export function installAgain(plan: InstallPlan): string {
-  return `${EGON_HOST} install --yes${plan.name === undefined ? '' : ` --name ${plan.name}`}`;
+/** `install` as the person runs it again, with `--yes` to make it, in their own terminal. */
+export function installAgain(plan: InstallPlan, yes = true): string {
+  return `${EGON_HOST} install${yes ? ' --yes' : ''}${plan.name === undefined ? '' : ` --name ${plan.name}`}`;
 }
 
 export interface InstallResult {
@@ -484,8 +486,19 @@ export async function applyInstall(ctx: Ctx, sys: HostSystem, plan: InstallPlan)
   const missing = plan.secrets.filter((s) => !s.present);
   if (missing.length > 0) {
     lines.push(...missing.map((s) => `missing: ${s.path}`));
-    lines.push('The daemon is loaded once every secret is in place and egon doctor passes as the core.');
-    lines.push(...nextInTerminal([...missing.map((s) => s.how), installAgain(plan)]));
+    lines.push(
+      ...yourTurn({
+        where: inCheckout(plan, ', one command at a time'),
+        steps: [
+          {
+            say: `Put the secret${missing.length > 1 ? 's' : ''} in place for the daemon. Each command takes the value from where ${LOCAL_PATH} keeps it and shows nothing; sudo may ask for your password.`,
+            copy: missing.map((s) => s.how),
+          },
+          { say: `Then load the daemon. install runs egon doctor as ${p.coreUser} first and loads it only when that passes:`, copy: [installAgain(plan)] },
+        ],
+        after: `After that, ${EGON_HOST} do status shows the run.`,
+      }),
+    );
     return { lines, ok: true };
   }
   // The core's doctor, as the core: only a project it passes runs.
@@ -497,7 +510,7 @@ export async function applyInstall(ctx: Ctx, sys: HostSystem, plan: InstallPlan)
   });
   if (doctor.code !== 0) {
     lines.push(`egon doctor as ${p.coreUser} found errors; the daemon is not loaded:`, ...[doctor.stdout.trim(), doctor.stderr.trim()].filter((l) => l !== ''));
-    lines.push(...nextInTerminal([installAgain(plan)], 'once they are fixed, '));
+    lines.push(...yourTurn({ where: inCheckout(plan), steps: [{ say: 'Fix what egon doctor found above, then run install again; it loads the daemon once doctor passes:', copy: [installAgain(plan)] }] }));
     return { lines, ok: false };
   }
   if (await loaded(sys, p)) lines.push(`keep: ${p.label} is loaded`);
