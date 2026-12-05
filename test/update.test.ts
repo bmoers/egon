@@ -262,6 +262,12 @@ test('T8 (FR 0013): an installed release runs from the plugin cache, with the ve
 test('installPinned, the daemon following the pin: exactly the release the base pins, never a newer one, never a PR', async (t) => {
   const w = await world(t);
   const profile = parseProfile(profileText(''));
+  // Without a person, only from the source this daemon came from.
+  await assert.rejects(installPinned(w.ctx, w.r, profile, { configDir: w.configDir }), /the pin names o\/egon, and this daemon came from no source it can read: a new source is installed by a person, egon host do update/);
+  const registry = (repo: string) => writeFileSync(join(w.configDir, 'plugins', 'known_marketplaces.json'), JSON.stringify({ egon: { source: { source: 'github', repo, ref: 'v0.1.5' } } }));
+  registry('someone/else');
+  await assert.rejects(installPinned(w.ctx, w.r, profile, { configDir: w.configDir }), /the pin names o\/egon, and this daemon came from someone\/else/);
+  registry('o/egon');
   assert.deepEqual(await installPinned(w.ctx, w.r, profile, { configDir: w.configDir }), [], 'the pin runs already');
   assert.equal(w.calls.length, 0);
 
@@ -275,4 +281,13 @@ test('installPinned, the daemon following the pin: exactly the release the base 
   assert.deepEqual(w.calls.map((c) => c.slice(0, 4).join(' ')), ['plugin marketplace add o/egon@v0.1.7', 'plugin update egon@egon --scope']);
   assert.equal(installedVersion(w.configDir, w.top), '0.1.7');
   assert.deepEqual(w.fake.prs, [], 'a pin PR stays a person\'s');
+
+  // A pin that names something no repository is, never reaches claude.
+  w.repo.write({ '.claude/settings.json': settings('v0.1.10').replace('"o/egon"', '"--evil"') });
+  await w.repo.commit('chore: odd pin');
+  await w.repo.push();
+  await w.repo.git.out(['fetch', '--quiet', 'origin'], { cwd: w.repo.work });
+  const before = w.calls.length;
+  await assert.rejects(installPinned(w.ctx, w.r, profile, { configDir: w.configDir }), /the pin names '--evil', which is no GitHub repository owner\/name/);
+  assert.equal(w.calls.length, before);
 });
