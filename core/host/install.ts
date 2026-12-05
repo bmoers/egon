@@ -5,7 +5,7 @@
 // sudoers rule and the LaunchDaemon. It copies no secret: it names the command for each, and it
 // loads the daemon only once the core's doctor passes.
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, type Stats } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { hostProject } from '../agent.ts';
 import type { Ctx } from '../context.ts';
 import { Failure } from '../errors.ts';
@@ -191,10 +191,16 @@ export interface Prerequisites {
   readonly pin?: Pin;
 }
 
-/** The tools of the daemon and both users, from Homebrew (§2.7). */
+/**
+ * The tools of the daemon and both users, from Homebrew (§2.7). git only Homebrew's: Apple's in
+ * /usr/bin, always there, refuses the agent's `clone --no-local` of the core's repository as
+ * dubious ownership (git 2.39.5, Apple Git-154; second Mac, 2026-12-05), Homebrew's 2.56 does
+ * not (ADR-010 C3b).
+ */
 const TOOLS = [
-  ['node', ['node']],
-  ['claude', ['--cask', 'claude-code']],
+  ['node', ['node'], false],
+  ['claude', ['--cask', 'claude-code'], false],
+  ['git', ['git'], true],
 ] as const;
 
 /**
@@ -222,18 +228,20 @@ export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Prom
   // The tools from outside every home (§2.7): Homebrew refuses root, as-brew-user is its way
   // from an administrative script; it runs as the owner of the prefix, with a clean environment.
   const brew = onPath(sys, 'brew');
-  for (const [tool, formula] of TOOLS) {
-    if (onPath(sys, tool)) continue;
+  for (const [tool, formula, homebrewOnly] of TOOLS) {
+    const present = () => (homebrewOnly ? brew !== undefined && existsSync(join(dirname(brew), tool)) : onPath(sys, tool) !== undefined);
+    if (present()) continue;
     const fix = `brew install ${formula.join(' ')}`;
+    const why = homebrewOnly ? `only Apple's ${tool} is on ${sys.path}, and it refuses the agent's clone of the core's repository (dubious ownership); Homebrew's does not` : `not on ${sys.path}`;
     if (!brew) {
       // The daemon's PATH is Apple silicon's Homebrew; one in /usr/local (Intel) is not looked at.
-      need(tool, `not on ${sys.path}, and neither is Homebrew there (egon takes it from /opt/homebrew, Apple silicon's)`, `install Homebrew (https://brew.sh), then ${fix}`);
+      need(tool, `${why}, and neither is Homebrew there (egon takes it from /opt/homebrew, Apple silicon's)`, `install Homebrew (https://brew.sh), then ${fix}`);
       continue;
     }
     const args = ['as-brew-user', 'install', '--yes', ...formula];
     fixes.push({
       what: tool,
-      why: `not on ${sys.path}`,
+      why,
       fix,
       does: `${tool} from Homebrew, as the owner of Homebrew: brew ${args.join(' ')}`,
       byInstall: 'install --yes gets it from Homebrew',
@@ -241,7 +249,7 @@ export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Prom
         // A cask of a few hundred MB: Homebrew's own progress, as it comes.
         const r = await sys.runner(brew, args, { env: { PATH: sys.path, HOME: '/var/root' }, timeoutMs: 1_800_000, onStdout: (chunk) => ctx.out.raw(chunk.toString()) });
         if (r.code !== 0) throw new Failure(`brew ${args.join(' ')} failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().split('\n').slice(-2).join(' ')}; with a Homebrew older than as-brew-user: brew update, or ${fix} in your own terminal`);
-        if (!onPath(sys, tool)) throw new Failure(`${tool} is still not on ${sys.path} after brew ${args.join(' ')}`);
+        if (!present()) throw new Failure(`${tool} is still not ${homebrewOnly ? "Homebrew's" : `on ${sys.path}`} after brew ${args.join(' ')}`);
       },
     });
   }

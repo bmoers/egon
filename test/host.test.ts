@@ -153,7 +153,7 @@ async function world(t: TestContext, mine = MINE) {
   const users = join(root, 'Users');
   for (const dir of [bin, users, join(root, 'LaunchDaemons'), join(root, 'sudoers.d'), join(users, 'bo')]) mkdirSync(dir, { recursive: true });
   chmodSync(join(users, 'bo'), 0o750);
-  for (const tool of ['node', 'claude', 'brew']) writeFileSync(join(bin, tool), '#!/bin/sh\n', { mode: 0o755 });
+  for (const tool of ['node', 'claude', 'brew', 'git']) writeFileSync(join(bin, tool), '#!/bin/sh\n', { mode: 0o755 });
   const hostRoot = join(repo.root, 'host');
   // The core user of any project: _egon_<project>, its home where install puts it.
   const mac = new FakeMac((user) => (/^_egon_[a-z0-9-]+$/.test(user) ? join(hostRoot, user.slice('_egon_'.length), 'home', 'core') : undefined));
@@ -647,4 +647,15 @@ test('frBranches: the fr/ branches of a git directory, loose and packed, without
   await repo.git.out(['branch', 'fr/0003-blocked-1'], { cwd: repo.work });
   await repo.git.out(['branch', 'other'], { cwd: repo.work });
   assert.deepEqual(frBranches(join(repo.work, '.git')), ['fr/0001', 'fr/0002', 'fr/0003-blocked-1']);
+});
+
+test("git (second Mac): only Apple's on the PATH, install gets Homebrew's, as Homebrew's owner; doctor names it first", async (t) => {
+  const w = await world(t);
+  rmTool(w.system, 'git');
+  const look = await w.host('install');
+  assert.equal(look.code, EXIT.ok, look.out + look.err);
+  assert.match(look.out, /^would make: git from Homebrew, as the owner of Homebrew: brew as-brew-user install --yes git \(only Apple's git is on .*, and it refuses the agent's clone of the core's repository \(dubious ownership\); Homebrew's does not\)$/m);
+  w.setUid(501);
+  const { mine } = await doctorAutonomous(t, w);
+  assert.ok(mine.some((c) => c.level === 'warn' && /^git: only Apple's git is on .*; install --yes gets it from Homebrew$/.test(c.detail)), JSON.stringify(mine));
 });
