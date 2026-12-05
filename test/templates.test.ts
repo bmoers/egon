@@ -17,6 +17,8 @@ test('the profile template reads without a problem and holds the defaults', () =
   assert.equal(profile.merge, 'auto');
   assert.deepEqual(profile.review, { codeReview: 'auto', lowMax: 50, mediumMax: 400 });
   assert.equal(profile.limits.fixRounds, 2);
+  // build_allowed is named, but empty: no limit on what an FR chooses (Boris, 2026-12-05).
+  assert.deepEqual(profile.sessions.buildAllowed, {});
 });
 
 test('the FR template is an FR in draft/ once it has an ID; in ready/ only its review record is left to go', () => {

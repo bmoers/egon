@@ -84,8 +84,8 @@ export function sessionPrompt(kind: SessionKind, id: string | undefined, launch:
 
 function modelOf(kind: SessionKind, profile: Profile, frc: FrContext | undefined): { model: string; effort: Profile['sessions']['build']['effort'] } {
   const role = profile.sessions[kind];
-  // checkFr allows an override only from build_allowed and never for origin: agent.
-  const build = kind === 'build' && frc?.fr.meta.origin === 'owner' ? frc.fr.meta.build : undefined;
+  // The FR's own choice, within the limit of its origin: checkFr refuses an FR outside it (ADR-003).
+  const build = kind === 'build' ? frc?.fr.meta.build : undefined;
   return { model: build?.model ?? role.model, effort: build?.effort ?? role.effort };
 }
 

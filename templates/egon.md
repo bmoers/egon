@@ -26,13 +26,16 @@ merge: auto                    # auto | manual; auto needs a protected base with
 identity: user                 # user | app (app: Phase 1 step 10)
 language: en                   # language of everything written into the repository and GitHub
 permission_mode: auto          # auto | acceptEdits | dontAsk; bypassPermissions only autonomous
-sessions:                      # model and effort per role
+sessions:                      # model and effort per role; egon doctor shows what runs where
   pick: { model: sonnet, effort: medium }
-  build: { model: opus, effort: high }
-  review: { model: opus, effort: high }
-  build_allowed:               # what an FR may choose with its frontmatter field `build`
-    model: []
-    effort: []
+  build: { model: opus, effort: high }   # for an FR without build: in its frontmatter
+  review: { model: opus, effort: high }  # never from an FR
+  build_allowed:               # limits what an FR may choose with build:; empty: no limit
+    model:                     # e.g. [sonnet, opus]
+    effort:                    # e.g. [medium, high]
+  build_allowed_by_agent:      # the same for FRs egon writes; empty: build_allowed's
+    model:                     # e.g. [sonnet]
+    effort:                    # e.g. [medium]
 review:                        # level of /code-review (ADR-004 2.6)
   code_review: auto            # auto | low | medium | high
   low_max: 50                  # auto: up to this many changed lines low

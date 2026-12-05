@@ -14,6 +14,8 @@ export interface Output {
   error(text: string): void;
   /** Bytes for the terminal as they are, no newline: the bell, OSC 9 (local channel). */
   raw(text: string): void;
+  /** The columns of the terminal stdout writes to; undefined when it is no terminal. */
+  readonly columns?: number;
 }
 
 export interface Ctx {
@@ -33,6 +35,9 @@ export const consoleOutput: Output = {
   print: (text) => process.stdout.write(text.endsWith('\n') ? text : `${text}\n`),
   error: (text) => process.stderr.write(text.endsWith('\n') ? text : `${text}\n`),
   raw: (text) => process.stdout.write(text),
+  get columns() {
+    return process.stdout.isTTY ? process.stdout.columns : undefined;
+  },
 };
 
 export function createContext(config: Config = loadConfig()): Ctx {

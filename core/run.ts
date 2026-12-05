@@ -277,6 +277,8 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     return deps.stopWatching?.() ? { end, message } : undefined;
   };
 
+  // The refused FRs last named while others were taken, so each set is said once.
+  let namedRefused = '';
   queue: for (;;) {
     await fetchOrigin(ctx, repo, await run.gh.gitEnv());
     const { profile: base, ref } = await loadBaseProfile(ctx, repo);
@@ -318,11 +320,16 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
 
     const set = await loadFrSet(ctx, repo, ref, base);
     const view = queueView(set, await remoteFrBranches(ctx, repo));
+    // An FR in ready/ that egon refuses is named with why, not hidden behind nothing to take
+    // (live, 2026-12-02: an FR with design waited without a word), nor behind the others it
+    // takes: once, when the refused ones change (Boris, 2026-12-05).
+    const refused = view.refused.map((x) => `${x.id} (${x.problems.map((p) => p.replace(`${x.path}: `, '')).join('; ')})`).join(', ');
+    if (view.eligible.length > 0 && refused !== '' && refused !== namedRefused) {
+      await notify({ event: 'info', line: m.notTaken(refused), next: m.fixRefused });
+    }
+    namedRefused = refused;
     if (view.eligible.length === 0) {
       const waitingLine = view.waiting.length > 0 ? m.nothingToTakeWaiting(view.waiting.map((w) => `${w.id} -> ${w.on.join(', ')}`).join('; ')) : m.nothingToTake;
-      // An FR in ready/ that egon refuses is named with why, not hidden behind nothing to take
-      // (live, 2026-12-02: an FR with design waited without a word).
-      const refused = view.refused.map((x) => `${x.id} (${x.problems.map((p) => p.replace(`${x.path}: `, '')).join('; ')})`).join(', ');
       const line = refused ? `${waitingLine}; ${m.notTaken(refused)}` : waitingLine;
       await notify({ event: 'info', line, next: refused ? m.fixRefused : watching ? m.watchingNext : m.moveToReady });
       const ended = await settle('idle', line);

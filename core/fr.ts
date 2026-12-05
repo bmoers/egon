@@ -3,7 +3,7 @@
 // reads them.
 import { UsageError } from './errors.ts';
 import { splitFrontmatter } from './frontmatter.ts';
-import { AREA_NAME, EFFORTS, Fields, type Effort, type Profile } from './profile.ts';
+import { AREA_NAME, buildLimitOf, EFFORTS, Fields, type Effort, type Profile } from './profile.ts';
 import { isAgentConfig, touchesEntryProblem } from './touches.ts';
 import { parseYamlDocument, type ParsedYaml, type YamlValue } from './yaml.ts';
 
@@ -389,19 +389,15 @@ export function checkFr(fr: Fr, profile: Profile): string[] {
 
   const build = fr.meta.build;
   if (build) {
-    if (fr.meta.origin === 'agent') {
-      problems.push(`${fr.path}: build: an FR with origin: agent may not choose model or effort`);
+    // Within the limit for the FR's origin; egon's own FRs have their own (ADR-003, Boris, 2026-12-05).
+    const allowed = buildLimitOf(profile, fr.meta.origin);
+    const where = (kind: 'model' | 'effort') =>
+      fr.meta.origin === 'agent' ? `sessions.build_allowed_by_agent.${kind} of the profile (or build_allowed's, where it has none)` : `sessions.build_allowed.${kind} of the profile`;
+    if (build.model !== undefined && allowed.model !== undefined && !allowed.model.includes(build.model)) {
+      problems.push(`${fr.path}: build.model '${build.model}' is not in ${where('model')}`);
     }
-    const allowed = profile.sessions.buildAllowed;
-    if (build.model !== undefined && !allowed.model.includes(build.model)) {
-      problems.push(
-        `${fr.path}: build.model '${build.model}' is not in sessions.build_allowed.model of the profile`,
-      );
-    }
-    if (build.effort !== undefined && !allowed.effort.includes(build.effort)) {
-      problems.push(
-        `${fr.path}: build.effort '${build.effort}' is not in sessions.build_allowed.effort of the profile`,
-      );
+    if (build.effort !== undefined && allowed.effort !== undefined && !allowed.effort.includes(build.effort)) {
+      problems.push(`${fr.path}: build.effort '${build.effort}' is not in ${where('effort')}`);
     }
   }
   return problems;

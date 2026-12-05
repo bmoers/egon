@@ -81,9 +81,12 @@ sessions:                      # model and effort per role; the core passes both
   pick:   { model: sonnet, effort: medium }
   build:  { model: opus, effort: high }
   review: { model: opus, effort: high }
-  build_allowed:               # what an FR may choose with the front matter field `build`
-    model: []
-    effort: []
+  build_allowed:               # limits what an FR may choose with `build`; empty: no limit
+    model:                     # e.g. [sonnet, opus]
+    effort:                    # e.g. [medium, high]
+  build_allowed_by_agent:      # the same for FRs egon writes; empty: build_allowed's
+    model:                     # e.g. [sonnet]
+    effort:                    # e.g. [medium]
 review:                        # level of /code-review (ADR-004 2.6)
   code_review: auto            # auto | low | medium | high
   low_max: 50                  # with auto: low up to here
@@ -106,10 +109,18 @@ limits:
   refuses `bypassPermissions` in attended operation, from either file. Deny rules apply in
   every mode (ADR-002).
 - `sessions`: model and effort per role are in the profile, not per machine (Boris,
-  2026-12-01). With the front matter field `build`, an FR may override only the model and
-  effort of the build session, and only with values from `build_allowed`; an empty list
-  allows nothing. `pick` and `review` never come from the FR; an FR with `origin: agent`
-  overrides nothing at all.
+  2026-12-01). With the front matter field `build`, an FR chooses the model and effort of its
+  build session, and it is built with exactly these or not at all, never quietly with others.
+  `build_allowed` is a limit a project may set, typically a team, whose code owners guard the
+  profile while anyone with write access can bring an FR to `ready/`: a list with values
+  limits the choice; absent, empty or `[]`, an FR chooses freely (Boris, 2026-12-05: a limit
+  nobody set kept FRs from running, and the person who writes the FRs had to change the
+  profile first; to fix the choice, a team lists exactly the default). FRs egon writes
+  (`origin: agent`, ADR-009) choose too, within `build_allowed_by_agent`, whose lists are by
+  default those of `build_allowed`: a team can keep egon narrower than people. An FR without
+  `build` is built with `sessions.build`. `/egon:new` asks for model and effort, separately,
+  proposing what fits the FR, and writes `build`. `pick` and `review` never come from the FR.
+  `egon doctor` shows which role and which FR in `ready/` runs with what, and why.
 - `env_pass` names variables that profile commands and sessions get from the machine's env in
   addition to the base variables (ADR-002 2.5). `validate` refuses names that bring back a
   credential or override a value of the core (tokens, `SSH_AUTH_SOCK`, `GIT_CONFIG_*`,
@@ -172,7 +183,7 @@ Front matter (read with `yaml`, IDs as strings):
 | `new_dependencies` | yes          | what is added (packages, binaries, Actions, secrets); empty = nothing           |
 | `design`           | with UI      | confirmed DS rules and screen references (ADR-007)                              |
 | `contracts`        | no           | affected contracts or references                                                |
-| `build`            | no           | `model`, `effort` of the build session from `build_allowed`; never with `agent` |
+| `build`            | no           | `model`, `effort` of the build session, within the limit of the FR's origin     |
 
 **IDs are quoted:** `id: "0001"`, `depends_on: ["0001", "0002"]`, `caused_by: "0003"`. Without
 quotes, YAML with the default schema reads an ID as a number (`0003` as 3, `0010` as 8 under

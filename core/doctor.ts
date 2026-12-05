@@ -27,17 +27,17 @@ import { connect, localHere, usesApp } from './github/identity.ts';
 import { loadLocal, operationOf, readClaudeToken, tokenExpiry, LOCAL_PATH, type LocalSettings, type NotifyMethod, type TelegramSettings } from './local.ts';
 import { findOnPath, LSREGISTER, resolveNotifier } from './local-channel.ts';
 import { keeperPaths } from './fr.ts';
-import { PROFILE_PATH, type Profile } from './profile.ts';
+import { PROFILE_PATH, type BuildLimit, type Profile } from './profile.ts';
 import { fetchOrigin, loadBaseProfile, readAtRef, locateRepo, type Repo } from './repo.ts';
 import { describeSecret } from './secret.ts';
 import { readHalt, readLock } from './runstate.ts';
 import { findShortcut, shimNumber, shimTemplate } from './shortcut.ts';
 import { shareRunState, stateDirOf, stateModes, type FrState, type Status } from './state.ts';
 import { isWorktree, strayFiles } from './worktree.ts';
-import { loadTree } from './store.ts';
+import { loadFrSet, loadTree, type FrSet } from './store.ts';
 import { claudeArgs, parseStream, sessionSettings, unexpectedLoad } from './sessions.ts';
 import { botApi, telegramAccount, type BotApi } from './telegram.ts';
-import { yourTurn } from './text.ts';
+import { wrap, yourTurn } from './text.ts';
 import { Keychain } from './wrap/keychain.ts';
 import { run as defaultRun, type Runner } from './wrap/proc.ts';
 
@@ -49,6 +49,17 @@ export interface Check {
   readonly detail: string;
   /** What to do, as a command or a step; absent when all is well. */
   readonly fix?: string;
+  /** How it could be changed or made better, where nothing is wrong. */
+  readonly hint?: string;
+  /** A line of the sessions table: who runs with which model and effort, and why. */
+  readonly row?: SessionRow;
+}
+
+export interface SessionRow {
+  readonly name: string;
+  readonly model: string;
+  readonly effort: string;
+  readonly note: string;
 }
 
 export interface DoctorOptions {
@@ -185,6 +196,13 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
               fix: 'add these empty files through a pull request; /egon:setup does it',
             },
       );
+    });
+  }
+
+  if (profile) {
+    const p: Profile = profile;
+    await guard('sessions', async () => {
+      for (const check of sessionChecks(p, await loadFrSet(ctx, r, `origin/${p.base}`, p))) add(check);
     });
   }
 
@@ -666,20 +684,185 @@ export async function repairRunState(ctx: Ctx, repo: Repo): Promise<string[]> {
  * through them. Warnings alone leave no step, a person may keep them; and the core's doctor in an
  * autonomous project leaves the step to egon host install, which ran it.
  */
-export function formatChecks(checks: readonly Check[], options: { turn?: boolean } = {}): string {
-  const width = Math.max(...checks.map((c) => c.area.length));
-  const lines = checks.flatMap((c) => [`${c.level.padEnd(5)}  ${c.area.padEnd(width)}  ${c.detail}`, ...(c.fix ? [`${' '.repeat(7 + width)}  fix: ${c.fix}`] : [])]);
-  const errors = checks.filter((c) => c.level === 'error').length;
-  const warnings = checks.filter((c) => c.level === 'warn').length;
-  const turn =
-    options.turn === true && errors > 0
-      ? yourTurn({
-          where: 'In Claude Code, in this checkout:',
-          steps: [{ say: `/egon:setup goes through the ${errors} error(s) and ${warnings} warning(s) with you, one at a time:`, copy: ['/egon:setup'] }],
-          after: 'Or fix each as its fix: line says, then check again with egon doctor.',
-        })
-      : [];
-  return [...lines, '', `${errors} error(s), ${warnings} warning(s)`, ...turn].join('\n');
+/** Where a check is shown, by its area; an area not named here goes to Other. */
+const GROUPS: readonly (readonly [string, readonly string[]])[] = [
+  ['This Mac', ['node', 'git', 'gh', 'claude', 'claude token', 'live session', 'keychain', 'shortcut']],
+  ['Repository', ['repository', 'origin', 'profile', 'areas', 'fr folders', 'local settings', 'git identity', 'git exclude', 'codeowners', 'api key helper', 'plugin']],
+  ['GitHub', ['github app', 'base protection']],
+  ['Channels', ['channels', 'telegram', 'notifications']],
+  ['Sessions', ['sessions']],
+  ['Autonomous', ['agent', 'autonomous']],
+  ['Run state', ['run state']],
+];
+
+/** The width doctor writes to: the terminal's, at most this. */
+const MAX_WIDTH = 100;
+
+const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+export interface FormatOptions {
+  /** The block "Your turn" after errors (not for the core's own doctor). */
+  readonly turn?: boolean;
+  /** What is checked, for the first line: the repository's folder name. */
+  readonly title?: string;
+  /** The terminal's columns; MAX_WIDTH when there is none. */
+  readonly width?: number;
+  /** Colour for the marks and headings (a terminal, and no NO_COLOR). */
+  readonly color?: boolean;
+}
+
+/**
+ * The checks for a person (Boris, 2026-12-05: readable, not 25 lines of ok with an error
+ * between them): what needs attention first, with its fix; then every group under a heading,
+ * each check one mark and its text wrapped to the width; the sessions as a table. `--json`
+ * gives the checks themselves.
+ */
+export function formatChecks(checks: readonly Check[], options: FormatOptions = {}): string {
+  const width = Math.min(options.width ?? MAX_WIDTH, MAX_WIDTH);
+  const paint = (code: string, text: string) => (options.color ? `\x1b[${code}m${text}\x1b[0m` : text);
+  const MARK: Readonly<Record<Level, string>> = { ok: paint('32', '✓'), warn: paint('33', '!'), error: paint('31', '✗') };
+  const label = Math.max(...checks.filter((c) => c.area !== 'sessions' || !c.row).map((c) => c.area.length), 4);
+  const pad = ' '.repeat(label + 6);
+  const notes = (c: Check, withFix: boolean) => [
+    ...(withFix && c.fix ? wrap(c.fix, `${pad}     `, width, `${pad}fix: `) : []),
+    ...(c.hint ? wrap(c.hint, `${pad}      `, width, `${pad}hint: `) : []),
+  ];
+  // The mark goes in after wrapping: its colour codes have no width on the screen.
+  const line = (c: Check, withFix: boolean) => {
+    const [first = '', ...rest] = wrap(c.detail, pad, width, `  * ${c.area.padEnd(label)}  `);
+    return [first.replace('*', MARK[c.level]), ...rest, ...notes(c, withFix)];
+  };
+  const errors = checks.filter((c) => c.level === 'error');
+  const warnings = checks.filter((c) => c.level === 'warn');
+  const summary = `${count(errors.length, 'error')}, ${count(warnings.length, 'warning')}`;
+
+  const out = [[`egon doctor`, ...(options.title ? [options.title] : []), summary].join(' · '), ''];
+  if (errors.length + warnings.length > 0) {
+    out.push(paint('1', 'Needs attention'));
+    for (const c of [...errors, ...warnings]) out.push(...line(c, true));
+    out.push('');
+  }
+  const known = new Set(GROUPS.flatMap(([, areas]) => areas));
+  for (const [title, areas] of [...GROUPS, ['Other', [...new Set(checks.map((c) => c.area).filter((a) => !known.has(a)))]] as const]) {
+    const mine = checks.filter((c) => areas.includes(c.area));
+    if (mine.length === 0) continue;
+    const rows = mine.filter((c) => c.row);
+    if (rows.length > 0) {
+      out.push(...sessionTable(paint('1', title), rows, width));
+      for (const c of rows) if (c.hint) out.push(...wrap(c.hint, '        ', width, '  hint: '));
+      for (const c of mine.filter((x) => !x.row)) out.push(...line(c, false));
+    } else {
+      out.push(paint('1', title));
+      for (const c of mine) out.push(...line(c, c.level === 'ok'));
+    }
+    out.push('');
+  }
+  out.push(summary);
+  if (options.turn === true && errors.length > 0) {
+    out.push(
+      ...yourTurn({
+        where: 'In Claude Code, in this checkout:',
+        steps: [{ say: `/egon:setup goes through the ${count(errors.length, 'error')} and ${count(warnings.length, 'warning')} with you, one at a time:`, copy: ['/egon:setup'] }],
+        after: 'Or fix each as its fix: line says, then check again with egon doctor.',
+      }),
+    );
+  }
+  return out.join('\n');
+}
+
+/** The sessions as a table: who, model, effort, and why, the last column wrapped. */
+function sessionTable(heading: string, rows: readonly Check[], width: number): string[] {
+  const all = rows.map((c) => c.row).filter((r): r is SessionRow => r !== undefined);
+  // Wide enough that the heading stands clear of the model column.
+  const name = Math.max(...all.map((r) => r.name.length), stripAnsi(heading).length - 2);
+  const model = Math.max(...all.map((r) => r.model.length), 5);
+  const effort = Math.max(...all.map((r) => r.effort.length), 6);
+  const lead = 2 + name + 2;
+  const noteAt = lead + model + 2 + effort + 2;
+  const lines = [`${heading}${' '.repeat(Math.max(1, lead - stripAnsi(heading).length))}${'model'.padEnd(model)}  effort`];
+  for (const c of rows) {
+    const r = c.row;
+    if (!r) continue;
+    const mark = c.level === 'ok' ? '' : ` (${c.level})`;
+    lines.push(...wrap(`${r.note}${mark}`, ' '.repeat(noteAt), width, `  ${r.name.padEnd(name)}  ${r.model.padEnd(model)}  ${r.effort.padEnd(effort)}  `));
+  }
+  return lines;
+}
+
+const stripAnsi = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, '');
+
+/** Model aliases by how much they see; full model names are not compared. */
+const MODEL_RANK: Readonly<Record<string, number>> = { haiku: 1, sonnet: 2, opus: 3 };
+
+/**
+ * Which role and which FR in ready/ runs with which model and effort, and why (Boris,
+ * 2026-12-05: doctor describes it, not only checks it). An FR is built with its `build`, within
+ * the limit of its origin, or not at all; one without `build` with `sessions.build` (ADR-003).
+ */
+export function sessionChecks(p: Profile, set: FrSet): Check[] {
+  const { pick, build, review } = p.sessions;
+  const list = (values: readonly string[] | undefined) => (values === undefined ? 'any' : values.join(', '));
+  const limit = (l: BuildLimit) => (l.model === undefined && l.effort === undefined ? 'any model and effort' : `model ${list(l.model)} and effort ${list(l.effort)}`);
+  const people = limit(p.sessions.buildAllowed);
+  const egon = limit(p.sessions.buildAllowedByAgent);
+  const choice = `an FR may choose ${people} with build: in its frontmatter${people === egon ? '' : `; one egon writes, ${egon}`}`;
+  const level = p.review.codeReview === 'auto' ? `low up to ${p.review.lowMax} changed lines, medium up to ${p.review.mediumMax}, high above` : `always ${p.review.codeReview}`;
+  const checks: Check[] = [
+    {
+      area: 'sessions',
+      level: 'ok',
+      detail: `pick: ${pick.model}, effort ${pick.effort}; chooses the next FR, never chosen by an FR`,
+      row: { name: 'pick', model: pick.model, effort: pick.effort, note: 'chooses the next FR; never chosen by an FR' },
+    },
+    {
+      area: 'sessions',
+      level: 'ok',
+      detail: `build: ${build.model}, effort ${build.effort} for an FR without build: in its frontmatter; ${choice}`,
+      row: { name: 'build', model: build.model, effort: build.effort, note: `for an FR without build: in its frontmatter; ${choice}` },
+      hint: `the default and the limits are sessions.build, build_allowed and build_allowed_by_agent in ${PROFILE_PATH}, changed through a pull request; /egon:new asks each FR for its own`,
+    },
+  ];
+  // What each FR in ready/ is built with, and where that comes from.
+  const builds: { id: string; model: string }[] = [{ id: 'the default', model: build.model }];
+  for (const fr of set.frs.filter((f) => f.status === 'ready').sort((a, b) => a.id.localeCompare(b.id))) {
+    const asked = fr.meta.build;
+    const by = fr.meta.origin === 'agent' ? ', written by egon' : '';
+    const problems = (set.problems.get(fr.path) ?? []).filter((x) => /build\.(model|effort)/.test(x));
+    if (asked && problems.length > 0) {
+      checks.push({
+        area: 'sessions',
+        level: 'warn',
+        detail: `FR ${fr.id}${by} asks for build: ${asked.model ?? build.model}, effort ${asked.effort ?? build.effort}, which ${fr.meta.origin === 'agent' ? 'sessions.build_allowed_by_agent' : 'sessions.build_allowed'} does not allow: egon does not take it`,
+        fix: `allow it in ${fr.meta.origin === 'agent' ? 'sessions.build_allowed_by_agent' : 'sessions.build_allowed'} of ${PROFILE_PATH} (a pull request), or change build: in the FR`,
+      });
+      continue;
+    }
+    const model = asked?.model ?? build.model;
+    const effort = asked?.effort ?? build.effort;
+    const source = !asked
+      ? "the profile's default; no build: in its frontmatter"
+      : asked.model !== undefined && asked.effort !== undefined
+        ? 'its frontmatter'
+        : `its frontmatter, ${asked.model === undefined ? 'the model' : 'the effort'} the profile's default`;
+    checks.push({
+      area: 'sessions',
+      level: 'ok',
+      detail: `FR ${fr.id}${by} builds with ${model}, effort ${effort} (${source})`,
+      row: { name: `FR ${fr.id}`, model, effort, note: `${source}${by}` },
+    });
+    builds.push({ id: `FR ${fr.id}`, model });
+  }
+  // A review that sees less than the build may miss what it did.
+  const strongest = builds.filter((b) => MODEL_RANK[b.model] !== undefined).sort((a, b) => (MODEL_RANK[b.model] ?? 0) - (MODEL_RANK[a.model] ?? 0))[0];
+  const weaker = strongest !== undefined && MODEL_RANK[review.model] !== undefined && (MODEL_RANK[review.model] ?? 0) < (MODEL_RANK[strongest.model] ?? 0);
+  checks.splice(2, 0, {
+    area: 'sessions',
+    level: 'ok',
+    detail: `review: ${review.model}, effort ${review.effort}, never chosen by an FR; /code-review ${level}`,
+    row: { name: 'review', model: review.model, effort: review.effort, note: `never chosen by an FR; /code-review ${level}` },
+    ...(weaker ? { hint: `${strongest.id} builds with ${strongest.model}, the review runs ${review.model}: a review that sees less than the build may miss what it did; sessions.review in ${PROFILE_PATH}` } : {}),
+  });
+  return checks;
 }
 
 /** channels.telegram: the token, the bot it belongs to, no webhook (getUpdates needs none). */

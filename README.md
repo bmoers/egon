@@ -130,6 +130,24 @@ with the next free ID (`egon id`). `/egon:ready <id>` then opens the pull reques
 to `ready/`, checked as it will lie there; you merge it, and a run takes the FR. `draft/` and
 `ready/` keep a `.gitkeep`, so you can also put an FR there by hand.
 
+### Models and effort
+
+Three kinds of session run with the model and effort that `sessions` in `.claude/egon.md` sets:
+`pick` chooses the next FR, `build` builds it, `review` reviews it. An FR chooses its own build:
+`/egon:new` asks for the model and then the effort, recommends what the FR needs, and writes
+`build: { model: opus, effort: high }` into its frontmatter. egon builds the FR with exactly
+these or not at all; an FR without `build` is built with `sessions.build`. `pick` and `review`
+never come from an FR.
+
+`sessions.build_allowed` is a limit a project may set, for example a team whose code owners
+guard the profile while anyone can bring an FR to `ready/`: a list with values limits the
+choice; without one (absent, empty or `[]`), an FR chooses freely. FRs egon writes itself
+choose within `sessions.build_allowed_by_agent`, by default the same limit. An FR asking for
+more than its limit is not taken: `egon validate` and `egon ready` say so, and `egon run`
+names it. `egon doctor`
+shows which role and which FR in `ready/` runs with what, and where that comes from. The level
+of `/code-review` in the review follows the size of the change (`review.code_review: auto`).
+
 ## Run
 
 In a terminal of your own, at the root of the repository, not inside Claude Code:

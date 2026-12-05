@@ -5,8 +5,10 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig } from '../core/config.ts';
 import { main } from '../core/cli.ts';
-import { codeownersGaps, doctor, formatChecks, repairRunState, type Check } from '../core/doctor.ts';
+import { codeownersGaps, doctor, formatChecks, repairRunState, sessionChecks, type Check } from '../core/doctor.ts';
 import { EXIT } from '../core/errors.ts';
+import { buildFrSet } from '../core/store.ts';
+import { parseProfile } from '../core/profile.ts';
 import { locateRepo, type Repo } from '../core/repo.ts';
 import { yourTurn } from '../core/text.ts';
 import { readHalt, setHalt } from '../core/runstate.ts';
@@ -18,7 +20,7 @@ import type { Runner } from '../core/wrap/proc.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
 import { fakeRunner, result, tempDir, testCtx } from './helpers/ctx.ts';
 import { FakeGitHub } from './helpers/fake-github.ts';
-import { profileText } from './helpers/fr.ts';
+import { frText, profileText } from './helpers/fr.ts';
 import { makeRepo } from './helpers/repo.ts';
 import { secretFile, secretsDir } from './helpers/secret.ts';
 
@@ -85,6 +87,56 @@ test('keychain: locked where nothing may ask (over SSH) is an error with its fix
   assert.deepEqual(asked.calls, [], 'the keychain is not asked');
 });
 
+test('sessions: which role and which FR in ready/ runs with what, and why; a refused choice is a warning', () => {
+  const ready = (id: string, frontmatter?: string) => [`docs/features/ready/${id}-a-small-feature.md`, Buffer.from(frText({ id, ...(frontmatter ? { frontmatter } : {}) }))] as const;
+  const files = new Map([ready('0001', 'build: { model: sonnet, effort: low }'), ready('0002'), ready('0003', 'build: { effort: max }')]);
+
+  // No build_allowed: an FR chooses freely; the profile's build is the default.
+  const open = parseProfile(profileText('sessions:\n  review: { model: sonnet, effort: medium }'));
+  // The table's rows say the same as the details; checked once below.
+  const plain = (checks: readonly Check[]) => checks.map(({ row: _row, ...check }) => check);
+  assert.deepEqual(plain(sessionChecks(open, buildFrSet(files, open))), [
+    { area: 'sessions', level: 'ok', detail: 'pick: sonnet, effort medium; chooses the next FR, never chosen by an FR' },
+    {
+      area: 'sessions',
+      level: 'ok',
+      detail: 'build: opus, effort high for an FR without build: in its frontmatter; an FR may choose any model and effort with build: in its frontmatter',
+      hint: 'the default and the limits are sessions.build, build_allowed and build_allowed_by_agent in .claude/egon.md, changed through a pull request; /egon:new asks each FR for its own',
+    },
+    {
+      area: 'sessions',
+      level: 'ok',
+      detail: 'review: sonnet, effort medium, never chosen by an FR; /code-review low up to 50 changed lines, medium up to 400, high above',
+      hint: 'the default builds with opus, the review runs sonnet: a review that sees less than the build may miss what it did; sessions.review in .claude/egon.md',
+    },
+    { area: 'sessions', level: 'ok', detail: 'FR 0001 builds with sonnet, effort low (its frontmatter)' },
+    { area: 'sessions', level: 'ok', detail: "FR 0002 builds with opus, effort high (the profile's default; no build: in its frontmatter)" },
+    { area: 'sessions', level: 'ok', detail: "FR 0003 builds with opus, effort max (its frontmatter, the model the profile's default)" },
+  ]);
+
+  // A limit: what it leaves out is not taken, and doctor says so with the way out.
+  assert.deepEqual(sessionChecks(open, buildFrSet(files, open))[3]?.row, { name: 'FR 0001', model: 'sonnet', effort: 'low', note: 'its frontmatter' });
+  const limited = parseProfile(profileText('sessions:\n  build: { model: sonnet, effort: medium }\n  build_allowed:\n    model: [sonnet]\n    effort: [low, medium]'));
+  const checks = sessionChecks(limited, buildFrSet(files, limited));
+  assert.match(checks[1]?.detail ?? '', /an FR may choose model sonnet and effort low, medium with build: in its frontmatter$/);
+  assert.equal(checks[2]?.hint, undefined, 'the review sees as much as the build');
+  assert.deepEqual(plain(checks.slice(3)), [
+    { area: 'sessions', level: 'ok', detail: 'FR 0001 builds with sonnet, effort low (its frontmatter)' },
+    { area: 'sessions', level: 'ok', detail: "FR 0002 builds with sonnet, effort medium (the profile's default; no build: in its frontmatter)" },
+    {
+      area: 'sessions',
+      level: 'warn',
+      detail: 'FR 0003 asks for build: sonnet, effort max, which sessions.build_allowed does not allow: egon does not take it',
+      fix: 'allow it in sessions.build_allowed of .claude/egon.md (a pull request), or change build: in the FR',
+    },
+  ]);
+  assert.match(formatChecks(checks), /\n {2}hint: the default and the limits are sessions\.build/);
+  assert.match(formatChecks(checks), /\n {2}FR 0001 +sonnet +low +its frontmatter\n/);
+  // egon's own FRs within a narrower limit of their own.
+  const team = parseProfile(profileText('sessions:\n  build_allowed_by_agent:\n    model: [sonnet]'));
+  assert.match(sessionChecks(team, buildFrSet(new Map(), team))[1]?.detail ?? '', /an FR may choose any model and effort with build: in its frontmatter; one egon writes, model sonnet and effort any$/);
+});
+
 test('a sound setup: no errors; the missing pin and the missing shortcut are warnings with their fix', async (t) => {
   const s = await setup(t);
   const checks = await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect });
@@ -97,7 +149,7 @@ test('a sound setup: no errors; the missing pin and the missing shortcut are war
   assert.equal(find(checks, 'shortcut')[0]?.level, 'warn');
   assert.match(find(checks, 'shortcut')[0]?.fix ?? '', /templates\/egon-shim to ~\/\.local\/bin\/egon/);
   assert.ok(!JSON.stringify(checks).includes('sk-ant'), 'the token is never shown');
-  assert.match(formatChecks(checks), /0 error\(s\), 2 warning\(s\)$/);
+  assert.match(formatChecks(checks), /\n0 errors, 2 warnings$/);
   // Warnings alone leave no step: a person may keep them.
   assert.doesNotMatch(formatChecks(checks, { turn: true }), /Your turn/);
 });
@@ -110,12 +162,59 @@ test('doctor for a person: errors end in the block "Your turn", with /egon:setup
   ];
   const turn = yourTurn({
     where: 'In Claude Code, in this checkout:',
-    steps: [{ say: '/egon:setup goes through the 1 error(s) and 1 warning(s) with you, one at a time:', copy: ['/egon:setup'] }],
+    steps: [{ say: '/egon:setup goes through the 1 error and 1 warning with you, one at a time:', copy: ['/egon:setup'] }],
     after: 'Or fix each as its fix: line says, then check again with egon doctor.',
   });
-  assert.ok(formatChecks(checks, { turn: true }).endsWith(`1 error(s), 1 warning(s)\n${turn.join('\n')}`), formatChecks(checks, { turn: true }));
+  assert.ok(formatChecks(checks, { turn: true }).endsWith(`1 error, 1 warning\n${turn.join('\n')}`), formatChecks(checks, { turn: true }));
   // The core's doctor in an autonomous project: egon host install says what comes next.
-  assert.match(formatChecks(checks), /1 error\(s\), 1 warning\(s\)$/);
+  assert.match(formatChecks(checks), /\n1 error, 1 warning$/);
+});
+
+test('doctor for a person: what needs attention first, with its fix; then every group, a mark per check', () => {
+  const checks: Check[] = [
+    { area: 'gh', level: 'ok', detail: 'logged in' },
+    { area: 'claude token', level: 'error', detail: 'no long-lived token', fix: 'in your own terminal: claude setup-token, then egon secret claude-token' },
+    { area: 'plugin', level: 'warn', detail: 'not pinned', fix: 'pin a tag' },
+    { area: 'sessions', level: 'ok', detail: 'pick: sonnet, effort low', row: { name: 'pick', model: 'sonnet', effort: 'low', note: 'chooses the next FR' } },
+    { area: 'sessions', level: 'ok', detail: 'build: opus, effort high', row: { name: 'build', model: 'opus', effort: 'high', note: 'for an FR without build:' }, hint: 'limits in .claude/egon.md' },
+    { area: 'something new', level: 'ok', detail: 'there' },
+  ];
+  assert.equal(
+    formatChecks(checks, { title: 'repo', width: 60 }),
+    [
+      'egon doctor · repo · 1 error, 1 warning',
+      '',
+      'Needs attention',
+      '  ✗ claude token   no long-lived token',
+      '                   fix: in your own terminal: claude',
+      '                        setup-token, then egon secret',
+      '                        claude-token',
+      '  ! plugin         not pinned',
+      '                   fix: pin a tag',
+      '',
+      'This Mac',
+      '  ✓ gh             logged in',
+      '  ✗ claude token   no long-lived token',
+      '',
+      'Repository',
+      '  ! plugin         not pinned',
+      '',
+      'Sessions  model   effort',
+      '  pick    sonnet  low     chooses the next FR',
+      '  build   opus    high    for an FR without build:',
+      '  hint: limits in .claude/egon.md',
+      '',
+      'Other',
+      '  ✓ something new  there',
+      '',
+      '1 error, 1 warning',
+    ].join('\n'),
+  );
+  // On a terminal: the marks and headings in colour; NO_COLOR leaves them plain.
+  const coloured = formatChecks(checks, { color: true });
+  assert.match(coloured, /\x1b\[31m✗\x1b\[0m claude token/);
+  assert.match(coloured, /\x1b\[1mNeeds attention\x1b\[0m/);
+  assert.doesNotMatch(formatChecks(checks), /\x1b\[/);
 });
 
 test('fr folders: draft/ and ready/, and their areas, keep a .gitkeep, or they vanish once empty', async (t) => {
