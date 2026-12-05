@@ -561,7 +561,11 @@ Autonomous operation, checked live on 2026-12-02 on the owner's Mac (macOS 15.7.
   clone; `/var/…` matches `/private/var/…`. `git clone --no-local` and `git fetch <path>` go
   through `upload-pack`, which checks no owner and ran neither `core.fsmonitor` nor
   `uploadpack.packObjectsHook` from the other user's config. A plain local clone hardlinks the
-  other user's object files.
+  other user's object files. **This held for Homebrew's git 2.56.** Apple's git 2.39.5 (Apple
+  Git-154, `/usr/bin/git`, the only git of a Mac without Homebrew's) refuses the agent's
+  `clone --no-local` of the core's repository: "detected dubious ownership in repository at
+  '/private/var/egon/<project>/repo/.git'" (second Mac, 2026-12-05, the first run). Since then
+  `install` gets git from Homebrew, as it does node and claude.
 - **A shared `.git` with group write is not safe:** the agent wrote `.git/config`
   (`core.fsmonitor` then ran as the core at its next `git status`), moved
   `refs/remotes/origin/main`, and pointed `.git/worktrees/<id>/commondir` at a repository of its

@@ -31,7 +31,7 @@ import { basePin, claudeConfigDir, runningRelease } from './steps/update.ts';
 import { changedLines, reviewLevel, reviewMode, securityReview, type ReviewMode } from './review-level.ts';
 import { prBody, readReview, reviewComment, saveReview } from './review-result.ts';
 import { catchUpMessage, dropRound, resolutionProblem, resolved, startMerge } from './steps/conflict.ts';
-import { appendEvent, clearWatch, readHalt, readLock, setWatch } from './runstate.ts';
+import { appendEvent, clearLastFailure, clearWatch, readHalt, readLastFailure, readLock, setLastFailure, setWatch, type LastFailure } from './runstate.ts';
 import type { ReviewDone, StopReport } from './schemas.ts';
 import { runSession, settingsLocalPath, type RunStart, type SessionOutcome } from './session-run.ts';
 import { readFrState, shareRunState, updateFrState, type FrState, type NextRound, type PendingConflict, type SessionKind, type SessionRecord } from './state.ts';
@@ -175,12 +175,62 @@ export async function runQueue(ctx: Ctx, repo: Repo, deps: RunDeps, lockTakenOve
   // stalled factory (Boris, 01.12.2026). The error itself still ends the run.
   const at: Where = {};
   try {
-    return await work(ctx, repo, deps, at, lockTakenOver);
+    const result = await work(ctx, repo, deps, at, lockTakenOver);
+    // An end of its own: an earlier unexpected one is over.
+    clearLastFailure(repo);
+    return result;
   } catch (error) {
-    const text = ((error as Error).message || String(error)).trim().split('\n').map((l) => l.trim()).filter((l) => l !== '').join('; ');
-    await notifyAll(ctx, repo, deps.channels, { event: 'failed', ...(at.fr ? { fr: at.fr } : {}), line: deps.m.unexpected(text.slice(0, 600)), next: seeStatus(deps.m, repo, true) });
+    const text = ((error as Error).message || String(error)).trim().split('\n').map((l) => l.trim()).filter((l) => l !== '').join('; ').slice(0, 600);
+    // Started again by launchd a few minutes later, an autonomous run may end the same way: said
+    // once, and kept for egon status (second Mac, 2026-12-05). Attended, a person started it and
+    // hears it every time; what cannot be read is said again.
+    const before = (() => {
+      try {
+        return readLastFailure(repo);
+      } catch {
+        return undefined;
+      }
+    })();
+    const next = failureRecord(operationOf(repo) === 'autonomous', before, { message: text, ...(at.fr ? { fr: at.fr } : {}) }, ctx.now());
+    try {
+      setLastFailure(repo, next.record);
+    } catch {
+      // The notice below still goes out; the error itself ends the run.
+    }
+    if (next.say) {
+      const line = next.still ? deps.m.unexpectedStill(next.still, text) : deps.m.unexpected(text);
+      await notifyAll(ctx, repo, deps.channels, { event: 'failed', ...(at.fr ? { fr: at.fr } : {}), line, next: seeStatus(deps.m, repo, true), ...(next.still ? { since: next.still } : {}) });
+    }
     throw error;
   }
+}
+
+/** How often the same unexpected end is said again while it lasts: once a day. */
+const REMIND_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * What an unexpected end leaves in the run state, and whether it goes to the channels. Attended,
+ * always: a person started the run. Autonomous, launchd starts it again every few minutes: the
+ * same end (message and FR) is said once, then once a day while it lasts (`still` names since
+ * when), so a stalled daemon is neither noise nor forgotten (second Mac, 2026-12-05).
+ */
+export function failureRecord(
+  autonomous: boolean,
+  before: LastFailure | undefined,
+  now: Pick<LastFailure, 'message' | 'fr'>,
+  at: Date,
+): { readonly record: LastFailure; readonly say: boolean; readonly still?: string } {
+  const same = before !== undefined && before.message === now.message && before.fr === now.fr;
+  const since = same ? (before.since ?? before.at) : at.toISOString();
+  const said = same ? (before.said ?? before.at) : undefined;
+  // A date that cannot be read counts as never said: a reminder too many, never silence for good.
+  const saidAt = said === undefined ? Number.NaN : Date.parse(said);
+  const say = !autonomous || Number.isNaN(saidAt) || at.getTime() - saidAt >= REMIND_MS;
+  return {
+    record: { at: at.toISOString(), ...(now.fr ? { fr: now.fr } : {}), message: now.message, since, ...(say ? { said: at.toISOString() } : said ? { said } : {}) },
+    say,
+    ...(autonomous && same && say ? { still: since } : {}),
+  };
 }
 
 /** The FR the run is working on, for the notice of an unexpected error. */
@@ -235,6 +285,8 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
   // again like watching (ADR-010 §2.6). `egon host do resume` stops the daemon for the person.
   const autonomous = local.settings.operation === 'autonomous';
   const pause = async (end: RunEnd, message: string) => {
+    // As far as watching again: an earlier unexpected end is over.
+    clearLastFailure(repo);
     const since = ctx.now();
     setWatch(repo, { since: since.toISOString(), next: new Date(since.getTime() + deps.watchSeconds * 1000).toISOString(), end, message });
     quiet.pause();

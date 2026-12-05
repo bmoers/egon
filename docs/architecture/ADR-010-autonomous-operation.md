@@ -168,7 +168,10 @@ own directory under `.git/worktrees/`. Hence:
 - The agent works in clones of its own, `/var/egon/<project>/work/<id>`, made by itself with
   `git clone --no-local <core's repository>`. `--no-local` goes through `upload-pack` like a
   fetch: no ownership check and no hardlinks to the core's files (C3b, C3c; a plain local clone
-  refuses another user's repository, C1). The agent updates its clone from the core with
+  refuses another user's repository, C1). That is Homebrew's git (2.56, checked); Apple's
+  (2.39.5, Apple Git-154) refuses the clone as dubious ownership (the second Mac, 2026-12-05),
+  so `install` takes git from Homebrew for the daemon and both users, as it does node and
+  claude (§2.7). The agent updates its clone from the core with
   `git fetch origin` (C10b), and the core's own commits (finalize, catching up with the base)
   reach it that way.
 - The core takes the result with `git fetch --no-tags <clone> +refs/heads/fr/<id>:<ref of its

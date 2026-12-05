@@ -243,7 +243,13 @@ test('notices of an autonomous project name egon host do status: the run state l
   const channel = s.channel();
   await channel.notify({ event: 'failed', line: 'the pick session failed twice', next: 'x' });
   await channel.notify({ event: 'halted', line: 'red on main', next: 'x' });
-  assert.deepEqual(s.bot.messages(), ['Der Lauf ist Failed. Details auf dem Rechner: egon host do status (mit sudo).', 'Die Warteschlange ist angehalten. Details auf dem Rechner: egon host do status (mit sudo).']);
+  // A reminder of the same failure names since when: a time, no command output.
+  await channel.notify({ event: 'failed', line: 'the run still ends …', next: 'x', since: '2026-12-05T23:50:00.000Z' });
+  assert.deepEqual(s.bot.messages(), [
+    'Der Lauf ist Failed. Details auf dem Rechner: egon host do status.',
+    'Die Warteschlange ist angehalten. Details auf dem Rechner: egon host do status.',
+    'Der Lauf ist Failed. Details auf dem Rechner: egon host do status. Gleich seit 2026-12-05 23:50 UTC.',
+  ]);
 });
 
 test('a network error or a second poller never ends the run: logged without the token, then a growing pause; 409 is said once', async (t) => {

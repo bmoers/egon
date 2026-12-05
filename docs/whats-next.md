@@ -1,7 +1,7 @@
 # What's next
 
 As of 2026-12-05. egon is at the end of phase 1 (attended, serial); v0.1.1 is the first public
-release, v0.15.3 the current one. The concept, its review and the decisions up to 2026-12-01 were
+release, v0.15.4 the current one. The concept, its review and the decisions up to 2026-12-01 were
 worked out in an earlier private history; the decisions themselves are in the [ADRs](architecture/README.md), the
 facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 
@@ -9,7 +9,7 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 
 ## 1. Where things stand
 
-### What v0.15.3 does
+### What v0.15.4 does
 
 - **The core** (`bin/egon`, TypeScript on Node ≥ 22.18, no build step, one vendored dependency):
   `run` (the loop without a model), `status`, `watch`, `resume`, `doctor`, `cleanup`, and the
@@ -318,6 +318,13 @@ clones of its own and the core fetches from them. People's homes must be closed 
      leaves a stopped daemon stopped, absent clears the stop; the shortcut (egon-shim 3) runs
      both through sudo;
    - `egon secret claude_token` and `telegram_token`, as the settings spell them, work too;
+   - git from Homebrew for the autonomous way (the second Mac's first run: Apple's git 2.39.5
+     refused the agent's `clone --no-local` of the core's repository as dubious ownership);
+     `install` gets it like node and claude, doctor `--autonomous` names it first; a run's
+     unexpected end is kept in the run state and said once, where launchd starts the run again
+     every few minutes, then once a day while it lasts, and `egon status` shows it until a run
+     gets past it; the hint to `egon host do status` no longer says "with sudo" (the shortcut
+     calls it);
    - sudo's files before egon's rule (the second Mac: Colima's `/etc/sudoers.d/colima`, 0644,
      stopped `install` with visudo's words alone): a foreign file that is root's and written by
      no one else but not 0440, `install --yes` sets to 0440 itself (listed first, and by doctor

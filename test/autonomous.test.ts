@@ -92,7 +92,7 @@ test('autonomous: a halt is said once and waited out; launchd would only start t
   assert.equal(looks, 3);
   assert.equal(w.channel.notices.filter((n) => n.event === 'halted').length, 1, 'said once');
   // The run state is the core's, in /var/egon: a person sees it through egon host do.
-  assert.match(w.channel.notices[0]?.next ?? '', /egon host do status \(with sudo\)/);
+  assert.match(w.channel.notices[0]?.next ?? '', /^see egon host do status$/);
   assert.equal(w.clock.t - before, 3 * 120_000, 'it looked again every two minutes');
   assert.equal(w.sessions.length, 0);
 });
