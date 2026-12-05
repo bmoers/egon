@@ -8,6 +8,7 @@ import { GitHub } from '../core/github/client.ts';
 import { parseProfile } from '../core/profile.ts';
 import { locateRepo } from '../core/repo.ts';
 import { installedVersion, newestTag, raisePin, readPin, runningRelease, update } from '../core/steps/update.ts';
+import { yourTurn } from '../core/text.ts';
 import type { Runner } from '../core/wrap/proc.ts';
 import { result, tempDir, testCtx } from './helpers/ctx.ts';
 import { FakeGitHub } from './helpers/fake-github.ts';
@@ -134,6 +135,7 @@ test('egon update renews an older shortcut with the one of the release installed
 test('egon update: where the clone stands, what it did, and the one step left (FR 0013)', async (t) => {
   const w = await world(t);
   const url = 'https://github.test/o/r/pull/1';
+  const merge = yourTurn({ steps: [{ say: `On GitHub, merge the pin PR ${url}. Then install v0.1.10 here:`, copy: ['egon update'] }] });
 
   // T1: the pin is installed, a newer release exists: the PR, and what to do with it.
   const first = await w.run();
@@ -142,7 +144,7 @@ test('egon update: where the clone stands, what it did, and the one step left (F
     'pinned on main:  v0.1.5',
     'newest release:  v0.1.10',
     `Opened ${url} (pin v0.1.5 → v0.1.10).`,
-    `Next: merge ${url}, then egon update installs v0.1.10 here.`,
+    ...merge,
   ]);
   const pr = w.fake.prs[0];
   assert.ok(pr);
@@ -156,7 +158,7 @@ test('egon update: where the clone stands, what it did, and the one step left (F
   assert.equal(existsSync(join(w.r.worktreesDir, 'chore-pin-egon-v0.1.10')), false, 'no worktree left behind');
 
   // T2: again: the open PR, the same next step.
-  assert.deepEqual((await w.run()).slice(3), [`The PR for v0.1.10 is open: ${url}.`, `Next: merge ${url}, then egon update installs v0.1.10 here.`]);
+  assert.deepEqual((await w.run()).slice(3), [`The PR for v0.1.10 is open: ${url}.`, ...merge]);
   assert.equal(w.fake.prs.length, 1);
 
   // T3: after the merge: installed here, the checkout follows the base, and the other clone.
@@ -174,7 +176,7 @@ test('egon update: where the clone stands, what it did, and the one step left (F
     'pinned on main:  v0.1.10',
     'newest release:  v0.1.10',
     'Installed v0.1.10 here.',
-    `Next: egon update in ${other} (it runs v0.0.1; it installs what that repository pins).`,
+    ...yourTurn({ where: 'In your own terminal:', steps: [{ say: `${other} runs v0.0.1. There, egon update installs what that repository pins:`, copy: [`cd ${other}`, 'egon update'] }] }),
   ]);
   // No git pull for the person, and none the core could do in /var/egon (live, 2026-12-04):
   // the checkout follows main where that is safe, as run does after a merge.
@@ -185,7 +187,7 @@ test('egon update: where the clone stands, what it did, and the one step left (F
   // T4: up to date: no next step.
   const fourth = await w.run();
   assert.equal(fourth.at(-1), 'egon v0.1.10 is installed and the newest release.');
-  assert.equal(fourth.filter((l) => l.startsWith('Next:')).length, 0);
+  assert.ok(!fourth.some((l) => l.startsWith('── Your turn')), fourth.join('\n'));
 });
 
 test('egon update: a checkout that cannot follow the base says why, and what brings the pin', async (t) => {
@@ -195,7 +197,8 @@ test('egon update: a checkout that cannot follow the base says why, and what bri
   await w.fake.runner('gh', ['pr', 'merge', '1', '--repo', 'o/r', '--squash', '--match-head-commit', head, '--subject', 'chore: pin egon v0.1.10 (#1)', '--body-file', '-'], { input: 'merged by hand' });
   writeFileSync(join(w.repo.work, 'README.md'), 'changed here\n');
   const lines = await w.run();
-  assert.ok(lines.includes('Next: git pull brings the new pin into this checkout (it stayed: the checkout has uncommitted changes).'), lines.join('\n'));
+  const pull = yourTurn({ where: 'In your own terminal:', steps: [{ say: 'Bring the new pin into this checkout; it stayed where it was (the checkout has uncommitted changes):', copy: ['git pull'] }] });
+  assert.ok(lines.join('\n').endsWith(pull.join('\n')), lines.join('\n'));
 });
 
 test('egon update: a newer release closes the pin PR it supersedes, with a word, and deletes its branch', async (t) => {

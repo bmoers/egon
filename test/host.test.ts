@@ -4,7 +4,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { main } from '../core/cli.ts';
 import { hostCommand } from '../core/commands/host.ts';
@@ -12,6 +12,7 @@ import { doctor, type Check } from '../core/doctor.ts';
 import { frBranches } from '../core/host/absent.ts';
 import { EXIT } from '../core/errors.ts';
 import { parseLocal } from '../core/local.ts';
+import { yourTurn } from '../core/text.ts';
 import type { HostSystem } from '../core/host/system.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
 import type { RunOptions } from '../core/wrap/proc.ts';
@@ -194,9 +195,10 @@ test('install lists first and changes nothing without --yes; it says which secre
   assert.match(r.out, /^would make: user _egon_o-r_agent, hidden, no login \(ID 452\)$/m);
   assert.match(r.out, /^would make: .*\/host\/o-r\/repo, the core's repository: a clone of .* at origin\/main, origin https:\/\/github\.com\/o\/r\.git$/m);
   assert.match(r.out, /^missing: .*\/secrets\/claude-token \(install --yes names the command that puts it there\)$/m);
-  // What the person runs next stands apart, indented, as it is to be copied: sudo with Homebrew's
-  // node first, as the daemon has it, and the person's own shortcut.
-  assert.ok(r.out.endsWith(`\n\nNext, in your own terminal:\n\n    egon host install --yes`), r.out);
+  // What the person runs next stands apart, in the block "Your turn", as it is to be copied, in
+  // the checkout it reads: the shortcut calls sudo itself.
+  const turn = yourTurn({ where: `In your own terminal, in ${realpathSync(w.repo.work)}:`, steps: [{ say: 'Make all of it; sudo may ask for your password:', copy: ['egon host install --yes'] }] });
+  assert.ok(r.out.endsWith(turn.join('\n')), r.out);
   assert.doesNotMatch(r.out, /host secret/, 'a secret\'s command only once its folder is there');
   assert.equal(w.mac.ran('dscl').filter((c) => c.args[1] !== '-list').length, 0, 'nothing created');
   assert.ok(!existsSync(w.p));
@@ -218,7 +220,9 @@ test('install refuses before anything: another\'s open home, a tool without Home
   assert.match(r.out, /refused: app_id and app_key/);
   assert.match(r.out, /refused: channels\.telegram/);
   assert.match(r.out, /refused: _egon_o-r \(the name exists without egon's marker for o\/r; egon never touches it: pick another project with --name\)/);
-  assert.match(r.out, /Nothing was changed\.$/);
+  assert.match(r.out, /^Nothing was changed\.$/m);
+  const turn = yourTurn({ where: `In your own terminal, in ${realpathSync(w.repo.work)}:`, steps: [{ say: 'Fix what is refused above; each line says how. Then look again:', copy: ['egon host install'] }] });
+  assert.ok(r.out.endsWith(turn.join('\n')), r.out);
   assert.ok(!existsSync(w.p));
   assert.equal((statSync(join(w.users, 'bo')).mode & 0o777).toString(8), '755', 'nothing was changed');
   assert.equal(w.mac.ran('brew').length, 0);
@@ -384,22 +388,22 @@ test('install --yes: the users with the marker, the folders, the core\'s reposit
   assert.equal(readFileSync(join(w.p, 'bin', 'egon'), 'utf8'), readFileSync(join(import.meta.dirname, '..', 'templates', 'egon-shim'), 'utf8'));
   assert.equal(w.mac.loaded.size, 0);
   assert.match(r.out, /^missing: .*\/secrets\/claude-token$/m);
-  assert.match(r.out, /^The daemon is loaded once every secret is in place and egon doctor passes as the core\.$/m);
-  const egon = 'egon';
-  assert.ok(
-    r.out.endsWith(
-      [
-        '',
-        'Next, in your own terminal, one command at a time:',
-        '',
-        `    security find-generic-password -s egon-claude-token -a "bo" -w | ${egon} host secret claude-token`,
-        `    security find-generic-password -s egon-github-app-key -a "6011685" -w | base64 -D | ${egon} host secret app-key`,
-        `    security find-generic-password -s egon-telegram-token -a "o/r" -w | ${egon} host secret telegram-token`,
-        `    ${egon} host install --yes`,
-      ].join('\n'),
-    ),
-    r.out,
-  );
+  const turn = yourTurn({
+    where: `In your own terminal, in ${realpathSync(w.repo.work)}, one command at a time:`,
+    steps: [
+      {
+        say: 'Put the secrets in place for the daemon. Each command takes the value from where .claude/egon.local.md keeps it and shows nothing; sudo may ask for your password.',
+        copy: [
+          'security find-generic-password -s egon-claude-token -a "bo" -w | egon host secret claude-token',
+          'security find-generic-password -s egon-github-app-key -a "6011685" -w | base64 -D | egon host secret app-key',
+          'security find-generic-password -s egon-telegram-token -a "o/r" -w | egon host secret telegram-token',
+        ],
+      },
+      { say: 'Then load the daemon. install runs egon doctor as _egon_o-r first and loads it only when that passes:', copy: ['egon host install --yes'] },
+    ],
+    after: 'After that, egon host do status shows the run.',
+  });
+  assert.ok(r.out.endsWith(turn.join('\n')), r.out);
 });
 
 test('the secrets from stdin, then install again: doctor as the core passes, the daemon loads; once more, all kept', async (t) => {
@@ -440,7 +444,8 @@ test('the secrets from stdin, then install again: doctor as the core passes, the
   const failed = await w.host('install', '--yes');
   assert.equal(failed.code, EXIT.refused);
   assert.match(failed.out, /egon doctor as _egon_o-r found errors; the daemon is not loaded/);
-  assert.ok(failed.out.endsWith('\n\nNext, once they are fixed, in your own terminal:\n\n    egon host install --yes'), failed.out);
+  const fix = yourTurn({ where: `In your own terminal, in ${realpathSync(w.repo.work)}:`, steps: [{ say: 'Fix what egon doctor found above, then run install again; it loads the daemon once doctor passes:', copy: ['egon host install --yes'] }] });
+  assert.ok(failed.out.endsWith(fix.join('\n')), failed.out);
   assert.equal(w.mac.loaded.size, 0);
 
   w.mac.doctorCode = 0;
@@ -460,10 +465,12 @@ test('install --name: every install command it names for later carries the name'
   const w = await world(t);
   const plan = await w.host('install', '--name', 'sandbox');
   assert.equal(plan.code, EXIT.ok, plan.err);
-  assert.ok(plan.out.endsWith(' host install --yes --name sandbox'), plan.out);
+  assert.match(plan.out, /^ {6}egon host install --yes --name sandbox$/m);
+  assert.doesNotMatch(plan.out, /install --yes$/m);
   const r = await w.host('install', '--yes', '--name', 'sandbox');
   assert.equal(r.code, EXIT.ok, r.err);
-  assert.ok(r.out.endsWith(' host install --yes --name sandbox'), r.out);
+  assert.match(r.out, /^ {7}egon host install --yes --name sandbox$/m);
+  assert.doesNotMatch(r.out, /install --yes$/m);
 });
 
 test('install with a new pin updates the core\'s plugin, and says made only once the core runs the pinned release', async (t) => {
@@ -543,8 +550,8 @@ test('absent: names the work first, removes only what carries the marker, with -
   assert.match(dry.out, /^work that may be nowhere else: the agent's clone .*\/work\/0003$/m);
   assert.doesNotMatch(dry.out, /work\/base/);
   assert.match(dry.out, /^would remove: user _egon_o-r_agent$/m);
-  assert.match(dry.out, /^absent --yes removes all of it; push or copy the work above first\.$/m);
-  assert.ok(dry.out.endsWith('\n\nNext, in your own terminal:\n\n    egon host absent o-r --yes'), dry.out);
+  const turn = yourTurn({ where: 'In your own terminal:', steps: [{ say: 'Push or copy the work above first, then remove all of it:', copy: ['egon host absent o-r --yes'] }] });
+  assert.ok(dry.out.endsWith(turn.join('\n')), dry.out);
   assert.ok(existsSync(w.p));
 
   const r = await w.host('absent', 'o-r', '--yes');
