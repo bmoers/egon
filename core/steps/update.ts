@@ -13,7 +13,7 @@ import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
 import { fetchOrigin, followBase, readAtRef, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
-import { operationOf } from '../local.ts';
+import { LOCAL_PATH, operationOf } from '../local.ts';
 import { findShortcut, renewShortcut, shimTemplate } from '../shortcut.ts';
 import { shellWord, yourTurn, type TurnStep } from '../text.ts';
 import { propose } from './propose.ts';
@@ -168,6 +168,12 @@ export interface UpdateOptions {
   readonly tagsUrl?: (repo: string) => string;
   /** Claude Code's configuration directory, with plugins/installed_plugins.json. */
   readonly configDir?: string;
+  /**
+   * The profile wants the GitHub App, and this clone has no settings for it yet (a fresh
+   * clone): it installs the pin through the person's own gh login and proposes nothing, since
+   * the pin PR is the app's (ADR-006 §2.6; second Mac, 2026-12-05).
+   */
+  readonly appMissing?: boolean;
 }
 
 /** One step of egon update; returns what it did, line by line, for the person. */
@@ -202,7 +208,10 @@ export async function update(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub,
     lines.push(...done.lines);
     next.push(...done.next);
   }
-  if (newest && compareTags(newest, pin.ref) > 0) {
+  if (newest && compareTags(newest, pin.ref) > 0 && options.appMissing) {
+    lines.push(`${newest} is out. The pin PR is opened as the GitHub App, and this clone has no settings for it yet.`);
+    next.push({ say: `Note the app in ${LOCAL_PATH} (app_id and app_key; /egon:setup does it), then propose ${newest}:`, copy: ['egon update'] });
+  } else if (newest && compareTags(newest, pin.ref) > 0) {
     const pr = await proposePin(ctx, repo, profile, gh, text, pin, newest);
     lines.push(pr.line, ...pr.closed);
     // The core's clone of an autonomous project is updated through the shortcut, as root.
@@ -210,8 +219,9 @@ export async function update(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub,
     next.unshift({ say: `On GitHub, merge the pin PR ${pr.url}. Then install ${newest} here:`, copy: [again] });
     merge = true;
   } else {
-    // The pin is the newest release: a pin PR still open for it or an older one is stale.
-    lines.push(...(await closeStalePins(gh, profile.base, (tag) => compareTags(tag, pin.ref) <= 0, `Superseded: ${profile.base} pins ${pin.ref} already.`)));
+    // The pin is the newest release: a pin PR still open for it or an older one is stale; the
+    // app, which opened it, closes it.
+    if (!options.appMissing) lines.push(...(await closeStalePins(gh, profile.base, (tag) => compareTags(tag, pin.ref) <= 0, `Superseded: ${profile.base} pins ${pin.ref} already.`)));
     if (was === pin.ref.slice(1)) lines.push(`egon ${pin.ref} is installed and the newest release.`);
   }
   // The shortcut, one per machine: renewed where the release installed here brings a newer one.

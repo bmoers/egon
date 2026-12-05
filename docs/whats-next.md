@@ -313,6 +313,10 @@ clones of its own and the core fetches from them. People's homes must be closed 
      per check (✓ ! ✗, in colour on a terminal, not with NO_COLOR), wrapped at the terminal's
      width up to 100; the sessions as a table; `--json` unchanged;
    - `egon secret claude_token` and `telegram_token`, as the settings spell them, work too;
+   - a fresh clone with the Keychain kept (the second Mac's setup, done twice): `egon update`
+     installs the pin through the person's gh login while the app has no settings yet, and
+     proposes the pin PR only with the app; doctor names a Claude token or an app's key the
+     Keychain holds but the settings do not, with the lines, not a new token or key;
    - a bot that may join groups (`can_join_groups` from `getMe`, Bot API 10.5): doctor warns,
      `egon secret telegram-token` names `/setjoingroups` in BotFather, and so does the skill;
    - `egon secret claude-token` and `egon secret telegram-token` store a token in the Keychain,

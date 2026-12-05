@@ -106,6 +106,9 @@ Ask first how egon is to run for this repository on this Mac:
      terminal (it asks for their login password; nothing shows while they type), and starts it
      again there with `claude --continue`. A terminal of their own over SSH needs its own
      unlock; `egon secret` says so there before it asks for a token.
+   - **Kept in the Keychain:** when doctor says the Keychain holds a Claude token or an app's
+     key that `.claude/egon.local.md` does not name (settings lost, a fresh clone), write the
+     lines its `fix` names after a yes; no new token, no new key.
    - **Install a tool:** take the command doctor gives in `fix` (`brew install gh`,
      `brew install terminal-notifier`) and run it after the yes. For Node, ask first how the
      person manages versions (mise, nvm, fnm, asdf, Homebrew) and use that tool's command for

@@ -4,7 +4,9 @@
 import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';
 import { EXIT } from '../errors.ts';
-import { connect } from '../github/identity.ts';
+import { GitHub, originRepoName } from '../github/client.ts';
+import { connect, usesApp } from '../github/identity.ts';
+import { loadLocal } from '../local.ts';
 import { fetchOrigin, loadBaseProfile, locateRepo } from '../repo.ts';
 import { withLock } from '../runstate.ts';
 import { update as updateStep } from '../steps/update.ts';
@@ -20,7 +22,12 @@ export const update: Command = {
     return withLock(repo, 'update', ctx.now(), async () => {
       await fetchOrigin(ctx, repo);
       const { profile } = await loadBaseProfile(ctx, repo);
-      for (const line of await updateStep(ctx, repo, profile, await connect(ctx, repo, profile))) ctx.out.print(line);
+      // Installing needs no app: a fresh clone without its settings reads origin through the
+      // person's own gh login, and only the pin PR waits for the app (second Mac, 2026-12-05).
+      const local = loadLocal(repo).settings;
+      const appMissing = usesApp(profile, local.operation) && local.app === undefined;
+      const gh = appMissing ? new GitHub(ctx, await originRepoName(ctx, repo), async () => undefined) : await connect(ctx, repo, profile);
+      for (const line of await updateStep(ctx, repo, profile, gh, { appMissing })) ctx.out.print(line);
       return EXIT.ok;
     });
   },

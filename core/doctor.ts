@@ -24,7 +24,7 @@ import { GitHub } from './github/client.ts';
 import { appFormUrl, GitHubApp, keyFingerprint, missingPermissions, readAppKey } from './github/app.ts';
 import { originRepoName, type RepoName } from './github/client.ts';
 import { connect, localHere, usesApp } from './github/identity.ts';
-import { loadLocal, operationOf, readClaudeToken, tokenExpiry, LOCAL_PATH, type LocalSettings, type NotifyMethod, type TelegramSettings } from './local.ts';
+import { APP_KEY_SERVICE, CLAUDE_TOKEN_SERVICE, loadLocal, operationOf, readClaudeToken, tokenExpiry, LOCAL_PATH, type LocalSettings, type NotifyMethod, type TelegramSettings } from './local.ts';
 import { findOnPath, LSREGISTER, resolveNotifier } from './local-channel.ts';
 import { keeperPaths } from './fr.ts';
 import { PROFILE_PATH, type BuildLimit, type Profile } from './profile.ts';
@@ -261,6 +261,18 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     const app = local.app;
     await guard('github app', async () => {
       const name = options.repoName ?? (await originRepoName(ctx, r));
+      // A key stored before, and settings lost or made anew: name the app it belongs to, not a
+      // new app or key (second Mac, 2026-12-05).
+      const kept = app ? undefined : await (options.keychain ?? new Keychain(ctx.config.env)).describe(APP_KEY_SERVICE).catch(() => undefined);
+      if (kept && /^[0-9]+$/.test(kept.account)) {
+        add({
+          area: 'github app',
+          level: 'error',
+          detail: `the Keychain holds the key of GitHub App ${kept.account} (${APP_KEY_SERVICE}), but ${LOCAL_PATH} names no app`,
+          fix: `note it in ${LOCAL_PATH}: app_id: "${kept.account}" and app_key: keychain; /egon:setup does it after a yes`,
+        });
+        return;
+      }
       if (!app) {
         // The person's own gh login reads who owns the repository: an organization gets the app.
         const owner = await new GitHub(ctx, name, async () => undefined).call<{ owner?: { type?: string } }>('GET', `repos/${name.owner}/${name.name}`);
@@ -292,12 +304,25 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
 
   await guard('claude token', async () => {
     if (!local?.claudeToken) {
-      add({
-        area: 'claude token',
-        level: 'error',
-        detail: 'no long-lived token; sessions do not start without it',
-        fix: `in your own terminal: claude setup-token, then egon secret claude-token; it asks for the token, hidden, and notes it in ${LOCAL_PATH}`,
-      });
+      // A token stored before, and settings lost or made anew (a fresh clone): name the lines,
+      // not a new token (second Mac, 2026-12-05). Only what the Keychain says about the item.
+      const user = ctx.config.env['USER'] ?? '';
+      const kept = user === '' ? undefined : await (options.keychain ?? new Keychain(ctx.config.env)).describe(CLAUDE_TOKEN_SERVICE, user).catch(() => undefined);
+      add(
+        kept
+          ? {
+              area: 'claude token',
+              level: 'error',
+              detail: `the Keychain holds a Claude token (${CLAUDE_TOKEN_SERVICE}, account ${user}${kept.stored ? `, stored ${kept.stored}` : ''}), but ${LOCAL_PATH} does not name it`,
+              fix: `note it in ${LOCAL_PATH}: claude_token: keychain and claude_token_created: "${kept.stored ?? 'YYYY-MM-DD'}" (the day the token was made); /egon:setup does it after a yes`,
+            }
+          : {
+              area: 'claude token',
+              level: 'error',
+              detail: 'no long-lived token; sessions do not start without it',
+              fix: `in your own terminal: claude setup-token, then egon secret claude-token; it asks for the token, hidden, and notes it in ${LOCAL_PATH}`,
+            },
+      );
       return;
     }
     await readClaudeToken(options.keychain ?? new Keychain(ctx.config.env), local, ctx.config.env['USER'] ?? '');
