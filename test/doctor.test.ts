@@ -137,6 +137,38 @@ test('sessions: which role and which FR in ready/ runs with what, and why; a ref
   assert.match(sessionChecks(team, buildFrSet(new Map(), team))[1]?.detail ?? '', /an FR may choose any model and effort with build: in its frontmatter; one egon writes, model sonnet and effort any$/);
 });
 
+test('settings lost, Keychain kept (a fresh clone): doctor names the lines for the token and the app, not a new one', async (t) => {
+  const attributes = (service: string, account: string) =>
+    `keychain: "/Users/mini/Library/Keychains/login.keychain-db"\nversion: 512\nclass: "genp"\nattributes:\n    "acct"<blob>="${account}"\n    "cdat"<timedate>=0x32303236313230353138333432335A00  "20261205183423Z\\000"\n    "svce"<blob>="${service}"\n`;
+  const { runner, calls } = fakeRunner(async (call) => {
+    const service = call.args[call.args.indexOf('-s') + 1];
+    if (call.args.includes('-w')) return result('', 44);
+    if (service === 'egon-claude-token' && call.args.includes('boris')) return result(attributes('egon-claude-token', 'boris'));
+    if (service === 'egon-github-app-key') return result(attributes('egon-github-app-key', '6011685'));
+    if (call.args[0] === 'show-keychain-info') return result('Keychain "<NULL>" no-timeout\n');
+    return result('', 44);
+  });
+  const s = await setup(t, { profile: profileText('identity: app\ncommands:\n  verify: "true"'), local: '---\nchannels:\n  local:\n    notify: "off"\n---\n' });
+  const checks = await doctor(s.ctx, { keychain: new Keychain({}, runner), userSettings: s.userSettings, connect: s.connect, repoName: { owner: 'o', name: 'r' } });
+  assert.deepEqual(find(checks, 'claude token'), [
+    {
+      area: 'claude token',
+      level: 'error',
+      detail: 'the Keychain holds a Claude token (egon-claude-token, account boris, stored 2026-12-05), but .claude/egon.local.md does not name it',
+      fix: 'note it in .claude/egon.local.md: claude_token: keychain and claude_token_created: "2026-12-05" (the day the token was made); /egon:setup does it after a yes',
+    },
+  ]);
+  assert.deepEqual(find(checks, 'github app'), [
+    {
+      area: 'github app',
+      level: 'error',
+      detail: 'the Keychain holds the key of GitHub App 6011685 (egon-github-app-key), but .claude/egon.local.md names no app',
+      fix: 'note it in .claude/egon.local.md: app_id: "6011685" and app_key: keychain; /egon:setup does it after a yes',
+    },
+  ]);
+  assert.ok(calls.filter((c) => c.args[0] === 'find-generic-password').every((c) => !c.args.includes('-w')), 'what is said about the items, never their values');
+});
+
 test('a sound setup: no errors; the missing pin and the missing shortcut are warnings with their fix', async (t) => {
   const s = await setup(t);
   const checks = await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect });

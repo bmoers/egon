@@ -61,6 +61,22 @@ export class Keychain {
     return r.code === 36 || LOCKED.test(r.stderr) ? 'locked' : 'none';
   }
 
+  /**
+   * What the Keychain says about a generic item, never its value: the account and the day it
+   * was stored (`cdat`), from `security find-generic-password` without `-w`, which reads even a
+   * locked keychain. Undefined when there is none; the first item of the service without an
+   * account.
+   */
+  async describe(service: string, account?: string): Promise<{ readonly account: string; readonly stored?: string } | undefined> {
+    const r = await this.#run('security', ['find-generic-password', '-s', service, ...(account === undefined ? [] : ['-a', account])], { env: this.#env, timeoutMs: 30_000 });
+    if (r.code === 44) return undefined;
+    if (r.code !== 0) throw new Failure(`keychain item ${service} cannot be looked up (exit ${r.code}): ${r.stderr.trim()}`);
+    const acct = /"acct"<blob>="([^"]*)"/.exec(r.stdout)?.[1];
+    if (acct === undefined) return undefined;
+    const cdat = /"cdat"<timedate>=\S+\s+"([0-9]{4})([0-9]{2})([0-9]{2})/.exec(r.stdout);
+    return { account: acct, ...(cdat ? { stored: `${cdat[1]}-${cdat[2]}-${cdat[3]}` } : {}) };
+  }
+
   /** The password of a generic item, or undefined when there is no such item. */
   async read(service: string, account: string): Promise<string | undefined> {
     const r = await this.#run('security', ['find-generic-password', '-a', account, '-s', service, '-w'], {

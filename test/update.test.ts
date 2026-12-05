@@ -83,9 +83,12 @@ async function world(t: TestContext) {
   installed(configDir, top, '0.1.5', others);
   const fake = new FakeGitHub(repo.origin, repo.env);
   const calls: string[][] = [];
+  // plugin update installs what marketplace add pointed at.
+  let added = '0.1.10';
   const claude: Runner = async (_command, args) => {
     calls.push([...args]);
     if (args[1] === 'marketplace') {
+      added = (String(args[3]).split('@')[1] ?? '').replace(/^v/, '');
       // Claude Code writes the declaration with the added tag into the checkout's settings and
       // may re-sort the keys (live, egon.works, 2026-12-02: a checkout behind origin got the
       // new ref as a local change).
@@ -94,14 +97,14 @@ async function world(t: TestContext) {
       s.extraKnownMarketplaces.egon.source.ref = String(args[3]).split('@')[1] ?? '';
       writeFileSync(path, `${JSON.stringify({ extraKnownMarketplaces: s.extraKnownMarketplaces, enabledPlugins: s.enabledPlugins }, null, 2)}\n`);
     }
-    if (args[1] === 'update') installed(configDir, top, '0.1.10', others);
+    if (args[1] === 'update') installed(configDir, top, added, others);
     return result('done\n');
   };
   const ctx = testCtx({ cwd: repo.work, env: { ...repo.env, CLAUDE_CONFIG_DIR: configDir }, gh: fake.runner, claude });
   const r = await locateRepo(ctx);
   const gh = new GitHub(ctx, { owner: 'o', name: 'r' }, async () => undefined);
   const profile = parseProfile(profileText(''));
-  const run = () => update(ctx, r, profile, gh, { tagsUrl: () => tagsUrl, configDir });
+  const run = (options: { appMissing?: boolean } = {}) => update(ctx, r, profile, gh, { tagsUrl: () => tagsUrl, configDir, ...options });
   return { repo, fake, calls, r, run, configDir, top, others, ctx, release: (tag: string) => addRelease(repo, tag) };
 }
 
@@ -188,6 +191,22 @@ test('egon update: where the clone stands, what it did, and the one step left (F
   const fourth = await w.run();
   assert.equal(fourth.at(-1), 'egon v0.1.10 is installed and the newest release.');
   assert.ok(!fourth.some((l) => l.startsWith('── Your turn')), fourth.join('\n'));
+});
+
+test("egon update in a clone without the app's settings: it installs the pin and proposes nothing (second Mac)", async (t) => {
+  const w = await world(t);
+  // A fresh clone: v0.1.5 pinned, nothing installed yet; v0.1.10 is out.
+  installed(w.configDir, w.top, '0.1.4', w.others);
+  const out = await w.run({ appMissing: true });
+  assert.deepEqual(w.calls.map((c) => c.slice(0, 3).join(' ')), ['plugin marketplace add', 'plugin update egon@egon'], 'the pin is installed');
+  assert.deepEqual(w.fake.prs, [], "no pin PR: that is the app's");
+  assert.ok(out.includes('v0.1.10 is out. The pin PR is opened as the GitHub App, and this clone has no settings for it yet.'), out.join('\n'));
+  assert.ok(
+    out.join('\n').endsWith(
+      yourTurn({ where: 'In your own terminal:', steps: [{ say: 'Note the app in .claude/egon.local.md (app_id and app_key; /egon:setup does it), then propose v0.1.10:', copy: ['egon update'] }] }).join('\n'),
+    ),
+    out.join('\n'),
+  );
 });
 
 test('egon update: a checkout that cannot follow the base says why, and what brings the pin', async (t) => {
