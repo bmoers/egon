@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { main } from '../core/cli.ts';
-import { sayFailure } from '../core/run.ts';
+import { failureRecord } from '../core/run.ts';
 import { readLastFailure } from '../core/runstate.ts';
 import { readFrState } from '../core/state.ts';
 import { testCtx } from './helpers/ctx.ts';
@@ -112,13 +112,23 @@ test('an unexpected end is kept, egon status shows it until a run gets past it; 
   for (let i = 0; i < 2; i += 1) await w.run().catch(() => undefined);
   // Attended, a person started each run: each says it.
   assert.equal(w.channel.notices.filter((n) => n.event === 'failed').length, 2);
-  // Autonomous, launchd starts it again every few minutes: the same end once, a new one again.
-  const same = { fr: '0001', message: 'git clone …: dubious ownership' };
-  assert.equal(sayFailure(true, same, same), false);
-  assert.equal(sayFailure(true, undefined, same), true);
-  assert.equal(sayFailure(true, same, { ...same, message: 'something else' }), true);
-  assert.equal(sayFailure(true, same, { message: same.message }), true, 'another FR, or none');
-  assert.equal(sayFailure(false, same, same), true);
+  // Autonomous, launchd starts it again every few minutes: the same end once, then once a day
+  // while it lasts, naming since when; a new one at once.
+  const now = { fr: '0001', message: 'git clone …: dubious ownership' };
+  const first = failureRecord(true, undefined, now, new Date('2026-12-05T23:50:00Z'));
+  assert.equal(first.say, true);
+  assert.equal(first.still, undefined);
+  const again = failureRecord(true, first.record, now, new Date('2026-12-05T23:55:00Z'));
+  assert.equal(again.say, false);
+  assert.deepEqual(again.record, { at: '2026-12-05T23:55:00.000Z', fr: '0001', message: now.message, since: '2026-12-05T23:50:00.000Z', said: '2026-12-05T23:50:00.000Z' });
+  const nextDay = failureRecord(true, again.record, now, new Date('2026-12-06T23:50:00Z'));
+  assert.equal(nextDay.say, true);
+  assert.equal(nextDay.still, '2026-12-05T23:50:00.000Z');
+  assert.equal(failureRecord(true, nextDay.record, now, new Date('2026-12-07T00:00:00Z')).say, false, 'the day counts from the reminder');
+  assert.equal(failureRecord(true, again.record, { ...now, message: 'something else' }, new Date('2026-12-05T23:56:00Z')).say, true);
+  assert.equal(failureRecord(true, again.record, { message: now.message }, new Date('2026-12-05T23:56:00Z')).say, true, 'another FR, or none');
+  assert.equal(failureRecord(false, again.record, now, new Date('2026-12-05T23:56:00Z')).say, true, 'attended: every time');
+  assert.equal(failureRecord(true, { ...again.record, said: 'not a date' }, now, new Date('2026-12-05T23:57:00Z')).say, true, 'a date that cannot be read: said again, never silence');
   const last = readLastFailure(w.r);
   assert.equal(last?.fr, '0001');
   assert.match(last?.message ?? '', /injected failure/);
