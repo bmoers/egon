@@ -342,7 +342,8 @@ this checkout as the folder.
    once they are on the base in `ready/`; the questions and notices come over Telegram; nobody
    runs `egon run` in this checkout while the daemon runs. In their own terminal,
    `egon host do status` shows the run, `egon host do watch` follows its sessions (Ctrl-C ends
-   it), `egon host do resume` lifts a halt, `egon host do update` installs a new pin,
+   it), `egon host do resume` lifts a halt, the daemon installs a raised pin itself once the
+   pin PR is merged (`egon host do update` does it by hand),
    `egon host stop` stops it (it stays stopped after a restart too) and `egon host start` starts
    it again, and `egon host absent` takes the project away again. Each acts on this project
    alone; the other projects of the Mac run on.

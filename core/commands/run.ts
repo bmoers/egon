@@ -78,7 +78,7 @@ export const run: Command = {
         return runQueue(ctx, repo, flags['once'] === true ? { ...deps, once: true } : deps, stale);
       });
       ctx.out.print(`run ended: ${result.end}: ${result.message}`);
-      return result.end === 'idle' || result.end === 'waiting_approval' ? EXIT.ok : result.end === 'refused' ? EXIT.refused : EXIT.failed;
+      return result.end === 'idle' || result.end === 'waiting_approval' || result.end === 'updated' ? EXIT.ok : result.end === 'refused' ? EXIT.refused : EXIT.failed;
     } finally {
       await local?.close();
     }

@@ -176,6 +176,23 @@ export interface UpdateOptions {
   readonly appMissing?: boolean;
 }
 
+/**
+ * The daemon follows the pin itself (Boris, 2026-12-06; ADR-010): it installs exactly the
+ * release the base pins, in its own clone, as the core user; never a newer one and never a pin
+ * PR, which stay a person's (egon update, merged by a code owner). The run has fetched already.
+ * Returns what it did; nothing when that release runs already.
+ */
+export async function installPinned(ctx: Ctx, repo: Repo, profile: Profile, options: { configDir?: string } = {}): Promise<string[]> {
+  const base = `origin/${profile.base}`;
+  const text = (await readAtRef(ctx, repo, base, SETTINGS))?.toString('utf8');
+  const pin = text === undefined ? undefined : readPin(text);
+  if (text === undefined || !pin || !TAG.test(pin.ref)) throw new Failure(`${SETTINGS} on ${base} pins no egon release`);
+  const configDir = options.configDir ?? claudeConfigDir(ctx);
+  const was = installedVersion(configDir, repo.main);
+  if (was === pin.ref.slice(1)) return [];
+  return (await install(ctx, repo, profile, pin, text, configDir, was)).lines;
+}
+
 /** One step of egon update; returns what it did, line by line, for the person. */
 export async function update(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, options: UpdateOptions = {}): Promise<string[]> {
   const base = `origin/${profile.base}`;
