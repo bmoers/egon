@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadConfig } from '../core/config.ts';
 import { checkFr, readFr, withoutSection } from '../core/fr.ts';
-import { parseLocal } from '../core/local.ts';
+import { parseLocal, withTopLevel } from '../core/local.ts';
 import { parseProfile, PROFILE_KEYS } from '../core/profile.ts';
 import { splitFrontmatter } from '../core/frontmatter.ts';
 import { isMap, parseYaml, type YamlValue } from '../core/yaml.ts';
@@ -33,12 +33,15 @@ test('the FR template is an FR in draft/ once it has an ID; in ready/ only its r
   assert.deepEqual([...without.problems, ...checkFr(without.fr, profile)], []);
 });
 
-test('the local template reads once the date is filled in', () => {
+test('the local template reads as it is; egon secret claude-token puts the token lines back in their place', () => {
   const text = readFileSync(join(root, 'templates', 'egon.local.md'), 'utf8');
-  assert.throws(() => parseLocal(text), /claude_token_created must be the date/);
-  const local = parseLocal(text.replace('YYYY-MM-DD', '2026-12-01'));
-  assert.equal(local.claudeToken?.created, '2026-12-01');
+  const local = parseLocal(text);
+  assert.equal(local.claudeToken, undefined);
   assert.deepEqual(local.localChannel, { notify: 'auto' });
+  const noted = withTopLevel(text, { claude_token: 'keychain', claude_token_created: '2026-12-01' });
+  assert.deepEqual(parseLocal(noted).claudeToken, { source: { kind: 'keychain' }, created: '2026-12-01' });
+  assert.match(noted, /\nclaude_token: keychain +# the long-lived token[^\n]*\nclaude_token_created: 2026-12-01 +# when it was made/);
+  assert.equal(noted.split('\n').length, text.split('\n').length, 'in their lines, none added');
 });
 
 /** Every key of a YAML tree, as dotted paths: maps and their keys, leaves too. */

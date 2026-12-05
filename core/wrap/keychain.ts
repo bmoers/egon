@@ -3,6 +3,18 @@
 import { Failure } from '../errors.ts';
 import { run as defaultRun, type Runner } from './proc.ts';
 
+/**
+ * What `security` says when the login keychain is locked and the session may not show the
+ * dialog that unlocks it, as over SSH: errSecInteractionNotAllowed, -25308, which `security`
+ * ends with exit 36 (checked live on two Macs over SSH, 2026-12-05).
+ */
+const LOCKED = /User interaction is not allowed|-25308/;
+
+export const KEYCHAIN_LOCKED = 'the login keychain is locked, and this terminal cannot ask to unlock it (as over SSH): security unlock-keychain unlocks it, asking for your login password';
+
+/** The login keychain: open; locked where nothing may ask to unlock it; or none to be had. */
+export type KeychainState = 'open' | 'locked' | 'none';
+
 export class Keychain {
   readonly #run: Runner;
   readonly #env: Readonly<Record<string, string>>;
@@ -27,7 +39,26 @@ export class Keychain {
       input: `add-generic-password -U -a ${account} -s ${service} -w ${value}\n`,
       timeoutMs: 30_000,
     });
+    if (LOCKED.test(r.stdout + r.stderr)) throw new Failure(`keychain item ${service} cannot be stored: ${KEYCHAIN_LOCKED}`);
     if (r.code !== 0 || /error|fail/i.test(r.stdout + r.stderr)) throw new Failure(`keychain item ${service} cannot be stored: ${(r.stdout + r.stderr).trim().slice(0, 200)}`);
+  }
+
+  /**
+   * Whether the login keychain can be used now, read only: `security show-keychain-info` ends
+   * with exit 36 where it is locked and nothing may ask, with 0 where it is open. A search for
+   * an item tells nothing: it answers alike, locked or open. `none`: no `security` (not macOS),
+   * or no default keychain (a user without a login, such as the core user).
+   */
+  async state(): Promise<KeychainState> {
+    let r;
+    try {
+      r = await this.#run('security', ['show-keychain-info'], { env: this.#env, timeoutMs: 30_000 });
+    } catch (error) {
+      if (/ENOENT/.test((error as Error).message)) return 'none';
+      throw error;
+    }
+    if (r.code === 0) return 'open';
+    return r.code === 36 || LOCKED.test(r.stderr) ? 'locked' : 'none';
   }
 
   /** The password of a generic item, or undefined when there is no such item. */
@@ -38,6 +69,7 @@ export class Keychain {
     });
     // 44: errSecItemNotFound.
     if (r.code === 44) return undefined;
+    if (r.code === 36 || LOCKED.test(r.stderr)) throw new Failure(`keychain item ${service} cannot be read: ${KEYCHAIN_LOCKED}`);
     if (r.code !== 0) throw new Failure(`keychain item ${service} cannot be read (exit ${r.code}): ${r.stderr.trim()}`);
     const secret = r.stdout.replace(/\n$/, '');
     if (secret === '') throw new Failure(`keychain item ${service} is empty`);

@@ -285,7 +285,22 @@ clones of its own and the core fetches from them. People's homes must be closed 
      from Homebrew and logs gh in;
    - every step left to the person stands apart, last in the output, in a block "Your turn"
      (where, numbered steps, each command alone on its line), in egon's commands, `install.sh`
-     and `/egon:setup`, always in English (Boris, 2026-12-05);
+     and `/egon:setup`, always in English (Boris, 2026-12-05); the skill writes it in the core's
+     form in a code block, since in Claude Code's terminal a command in a Markdown list loses its
+     indent and reads as text (the second Mac's setup; checked with 2.1.337), asks its
+     questions with `AskUserQuestion`, never in a message with a block, and gives one block per
+     thing and place;
+   - over SSH the login keychain stays locked and nothing may ask to unlock it (`security`
+     exit 36, -25308; the second Mac's setup), and an unlock holds only in its own SSH login:
+     `install.sh` puts `security unlock-keychain` into its block before `claude`, doctor checks it (`keychain`, with `security show-keychain-info`,
+     read only), `egon secret` says so before it asks, and the Keychain wrapper names the way out;
+   - `egon secret claude-token` notes `claude_token: keychain` and `claude_token_created` in
+     `.claude/egon.local.md` itself, line by line, comments kept (Boris, 2026-12-05: the block
+     that asked the person to copy them there was unclear); the template has both lines
+     commented out, no placeholder date;
+   - `egon secret claude_token` and `telegram_token`, as the settings spell them, work too;
+   - a bot that may join groups (`can_join_groups` from `getMe`, Bot API 10.5): doctor warns,
+     `egon secret telegram-token` names `/setjoingroups` in BotFather, and so does the skill;
    - `egon secret claude-token` and `egon secret telegram-token` store a token in the Keychain,
      asked once and hidden, checked first, instead of `security add-generic-password -w`, which
      asks twice and says nothing.

@@ -3,8 +3,8 @@
 # this file into .git/info/exclude. It may only tighten the profile, never loosen it.
 operation: attended            # attended here; autonomous only in the core's settings, which sudo egon host install writes (ADR-010)
 # language: de                 # what the core says to you; default: the profile's language
-claude_token: keychain         # the long-lived token from `claude setup-token`: keychain, or file:<absolute path> (ADR-010)
-claude_token_created: YYYY-MM-DD
+# claude_token: keychain       # the long-lived token from `claude setup-token`: egon secret claude-token notes it here; or file:<absolute path> (ADR-010)
+# claude_token_created: YYYY-MM-DD  # when it was made, so egon warns before it expires; egon secret claude-token notes it
 # permission_mode: dontAsk     # only stricter than the profile
 # app_id: "123456"             # the GitHub App, with identity: app (ADR-006)
 # app_key: keychain            # its key: egon app-key import <file>; or file:<absolute path> of the PEM

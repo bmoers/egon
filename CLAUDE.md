@@ -288,6 +288,10 @@ Fourth live run, 2026-12-01, the channel `telegram` (one bot for the sandbox), F
 - A blocked bot (checked live, 2026-12-01): `sendMessage` answers `403 Forbidden: bot was
   blocked by the user`, without the token; `notify-test` ends with exit 3 and says to unblock
   the bot or send `/start`. Not checked live: a person who never sent `/start`.
+- From the docs (Bot API 10.5, 2026-11-22; read 2026-12-05): `getMe` returns a `BotFullInfo`
+  whose `can_join_groups` says whether the bot can be added to groups; BotFather's
+  `/setjoingroups` toggles it (the default is not stated). Privacy mode is on by default.
+  Updates wait on Telegram's server at most 24 hours.
 
 Fifth live run, 2026-12-01, the target models as full IDs (pick `claude-sonnet-5-5`/medium,
 build and review `claude-opus-5-5`/high; `modelUsage` reports exactly these IDs), FRs 0001 to
@@ -497,6 +501,18 @@ review, `merge: manual`):
   one pending job per group; #8's job waited behind #6's and was cancelled when #9's came. The
   last run released both `feat` commits as one version, v0.3.0: semantic-release takes every
   commit since the last tag, so nothing is lost.
+
+The login keychain over SSH, checked live on 2026-12-05 on two Mac minis (macOS 15, an SSH
+login): `egon secret` failed in `security -i` with "User interaction is not allowed",
+`add-generic-password: returned -25308` (errSecInteractionNotAllowed): the keychain is locked and
+the session may not show the dialog that unlocks it. `security show-keychain-info` tells it and
+only reads: exit 36 while locked, exit 0 (`Keychain "<NULL>" no-timeout`) after
+`security unlock-keychain`, which asks `password to unlock default:` in the terminal. A search for
+an item that does not exist ends with 44 either way. `security` ends with the low byte of the
+OSStatus (-25300 → 44, -25308 → 36). `!` in Claude Code cannot take that password (the shell ends
+before it). An unlock holds only in the SSH login it ran in: after `security unlock-keychain` in
+one, Claude Code started in another still got exit 36, also outside its sandbox, while `egon
+doctor` in the first read the token.
 
 Notifications on macOS, checked live on 2026-12-02 (macOS 15.7.4, terminal-notifier 3.1.0 from
 Homebrew, signed ad hoc):

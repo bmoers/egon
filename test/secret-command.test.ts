@@ -4,10 +4,10 @@
 // and says nothing when it worked.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { keyInput, secretCommand } from '../core/commands/secret.ts';
-import { EXIT } from '../core/errors.ts';
+import { EXIT, Failure } from '../core/errors.ts';
 import { yourTurn } from '../core/text.ts';
 import type { Fetch } from '../core/wrap/http.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
@@ -18,10 +18,11 @@ import { secretFile, secretsDir } from './helpers/secret.ts';
 const CLAUDE = 'sk-ant-oat01-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCd';
 const BOT = '123456789:AAAbbbCCCdddEEEfffGGGhhhIIIjjjKKKlll';
 
-/** A Keychain that keeps what `security -i` is given and gives it back to find-generic-password. */
-function memoryKeychain() {
+/** A Keychain that keeps what `security -i` is given and gives it back to find-generic-password; open unless locked. */
+function memoryKeychain(locked = false) {
   const items = new Map<string, string>();
   const { runner, calls } = fakeRunner(async (call) => {
+    if (call.args[0] === 'show-keychain-info') return locked ? result('', 36, 'security: SecKeychainCopySettings <NULL>: User interaction is not allowed.') : result('Keychain "<NULL>" no-timeout\n');
     if (call.args[0] === '-i') {
       const m = /^add-generic-password -U -a (\S+) -s (\S+) -w (\S+)\n$/.exec(call.options.input ?? '');
       if (!m) return result('', 1, 'bad input');
@@ -34,19 +35,23 @@ function memoryKeychain() {
   return { keychain: new Keychain({}, runner), items, calls };
 }
 
-async function world(t: TestContext, local = '---\noperation: attended\n---\n') {
+async function world(t: TestContext, local: string | null = '---\noperation: attended\n---\n', locked = false) {
   const repo = await makeRepo(t);
   await repo.git.out(['remote', 'set-url', 'origin', 'https://github.com/o/r.git'], { cwd: repo.work });
-  mkdirSync(join(repo.work, '.claude'), { recursive: true });
-  writeFileSync(join(repo.work, '.claude', 'egon.local.md'), local);
+  const settings = join(repo.work, '.claude', 'egon.local.md');
+  if (local !== null) {
+    mkdirSync(join(repo.work, '.claude'), { recursive: true });
+    writeFileSync(settings, local);
+  }
   const asked: string[] = [];
+  const tg = { groups: false };
   const fetch: Fetch = async (url) => {
     asked.push(`http ${url.includes(BOT) ? url.replace(BOT, '<token>') : url}`);
     const ok = url.includes(BOT);
-    return { status: ok ? 200 : 401, text: async () => JSON.stringify(ok ? { ok: true, result: { id: 1, is_bot: true, username: 'sandbox_bot' } } : { ok: false, error_code: 401, description: 'Unauthorized' }) };
+    return { status: ok ? 200 : 401, text: async () => JSON.stringify(ok ? { ok: true, result: { id: 1, is_bot: true, username: 'sandbox_bot', can_join_groups: tg.groups } } : { ok: false, error_code: 401, description: 'Unauthorized' }) };
   };
   const ctx = testCtx({ cwd: repo.work, env: { ...repo.env, USER: 'bo' }, http: fetch, now: new Date('2026-12-05T10:00:00Z') });
-  const kc = memoryKeychain();
+  const kc = memoryKeychain(locked);
   const run = (args: string[], value: string) =>
     secretCommand({
       keychainOf: () => kc.keychain,
@@ -55,33 +60,65 @@ async function world(t: TestContext, local = '---\noperation: attended\n---\n') 
         return value;
       },
     }).run(ctx, args);
-  return { ctx, kc, run, asked, out: () => ctx.captured.stdout.join('\n') };
+  return { ctx, kc, run, asked, tg, out: () => ctx.captured.stdout.join('\n'), settings: () => readFileSync(settings, 'utf8') };
 }
 
-test('secret claude-token: asked once and hidden, stored through stdin, read back; then what goes into the settings', async (t) => {
+const DONE = 'Nothing left to do here. egon doctor checks it; in /egon:setup, say done.';
+
+test('secret claude-token: asked once and hidden, stored through stdin, read back, and noted in the settings', async (t) => {
   const w = await world(t);
   assert.equal(await w.run(['claude-token'], `${CLAUDE}\n`), EXIT.ok);
   assert.deepEqual(w.asked, ['prompt Paste the token from claude setup-token and press Enter (nothing shows while you paste): ']);
   assert.equal(w.kc.items.get('egon-claude-token bo'), CLAUDE);
   assert.ok(w.kc.calls.every((c) => !c.args.join(' ').includes(CLAUDE)), 'never an argument');
-  assert.deepEqual(w.kc.calls.map((c) => c.args[0]), ['-i', 'find-generic-password'], 'stored, then read back');
-  const turn = yourTurn({
-    where: 'In .claude/egon.local.md; /egon:setup does it after a yes:',
-    steps: [{ say: 'Note that the token is in the Keychain and when it was made, so egon warns before it expires:', copy: ['claude_token: keychain', 'claude_token_created: "2026-12-05"'] }],
-  });
-  assert.equal(w.out(), [`Got ${CLAUDE.length} characters (not shown).`, 'Stored the Claude token in the Keychain (egon-claude-token, account bo).', ...turn].join('\n'));
-  assert.ok(!w.out().includes(CLAUDE));
+  assert.deepEqual(w.kc.calls.map((c) => c.args[0]), ['show-keychain-info', '-i', 'find-generic-password'], 'looked whether it is open, stored, read back');
+  assert.equal(
+    w.out(),
+    [
+      `Got ${CLAUDE.length} characters (not shown).`,
+      'Stored the Claude token in the Keychain (egon-claude-token, account bo).',
+      'Noted in .claude/egon.local.md: claude_token: keychain, claude_token_created: 2026-12-05, so egon warns before the token expires.',
+      DONE,
+    ].join('\n'),
+  );
+  assert.equal(w.settings(), '---\noperation: attended\nclaude_token: keychain\nclaude_token_created: 2026-12-05\n---\n');
+  assert.ok(!w.out().includes(CLAUDE) && !w.settings().includes(CLAUDE));
+
+  // No settings yet: the file is made with the two lines.
+  const none = await world(t, null);
+  await none.run(['claude-token'], CLAUDE);
+  assert.equal(none.settings(), '---\nclaude_token: keychain\nclaude_token_created: 2026-12-05\n---\n');
 });
 
-test('secret claude-token: settings that say it already leave only the new date, or nothing', async (t) => {
-  const older = await world(t, '---\noperation: attended\nclaude_token: keychain\nclaude_token_created: "2025-12-01"\n---\n');
+test('secret claude-token: a renewed token changes only the date in its line; comments and the rest stay', async (t) => {
+  const text = (date: string) =>
+    `---\n# Values of this machine.\noperation: attended            # attended here\nclaude_token: keychain         # the long-lived token\nclaude_token_created: ${date}\nchannels:\n  local: {}                    # the page\n---\nNotes of the person.\n`;
+  const older = await world(t, text('"2025-12-01"'));
   await older.run(['claude-token'], CLAUDE);
-  assert.ok(older.out().endsWith(yourTurn({ where: 'In .claude/egon.local.md; /egon:setup does it after a yes:', steps: [{ say: 'Note when the token was made, so egon warns before it expires:', copy: ['claude_token_created: "2026-12-05"'] }] }).join('\n')), older.out());
+  assert.equal(older.settings(), text('2026-12-05'));
+  assert.match(older.out(), /Noted in \.claude\/egon\.local\.md: claude_token: keychain, claude_token_created: 2026-12-05/);
 
-  const today = await world(t, '---\noperation: attended\nclaude_token: keychain\nclaude_token_created: "2026-12-05"\n---\n');
+  const today = await world(t, text('"2026-12-05"'));
   await today.run(['claude-token'], CLAUDE);
-  assert.doesNotMatch(today.out(), /Your turn/);
-  assert.match(today.out(), /egon doctor checks it\.$/);
+  assert.equal(today.settings(), text('"2026-12-05"'), 'not touched');
+  assert.match(today.out(), /\.claude\/egon\.local\.md says so already: claude_token: keychain, claude_token_created: 2026-12-05\.\nNothing left to do here/);
+});
+
+test('secret claude-token: settings it cannot change safely stay as they are, and the lines go to the person', async (t) => {
+  // A quoted key is YAML, but no line of the form claude_token: …; a second key would not parse.
+  const text = '---\n"claude_token": keychain\nclaude_token_created: 2025-12-01\n---\n';
+  const w = await world(t, text);
+  assert.equal(await w.run(['claude-token'], CLAUDE), EXIT.ok);
+  assert.equal(w.settings(), text);
+  assert.ok(
+    w.out().endsWith(
+      yourTurn({
+        where: 'In .claude/egon.local.md; egon could not change it safely, so by hand:',
+        steps: [{ say: 'Note that the token is in the Keychain and when it was made, so egon warns before it expires:', copy: ['claude_token: keychain', 'claude_token_created: "2026-12-05"'] }],
+      }).join('\n'),
+    ),
+    w.out(),
+  );
 });
 
 test('secret: what is no token is refused before anything is stored', async (t) => {
@@ -89,7 +126,7 @@ test('secret: what is no token is refused before anything is stored', async (t) 
   await assert.rejects(w.run(['claude-token'], ''), /nothing was pasted; nothing stored/);
   await assert.rejects(w.run(['claude-token'], 'claude setup-token printed this: sk-ant-oat01-x'), /that is no token from claude setup-token \(one word, it begins with sk-ant-\); nothing stored/);
   await assert.rejects(w.run(['telegram-token'], 'sandbox_bot'), /that is no bot token from @BotFather \(digits, a colon, then letters\); nothing stored/);
-  assert.deepEqual(w.kc.calls, []);
+  assert.deepEqual(w.kc.calls.map((c) => c.args[0]), ['show-keychain-info', 'show-keychain-info', 'show-keychain-info'], 'nothing stored');
   await assert.rejects(w.run(['app-key'], CLAUDE), /egon secret takes claude-token or telegram-token; the app's key: egon app-key import <file>/);
 });
 
@@ -115,11 +152,63 @@ test('secret telegram-token: checked with Telegram first, stored for this reposi
   assert.equal(w.kc.items.size, 1);
 });
 
+test('secret: claude_token and telegram_token, as the settings spell them, are the same', async (t) => {
+  const w = await world(t, '---\noperation: attended\nchannels:\n  telegram:\n    user_id: "4242"\n---\n');
+  assert.equal(await w.run(['telegram_token'], BOT), EXIT.ok);
+  assert.equal(w.kc.items.get('egon-telegram-token o/r'), BOT);
+  assert.equal(await w.run(['claude_token'], CLAUDE), EXIT.ok);
+  assert.equal(w.kc.items.get('egon-claude-token bo'), CLAUDE);
+});
+
+test('secret telegram-token: a bot that may join groups is kept out of them first, in BotFather', async (t) => {
+  const w = await world(t);
+  w.tg.groups = true;
+  await w.run(['telegram-token'], BOT);
+  const groups = { say: 'In @BotFather, keep the bot out of groups: send /setjoingroups, choose @sandbox_bot, then Disable.' };
+  assert.ok(
+    w.out().endsWith(
+      yourTurn({
+        where: 'In Telegram, then in this terminal:',
+        steps: [groups, { say: 'Open https://t.me/sandbox_bot and send /start to the bot.' }, { say: 'Then see who sent it, to confirm your user ID:', copy: ['egon telegram link'] }],
+      }).join('\n'),
+    ),
+    w.out(),
+  );
+
+  // With user_id known, only that is left, in Telegram.
+  const linked = await world(t, '---\noperation: attended\nchannels:\n  telegram:\n    user_id: "4242"\n---\n');
+  linked.tg.groups = true;
+  await linked.run(['telegram-token'], BOT);
+  assert.ok(linked.out().endsWith(yourTurn({ where: 'In Telegram:', steps: [groups] }).join('\n')), linked.out());
+});
+
 test('secret telegram-token: with user_id known, nothing is left to do', async (t) => {
   const w = await world(t, '---\noperation: attended\nchannels:\n  telegram:\n    user_id: "4242"\n---\n');
   await w.run(['telegram-token'], BOT);
   assert.doesNotMatch(w.out(), /Your turn/);
-  assert.match(w.out(), /egon doctor checks it\.$/);
+  assert.ok(w.out().endsWith(DONE), w.out());
+});
+
+test('secret: a locked keychain that cannot ask (over SSH) is named before the token is asked for', async (t) => {
+  const w = await world(t, undefined, true);
+  assert.equal(await w.run(['claude-token'], CLAUDE), EXIT.refused);
+  assert.equal(
+    w.out(),
+    [
+      'The login keychain is locked, and this terminal cannot ask to unlock it (as over SSH); nothing asked, nothing stored.',
+      ...yourTurn({
+        where: 'In this terminal:',
+        steps: [
+          { say: 'Unlock the login keychain. It asks for your login password; nothing shows while you type.', copy: ['security unlock-keychain'] },
+          { say: 'Then store the token:', copy: ['egon secret claude-token'] },
+        ],
+      }),
+    ].join('\n'),
+  );
+  assert.equal(await w.run(['telegram-token'], BOT), EXIT.refused);
+  assert.match(w.out(), /egon secret telegram-token\n/);
+  assert.deepEqual(w.asked, [], 'nothing asked, Telegram not called');
+  assert.deepEqual(w.kc.calls.map((c) => c.args[0]), ['show-keychain-info', 'show-keychain-info']);
 });
 
 test('secret: settings that keep the token in a file are refused; the file is the place', async (t) => {
@@ -148,4 +237,25 @@ test('Keychain.write: a token as it is, never a space, a quote or a leading dash
   assert.deepEqual(calls.map((c) => c.options.input), [`add-generic-password -U -a o/r -s egon-telegram-token -w ${BOT}\n`, `add-generic-password -U -a bo -s egon-claude-token -w ${CLAUDE}\n`]);
   for (const bad of ['a b', 'a"b', "a'b", '-w', 'a\nb', '']) await assert.rejects(keychain.write('egon-claude-token', 'bo', bad), /keychain: only/);
   await assert.rejects(keychain.write('egon-claude-token', 'b o', CLAUDE), /keychain: only/);
+});
+
+test('Keychain.state: open; locked where nothing may ask (exit 36, as over SSH); none without security or a keychain', async () => {
+  const answer = (r: ReturnType<typeof result>) => new Keychain({}, fakeRunner(async () => r).runner).state();
+  assert.equal(await answer(result('Keychain "<NULL>" no-timeout\n')), 'open');
+  assert.equal(await answer(result('', 36, 'security: SecKeychainCopySettings <NULL>: User interaction is not allowed.')), 'locked');
+  assert.equal(await answer(result('', 50, 'security: SecKeychainCopySettings: A default keychain could not be found.')), 'none');
+  const { runner, calls } = fakeRunner(async () => {
+    throw new Failure('cannot run security: spawn security ENOENT');
+  });
+  assert.equal(await new Keychain({}, runner).state(), 'none');
+  assert.deepEqual(calls[0]?.args, ['show-keychain-info'], 'read only');
+  const odd = new Keychain({}, fakeRunner(async () => {
+    throw new Failure('cannot run security: timed out');
+  }).runner);
+  await assert.rejects(odd.state(), /timed out/);
+});
+
+test('Keychain.write: a locked keychain says how to unlock it', async () => {
+  const keychain = new Keychain({}, fakeRunner(async () => result('security: SecKeychainItemCreateFromContent (<default>): User interaction is not allowed.\nadd-generic-password: returned -25308\n')).runner);
+  await assert.rejects(keychain.write('egon-claude-token', 'bo', CLAUDE), /^Failure: keychain item egon-claude-token cannot be stored: the login keychain is locked, and this terminal cannot ask to unlock it \(as over SSH\): security unlock-keychain unlocks it/);
 });

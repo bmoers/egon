@@ -104,7 +104,8 @@ export class BotApi {
     throw new TelegramError(method, r.status, redact(description, this.#token));
   }
 
-  getMe(): Promise<TgUser & { readonly is_bot: boolean }> {
+  /** The bot; since Bot API 10.5 a BotFullInfo, with can_join_groups among its settings. */
+  getMe(): Promise<TgUser & { readonly is_bot: boolean; readonly can_join_groups?: boolean }> {
     return this.call('getMe', {});
   }
 

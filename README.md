@@ -33,10 +33,17 @@ missing (and Homebrew itself, through its own installer), logs gh in to GitHub, 
 the steps left to you, with the release to install: the one your repository pins, or the
 newest. It changes no settings and no repository.
 
+Over SSH, the login keychain stays locked, and nothing may ask to unlock it; egon keeps your
+secrets there (the GitHub App's key, the Claude token, the bot token).
+`security unlock-keychain` unlocks it, asking for your login password, but only for the SSH
+login it runs in. `install.sh` sees it and puts the command into its block before `claude`, so
+that Claude Code starts with it open; `egon doctor` names it too, and `egon secret` says so
+before it asks for a token.
+
 Whenever a step is yours (a command in your own terminal, a click on GitHub, a message in
 Telegram), egon sets it apart, last in its output, in a block "Your turn": where, the numbered
 steps, each command alone on its line to be copied as it is, and what comes after.
-`/egon:setup` does the same in Claude Code.
+`/egon:setup` writes its blocks in the same form in Claude Code.
 
 Each project pins egon to a release tag, so every clone runs the same version. This repository
 is its own marketplace, `egon`.
