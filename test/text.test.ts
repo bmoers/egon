@@ -2,6 +2,7 @@
 // turn", in every output that leaves a step to a person. Always English, the last thing printed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { shellWord, TURN_WIDTH, wrap, yourTurn } from '../core/text.ts';
 
 const TOP = `── Your turn ${'─'.repeat(TURN_WIDTH - 13)}`;
@@ -69,6 +70,27 @@ test('yourTurn: text wraps at the width under its own indent; what to copy is ne
   const first = lines.findIndex((l) => l.startsWith('  1  '));
   assert.match(lines[first + 1] ?? '', /^ {5}\S/, 'the step goes on under its own text');
   assert.equal(lines[3], 'In your own terminal, in /Users/someone/Apps/a-project-with-a-long-name,');
+});
+
+test('the setup skill shows its blocks in the same form: its example is a block of yourTurn', () => {
+  // In Claude Code's terminal a command in a Markdown list loses its indent and reads as text
+  // (second Mac, 2026-12-05); the skill writes the block as the core prints it, in a code block.
+  const skill = readFileSync(new URL('../skills/setup/SKILL.md', import.meta.url), 'utf8');
+  const section = skill.slice(skill.indexOf('## What the person does by hand'), skill.indexOf('## Attended or autonomous'));
+  const example = /\n {2}````text\n([\s\S]*?)\n {2}````\n/.exec(section)?.[1];
+  assert.ok(example, 'the section has an example in a code block tagged text');
+  const lines = example.split('\n').map((line) => line.replace(/^ {2}/, ''));
+  assert.deepEqual(
+    lines,
+    yourTurn({
+      where: 'In your own terminal, in /Users/me/Apps/project; not with ! in Claude Code, where a hidden prompt stores nothing:',
+      steps: [
+        { say: 'Make a Claude token. It opens the browser; at the end the terminal shows the token, which begins with sk-ant-. Copy it.', copy: ['claude setup-token'] },
+        { say: 'Store it. It asks once and hidden: paste, press Enter; nothing shows while you paste.', copy: ['egon secret claude-token'] },
+      ],
+      after: 'Then say "done" here, and I check it with egon doctor.',
+    }).slice(1),
+  );
 });
 
 test('wrap: words to the width, the first line with an indent of its own', () => {

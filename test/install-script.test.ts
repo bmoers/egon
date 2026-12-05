@@ -15,10 +15,11 @@ import { makeRepo } from './helpers/repo.ts';
 const SCRIPT = join(loadConfig({}).pluginRoot, 'install.sh');
 
 /** What install.sh leaves to the person, as the core's block "Your turn" puts it. */
-function turn(tag: string, pinned: boolean): string {
+function turn(tag: string, pinned: boolean, locked = false): string {
   const steps = [
     ...(pinned ? [] : [{ say: 'Pin egon at the release below in .claude/settings.json, through a pull request; the README shows how: https://github.com/bmoers/egon#installation' }]),
     { say: 'Make egon known to Claude Code there:', copy: [`claude plugin marketplace add bmoers/egon@${tag} --scope project`, 'claude plugin install egon@egon --scope project'] },
+    ...(locked ? [{ say: 'Unlock the login keychain: over SSH it stays locked, and egon keeps your secrets there. It asks for your login password; nothing shows while you type:', copy: ['security unlock-keychain'] }] : []),
     {
       say: 'Start Claude Code there and trust the folder:',
       copy: ['claude'],
@@ -29,7 +30,7 @@ function turn(tag: string, pinned: boolean): string {
 }
 
 /** A PATH of its own: the real tools the script needs, and stand-ins for the rest. */
-function machine(t: TestContext, options: { os?: string; node?: boolean; gh?: boolean; claude?: boolean; ghLoggedIn?: boolean } = {}) {
+function machine(t: TestContext, options: { os?: string; node?: boolean; gh?: boolean; claude?: boolean; ghLoggedIn?: boolean; keychain?: number } = {}) {
   const bin = tempDir(t);
   const log = join(tempDir(t), 'calls.log');
   writeFileSync(log, '');
@@ -47,6 +48,7 @@ function machine(t: TestContext, options: { os?: string; node?: boolean; gh?: bo
   if (options.node !== false) symlinkSync(process.execPath, join(bin, 'node'));
   if (options.gh !== false) fake('gh', `[ "$1 $2" = "auth status" ] && exit ${options.ghLoggedIn === false ? 1 : 0}; exit 0`);
   if (options.claude !== false) fake('claude', '');
+  if (options.keychain !== undefined) fake('security', `exit ${options.keychain}`);
   const calls = () => readFileSync(log, 'utf8').split('\n').filter((l) => l !== '' && !l.startsWith('uname'));
   return { bin, calls, env: { PATH: bin, HOME: tempDir(t) } };
 }
@@ -106,4 +108,18 @@ test('install.sh: plain POSIX sh, so curl | sh runs it anywhere a Mac has sh', (
   // A download cut off midway runs nothing: the work is one function, called on the last line.
   assert.match(text, /\nmain\(\) \{\n[\s\S]*\n\}\n\nmain "\$@"\n$/);
   assert.ok(dirname(SCRIPT) === loadConfig({}).pluginRoot);
+});
+
+test('install.sh: over SSH, a locked login keychain is unlocked before Claude Code starts; an open one is left alone', async (t) => {
+  const settings = '{ "extraKnownMarketplaces": { "egon": { "source": { "source": "github", "repo": "bmoers/egon", "ref": "v0.9.9" } } } }\n';
+  for (const [code, locked] of [[36, true], [0, false], [50, false]] as const) {
+    const m = machine(t, { keychain: code });
+    const repo = await makeRepo(t);
+    mkdirSync(join(repo.work, '.claude'), { recursive: true });
+    writeFileSync(join(repo.work, '.claude', 'settings.json'), settings);
+    const r = await run('/bin/sh', [SCRIPT], { cwd: repo.work, env: m.env });
+    assert.equal(r.code, 0, r.stderr);
+    assert.ok(r.stdout.endsWith(turn('v0.9.9', true, locked)), `exit ${code}:\n${r.stdout}`);
+    assert.deepEqual(m.calls().filter((c) => c.startsWith('security')), ['security show-keychain-info'], 'read only');
+  }
 });

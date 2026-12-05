@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Failure, UsageError } from '../core/errors.ts';
-import { effectivePermissionMode, loadLocal, parseLocal, readClaudeToken, tokenExpiry } from '../core/local.ts';
+import { effectivePermissionMode, loadLocal, parseLocal, readClaudeToken, tokenExpiry, withTopLevel } from '../core/local.ts';
 import { parseProfile } from '../core/profile.ts';
 import { locateRepo } from '../core/repo.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
@@ -81,7 +81,8 @@ test('keychain: item, missing item, empty item, error', async () => {
     good: result('sk-ant-oat01-abc\n'),
     missing: result('', 44, 'The specified item could not be found in the keychain.'),
     empty: result('\n'),
-    locked: result('', 51, 'User interaction is not allowed.'),
+    locked: result('', 36, 'security: SecKeychainSearchCopyNext: User interaction is not allowed.'),
+    broken: result('', 51, 'something else'),
   };
   const { runner, calls } = fakeRunner((call) => answers[call.args[4] ?? ''] ?? result('', 1));
   const kc = new Keychain({}, runner);
@@ -89,7 +90,9 @@ test('keychain: item, missing item, empty item, error', async () => {
   assert.deepEqual(calls[0]?.args, ['find-generic-password', '-a', 'me', '-s', 'good', '-w']);
   assert.equal(await kc.read('missing', 'me'), undefined);
   await assert.rejects(kc.read('empty', 'me'), /is empty/);
-  await assert.rejects(kc.read('locked', 'me'), (e: unknown) => e instanceof Failure && /exit 51/.test(e.message));
+  // Over SSH the login keychain stays locked: the message names the way out (2026-12-05).
+  await assert.rejects(kc.read('locked', 'me'), (e: unknown) => e instanceof Failure && /^keychain item locked cannot be read: the login keychain is locked, and this terminal cannot ask to unlock it \(as over SSH\): security unlock-keychain unlocks it/.test(e.message));
+  await assert.rejects(kc.read('broken', 'me'), (e: unknown) => e instanceof Failure && /exit 51/.test(e.message));
 
   const configured = local('claude_token: keychain\nclaude_token_created: 2026-12-01');
   const none = new Keychain({}, fakeRunner(() => answers['missing'] ?? result('')).runner);
@@ -106,4 +109,18 @@ test('loadLocal: defaults without a file; hash of the file when there is one', a
   const loaded = loadLocal(r);
   assert.match(loaded.hash ?? '', /^[0-9a-f]{64}$/);
   assert.equal(loaded.settings.operation, 'attended');
+});
+
+test('withTopLevel: a key that is there gets the value in its line, comment kept; a new one goes before the closing ---', () => {
+  const text = '---\n# head\noperation: attended   # here\nclaude_token:\nchannels:\n  local: {}\n---\nbody: not: yaml\n';
+  assert.equal(
+    withTopLevel(text, { operation: 'autonomous', claude_token: 'keychain', claude_token_created: '2026-12-05' }),
+    '---\n# head\noperation: autonomous   # here\nclaude_token: keychain\nchannels:\n  local: {}\nclaude_token_created: 2026-12-05\n---\nbody: not: yaml\n',
+  );
+  // Only top-level lines: a nested key of the same name stays.
+  assert.equal(withTopLevel('---\nchannels:\n  telegram:\n    token: keychain\n---\n', { token: 'x' }), '---\nchannels:\n  telegram:\n    token: keychain\ntoken: x\n---\n');
+  assert.equal(withTopLevel('---\nclaude_token_created: 2025-12-01\n---\n', { claude_token: 'keychain' }), '---\nclaude_token_created: 2025-12-01\nclaude_token: keychain\n---\n', 'claude_token is not claude_token_created');
+  // A line the template has commented out is put back in its place, its comment kept.
+  assert.equal(withTopLevel('---\n# claude_token: keychain   # the token\nwatch: true\n---\n', { claude_token: 'keychain' }), '---\nclaude_token: keychain   # the token\nwatch: true\n---\n');
+  assert.throws(() => withTopLevel('operation: attended\n', { claude_token: 'keychain' }), /must start with a --- line/);
 });

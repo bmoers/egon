@@ -61,6 +61,30 @@ async function setup(t: TestContext, options: { local?: string; profile?: string
 
 const find = (checks: readonly Check[], area: string) => checks.filter((c) => c.area === area);
 
+test('keychain: locked where nothing may ask (over SSH) is an error with its fix; settings with files only need none', async (t) => {
+  const s = await setup(t);
+  const lockedText = 'security: SecKeychainCopySettings <NULL>: User interaction is not allowed.';
+  const locked = new Keychain({}, fakeRunner(async () => result('', 36, lockedText)).runner);
+  const checks = await doctor(s.ctx, { keychain: locked, userSettings: s.userSettings, connect: s.connect });
+  assert.deepEqual(find(checks, 'keychain'), [
+    {
+      area: 'keychain',
+      level: 'error',
+      detail: 'the login keychain is locked, and this terminal cannot ask to unlock it (as over SSH): nothing in it can be read or stored',
+      fix: 'security unlock-keychain in the terminal egon runs in; it asks for your login password. Every SSH login keeps its own: for Claude Code, /exit, unlock, then claude --continue',
+    },
+  ]);
+  assert.ok(checks.findIndex((c) => c.area === 'keychain') < checks.findIndex((c) => c.area === 'claude token'), 'before what reads from it');
+  assert.match(find(checks, 'claude token')[0]?.detail ?? '', /cannot be read: the login keychain is locked/);
+  assert.deepEqual(find(await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect }), 'keychain'), [{ area: 'keychain', level: 'ok', detail: 'the login keychain is open' }]);
+
+  const path = secretFile(secretsDir(t), 'claude-token', 'sk-ant-oat01-x\n');
+  const files = await setup(t, { local: `---\nclaude_token: file:${path}\nclaude_token_created: 2026-12-01\nchannels:\n  local:\n    notify: "off"\n---\n` });
+  const asked = fakeRunner(async () => result('', 36, lockedText));
+  assert.deepEqual(find(await doctor(files.ctx, { keychain: new Keychain({}, asked.runner), userSettings: files.userSettings, connect: files.connect }), 'keychain'), []);
+  assert.deepEqual(asked.calls, [], 'the keychain is not asked');
+});
+
 test('a sound setup: no errors; the missing pin and the missing shortcut are warnings with their fix', async (t) => {
   const s = await setup(t);
   const checks = await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect });
@@ -110,7 +134,7 @@ test('no token, no channel, nothing excluded: an error and warnings, each with i
   const checks = await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect });
   const token = find(checks, 'claude token')[0];
   assert.equal(token?.level, 'error');
-  assert.equal(token?.fix, 'in your own terminal: claude setup-token, then egon secret claude-token; it asks for the token, hidden, and names what goes into .claude/egon.local.md');
+  assert.equal(token?.fix, 'in your own terminal: claude setup-token, then egon secret claude-token; it asks for the token, hidden, and notes it in .claude/egon.local.md');
   assert.equal(find(checks, 'channels')[0]?.level, 'warn');
   const exclude = find(checks, 'git exclude')[0];
   assert.equal(exclude?.level, 'warn');
