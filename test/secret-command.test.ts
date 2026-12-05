@@ -44,10 +44,11 @@ async function world(t: TestContext, local: string | null = '---\noperation: att
     writeFileSync(settings, local);
   }
   const asked: string[] = [];
+  const tg = { groups: false };
   const fetch: Fetch = async (url) => {
     asked.push(`http ${url.includes(BOT) ? url.replace(BOT, '<token>') : url}`);
     const ok = url.includes(BOT);
-    return { status: ok ? 200 : 401, text: async () => JSON.stringify(ok ? { ok: true, result: { id: 1, is_bot: true, username: 'sandbox_bot' } } : { ok: false, error_code: 401, description: 'Unauthorized' }) };
+    return { status: ok ? 200 : 401, text: async () => JSON.stringify(ok ? { ok: true, result: { id: 1, is_bot: true, username: 'sandbox_bot', can_join_groups: tg.groups } } : { ok: false, error_code: 401, description: 'Unauthorized' }) };
   };
   const ctx = testCtx({ cwd: repo.work, env: { ...repo.env, USER: 'bo' }, http: fetch, now: new Date('2026-12-05T10:00:00Z') });
   const kc = memoryKeychain(locked);
@@ -59,7 +60,7 @@ async function world(t: TestContext, local: string | null = '---\noperation: att
         return value;
       },
     }).run(ctx, args);
-  return { ctx, kc, run, asked, out: () => ctx.captured.stdout.join('\n'), settings: () => readFileSync(settings, 'utf8') };
+  return { ctx, kc, run, asked, tg, out: () => ctx.captured.stdout.join('\n'), settings: () => readFileSync(settings, 'utf8') };
 }
 
 const DONE = 'Nothing left to do here. egon doctor checks it; in /egon:setup, say done.';
@@ -157,6 +158,28 @@ test('secret: claude_token and telegram_token, as the settings spell them, are t
   assert.equal(w.kc.items.get('egon-telegram-token o/r'), BOT);
   assert.equal(await w.run(['claude_token'], CLAUDE), EXIT.ok);
   assert.equal(w.kc.items.get('egon-claude-token bo'), CLAUDE);
+});
+
+test('secret telegram-token: a bot that may join groups is kept out of them first, in BotFather', async (t) => {
+  const w = await world(t);
+  w.tg.groups = true;
+  await w.run(['telegram-token'], BOT);
+  const groups = { say: 'In @BotFather, keep the bot out of groups: send /setjoingroups, choose @sandbox_bot, then Disable.' };
+  assert.ok(
+    w.out().endsWith(
+      yourTurn({
+        where: 'In Telegram, then in this terminal:',
+        steps: [groups, { say: 'Open https://t.me/sandbox_bot and send /start to the bot.' }, { say: 'Then see who sent it, to confirm your user ID:', copy: ['egon telegram link'] }],
+      }).join('\n'),
+    ),
+    w.out(),
+  );
+
+  // With user_id known, only that is left, in Telegram.
+  const linked = await world(t, '---\noperation: attended\nchannels:\n  telegram:\n    user_id: "4242"\n---\n');
+  linked.tg.groups = true;
+  await linked.run(['telegram-token'], BOT);
+  assert.ok(linked.out().endsWith(yourTurn({ where: 'In Telegram:', steps: [groups] }).join('\n')), linked.out());
 });
 
 test('secret telegram-token: with user_id known, nothing is left to do', async (t) => {

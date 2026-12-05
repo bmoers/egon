@@ -233,12 +233,12 @@ test('codeowners: the agent configuration at any depth; a rule at the root only 
 });
 
 test('telegram: the bot of the token, no webhook; a wrong bot and a webhook are errors; the token is never shown', async (t) => {
-  const answers = { username: 'sandbox_bot', url: '' };
+  const answers = { username: 'sandbox_bot', url: '', groups: false };
   const urls: string[] = [];
   const http: Fetch = async (url) => {
     urls.push(url);
     const method = url.split('/').pop();
-    const result = method === 'getMe' ? { id: 1, is_bot: true, username: answers.username } : { url: answers.url };
+    const result = method === 'getMe' ? { id: 1, is_bot: true, username: answers.username, can_join_groups: answers.groups } : { url: answers.url };
     return { status: 200, text: async () => JSON.stringify({ ok: true, result }) };
   };
   const local = LOCAL_OK.replace('channels:\n', 'channels:\n  telegram:\n    user_id: "4242"\n    bot: sandbox_bot\n');
@@ -248,6 +248,13 @@ test('telegram: the bot of the token, no webhook; a wrong bot and a webhook are 
   assert.deepEqual(ok.map((c) => c.level), ['ok']);
   assert.match(ok[0]?.detail ?? '', /bot @sandbox_bot \(token in the Keychain, not shown\); answers only from user 4242/);
   assert.ok(urls.every((u) => u.startsWith('https://api.telegram.org/bot')));
+
+  // A bot that may join groups: a warning with the way to keep it out (Bot API 10.5, getMe).
+  answers.groups = true;
+  assert.deepEqual(find(await doctor(s.ctx, opts), 'telegram').slice(1), [
+    { area: 'telegram', level: 'warn', detail: '@sandbox_bot can be added to groups; egon takes nothing from them, so no one needs to', fix: 'in Telegram, @BotFather: /setjoingroups, choose @sandbox_bot, then Disable' },
+  ]);
+  answers.groups = false;
 
   answers.username = 'other_bot';
   answers.url = 'https://example.test/hook';
