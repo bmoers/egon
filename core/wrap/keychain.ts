@@ -14,11 +14,13 @@ export class Keychain {
 
   /**
    * Stores a value, replacing an earlier one. The value goes to `security -i` on stdin, never
-   * as an argument; it must be base64 (no quoting, no newline).
+   * as an argument. `security -i` splits its line at blanks and reads quotes, so the value is one
+   * plain word: base64, or a token as Claude Code and Telegram make them (letters, digits,
+   * `_ - . :`), never starting with a dash, which it would take for an option.
    */
   async write(service: string, account: string, value: string): Promise<void> {
-    if (!/^[A-Za-z0-9+/=]+$/.test(value) || !/^[A-Za-z0-9._-]+$/.test(service) || !/^[A-Za-z0-9._@-]+$/.test(account)) {
-      throw new Failure('keychain: only base64 values and plain service and account names are stored');
+    if (!/^[A-Za-z0-9+/=_.:][A-Za-z0-9+/=_.:-]*$/.test(value) || !/^[A-Za-z0-9._-]+$/.test(service) || !/^[A-Za-z0-9._@/][A-Za-z0-9._@/-]*$/.test(account)) {
+      throw new Failure('keychain: only plain values (base64 or a token) and plain service and account names are stored');
     }
     const r = await this.#run('security', ['-i'], {
       env: this.#env,

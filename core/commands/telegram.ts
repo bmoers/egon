@@ -14,6 +14,7 @@ import { loadLocal, LOCAL_PATH, TELEGRAM_TOKEN_SERVICE } from '../local.ts';
 import { locateRepo } from '../repo.ts';
 import { KEYCHAIN } from '../secret.ts';
 import { botApi, telegramAccount, type TgUser } from '../telegram.ts';
+import { yourTurn } from '../text.ts';
 import { Keychain } from '../wrap/keychain.ts';
 
 export function telegramCommand(keychainOf: (env: Readonly<Record<string, string>>) => Keychain = (env) => new Keychain(env)): Command {
@@ -43,7 +44,12 @@ export function telegramCommand(keychainOf: (env: Readonly<Record<string, string
       }
       ctx.out.print(`bot @${me.username} of ${account} (token ${token.kind === 'file' ? `in ${token.path}` : `in the Keychain as ${TELEGRAM_TOKEN_SERVICE}`}, not shown)`);
       if (people.size === 0) {
-        ctx.out.print(`nobody has sent /start yet: open https://t.me/${me.username ?? ''} in Telegram, send /start, then run egon telegram link again`);
+        ctx.out.print(
+          ['nobody has sent /start yet.', ...yourTurn({
+            where: 'In Telegram, then in this terminal:',
+            steps: [{ say: `Open https://t.me/${me.username ?? ''} and send /start to the bot.` }, { say: 'Then see who sent it, to confirm your user ID:', copy: ['egon telegram link'] }],
+          })].join('\n'),
+        );
         return EXIT.refused;
       }
       for (const p of people.values()) {

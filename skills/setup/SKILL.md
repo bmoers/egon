@@ -8,8 +8,50 @@ allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon doctor *), Bash(${CLAUDE_PLUG
 # Set up egon
 
 You help a person set up egon in the repository of the current directory. Speak in
-the language the person uses with you. `egon doctor` decides what is missing; you
-propose each fix, and you carry out a fix only after the person said yes to exactly it.
+the language the person uses with you; the blocks for what the person does by hand are always
+English (below). `egon doctor` decides what is missing; you propose each fix, and you carry
+out a fix only after the person said yes to exactly it.
+
+## What the person does by hand
+
+Every step that is the person's (a command in their own terminal, a click in the browser, a
+message in Telegram) stands apart from the rest, so that it is never unclear how it goes on
+(Boris, 2026-12-05). egon's commands print such steps as a block "Your turn"; pass its steps on
+as they are. Your own messages use one form for it, **always in English**, whatever language you
+speak with the person otherwise:
+
+- At the top of a message, one line on where the setup stands, for example
+  `**Setup:** gh ✓ · GitHub App ✓ · **open:** Claude token, Telegram`.
+- At the end of the message, with nothing after it, one block:
+
+  ````markdown
+  ### ▶ Your turn: in your own terminal, in `/Users/me/Apps/project`
+
+  Not with `!` in Claude Code: a hidden prompt there stores nothing.
+
+  1. **Make a Claude token.** It opens the browser; at the end the terminal shows the token,
+     which begins with `sk-ant-`. Copy it.
+     ```bash
+     claude setup-token
+     ```
+  2. **Store it.** It asks once and hidden: paste, press Enter; nothing shows while you paste.
+     ```bash
+     egon secret claude-token
+     ```
+
+  **Then:** say "done" here, and I check it with egon doctor.
+  ````
+
+- The heading says where: in your own terminal and in which folder, in your browser, in
+  Telegram. Number the steps. Each says in bold what it is for, then what the person will see:
+  a browser that opens, a password prompt, a hidden paste, a file that downloads. Each command
+  goes in a code block of its own, tagged `bash`, exactly as it is to be run: no `$`, no
+  comment, nothing left to fill in that you know. A step in the browser gives the page as a
+  link and names every field and button by its label.
+- One block per message. After the person's "done" (in any words), check with doctor, mark the
+  step ✓ in the status line, and only then give the next block.
+- `egon` in a block is the shortcut. Before the person has it, write the full path
+  `${CLAUDE_PLUGIN_ROOT}/bin/egon` instead.
 
 ## Attended or autonomous
 
@@ -147,27 +189,41 @@ Ask first how egon is to run for this repository on this Mac:
      With code owner review on, a pull request that changes the agent configuration needs a
      code owner's approval; the owner's own changes go in through the bypass.
    - **GitHub App,** when the profile says `identity: app` (ADR-006 2.4): one app per account
-     or organization, one private key per machine; `identity: user` needs no app. When the
-     person has an app for this account or organization already, it is installed on this
-     repository too, not a second one. Otherwise take the form URL from doctor's `fix` for
-     `github app`: it is filled in and lies under the organization when an organization owns
-     the repository (so the app belongs to the organization, not to a person), else under the
-     person's account. Open it with `open` after a yes. The person creates the app, notes its App ID, generates a private key (a `.pem`
-     download) and installs the app on the repository only ("Only select repositories").
-     Then write `app_id: "<App ID>"` and `app_key: keychain` into
-     `.claude/egon.local.md` (after a yes), and give the person the command to store
-     the key, which they run in their own terminal:
-     `${CLAUDE_PLUGIN_ROOT}/bin/egon app-key import <path of the .pem>`. It stores the
-     key in the Keychain, proves it against GitHub, names the app and offers to delete the
-     file. Never open, read or copy the key file yourself. Afterwards doctor shows the key's
-     fingerprint (`SHA256:…`); the person compares it on the app's page under "Private keys"
-     and deletes keys no machine uses.
+     or organization, one private key per machine; `identity: user` needs no app. Ask first
+     whether the person has an app for this account or organization already, from another
+     repository or another Mac:
+     - **No app yet:** the form URL from doctor's `fix` for `github app` is filled in (name,
+       private, no webhook, the permissions) and lies under the organization when an
+       organization owns the repository (so the app belongs to the organization, not to a
+       person), else under the person's account. Open it with `open` after a yes. Then a block
+       "Your turn: in your browser": 1. **Create the app:** "Create GitHub App" at the bottom of
+       the form; note the App ID the app's page shows. 2. **Make this Mac's key:** "Credentials",
+       then "Key pairs", "New key"; a `.pem` file downloads. 3. **Install the app on this
+       repository only:** "Install App", "Install" next to the account, "Only select
+       repositories", this repository under "Select repositories", "Install".
+     - **An app already:** a block "Your turn: in your browser": 1. **Make this Mac's key:**
+       Settings, "Developer settings", "GitHub Apps", "Edit" next to the app (for an
+       organization's app, the organization's settings), then "Credentials", "Key pairs", "New
+       key"; a `.pem` file downloads. Note the App ID the app's page shows. 2. **Install it here
+       too, if it is not:** Settings, "Applications", "Installed GitHub Apps", "Configure" next
+       to the app; under "Repository access", "Only select repositories", add this repository
+       under "Select repositories", "Save".
+
+     Then write `app_id: "<App ID>"` and `app_key: keychain` into `.claude/egon.local.md` (after
+     a yes), and give a block "Your turn: in your own terminal" with
+     `egon app-key import <path of the .pem>` (usually in `~/Downloads`). It stores the key in
+     the Keychain, proves it against GitHub, names the app and asks whether to delete the file.
+     Never open, read or copy the key file yourself. Afterwards doctor shows the key's
+     fingerprint (`SHA256:…`); the person compares it on the app's page under "Credentials",
+     "Key pairs", and deletes keys no machine uses.
    - **Telegram,** when the person wants questions and notices on the phone (ADR-008), and
      always for the autonomous way: one bot per repository and machine, because Telegram lets
      only one process poll a bot. An autonomous project takes the bot of this checkout; while
-     its daemon runs, nobody runs `egon run` in this checkout (doctor warns). The
-     person creates it with @BotFather (`/newbot`) and stores its token in their own
-     terminal (step 3). Then they open the bot in Telegram and send it `/start`. Run
+     its daemon runs, nobody runs `egon run` in this checkout (doctor warns). A block "Your
+     turn: in Telegram": **Make the bot** with @BotFather, `/newbot`, a name and a username
+     ending in `bot`; BotFather answers with the token. Then the person stores it in their own
+     terminal with `egon secret telegram-token` (step 3): it checks the token with Telegram,
+     names the bot and ends with its own block, which says to send the bot `/start`. Then run
      `${CLAUDE_PLUGIN_ROOT}/bin/egon telegram link`: it names the bot and who sent
      `/start`, with name and user ID. Show both and ask the person to confirm that the name
      is theirs; only then write, after a yes, into `.claude/egon.local.md`:
@@ -182,15 +238,16 @@ Ask first how egon is to run for this repository on this Mac:
      context.
 3. These steps are the person's own, in their own terminal, because they need a login or a
    hidden prompt (in Claude Code, `!` is not interactive, and a hidden prompt there stores an
-   empty value). Give the exact commands and wait until the person says they are done:
-   - `gh auth login`
-   - `claude setup-token`, then
-     `security add-generic-password -U -a "$USER" -s egon-claude-token -w` and paste
-     the token at the prompt; then set `claude_token_created` in
-     `.claude/egon.local.md` to today's date (you may do that edit after a yes).
-   - With Telegram, the bot token from @BotFather:
-     `security add-generic-password -U -a <owner>/<repo> -s egon-telegram-token -w`
-     and paste it at the prompt (the account is the repository on GitHub).
+   empty value). Give each as a block "Your turn: in your own terminal, in <this checkout>",
+   as shown above, and wait until the person says they are done:
+   - `gh auth login`, when doctor says gh is not logged in: it asks a few questions; GitHub.com,
+     HTTPS, and the browser for the login are the usual answers.
+   - The Claude token: `claude setup-token`, then `egon secret claude-token`. The second asks
+     once and hidden for the token, checks its form, stores it and ends with the lines for
+     `.claude/egon.local.md` (`claude_token: keychain`, `claude_token_created`); write them
+     after a yes.
+   - With Telegram, the bot token from @BotFather: `egon secret telegram-token`. It stores the
+     token for this repository and checks it with Telegram.
 4. Run doctor again until it reports no error. Then offer
    `${CLAUDE_PLUGIN_ROOT}/bin/egon notify-test` (with Telegram it sends a real message), and, at a cost of a few tokens,
    `${CLAUDE_PLUGIN_ROOT}/bin/egon doctor --live`. For the autonomous way, go on below.
@@ -203,8 +260,9 @@ Everything here that needs root is the person's, in their own terminal: you neve
 and no `egon host` command but `egon host list` (ADR-010 §2.2). The shortcut `egon` runs
 `egon host install`, `absent`, `do` and `secret` through sudo by itself, with Homebrew's `node`
 first; sudo asks for the person's password. It needs the current shortcut: where doctor names an
-older copy, `egon update` renews it, or you copy it after a yes (step 1 above). `install` names the commands it wants next apart from
-its list, indented: give them to the person as they are.
+older copy, `egon update` renews it, or you copy it after a yes (step 1 above). `install` ends
+with its block "Your turn": give its steps to the person as they are, in your block, which names
+this checkout as the folder.
 
 1. Go through the findings of area `autonomous` of `egon doctor --autonomous --json` with the
    others, one by one:
@@ -228,8 +286,8 @@ its list, indented: give them to the person as they are.
       project name (more than 20 characters, or taken by an account egon did not make) is fixed
       with `--name <project>` on this and the following `install` commands: lower case letters,
       digits and `-`.
-   2. `egon host install --yes`: it makes all of it and names, apart from its list, one command
-      per secret that pipes it from the Keychain into `egon host secret <name>`, and
+   2. `egon host install --yes`: it makes all of it and ends with its block "Your turn": one
+      command per secret that pipes it from the Keychain into `egon host secret <name>`, and
       `install --yes` again. The person runs the three secret commands; the values go from the Keychain through
       stdin into files only the project's core user reads, and never show.
    3. `egon host install --yes` again: it runs `egon doctor` as the core user and loads the daemon

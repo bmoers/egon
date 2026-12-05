@@ -40,7 +40,7 @@ export async function readBotToken(keychain: Keychain, account: string, source: 
   const token = await readSecret(source, keychain, TELEGRAM_TOKEN_SERVICE, account);
   if (token === undefined || token.trim() === '') {
     throw new UsageError(
-      `the Keychain has no Telegram bot token for ${account}; store it with: security add-generic-password -U -a ${account} -s ${TELEGRAM_TOKEN_SERVICE} -w`,
+      `the Keychain has no Telegram bot token for ${account}; store it in your own terminal with: egon secret telegram-token`,
     );
   }
   return token.trim();

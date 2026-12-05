@@ -17,6 +17,7 @@ import { update } from './commands/update.ts';
 import { id, ready } from './commands/ready.ts';
 import { run } from './commands/run.ts';
 import { scope } from './commands/scope.ts';
+import { secret } from './commands/secret.ts';
 import { status } from './commands/status.ts';
 import { validate } from './commands/validate.ts';
 import { verify } from './commands/verify.ts';
@@ -25,6 +26,7 @@ import { weakening } from './commands/weakening.ts';
 import { createContext, type Ctx } from './context.ts';
 import { EgonError, EXIT, type ExitCode } from './errors.ts';
 import { originToken } from './github/identity.ts';
+import { wrap } from './text.ts';
 
 export interface Command {
   readonly name: string;
@@ -55,6 +57,7 @@ export const commands: readonly Command[] = [
   notifyTest,
   telegramCommand(),
   appKey,
+  secret,
   // FR
   validate,
   next,
@@ -87,27 +90,13 @@ export function pluginVersion(ctx: Ctx): string {
  */
 const HELP_GROUPS: readonly { readonly title: string; readonly names: readonly string[] }[] = [
   { title: 'Every day', names: ['run', 'status', 'watch', 'next', 'id', 'ready', 'validate'] },
-  { title: 'Set up and keep up', names: ['doctor', 'update', 'cleanup', 'resume', 'notify-test', 'telegram', 'app-key'] },
+  { title: 'Set up and keep up', names: ['doctor', 'update', 'cleanup', 'resume', 'notify-test', 'secret', 'telegram', 'app-key'] },
   { title: 'Autonomous on this Mac (the shortcut calls sudo)', names: ['host'] },
   { title: 'For the core and its sessions, not for people', names: ['reserve', 'block', 'finish', 'brief', 'exec', 'scope', 'weakening', 'verify', 'finalize', 'merge-gate', 'merge'] },
 ];
 
 /** The width of `egon help`: a terminal of 80 columns never wraps it. */
 const HELP_WIDTH = 80;
-
-/** Words of `text` in lines of at most `width` characters, each after `indent`. */
-function wrap(text: string, indent: string, width: number): string[] {
-  const lines: string[] = [];
-  let line = '';
-  for (const word of text.split(/\s+/).filter((w) => w !== '')) {
-    if (line !== '' && indent.length + line.length + 1 + word.length > width) {
-      lines.push(`${indent}${line}`);
-      line = word;
-    } else line = line === '' ? word : `${line} ${word}`;
-  }
-  if (line !== '') lines.push(`${indent}${line}`);
-  return lines;
-}
 
 /** One command: each form of its usage on a line of its own, the summary below, wrapped. */
 function helpOf(c: Command): string[] {

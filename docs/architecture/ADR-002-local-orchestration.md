@@ -186,7 +186,8 @@ Decided by Boris (2026-11-30): native first, Docker later.
   the owner's setup has access everywhere. Not checked live: `az` (not installed).
 - **Claude login of the sessions** (Boris, 2026-12-01): the core passes every session the
   token from `claude setup-token` (valid for one year, subscription) from the Keychain as
-  `CLAUDE_CODE_OAUTH_TOKEN`; set up in `.claude/egon.local.md` with `claude_token: keychain`.
+  `CLAUDE_CODE_OAUTH_TOKEN`; stored by the person with `egon secret claude-token`, set up in
+  `.claude/egon.local.md` with `claude_token: keychain`.
   The token is required: sessions run with their own `CLAUDE_CONFIG_DIR` (next point), and
   there is no stored login there. Without a token no session starts; `doctor` reports it as
   an error, `/egon:setup` guides through it. Checked live (Claude Code 2.1.333): the token

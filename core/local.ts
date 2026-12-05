@@ -214,7 +214,7 @@ export function effectivePermissionMode(profile: Profile, local: LocalSettings):
 export async function readClaudeToken(keychain: Keychain, local: LocalSettings, account: string): Promise<string> {
   if (!local.claudeToken) {
     throw new UsageError(
-      `sessions need the long-lived Claude token: make one with claude setup-token, store it in the Keychain as ${CLAUDE_TOKEN_SERVICE}, and set claude_token: keychain and claude_token_created in ${LOCAL_PATH} (/egon:setup shows how)`,
+      `sessions need the long-lived Claude token: make one with claude setup-token and store it with egon secret claude-token, both in your own terminal; it names what goes into ${LOCAL_PATH} (/egon:setup guides through it)`,
     );
   }
   const token = await readSecret(local.claudeToken.source, keychain, CLAUDE_TOKEN_SERVICE, account);
