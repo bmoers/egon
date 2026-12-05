@@ -167,7 +167,7 @@ const DEFAULT_LIMITS: Limits = {
 };
 
 /** Model names go to `claude --model` as one argument; never something that reads as a flag. */
-const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._[\]-]*$/;
+export const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._[\]-]*$/;
 const BRANCH_NAME = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*\/$)[A-Za-z0-9._/-]+$/;
 
 /**

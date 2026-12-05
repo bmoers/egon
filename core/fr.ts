@@ -3,7 +3,7 @@
 // reads them.
 import { UsageError } from './errors.ts';
 import { splitFrontmatter } from './frontmatter.ts';
-import { AREA_NAME, buildLimitOf, EFFORTS, Fields, type Effort, type Profile } from './profile.ts';
+import { AREA_NAME, buildLimitOf, EFFORTS, Fields, MODEL_NAME, type Effort, type Profile } from './profile.ts';
 import { isAgentConfig, touchesEntryProblem } from './touches.ts';
 import { parseYamlDocument, type ParsedYaml, type YamlValue } from './yaml.ts';
 
@@ -313,8 +313,12 @@ export function readFr(path: string, bytes: Buffer, featuresPath: string): FrRea
   let build: BuildOverride | undefined;
   if (top['build'] !== undefined) {
     const rawBuild = f.map(top['build'], 'build', ['model', 'effort']);
+    const model = rawBuild['model'] === undefined ? undefined : f.string(rawBuild['model'], 'build.model', '');
+    // It goes to `claude --model` as an argument: a model name, whatever the profile's limit,
+    // never something that reads as a flag (without a limit nothing else would check it).
+    if (model !== undefined && !MODEL_NAME.test(model)) f.problem('build.model', 'is not a model name (letters, digits, . _ - [ ], not starting with -)');
     build = {
-      ...(rawBuild['model'] === undefined ? {} : { model: f.string(rawBuild['model'], 'build.model', '') }),
+      ...(model === undefined ? {} : { model }),
       ...(rawBuild['effort'] === undefined ? {} : effortOf(f, rawBuild['effort'])),
     };
   }

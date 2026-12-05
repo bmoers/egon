@@ -2,7 +2,8 @@
 // flags are not restored on `--resume`, so every start and every resume gets all of them
 // again. This module builds the flags and reads the output; it decides nothing about the FR.
 import { join } from 'node:path';
-import type { Effort, PermissionMode } from './profile.ts';
+import { Failure } from './errors.ts';
+import { MODEL_NAME, type Effort, type PermissionMode } from './profile.ts';
 import type { Repo } from './repo.ts';
 import type { TokenUsage } from './state.ts';
 
@@ -76,6 +77,9 @@ export type Launch = { readonly kind: 'start' | 'resume'; readonly sessionId: st
  *   allows the project's.
  */
 export function claudeArgs(prompt: string, launch: Launch, flags: LaunchFlags): string[] {
+  // The last guard before the command line: the model comes from the profile or the FR's
+  // build, both checked when read; an FR edited on the base after it started is read again.
+  if (!MODEL_NAME.test(flags.model)) throw new Failure(`'${flags.model}' is not a model name; no session starts with it`);
   return [
     '-p',
     prompt,
