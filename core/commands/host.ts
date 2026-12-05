@@ -7,15 +7,15 @@
 // core user, in its repository; a command that writes stops the daemon first, because the daemon
 // holds the run's lock, and starts it again after. `secret` puts a secret from stdin into its
 // file, so its value is never an argument.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Command } from '../cli.ts';
 import { EgonError, EXIT, UsageError } from '../errors.ts';
 import { privateKey } from '../github/app.ts';
 import { originRepoName } from '../github/client.ts';
 import { absentPlan } from '../host/absent.ts';
-import { applyInstall, inCheckout, installAgain, installPlan, markedProject, SECRET_FILES, SECRET_NAMES, type InstallItem, type SecretName } from '../host/install.ts';
-import { defaultSystem, loaded, markedAccounts, project, sh, EGON_HOST, writeSafely, type HostSystem, type Project } from '../host/system.ts';
+import { applyInstall, coreDoctor, inCheckout, installAgain, installPlan, markedProject, SECRET_FILES, SECRET_NAMES, type InstallItem, type SecretName } from '../host/install.ts';
+import { defaultSystem, loaded, markedAccounts, project, sh, stopped, EGON_HOST, writeSafely, type HostSystem, type Project } from '../host/system.ts';
 import { locateRepo } from '../repo.ts';
 import { WRITING_COMMANDS } from '../sessions.ts';
 import { installedVersion } from '../steps/update.ts';
@@ -29,7 +29,7 @@ export interface HostDeps {
   readonly stdinIsTTY: () => boolean;
 }
 
-const USAGE = 'host install [--name <project>] [--yes] | list | absent [<project>] [--yes] | do [--project <project>] <command> [args] | secret <name> [--project <project>]';
+const USAGE = 'host install [--name <project>] [--yes] | list | stop [<project>] | start [<project>] | absent [<project>] [--yes] | do [--project <project>] <command> [args] | secret <name> [--project <project>]';
 
 /** Commands `do` does not run: the daemon runs the queue, and watch never ends. */
 const NOT_THROUGH_DO = ['run', 'host'];
@@ -155,7 +155,8 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           for (const core of cores) {
             const p = project(ctx, sys, core.name.replace(/^_egon_/, ''), core.repoName);
             const agent = marked.some((m) => m.role === 'agent' && m.name === p.agentUser);
-            const parts = [`${p.project}: ${p.repoName}`, `users ${p.coreUser}${agent ? `, ${p.agentUser}` : ` (no ${p.agentUser})`}`, (await loaded(sys, p)) ? 'daemon loaded' : 'daemon not loaded'];
+            const daemon = (await loaded(sys, p)) ? 'daemon loaded' : (await stopped(sys, p)) ? `daemon stopped (${EGON_HOST} start ${p.project})` : 'daemon not loaded';
+            const parts = [`${p.project}: ${p.repoName}`, `users ${p.coreUser}${agent ? `, ${p.agentUser}` : ` (no ${p.agentUser})`}`, daemon];
             // What only root may read: the version installed and the last event.
             if (sys.uid() !== 0) parts.push('more with sudo');
             else try {
@@ -169,6 +170,67 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
             }
             ctx.out.print(parts.join('; '));
           }
+          return EXIT.ok;
+        }
+
+        // One project at a time (Boris, 2026-12-05): several may run on one Mac, and stopping
+        // one leaves the others and everything of its own in place. launchd keeps it disabled,
+        // so it stays stopped after a restart of the Mac too.
+        case 'stop': {
+          noMore(1);
+          asRoot(sys, 'stop');
+          const p = await findProject(ctx, sys, rest[0]);
+          const wasLoaded = await loaded(sys, p);
+          if (!wasLoaded && (await stopped(sys, p))) {
+            ctx.out.print(`${p.label} is stopped already; ${EGON_HOST} start ${p.project} starts it.`);
+            return EXIT.ok;
+          }
+          await sh(sys, 'launchctl', ['disable', `system/${p.label}`]);
+          // bootout ends the run with SIGTERM: it ends its sessions and frees the lock.
+          if (wasLoaded) await sh(sys, 'launchctl', ['bootout', `system/${p.label}`]);
+          ctx.out.print(
+            [
+              `stopped: ${p.label}${wasLoaded ? '; the run ended' : ''}. It stays stopped, also after a restart of this Mac. Users, folders, secrets and an FR in progress stay as they are; the other projects of this Mac run on.`,
+              ...yourTurn({ where: 'In your own terminal, when the project should run again:', steps: [{ say: 'Start it again; it checks the project with egon doctor first:', copy: [`${EGON_HOST} start ${p.project}`] }] }),
+            ].join('\n'),
+          );
+          return EXIT.ok;
+        }
+
+        case 'start': {
+          noMore(1);
+          asRoot(sys, 'start');
+          const p = await findProject(ctx, sys, rest[0]);
+          if (await loaded(sys, p)) {
+            ctx.out.print(`${p.label} runs already; ${EGON_HOST} do status shows its run.`);
+            return EXIT.ok;
+          }
+          // An install that did not get as far as the daemon: install finishes it, not start.
+          if (!existsSync(p.plist)) {
+            ctx.out.print(
+              [
+                `${p.label} has no LaunchDaemon yet (${p.plist}); install did not get that far.`,
+                ...yourTurn({ where: 'In your own terminal, in the checkout of the project:', steps: [{ say: 'Finish the install; it names what is still missing:', copy: [`${EGON_HOST} install --yes`] }] }),
+              ].join('\n'),
+            );
+            return EXIT.refused;
+          }
+          // As install loads it: only a project the core's doctor passes, and enabled only then,
+          // so a failing one stays off after a restart too.
+          const doctor = await coreDoctor(ctx, sys, p);
+          if (doctor.code !== 0) {
+            ctx.out.print(
+              [
+                `egon doctor as ${p.coreUser} found errors; ${p.label} stays stopped:`,
+                ...[doctor.stdout.trim(), doctor.stderr.trim()].filter((l) => l !== ''),
+                ...yourTurn({ where: 'In your own terminal:', steps: [{ say: 'Fix what egon doctor found above, then start it again:', copy: [`${EGON_HOST} start ${p.project}`] }] }),
+              ].join('\n'),
+            );
+            return EXIT.refused;
+          }
+          await sh(sys, 'launchctl', ['enable', `system/${p.label}`]);
+          await sh(sys, 'launchctl', ['bootstrap', 'system', p.plist]);
+          ctx.out.print(`started: ${p.label}; it runs egon run as ${p.coreUser} again, also after a restart. ${EGON_HOST} do status shows its run.`);
           return EXIT.ok;
         }
 
@@ -260,7 +322,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
         }
 
         default:
-          throw new UsageError(`egon host knows install, list, absent, do and secret; usage: egon ${USAGE}`);
+          throw new UsageError(`egon host knows install, list, stop, start, absent, do and secret; usage: egon ${USAGE}`);
       }
     },
   };

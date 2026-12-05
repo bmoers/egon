@@ -15,7 +15,7 @@ import { basename, dirname, join, relative } from 'node:path';
 import { agentEnv, agentOf, agentProbe, asAgent } from './agent.ts';
 import { cleanupPlan } from './cleanup.ts';
 import { markedProject, prerequisites } from './host/install.ts';
-import { defaultSystem, loaded as daemonLoaded, markedAccounts, project, EGON_HOST, type HostSystem } from './host/system.ts';
+import { defaultSystem, loaded as daemonLoaded, markedAccounts, project, stopped as daemonStopped, EGON_HOST, type HostSystem } from './host/system.ts';
 import { frStates } from './run.ts';
 import type { Ctx } from './context.ts';
 import { claudeEnv, gitIdentity, isolation } from './env.ts';
@@ -514,6 +514,10 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
       const agent = marked.some((m) => m.role === 'agent' && m.name === p.agentUser && m.repoName === pre.repoName);
       if (agent && (await daemonLoaded(sys, p))) {
         add({ area: 'autonomous', level: 'ok', detail: `project ${p.project} runs here: ${p.coreUser} and ${p.agentUser}, daemon ${p.label} loaded; ${HOST} do status shows its run` });
+        return;
+      }
+      if (agent && (await daemonStopped(sys, p))) {
+        add({ area: 'autonomous', level: 'warn', detail: `project ${p.project} is stopped (${HOST} stop); it does not run, also after a restart`, fix: `in your own terminal: ${HOST} start ${p.project}` });
         return;
       }
       add({

@@ -312,6 +312,11 @@ clones of its own and the core fetches from them. People's homes must be closed 
      heading (This Mac, Repository, GitHub, Channels, Sessions, Autonomous, Run state), one mark
      per check (✓ ! ✗, in colour on a terminal, not with NO_COLOR), wrapped at the terminal's
      width up to 100; the sessions as a table; `--json` unchanged;
+   - `egon host stop` and `start` (Boris, 2026-12-05), one project at a time, so several run on
+     one Mac and the others run on: stop disables and boots out its daemon, which stays stopped
+     after a restart too; start loads it again once doctor passes as the core user; install
+     leaves a stopped daemon stopped, absent clears the stop; the shortcut (egon-shim 3) runs
+     both through sudo;
    - `egon secret claude_token` and `telegram_token`, as the settings spell them, work too;
    - sudo's files before egon's rule (the second Mac: Colima's `/etc/sudoers.d/colima`, 0644,
      stopped `install` with visudo's words alone): a foreign file that is root's and written by

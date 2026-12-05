@@ -161,6 +161,17 @@ export async function loaded(sys: HostSystem, p: Project): Promise<boolean> {
   return (await shRun(sys, 'launchctl', ['print', `system/${p.label}`])).code === 0;
 }
 
+/**
+ * Whether a person stopped the project's daemon (egon host stop): launchd keeps it disabled, so
+ * it stays off after a restart too, until egon host start. `print-disabled` lists it as
+ * `"<label>" => disabled` (older macOS: `=> true`).
+ */
+export async function stopped(sys: HostSystem, p: Project): Promise<boolean> {
+  const r = await shRun(sys, 'launchctl', ['print-disabled', 'system']);
+  const label = p.label.replace(/[.]/g, '\\.');
+  return new RegExp(`"${label}"\\s*=>\\s*(disabled|true)\\b`).test(r.stdout);
+}
+
 /** People's homes under /Users that others can read or enter (§2.7). */
 export function openHomes(sys: HostSystem): string[] {
   if (!existsSync(sys.usersDir)) return [];

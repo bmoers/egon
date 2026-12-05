@@ -178,7 +178,7 @@ when you choose the autonomous way, and `egon doctor --autonomous` names, withou
 egon host install
 ```
 
-The shortcut `egon` runs `egon host install`, `absent`, `do` and `secret` through sudo itself,
+The shortcut `egon` runs `egon host install`, `absent`, `stop`, `start`, `do` and `secret` through sudo itself,
 with Homebrew's `node` first, the one the daemon runs; sudo asks for your password. It lists what
 it would make: two hidden users for the project, `/var/egon/<project>/`, a sudo rule and a
 LaunchDaemon, and, where needed, `chmod o-rx` on your home and `node` and `claude` from Homebrew.
@@ -186,7 +186,10 @@ LaunchDaemon, and, where needed, `chmod o-rx` on your home and `node` and `claud
 its file through stdin (`egon host secret <name>`), and a second `install --yes`, which loads the
 daemon once `egon doctor` passes as the project's user. `egon host list` shows the projects,
 `egon host do status` (or `watch`, `resume`, `update`) runs a command as the project's user, and
-`egon host absent` takes a project away again.
+`egon host stop` stops a project's daemon and keeps it stopped, also after a restart of the Mac;
+`egon host start` starts it again once `egon doctor` passes as its core user. Both act on one
+project (the checkout's, or the one named), so several can run on one Mac and the others run
+on. `egon host absent` takes a project away again.
 
 ## For projects: approvals by code owners
 
