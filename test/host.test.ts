@@ -53,6 +53,8 @@ class FakeMac {
   ]);
   readonly groups = new Map<string, Map<string, string>>([['wheel', new Map([['PrimaryGroupID', '0']])]]);
   readonly loaded = new Set<string>();
+  /** What launchd keeps disabled: egon host stop. */
+  readonly disabled = new Set<string>();
   readonly calls: Call[] = [];
   doctorCode = 0;
   brewCode = 0;
@@ -97,6 +99,9 @@ class FakeMac {
         return result();
       }
       if (verb === 'bootout') return result('', this.loaded.delete(a ?? '') ? 0 : 3);
+      if (verb === 'disable') return (this.disabled.add(a ?? ''), result());
+      if (verb === 'enable') return (this.disabled.delete(a ?? ''), result());
+      if (verb === 'print-disabled') return result(`disabled services = {\n${[...this.disabled].map((l) => `\t"${l.replace(/^system\//, '')}" => disabled\n`).join('')}}\n`);
     }
     if (command.endsWith('/brew')) {
       // Homebrew as its owner: what it installs lands next to brew, as in /opt/homebrew/bin.
@@ -517,6 +522,78 @@ test('the secrets from stdin, then install again: doctor as the core passes, the
   assert.equal(again.code, EXIT.ok);
   assert.doesNotMatch(again.out, /^made: /m, 'what exists and is right stays');
   assert.match(again.out, /keep: works\.egon\.o-r is loaded/);
+});
+
+/** A project of o/r installed with its secrets and its daemon loaded. */
+async function running(t: TestContext) {
+  const w = await world(t);
+  w.setUid(0);
+  assert.equal((await w.host('install', '--yes')).code, EXIT.ok);
+  const pem = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
+  for (const [name, value] of [['claude-token', 'sk-ant-oat01-secret\n'], ['app-key', pem], ['telegram-token', '123:abc']] as const) {
+    w.setStdin(value);
+    assert.equal((await w.host('secret', name)).code, EXIT.ok);
+  }
+  const loaded = await w.host('install', '--yes');
+  assert.match(loaded.out, /^loaded: works\.egon\.o-r/m, loaded.out);
+  return w;
+}
+
+test('stop and start one project (Boris, 2026-12-05): it stays stopped after a restart; start checks with doctor first', async (t) => {
+  const w = await running(t);
+  // Another project of this Mac runs on.
+  w.mac.loaded.add('system/works.egon.other');
+
+  const stop = await w.host('stop');
+  assert.equal(stop.code, EXIT.ok, stop.out + stop.err);
+  assert.match(stop.out, /^stopped: works\.egon\.o-r; the run ended\. It stays stopped, also after a restart of this Mac\. Users, folders, secrets and an FR in progress stay as they are; the other projects of this Mac run on\.$/m);
+  assert.match(stop.out, /^ {6}egon host start o-r$/m);
+  assert.deepEqual([...w.mac.loaded], ['system/works.egon.other']);
+  assert.ok(w.mac.disabled.has('system/works.egon.o-r'));
+  assert.ok(existsSync(w.p), 'everything of the project stays');
+  assert.match((await w.host('stop')).out, /^works\.egon\.o-r is stopped already; egon host start o-r starts it\.$/m);
+  assert.match((await w.host('list')).out, /^o-r: o\/r; .*daemon stopped \(egon host start o-r\)/m);
+
+  // install leaves a stopped daemon stopped.
+  const install = await w.host('install', '--yes');
+  assert.match(install.out, /^keep: works\.egon\.o-r is stopped \(egon host stop\); egon host start o-r starts it$/m);
+  assert.ok(!w.mac.loaded.has('system/works.egon.o-r'));
+
+  // doctor --autonomous names it, as the person.
+  w.setUid(501);
+  const { mine } = await doctorAutonomous(t, w);
+  assert.ok(mine.some((c) => c.level === 'warn' && /project o-r is stopped \(egon host stop\)/.test(c.detail) && c.fix === 'in your own terminal: egon host start o-r'), JSON.stringify(mine));
+  w.setUid(0);
+
+  // start: the core's doctor first; failing, it stays stopped, also after a restart.
+  w.mac.doctorCode = 1;
+  const refused = await w.host('start');
+  assert.equal(refused.code, EXIT.refused);
+  assert.match(refused.out, /^egon doctor as _egon_o-r found errors; works\.egon\.o-r stays stopped:$/m);
+  assert.ok(w.mac.disabled.has('system/works.egon.o-r'));
+  w.mac.doctorCode = 0;
+  const start = await w.host('start');
+  assert.equal(start.code, EXIT.ok, start.out);
+  assert.match(start.out, /^started: works\.egon\.o-r; it runs egon run as _egon_o-r again, also after a restart\./m);
+  assert.ok(w.mac.loaded.has('system/works.egon.o-r') && !w.mac.disabled.has('system/works.egon.o-r'));
+  assert.match((await w.host('start')).out, /^works\.egon\.o-r runs already/m);
+
+  // A project whose install never got as far as the daemon: start names install, never a raw launchctl error.
+  const half = await world(t);
+  half.setUid(0);
+  assert.equal((await half.host('install', '--yes')).code, EXIT.ok);
+  rmSync(join(half.system.launchDaemons, 'works.egon.o-r.plist'));
+  const early = await half.host('start');
+  assert.equal(early.code, EXIT.refused);
+  assert.match(early.out, /^works\.egon\.o-r has no LaunchDaemon yet .*; install did not get that far\.$/m);
+  assert.match(early.out, /^ {6}egon host install --yes$/m);
+
+  // absent clears a stop as well: a project of the same name later would start stopped.
+  assert.equal((await w.host('stop')).code, EXIT.ok);
+  const gone = await w.host('absent', '--yes');
+  assert.equal(gone.code, EXIT.ok, gone.out);
+  assert.match(gone.out, /^removed: the stop of works\.egon\.o-r in launchd/m);
+  assert.ok(!w.mac.disabled.has('system/works.egon.o-r'));
 });
 
 test('install --name: every install command it names for later carries the name', async (t) => {

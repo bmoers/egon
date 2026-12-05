@@ -12,7 +12,7 @@ const SHIM = join(loadConfig({}).pluginRoot, 'templates', 'egon-shim');
 
 test('the shortcut carries its number; one from before the numbers is 1, a file of someone else 0', () => {
   const template = readFileSync(SHIM, 'utf8');
-  assert.equal(shimNumber(template), 2);
+  assert.equal(shimNumber(template), 3);
   assert.equal(shimNumber(template.replace(/^# egon-shim \d+\n/m, '')), 1);
   assert.equal(shimNumber('#!/bin/sh\necho hi\n'), 0);
 });
