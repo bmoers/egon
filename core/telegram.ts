@@ -184,7 +184,8 @@ export class TelegramChannel implements Channel {
     // Autonomous the details lie in the core user's run state, which only egon host do reaches.
     const line = this.#m.tg.notice(n.event, n.fr, operationOf(this.#repo) === 'autonomous' ? this.#m.hostStatus : undefined);
     if (line === undefined) return;
-    await this.#api.sendMessage(this.#user, n.link ? `${line}\n${n.link}` : line);
+    const text = n.since ? `${line} ${this.#m.tg.sameSince(n.since)}` : line;
+    await this.#api.sendMessage(this.#user, n.link ? `${text}\n${n.link}` : text);
   }
 
   async ask(q: AskedQuestion): Promise<string> {

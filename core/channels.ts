@@ -24,6 +24,8 @@ export interface Notice {
   readonly detail?: string;
   /** The PR, when there is one; a channel that leaves the machine sends only this and the FR. */
   readonly link?: string;
+  /** A reminder of the same failure: since when it lasts (a time, nothing more, may leave the machine). */
+  readonly since?: string;
 }
 
 export interface AskedQuestion {

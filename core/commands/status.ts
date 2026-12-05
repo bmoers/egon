@@ -53,7 +53,11 @@ export const status: Command = {
     const lines = [
       `lock: ${lock ? `'${lock.command}', pid ${lock.pid}, since ${lock.since}${alive ? '' : '; that process is gone, the next run takes the lock over'}` : 'free'}`,
       `halt: ${halt ? `since ${halt.at}: ${halt.reason} (egon resume)` : 'none'}`,
-      ...(typeof lastFailure === 'string' ? [`last failure: ${lastFailure}`] : lastFailure ? [`last run ended at ${lastFailure.at}${lastFailure.fr ? ` (FR ${lastFailure.fr})` : ''} on an unexpected error: ${lastFailure.message}`] : []),
+      ...(typeof lastFailure === 'string'
+        ? [`last failure: ${lastFailure}`]
+        : lastFailure
+          ? [`last run ended at ${lastFailure.at}${lastFailure.fr ? ` (FR ${lastFailure.fr})` : ''} on an unexpected error${lastFailure.since && lastFailure.since !== lastFailure.at ? `, the same since ${lastFailure.since}` : ''}: ${lastFailure.message}`]
+          : []),
       ...(halt?.rerun?.length ? [`  next: fix the cause, re-run the failed jobs (${halt.rerun.join('; ')}), then egon resume`] : []),
       ...(watch ? [`watching since ${watch.since}: ${watch.message}; next look ${watch.next}`] : []),
       `verify on the base: ${base ? `${base.sha.slice(0, 7)} ${base.ok ? 'green' : `red (${base.ended}), ${base.log}`}` : 'not run yet'}`,

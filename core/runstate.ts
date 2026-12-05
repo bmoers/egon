@@ -118,6 +118,9 @@ export interface LastFailure {
   readonly at: string;
   readonly fr?: string;
   readonly message: string;
+  /** When this same end came first, and when it was last said to the channels. */
+  readonly since?: string;
+  readonly said?: string;
 }
 
 export function readLastFailure(repo: Repo): LastFailure | undefined {

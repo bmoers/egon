@@ -44,6 +44,7 @@ export interface Messages {
   readonly seeHostStatus: string;
   readonly seeHostStatusDaemon: string;
   readonly unexpected: (error: string) => string;
+  readonly unexpectedStill: (since: string, error: string) => string;
   readonly conflictRoundLost: (reason: string, dropped: string | undefined) => string;
   readonly notReserved: (reason: string) => string;
   readonly queueGoesOn: string;
@@ -74,6 +75,8 @@ export interface Messages {
   readonly tg: {
     /** `status`: the command that shows the details on the machine. */
     readonly notice: (event: NoticeEvent, fr?: string, status?: string) => string | undefined;
+    /** A reminder: the same failure since then (UTC). */
+    readonly sameSince: (since: string) => string;
     readonly question: (fr: string, stage: string) => string;
     readonly howToAnswer: (deadline: string, withOptions: boolean) => string;
     readonly loose: string;
@@ -421,10 +424,11 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     baseRed: (ref, sha, ended) => `verify is red on ${ref} at ${sha} (${ended}); no FR starts`,
     fixBase: (base) => `fix ${base}; a new commit there runs verify again`,
     seeStatusRunAgain: 'see egon status; start egon run again',
-    hostStatus: 'egon host do status (with sudo)',
-    seeHostStatus: 'see egon host do status (with sudo)',
-    seeHostStatusDaemon: 'see egon host do status (with sudo); the daemon starts egon run again',
+    hostStatus: 'egon host do status',
+    seeHostStatus: 'see egon host do status',
+    seeHostStatusDaemon: 'see egon host do status; the daemon starts egon run again',
     unexpected: (error) => `the run ended on an unexpected error: ${error}`,
+    unexpectedStill: (since, error) => `the run still ends on the same unexpected error, since ${since}: ${error}`,
     conflictRoundLost: (reason, dropped) => `conflict round lost: ${reason}${dropped ? `; what the session tried: git show ${dropped}` : ''}`,
     notReserved: (r) => `not reserved: ${r}`,
     queueGoesOn: 'the run goes on with the queue',
@@ -449,6 +453,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     checklistBeforeMerge: 'the owner checklist below is for a person: what it names for before the merge comes first',
     stillOpen: (t) => `still open: ${t}`,
     tg: {
+      sameSince: (since) => `The same since ${since.slice(0, 16).replace('T', ' ')} UTC.`,
       notice: (event, fr, status = 'egon status') => {
         const of = fr ? `FR ${fr}` : 'the run';
         switch (event) {
@@ -507,10 +512,11 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     baseRed: (ref, sha, ended) => `verify ist rot auf ${ref} bei ${sha} (${ended}); kein FR startet`,
     fixBase: (base) => `${base} reparieren; ein neuer Commit dort prüft verify neu`,
     seeStatusRunAgain: 'siehe egon status; egon run neu starten',
-    hostStatus: 'egon host do status (mit sudo)',
-    seeHostStatus: 'siehe egon host do status (mit sudo)',
-    seeHostStatusDaemon: 'siehe egon host do status (mit sudo); der Daemon startet egon run wieder',
+    hostStatus: 'egon host do status',
+    seeHostStatus: 'siehe egon host do status',
+    seeHostStatusDaemon: 'siehe egon host do status; der Daemon startet egon run wieder',
     unexpected: (error) => `der Lauf endete mit einem unerwarteten Fehler: ${error}`,
+    unexpectedStill: (since, error) => `der Lauf endet seit ${since} mit demselben unerwarteten Fehler: ${error}`,
     conflictRoundLost: (reason, dropped) => `Konflikt-Runde verloren: ${reason}${dropped ? `; was die Session versucht hat: git show ${dropped}` : ''}`,
     notReserved: (r) => `nicht reserviert: ${r}`,
     queueGoesOn: 'der Lauf macht mit der Warteschlange weiter',
@@ -535,6 +541,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     checklistBeforeMerge: 'die Owner-Checkliste unten ist für einen Menschen: was sie vor dem Merge nennt, kommt zuerst',
     stillOpen: (t) => `noch offen: ${t}`,
     tg: {
+      sameSince: (since) => `Gleich seit ${since.slice(0, 16).replace('T', ' ')} UTC.`,
       notice: (event, fr, status = 'egon status') => {
         const of = fr ? `FR ${fr}` : 'Der Lauf';
         switch (event) {

@@ -317,7 +317,9 @@ clones of its own and the core fetches from them. People's homes must be closed 
      refused the agent's `clone --no-local` of the core's repository as dubious ownership);
      `install` gets it like node and claude, doctor `--autonomous` names it first; a run's
      unexpected end is kept in the run state and said once, where launchd starts the run again
-     every few minutes, and `egon status` shows it until a run gets past it;
+     every few minutes, then once a day while it lasts, and `egon status` shows it until a run
+     gets past it; the hint to `egon host do status` no longer says "with sudo" (the shortcut
+     calls it);
    - sudo's files before egon's rule (the second Mac: Colima's `/etc/sudoers.d/colima`, 0644,
      stopped `install` with visudo's words alone): a foreign file that is root's and written by
      no one else but not 0440, `install --yes` sets to 0440 itself (listed first, and by doctor

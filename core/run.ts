@@ -191,21 +191,46 @@ export async function runQueue(ctx: Ctx, repo: Repo, deps: RunDeps, lockTakenOve
         return undefined;
       }
     })();
+    const next = failureRecord(operationOf(repo) === 'autonomous', before, { message: text, ...(at.fr ? { fr: at.fr } : {}) }, ctx.now());
     try {
-      setLastFailure(repo, { at: ctx.now().toISOString(), ...(at.fr ? { fr: at.fr } : {}), message: text });
+      setLastFailure(repo, next.record);
     } catch {
       // The notice below still goes out; the error itself ends the run.
     }
-    if (sayFailure(operationOf(repo) === 'autonomous', before, { message: text, ...(at.fr ? { fr: at.fr } : {}) })) {
-      await notifyAll(ctx, repo, deps.channels, { event: 'failed', ...(at.fr ? { fr: at.fr } : {}), line: deps.m.unexpected(text), next: seeStatus(deps.m, repo, true) });
+    if (next.say) {
+      const line = next.still ? deps.m.unexpectedStill(next.still, text) : deps.m.unexpected(text);
+      await notifyAll(ctx, repo, deps.channels, { event: 'failed', ...(at.fr ? { fr: at.fr } : {}), line, next: seeStatus(deps.m, repo, true), ...(next.still ? { since: next.still } : {}) });
     }
     throw error;
   }
 }
 
-/** Whether an unexpected end goes to the channels: autonomous, not when the start before ended the same way. */
-export function sayFailure(autonomous: boolean, before: Pick<LastFailure, 'message' | 'fr'> | undefined, now: Pick<LastFailure, 'message' | 'fr'>): boolean {
-  return !autonomous || before?.message !== now.message || before.fr !== now.fr;
+/** How often the same unexpected end is said again while it lasts: once a day. */
+const REMIND_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * What an unexpected end leaves in the run state, and whether it goes to the channels. Attended,
+ * always: a person started the run. Autonomous, launchd starts it again every few minutes: the
+ * same end (message and FR) is said once, then once a day while it lasts (`still` names since
+ * when), so a stalled daemon is neither noise nor forgotten (second Mac, 2026-12-05).
+ */
+export function failureRecord(
+  autonomous: boolean,
+  before: LastFailure | undefined,
+  now: Pick<LastFailure, 'message' | 'fr'>,
+  at: Date,
+): { readonly record: LastFailure; readonly say: boolean; readonly still?: string } {
+  const same = before !== undefined && before.message === now.message && before.fr === now.fr;
+  const since = same ? (before.since ?? before.at) : at.toISOString();
+  const said = same ? (before.said ?? before.at) : undefined;
+  // A date that cannot be read counts as never said: a reminder too many, never silence for good.
+  const saidAt = said === undefined ? Number.NaN : Date.parse(said);
+  const say = !autonomous || Number.isNaN(saidAt) || at.getTime() - saidAt >= REMIND_MS;
+  return {
+    record: { at: at.toISOString(), ...(now.fr ? { fr: now.fr } : {}), message: now.message, since, ...(say ? { said: at.toISOString() } : said ? { said } : {}) },
+    say,
+    ...(autonomous && same && say ? { still: since } : {}),
+  };
 }
 
 /** The FR the run is working on, for the notice of an unexpected error. */
