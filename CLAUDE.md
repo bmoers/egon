@@ -576,6 +576,10 @@ Autonomous operation, checked live on 2026-12-02 on the owner's Mac (macOS 15.7.
   the agent under launchd, the token from a file of the core, no login session, Keychain or
   `~/.claude`: answered in 2 s.
 - The core user installs the plugin (`claude plugin marketplace add`, `install`) without a login.
+- The second Mac's first autonomous FR (2026-12-06, v0.15.4 with Homebrew's git): the daemon
+  built FR 0002, opened and merged sandbox PR #59 as the app. An `egon host stop` that fell into
+  `finish` left the FR `running` without worktree and branch; the run finishes it again, and
+  doctor since sees it so.
 - `launchctl print-disabled system` runs without root and lists `"<label>" => enabled` or
   `=> disabled` (checked on the owner's Mac, 2026-12-06): `egon host stop` disables the
   project's daemon there, so it stays off after a restart, and doctor sees it as the person.

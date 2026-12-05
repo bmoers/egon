@@ -97,7 +97,9 @@ next step, and names what is left in its block "Your turn":
    `.claude/settings.json` and changes nothing else. `.claude/` belongs to a code owner: you
    merge it, egon never does.
 2. After the merge, `egon update` again, in each clone: it installs the pinned version. Until
-   then `egon run` refuses there and says so.
+   then `egon run` refuses there and says so. The daemon of an autonomous project needs nothing:
+   it sees the new pin at its next look, installs exactly that release and starts again with
+   it.
 
 After installing, the checkout follows `main` where that is safe, and an open pin PR for an
 older release is closed as superseded.

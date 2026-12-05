@@ -312,6 +312,14 @@ clones of its own and the core fetches from them. People's homes must be closed 
      heading (This Mac, Repository, GitHub, Channels, Sessions, Autonomous, Run state), one mark
      per check (✓ ! ✗, in colour on a terminal, not with NO_COLOR), wrapped at the terminal's
      width up to 100; the sessions as a table; `--json` unchanged;
+   - doctor no longer calls a merged FR whose finish was cut off an error (the second Mac:
+     `egon host stop` during finish left it `running` without worktree and branch, and
+     `egon host start` refused): post_merge green means the next run finishes it;
+   - the daemon follows the pin itself (Boris, 2026-12-06): once a person merged the pin PR, the
+     next look installs exactly that release as the core user, says so (Telegram names the
+     release) and ends, and launchd starts the new one; only from the repository the daemon's
+     marketplace came from, a new source stays a person's; no `egon host do update` any more, which
+     stays the way by hand when the install fails;
    - `egon host stop` and `start` (Boris, 2026-12-05), one project at a time, so several run on
      one Mac and the others run on: stop disables and boots out its daemon, which stays stopped
      after a restart too; start loads it again once doctor passes as the core user; install

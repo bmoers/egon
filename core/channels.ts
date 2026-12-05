@@ -9,7 +9,7 @@ import { appendEvent } from './runstate.ts';
 import { readFrState, updateFrState, type QuestionRecord, type Stage } from './state.ts';
 
 /** ADR-008 §2.3. */
-export type NoticeEvent = 'question' | 'stopped' | 'waiting_approval' | 'failed' | 'merged' | 'halted' | 'report' | 'info';
+export type NoticeEvent = 'question' | 'stopped' | 'waiting_approval' | 'failed' | 'merged' | 'halted' | 'report' | 'info' | 'updated';
 
 export interface Notice {
   readonly event: NoticeEvent;
@@ -26,6 +26,8 @@ export interface Notice {
   readonly link?: string;
   /** A reminder of the same failure: since when it lasts (a time, nothing more, may leave the machine). */
   readonly since?: string;
+  /** The release egon installed itself (updated): a tag, may leave the machine. */
+  readonly release?: string;
 }
 
 export interface AskedQuestion {

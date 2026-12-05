@@ -253,10 +253,22 @@ own directory under `.git/worktrees/`. Hence:
   terminal (ADR-008), in practice `telegram`; no local page, no macOS notifications; `run` opens
   no browser.
 - As built (Boris, 2026-12-03): with `operation: autonomous` the run always watches and never
-  ends on its own. A refusal (a halt, an FR on `Failed`, a pin the running version is not) and an
-  end are said once and looked at again every two minutes, instead of a new start and the same
-  notice every five minutes. `sudo egon host do resume` stops the daemon, resumes, and starts
-  it again.
+  ends on its own. A refusal (a halt, an FR on `Failed`) and an end are said once and looked at
+  again every two minutes, instead of a new start and the same notice every five minutes.
+  `sudo egon host do resume` stops the daemon, resumes, and starts it again.
+- The daemon follows the pin itself (Boris, 2026-12-06): when the base pins another release
+  than the one running, the run installs exactly that release in the core's clone, as the core
+  user (`claude plugin marketplace add <repo>@<tag>`, `plugin update`, as `egon update` does),
+  says so (Telegram: the release), and ends; launchd starts the new one. The decision stays a
+  person's: a code owner merged the pin PR that `egon update` opened, and the daemon never
+  installs a newer release than the pin nor opens a pin PR. It follows only a release of the
+  repository its marketplace was registered from (`known_marketplaces.json` of the core user);
+  a pin that names another repository, or none it can read, is a person's to install with
+  `egon host do update`. A pin back to an older release it follows, as a code owner's rollback.
+  No root: the shortcut in
+  `/var/egon/<project>/bin` is root's and stays. An install that fails is said and the run
+  waits; `egon host do update` is the way by hand. Before, a raised pin stopped the run until a
+  person ran `egon host do update`.
 
 ### 2.7 Binaries and the people's homes
 

@@ -176,6 +176,45 @@ export interface UpdateOptions {
   readonly appMissing?: boolean;
 }
 
+/**
+ * The daemon follows the pin itself (Boris, 2026-12-06; ADR-010): it installs exactly the
+ * release the base pins, in its own clone, as the core user; never a newer one and never a pin
+ * PR, which stay a person's (egon update, merged by a code owner). The run has fetched already.
+ * Returns what it did; nothing when that release runs already.
+ */
+export async function installPinned(ctx: Ctx, repo: Repo, profile: Profile, options: { configDir?: string } = {}): Promise<string[]> {
+  const base = `origin/${profile.base}`;
+  const text = (await readAtRef(ctx, repo, base, SETTINGS))?.toString('utf8');
+  const pin = text === undefined ? undefined : readPin(text);
+  if (text === undefined || !pin || !TAG.test(pin.ref)) throw new Failure(`${SETTINGS} on ${base} pins no egon release`);
+  const configDir = options.configDir ?? claudeConfigDir(ctx);
+  // Without a person, only another release of the source this daemon came from: a pin that names
+  // another repository is a person's to install (egon host do update), even merged by a code
+  // owner (the security review of this change).
+  const from = registeredSource(configDir);
+  if (!REPO_NAME.test(pin.repo)) throw new Failure(`the pin names '${pin.repo}', which is no GitHub repository owner/name`);
+  if (from === undefined || from.toLowerCase() !== pin.repo.toLowerCase()) {
+    throw new Failure(`the pin names ${pin.repo}, and this daemon came from ${from ?? 'no source it can read'}: a new source is installed by a person, egon host do update`);
+  }
+  const was = installedVersion(configDir, repo.main);
+  if (was === pin.ref.slice(1)) return [];
+  return (await install(ctx, repo, profile, pin, text, configDir, was)).lines;
+}
+
+/** A GitHub repository as owner/name, never something that reads as a flag. */
+const REPO_NAME = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._][A-Za-z0-9._-]*$/;
+
+/** The repository the marketplace egon was registered from on this machine, for this user. */
+export function registeredSource(configDir: string): string | undefined {
+  try {
+    const data = JSON.parse(readFileSync(join(configDir, 'plugins', 'known_marketplaces.json'), 'utf8')) as Record<string, { source?: { source?: string; repo?: unknown } }>;
+    const source = data[MARKETPLACE]?.source;
+    return source?.source === 'github' && typeof source.repo === 'string' ? source.repo : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** One step of egon update; returns what it did, line by line, for the person. */
 export async function update(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, options: UpdateOptions = {}): Promise<string[]> {
   const base = `origin/${profile.base}`;

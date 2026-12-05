@@ -27,7 +27,7 @@ import type { LookAgain, Sleep } from './look.ts';
 import type { Profile } from './profile.ts';
 import { queueView } from './queue.ts';
 import { fetchOrigin, loadBaseProfile, remoteFrBranches, type Repo } from './repo.ts';
-import { basePin, claudeConfigDir, runningRelease } from './steps/update.ts';
+import { basePin, claudeConfigDir, installPinned, runningRelease } from './steps/update.ts';
 import { changedLines, reviewLevel, reviewMode, securityReview, type ReviewMode } from './review-level.ts';
 import { prBody, readReview, reviewComment, saveReview } from './review-result.ts';
 import { catchUpMessage, dropRound, resolutionProblem, resolved, startMerge } from './steps/conflict.ts';
@@ -70,6 +70,11 @@ export interface RunDeps {
    * base pins another one. Undefined from a working tree, where a person develops egon.
    */
   readonly installedRelease?: string;
+  /**
+   * Autonomous, the daemon follows a raised pin itself (ADR-010, Boris 2026-12-06): it installs
+   * exactly that release in its clone and ends, and launchd starts the new one. Tests replace it.
+   */
+  readonly installPinned?: (profile: Profile) => Promise<string[]>;
 }
 
 const release = (version: string | undefined): { installedRelease?: string } => (version === undefined ? {} : { installedRelease: version });
@@ -78,13 +83,13 @@ const release = (version: string | undefined): { installedRelease?: string } => 
  * Why an installed release must not run (FR 0013): the base pins another version. A merged pin
  * PR changes what the base expects; this process is still the old code until egon update.
  */
-async function pinRefusal(ctx: Ctx, repo: Repo, base: string, deps: RunDeps): Promise<string | undefined> {
+async function pinRefusal(ctx: Ctx, repo: Repo, base: string, deps: RunDeps): Promise<{ message: string; pinned: string; running: string } | undefined> {
   const running = deps.installedRelease;
   if (running === undefined) return undefined;
   const pin = await basePin(ctx, repo, base);
   // A pin that is no release tag is egon update's to refuse; the run does not judge it.
   if (!pin || !/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(pin.ref) || pin.ref === `v${running}`) return undefined;
-  return deps.m.pinMismatch(base, pin.ref, `v${running}`);
+  return { message: deps.m.pinMismatch(base, pin.ref, `v${running}`), pinned: pin.ref, running: `v${running}` };
 }
 
 export function defaultDeps(ctx: Ctx, repo: Repo, channels: readonly Channel[], connect: RunDeps['connect'], m: Messages = MESSAGES.en): RunDeps {
@@ -105,6 +110,7 @@ export function defaultDeps(ctx: Ctx, repo: Repo, channels: readonly Channel[], 
     connect,
     readToken: async () => readClaudeToken(new Keychain(ctx.config.env), loadLocal(repo).settings, ctx.config.env['USER'] ?? ''),
     ...release(runningRelease(ctx.config.pluginRoot, claudeConfigDir(ctx))),
+    installPinned: (profile) => installPinned(ctx, repo, profile),
   };
 }
 
@@ -115,7 +121,8 @@ export type RunEnd =
   | 'failed'
   | 'base_red'
   | 'closed'
-  | 'refused';
+  | 'refused'
+  | 'updated';
 
 export interface RunResult {
   readonly end: RunEnd;
@@ -336,9 +343,27 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     const { profile: base, ref } = await loadBaseProfile(ctx, repo);
     // At the start and at every look while watching: a pin raised meanwhile ends the run.
     const pinned = await pinRefusal(ctx, repo, base.base, deps);
+    if (pinned && autonomous && deps.installPinned) {
+      // The daemon follows the pin itself: a person merged the pin PR, and this installs exactly
+      // that release, never a newer one. It ends then; launchd starts the new release.
+      try {
+        // Installed already, and still the old one runs: a restart would not change that, so it
+        // is no update but a fault to say once, never an end every few minutes.
+        if ((await deps.installPinned(base)).length === 0) throw new Failure(m.pinnedButOld(pinned.running));
+        const line = m.selfUpdated(pinned.pinned, pinned.running);
+        await notify({ event: 'updated', line, next: m.restartsWithIt, release: pinned.pinned });
+        return { end: 'updated', message: line };
+      } catch (error) {
+        const line = m.selfUpdateFailed(pinned.pinned, ((error as Error).message || String(error)).split('\n')[0] ?? '');
+        await notify({ event: 'failed', line, next: m.updateByHand });
+        const ended = await settle('refused', line);
+        if (ended) return ended;
+        continue;
+      }
+    }
     if (pinned) {
-      await notify({ event: 'failed', line: pinned, next: m.updateThenRun });
-      const ended = autonomous ? await settle('refused', pinned) : { end: 'refused' as const, message: pinned };
+      await notify({ event: 'failed', line: pinned.message, next: m.updateThenRun });
+      const ended = autonomous ? await settle('refused', pinned.message) : { end: 'refused' as const, message: pinned.message };
       if (ended) return ended;
       continue;
     }

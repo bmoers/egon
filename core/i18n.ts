@@ -26,6 +26,11 @@ export interface Messages {
   readonly nothingToDo: string;
   /** egon run as an installed release that the base does not pin (FR 0013). */
   readonly pinMismatch: (base: string, pinned: string, running: string) => string;
+  readonly selfUpdated: (to: string, from: string) => string;
+  readonly selfUpdateFailed: (to: string, error: string) => string;
+  readonly pinnedButOld: (running: string) => string;
+  readonly restartsWithIt: string;
+  readonly updateByHand: string;
   readonly updateThenRun: string;
   readonly seeStatus: string;
   readonly nothingToTake: string;
@@ -77,6 +82,8 @@ export interface Messages {
     readonly notice: (event: NoticeEvent, fr?: string, status?: string) => string | undefined;
     /** A reminder: the same failure since then (UTC). */
     readonly sameSince: (since: string) => string;
+    /** egon installed the pinned release itself (updated). */
+    readonly updated: (release: string) => string;
     readonly question: (fr: string, stage: string) => string;
     readonly howToAnswer: (deadline: string, withOptions: boolean) => string;
     readonly loose: string;
@@ -230,7 +237,7 @@ const PAGE_EN: PageMessages = {
   stepDone: ' (done)',
   stepCurrent: ' (current)',
   stepFailed: ' (failed)',
-  kind: { question: 'Question', waiting_approval: 'Needs approval', failed: 'Failed', merged: 'Merged', halted: 'Halted', stopped: 'Stopped', report: 'Report', info: 'Info' },
+  kind: { question: 'Question', waiting_approval: 'Needs approval', failed: 'Failed', merged: 'Merged', halted: 'Halted', stopped: 'Stopped', report: 'Report', info: 'Info', updated: 'Updated' },
   openQuestions: 'Open questions',
   openCount: (n) => `${n} open, soonest deadline first`,
   inProgress: 'In progress',
@@ -323,7 +330,7 @@ const PAGE_DE: PageMessages = {
   stepDone: ' (erledigt)',
   stepCurrent: ' (aktuell)',
   stepFailed: ' (fehlgeschlagen)',
-  kind: { question: 'Frage', waiting_approval: 'Braucht Freigabe', failed: 'Fehlgeschlagen', merged: 'Gemergt', halted: 'Angehalten', stopped: 'Gestoppt', report: 'Bericht', info: 'Info' },
+  kind: { question: 'Frage', waiting_approval: 'Braucht Freigabe', failed: 'Fehlgeschlagen', merged: 'Gemergt', halted: 'Angehalten', stopped: 'Gestoppt', report: 'Bericht', info: 'Info', updated: 'Aktualisiert' },
   openQuestions: 'Offene Fragen',
   openCount: (n) => `${n} offen, früheste Frist zuerst`,
   inProgress: 'In Arbeit',
@@ -413,6 +420,11 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     lockTakenOver: (h) => `took over the lock of a process that is gone: ${h}`,
     nothingToDo: 'nothing to do',
     pinMismatch: (b, p, r) => `${b} pins egon ${p}; this run is egon ${r}`,
+    selfUpdated: (to, from) => `egon follows the pin: installed ${to} (it ran ${from})`,
+    selfUpdateFailed: (to, error) => `the pin asks for egon ${to}, and installing it failed: ${error}`,
+    pinnedButOld: (running) => `it is installed already, but this run is still egon ${running}`,
+    restartsWithIt: 'the daemon starts again with it within a few minutes',
+    updateByHand: 'egon host do update tries it by hand; egon host do status shows the run',
     updateThenRun: 'egon update, then egon run',
     seeStatus: 'see egon status',
     nothingToTake: 'nothing to take',
@@ -454,6 +466,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     stillOpen: (t) => `still open: ${t}`,
     tg: {
       sameSince: (since) => `The same since ${since.slice(0, 16).replace('T', ' ')} UTC.`,
+      updated: (release) => `egon follows the pin and runs ${release} from now on.`,
       notice: (event, fr, status = 'egon status') => {
         const of = fr ? `FR ${fr}` : 'the run';
         switch (event) {
@@ -501,6 +514,11 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     lockTakenOver: (h) => `Lock eines beendeten Prozesses übernommen: ${h}`,
     nothingToDo: 'nichts zu tun',
     pinMismatch: (b, p, r) => `${b} pinnt egon ${p}; dieser Lauf ist egon ${r}`,
+    selfUpdated: (to, from) => `egon folgt dem Pin: ${to} installiert (lief ${from})`,
+    selfUpdateFailed: (to, error) => `der Pin verlangt egon ${to}, und die Installation schlug fehl: ${error}`,
+    pinnedButOld: (running) => `sie ist schon installiert, aber dieser Lauf ist noch egon ${running}`,
+    restartsWithIt: 'der Daemon startet in wenigen Minuten damit neu',
+    updateByHand: 'egon host do update versucht es von Hand; egon host do status zeigt den Lauf',
     updateThenRun: 'egon update, dann egon run',
     seeStatus: 'siehe egon status',
     nothingToTake: 'nichts zu nehmen',
@@ -542,6 +560,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     stillOpen: (t) => `noch offen: ${t}`,
     tg: {
       sameSince: (since) => `Gleich seit ${since.slice(0, 16).replace('T', ' ')} UTC.`,
+      updated: (release) => `egon folgt dem Pin und läuft ab jetzt mit ${release}.`,
       notice: (event, fr, status = 'egon status') => {
         const of = fr ? `FR ${fr}` : 'Der Lauf';
         switch (event) {

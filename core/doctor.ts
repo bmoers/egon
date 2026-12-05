@@ -542,6 +542,10 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     for (const s of states.filter((x) => IN_PROGRESS.includes(x.status))) {
       const trouble = await worktreeTrouble(ctx, r, s);
       if (!trouble) continue;
+      if (trouble.finishing) {
+        add({ area: 'run state', level: 'ok', detail: `FR ${s.id} (${s.status})${trouble.detail}` });
+        continue;
+      }
       troubled += 1;
       add({ area: 'run state', level: 'error', detail: `FR ${s.id} (${s.status})${trouble.detail}`, fix: trouble.fix });
     }
@@ -630,6 +634,11 @@ interface WorktreeTrouble {
   readonly clear?: boolean;
   /** Why --fix cannot repair it. */
   readonly why?: string;
+  /**
+   * Merged and post_merge green: finish had begun and was cut off (egon host stop, second Mac,
+   * 2026-12-06). Its worktree and branches going is finish's own work; the next run ends it.
+   */
+  readonly finishing?: true;
 }
 
 /** Whether an FR in progress has its worktree on fr/<id>, and if not, whether --fix can help. */
@@ -649,6 +658,11 @@ async function worktreeTrouble(ctx: Ctx, repo: Repo, state: FrState): Promise<Wo
       const why = `${path} is no worktree of git, but holds files: ${stray.slice(0, 10).join(', ')}`;
       return { detail: `: ${why}`, fix: 'move the files away, then egon doctor --fix', why };
     }
+  }
+  // finish removes the worktree first, then the branches: cut off anywhere in between, the next
+  // run ends it, whatever branch is left (never a worktree recreated for a merged FR).
+  if (state.postMerged?.ok === true) {
+    return { detail: ` is merged and post_merge is green; its worktree is gone already, as finish removes it: the next run finishes it`, fix: '', finishing: true };
   }
   const local = await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: repo.main });
   const remote = !local && (await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`], { cwd: repo.main }));
@@ -676,7 +690,8 @@ export async function repairRunState(ctx: Ctx, repo: Repo): Promise<string[]> {
   const lines: string[] = [];
   for (const s of frStates(repo).filter((x) => IN_PROGRESS.includes(x.status))) {
     const trouble = await worktreeTrouble(ctx, repo, s);
-    if (!trouble) continue;
+    // Merged and cut off in finish: nothing to repair, the next run ends it.
+    if (!trouble || trouble.finishing) continue;
     if (!trouble.from) {
       lines.push(`not fixed: FR ${s.id}: ${trouble.why ?? trouble.detail}`);
       continue;
