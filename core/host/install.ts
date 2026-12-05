@@ -4,7 +4,7 @@
 // of this checkout, origin on GitHub), the core's egon.local.md, the plugin at the pin, the
 // sudoers rule and the LaunchDaemon. It copies no secret: it names the command for each, and it
 // loads the daemon only once the core's doctor passes.
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, type Stats } from 'node:fs';
 import { join } from 'node:path';
 import { hostProject } from '../agent.ts';
 import type { Ctx } from '../context.ts';
@@ -246,6 +246,35 @@ export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Prom
     });
   }
 
+  // sudo's own files (§2.5): install adds its rule among them and checks all of them with
+  // visudo -c, which refuses one that is not 0440 or not root's (second Mac, 2026-12-05:
+  // Colima's file, 0644, stopped install with visudo's words alone). Readable without root.
+  for (const path of sudoersFiles(sys)) {
+    const st = lstatOrNone(path);
+    // Gone between the listing and the look (a package rewriting its file): nothing to say.
+    if (!st) continue;
+    const mode = (st.mode & 0o7777).toString(8).padStart(4, '0');
+    if (unsafeSudoers(sys, st)) {
+      const why = !st.isFile() ? 'not a plain file' : st.uid !== sys.rootUid ? 'not owned by root' : `mode ${mode}: others can write it`;
+      need(path, `${why}, so whoever can change it could give themselves sudo; egon does not touch it`, `look at it (sudo cat ${path}); if it is right: sudo chown root:wheel ${path} && sudo chmod 0440 ${path}`);
+    } else if ((st.mode & 0o777) !== 0o440) {
+      fixes.push({
+        what: path,
+        why: `visudo -c refuses its mode ${mode}; sudo wants 0440`,
+        fix: `sudo chmod 0440 ${path}`,
+        does: `chmod 0440 ${path}, a file of root's that no one else may write`,
+        byInstall: 'install --yes sets it to 0440 itself',
+        apply: async () => {
+          // Looked at again as root, right before: never a file that changed meanwhile.
+          const now = lstatOrNone(path);
+          if (!now) return;
+          if (unsafeSudoers(sys, now)) throw new Failure(`${path} changed since install looked at it; egon does not touch it`);
+          chmodSync(path, 0o440);
+        },
+      });
+    }
+  }
+
   // What the core's settings are made from: the person's, set up attended first.
   const mine = loadLocal(repo).settings;
   if (!mine.app) need('app_id and app_key', 'autonomous operation acts as the GitHub App (ADR-006)', 'set it up attended first; /egon:setup guides through it');
@@ -256,6 +285,33 @@ export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Prom
   const pin: Pin | undefined = settings ? readPin(settings.toString('utf8')) : undefined;
   if (!pin) need(SETTINGS, `origin/${base} pins no release of egon`, 'pin one first (README, Installation)');
   return { missing, fixes, repoName, base, mine, ...(pin ? { pin } : {}) };
+}
+
+/** The files sudo reads from its folder: includedir skips names with a dot or ending in ~. */
+function sudoersFiles(sys: HostSystem): string[] {
+  let names: string[];
+  try {
+    names = readdirSync(sys.sudoersDir);
+  } catch {
+    // No folder, or one nobody but root may list: visudo -c before the rule still sees it.
+    return [];
+  }
+  return names.filter((n) => !n.includes('.') && !n.endsWith('~')).sort().map((n) => join(sys.sudoersDir, n));
+}
+
+/** What lstat says of a path, or undefined when it is gone. */
+function lstatOrNone(path: string): Stats | undefined {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+/** A sudoers file egon never touches: not a plain file, not root's, or writable by others. */
+function unsafeSudoers(sys: HostSystem, st: Stats): boolean {
+  return !st.isFile() || st.uid !== sys.rootUid || (st.mode & 0o022) !== 0;
 }
 
 /** Whether `home` is the person's: the same folder as /Users/<person>, whatever its case. */
@@ -412,6 +468,11 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
       what: `${p.sudoers}: ${p.coreUser} may run anything as ${p.agentUser}, nothing else`,
       state: 'make',
       apply: async () => {
+        // sudo's own files first: what fails without egon's rule gets none added to it.
+        const before = await sys.runner('visudo', ['-c'], { env: { PATH: sys.path } });
+        if (before.code !== 0) {
+          throw new Failure(`sudo's own files fail visudo -c before egon adds its rule, so it adds none: ${(before.stderr || before.stdout).trim()}. Fix the file named there (sudo visudo -c names it again)`);
+        }
         // A name with a dot is one sudo's includedir skips: nothing half-written is ever read.
         const tmp = join(sys.sudoersDir, `.egon-${p.project}.check`);
         await writeSafely(sys, tmp, rule, 0o440, 'root:wheel');
@@ -424,7 +485,7 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
         const all = await sys.runner('visudo', ['-c'], { env: { PATH: sys.path } });
         if (all.code !== 0) {
           rmSync(p.sudoers, { force: true });
-          throw new Failure(`visudo -c failed with ${p.sudoers}; removed it again: ${all.stderr.trim()}`);
+          throw new Failure(`visudo -c failed once egon's rule was added (it passed alone, and the rest before it); removed it again: ${(all.stderr || all.stdout).trim()}`);
         }
       },
     });
