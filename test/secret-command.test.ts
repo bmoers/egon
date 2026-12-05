@@ -259,3 +259,13 @@ test('Keychain.write: a locked keychain says how to unlock it', async () => {
   const keychain = new Keychain({}, fakeRunner(async () => result('security: SecKeychainItemCreateFromContent (<default>): User interaction is not allowed.\nadd-generic-password: returned -25308\n')).runner);
   await assert.rejects(keychain.write('egon-claude-token', 'bo', CLAUDE), /^Failure: keychain item egon-claude-token cannot be stored: the login keychain is locked, and this terminal cannot ask to unlock it \(as over SSH\): security unlock-keychain unlocks it/);
 });
+
+test('Keychain.describe: the account and the day an item was stored, never its value; undefined without one', async () => {
+  const out = 'keychain: "/Users/mini/Library/Keychains/login.keychain-db"\nclass: "genp"\nattributes:\n    "acct"<blob>="mini"\n    "cdat"<timedate>=0x32303236313230353138333432335A00  "20261205183423Z\\000"\n    "svce"<blob>="egon-claude-token"\n';
+  const { runner, calls } = fakeRunner(async () => result(out));
+  assert.deepEqual(await new Keychain({}, runner).describe('egon-claude-token', 'mini'), { account: 'mini', stored: '2026-12-05' });
+  assert.deepEqual(calls[0]?.args, ['find-generic-password', '-s', 'egon-claude-token', '-a', 'mini'], 'no -w: the value is never read');
+  assert.equal(await new Keychain({}, fakeRunner(async () => result('', 44)).runner).describe('egon-github-app-key'), undefined);
+  assert.equal(await new Keychain({}, fakeRunner(async () => result('something else\n')).runner).describe('egon-github-app-key'), undefined);
+  await assert.rejects(new Keychain({}, fakeRunner(async () => result('', 51, 'odd')).runner).describe('x'), /cannot be looked up \(exit 51\): odd/);
+});
