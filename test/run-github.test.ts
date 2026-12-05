@@ -1,7 +1,13 @@
 // The run against GitHub's own verdict (ruleset, code owners) and against unexpected errors.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { main } from '../core/cli.ts';
+import { sayFailure } from '../core/run.ts';
+import { readLastFailure } from '../core/runstate.ts';
 import { readFrState } from '../core/state.ts';
+import { testCtx } from './helpers/ctx.ts';
 import { makeWorld, REVIEW_CLEAN } from './helpers/run-world.ts';
 
 const merges = (w: Awaited<ReturnType<typeof makeWorld>>) => w.fake.calls.filter((c) => c.args[0] === 'pr' && c.args[1] === 'merge').length;
@@ -99,6 +105,39 @@ for (const s of STEPS) {
     assert.match(failed.at(-1)?.line ?? '', /injected failure/);
   });
 }
+
+test('an unexpected end is kept, egon status shows it until a run gets past it; autonomous, the same one is said once', async (t) => {
+  const w = await makeWorld(t);
+  w.fake.failOn = (a) => a[3] === 'POST' && /git\/refs$/.test(a[4] ?? '');
+  for (let i = 0; i < 2; i += 1) await w.run().catch(() => undefined);
+  // Attended, a person started each run: each says it.
+  assert.equal(w.channel.notices.filter((n) => n.event === 'failed').length, 2);
+  // Autonomous, launchd starts it again every few minutes: the same end once, a new one again.
+  const same = { fr: '0001', message: 'git clone …: dubious ownership' };
+  assert.equal(sayFailure(true, same, same), false);
+  assert.equal(sayFailure(true, undefined, same), true);
+  assert.equal(sayFailure(true, same, { ...same, message: 'something else' }), true);
+  assert.equal(sayFailure(true, same, { message: same.message }), true, 'another FR, or none');
+  assert.equal(sayFailure(false, same, same), true);
+  const last = readLastFailure(w.r);
+  assert.equal(last?.fr, '0001');
+  assert.match(last?.message ?? '', /injected failure/);
+  const ctx = testCtx({ cwd: w.repo.work, env: w.repo.env });
+  await main(['status'], ctx);
+  assert.match(ctx.captured.stdout.join('\n'), /^last run ended at .* \(FR 0001\) on an unexpected error: .*injected failure/m);
+
+  // A file that cannot be read is said; status still shows the rest.
+  writeFileSync(join(w.r.stateDir, 'last-failure.json'), '{ cut off');
+  const broken = testCtx({ cwd: w.repo.work, env: w.repo.env });
+  await main(['status'], broken);
+  assert.match(broken.captured.stdout.join('\n'), /^last failure: the last failure in .* cannot be read/m);
+  assert.match(broken.captured.stdout.join('\n'), /^halt: none$/m);
+
+  // A run that gets past it ends on its own: the last failure is over.
+  w.fake.failOn = undefined;
+  await w.run();
+  assert.equal(readLastFailure(w.r), undefined);
+});
 
 const CODE_OWNERS = (dismiss: boolean) => [{ type: 'pull_request', parameters: { require_code_owner_review: true, dismiss_stale_reviews_on_push: dismiss } }];
 
