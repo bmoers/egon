@@ -172,6 +172,28 @@ export function operationOf(repo: Pick<Repo, 'main'>): LocalSettings['operation'
   }
 }
 
+/**
+ * The text of the local settings with these top-level scalars set, line by line: a key that is
+ * there gets the value in its own line, its comment kept; one the template has commented out
+ * (`# key: …`) is put back in that line; any other goes before the closing ---. Everything else
+ * stays as it is, byte for byte (the yaml package would lay out the whole file anew). Callers
+ * parse the result before they write it.
+ */
+export function withTopLevel(text: string, values: Readonly<Record<string, string>>): string {
+  splitFrontmatter(text, LOCAL_PATH);
+  const lines = text.split('\n');
+  let close = lines.indexOf('---', 1);
+  const find = (re: RegExp) => lines.findIndex((l, i) => i > 0 && i < close && re.test(l));
+  for (const [key, value] of Object.entries(values)) {
+    const set = new RegExp(`^${key}:( *)[^#]*?( +#.*)?$`);
+    const off = new RegExp(`^# ?${key}:( *)[^#]*?( +#.*)?$`);
+    const [re, at] = find(set) !== -1 ? [set, find(set)] : [off, find(off)];
+    if (at === -1) lines.splice(close++, 0, `${key}: ${value}`);
+    else lines[at] = (lines[at] ?? '').replace(re, (_all, space: string, comment: string | undefined) => `${key}:${space === '' ? ' ' : space}${value}${comment ?? ''}`);
+  }
+  return lines.join('\n');
+}
+
 /** Reads the file of the main checkout; defaults when there is none. */
 export function loadLocal(repo: Pick<Repo, 'main'>): LoadedLocal {
   const path = join(repo.main, LOCAL_PATH);
@@ -214,7 +236,7 @@ export function effectivePermissionMode(profile: Profile, local: LocalSettings):
 export async function readClaudeToken(keychain: Keychain, local: LocalSettings, account: string): Promise<string> {
   if (!local.claudeToken) {
     throw new UsageError(
-      `sessions need the long-lived Claude token: make one with claude setup-token and store it with egon secret claude-token, both in your own terminal; it names what goes into ${LOCAL_PATH} (/egon:setup guides through it)`,
+      `sessions need the long-lived Claude token: make one with claude setup-token and store it with egon secret claude-token, both in your own terminal; it notes the token in ${LOCAL_PATH} (/egon:setup guides through it)`,
     );
   }
   const token = await readSecret(local.claudeToken.source, keychain, CLAUDE_TOKEN_SERVICE, account);

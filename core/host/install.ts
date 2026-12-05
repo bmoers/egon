@@ -250,7 +250,7 @@ export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Prom
   const mine = loadLocal(repo).settings;
   if (!mine.app) need('app_id and app_key', 'autonomous operation acts as the GitHub App (ADR-006)', 'set it up attended first; /egon:setup guides through it');
   if (!mine.telegram?.userId) need('channels.telegram', 'autonomous operation needs Telegram (ADR-010 §2.6)', 'egon telegram link, then user_id in .claude/egon.local.md');
-  if (!mine.claudeToken) need('claude_token', 'no long-lived token in .claude/egon.local.md', 'claude setup-token in your own terminal, then claude_token in .claude/egon.local.md; /egon:setup guides through it');
+  if (!mine.claudeToken) need('claude_token', 'no long-lived token in .claude/egon.local.md', 'claude setup-token, then egon secret claude-token, in your own terminal; it notes the token in .claude/egon.local.md');
   const base = await baseOf(ctx, repo);
   const settings = await readAtRef(ctx, repo, `origin/${base}`, SETTINGS);
   const pin: Pin | undefined = settings ? readPin(settings.toString('utf8')) : undefined;

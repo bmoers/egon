@@ -16,41 +16,65 @@ out a fix only after the person said yes to exactly it.
 
 Every step that is the person's (a command in their own terminal, a click in the browser, a
 message in Telegram) stands apart from the rest, so that it is never unclear how it goes on
-(Boris, 2026-12-05). egon's commands print such steps as a block "Your turn"; pass its steps on
-as they are. Your own messages use one form for it, **always in English**, whatever language you
-speak with the person otherwise:
+(Boris, 2026-12-05). egon's commands and `install.sh` print such steps as a block "Your turn";
+your messages use the same block, so that it looks the same wherever it comes from, and it is
+**always in English**, whatever language you speak with the person otherwise:
 
 - At the top of a message, one line on where the setup stands, for example
   `**Setup:** gh ✓ · GitHub App ✓ · **open:** Claude token, Telegram`.
-- At the end of the message, with nothing after it, one block:
+- At the end of the message, with nothing after it, one block in a code block tagged `text`,
+  in egon's form. Claude Code's terminal shows a code block's lines as they are, but a command
+  in a Markdown list loses its indent there and reads as a line of the text above it: on the
+  second Mac the person did not see `claude setup-token` as a command (2026-12-05; checked
+  with Claude Code 2.1.337). So no Markdown in the block, no list, no bold, no backticks; they
+  would show as they are:
 
-  ````markdown
-  ### ▶ Your turn: in your own terminal, in `/Users/me/Apps/project`
+  ````text
+  ── Your turn ───────────────────────────────────────────────────────────
 
-  Not with `!` in Claude Code: a hidden prompt there stores nothing.
+  In your own terminal, in /Users/me/Apps/project; not with ! in Claude
+  Code, where a hidden prompt stores nothing:
 
-  1. **Make a Claude token.** It opens the browser; at the end the terminal shows the token,
-     which begins with `sk-ant-`. Copy it.
-     ```bash
-     claude setup-token
-     ```
-  2. **Store it.** It asks once and hidden: paste, press Enter; nothing shows while you paste.
-     ```bash
-     egon secret claude-token
-     ```
+    1  Make a Claude token. It opens the browser; at the end the terminal
+       shows the token, which begins with sk-ant-. Copy it.
 
-  **Then:** say "done" here, and I check it with egon doctor.
+         claude setup-token
+
+    2  Store it. It asks once and hidden: paste, press Enter; nothing
+       shows while you paste.
+
+         egon secret claude-token
+
+  Then say "done" here, and I check it with egon doctor.
+
+  ────────────────────────────────────────────────────────────────────────
   ````
 
-- The heading says where: in your own terminal and in which folder, in your browser, in
-  Telegram. Number the steps. Each says in bold what it is for, then what the person will see:
-  a browser that opens, a password prompt, a hidden paste, a file that downloads. Each command
-  goes in a code block of its own, tagged `bash`, exactly as it is to be run: no `$`, no
-  comment, nothing left to fill in that you know. A step in the browser gives the page as a
-  link and names every field and button by its label.
-- One block per message. After the person's "done" (in any words), check with doctor, mark the
-  step ✓ in the status line, and only then give the next block.
-- `egon` in a block is the shortcut. Before the person has it, write the full path
+- The form: a rule `── Your turn ` filled up with `─` to 72 columns; one sentence on where,
+  ending with a colon: in your own terminal and in which folder, in your browser, in Telegram.
+  Then the steps, numbered `  1  `, their text wrapped at 72 columns under an indent of five.
+  Each says what it is for, then what the person will see: a browser that opens, a password
+  prompt, a hidden paste, a file that downloads. Every command, line for a file or URL to open
+  stands alone on its line under an indent of seven, never wrapped, exactly as it is to be run:
+  no `$`, no comment, nothing left to fill in that you know. A step in the browser names every
+  field and button by its label, in quotes. A single step has no number, its text an indent of
+  two, its commands of six. A blank line between all parts. The line "Then …" says how it goes
+  on; a rule of 72 `─` closes the block.
+- A block that an egon command printed goes into your message as it is, with your "Then …"
+  line before its closing rule: Claude Code folds a command's output, so the person sees it
+  only in your message.
+- A question goes through `AskUserQuestion`, never as text in a message with a block: a yes
+  to a fix you would make, a choice between ways. Several fixes found together can be one call,
+  one question each. Ask before the block that depends on the answer.
+- One block per message, for one thing in one place. Steps elsewhere or for something else
+  (delete the key file, make the bot) go into a block of their own, after the person's "done".
+  Where two places belong together, such as making the bot in Telegram and then storing its
+  token in the terminal, the where line names both in their order, and each step begins with
+  where it happens.
+- After the person's "done" (in any words), check with doctor, mark the step ✓ in the status
+  line, and only then give the next block.
+- `egon` in a block is the shortcut. Offer it (doctor's `shortcut`) before the first block that
+  names `egon`; until the person has it on their PATH, write the full path
   `${CLAUDE_PLUGIN_ROOT}/bin/egon` instead.
 
 ## Attended or autonomous
@@ -73,7 +97,15 @@ Ask first how egon is to run for this repository on this Mac:
    `${CLAUDE_PLUGIN_ROOT}/bin/egon doctor --autonomous --json`. Summarize the findings: errors
    first, then warnings, each with its fix.
 2. Go through the findings one by one. For each, say what it is for, show the exact command
-   or change, ask, and act only on a yes:
+   or change, ask with `AskUserQuestion`, and act only on a yes:
+   - **The login keychain,** when doctor reports `keychain`: over SSH it stays locked, and
+     nothing may ask to unlock it, so nothing can be stored there or read from it. An unlock
+     holds only in the SSH login it ran in, and doctor here sees this session's. Its block
+     comes first, before the GitHub App's key, the Claude token and the bot token, which all go
+     into it: the person ends Claude Code (`/exit`), runs `security unlock-keychain` in that
+     terminal (it asks for their login password; nothing shows while they type), and starts it
+     again there with `claude --continue`. A terminal of their own over SSH needs its own
+     unlock; `egon secret` says so there before it asks for a token.
    - **Install a tool:** take the command doctor gives in `fix` (`brew install gh`,
      `brew install terminal-notifier`) and run it after the yes. For Node, ask first how the
      person manages versions (mise, nvm, fnm, asdf, Homebrew) and use that tool's command for
@@ -98,7 +130,9 @@ Ask first how egon is to run for this repository on this Mac:
      `.git/info/exclude` of the repository (the path doctor names), never to `.gitignore`.
    - **Local settings:** create `.claude/egon.local.md` from
      `${CLAUDE_PLUGIN_ROOT}/templates/egon.local.md`; ask for the language the person
-     wants to be addressed in and whether the local page should run (`channels.local`).
+     wants to be addressed in and whether the local page should run (`channels.local`). Leave
+     the two lines of the Claude token as the template has them, commented out:
+     `egon secret claude-token` notes them (step 3).
    - **Profile** (`.claude/egon.md`): the person decides every setting; nothing stays on a
      default they have not seen. `${CLAUDE_PLUGIN_ROOT}/templates/egon.md` names every
      setting with a one-line comment and its default. Go through it in groups, one group at a
@@ -196,21 +230,21 @@ Ask first how egon is to run for this repository on this Mac:
        private, no webhook, the permissions) and lies under the organization when an
        organization owns the repository (so the app belongs to the organization, not to a
        person), else under the person's account. Open it with `open` after a yes. Then a block
-       "Your turn: in your browser": 1. **Create the app:** "Create GitHub App" at the bottom of
-       the form; note the App ID the app's page shows. 2. **Make this Mac's key:** "Credentials",
-       then "Key pairs", "New key"; a `.pem` file downloads. 3. **Install the app on this
-       repository only:** "Install App", "Install" next to the account, "Only select
+       "Your turn" in your browser, three steps: create the app with "Create GitHub App" at the
+       bottom of the form, and note the App ID the app's page shows; make this Mac's key under
+       "Credentials", then "Key pairs", "New key" (a `.pem` file downloads); install the app on
+       this repository only: "Install App", "Install" next to the account, "Only select
        repositories", this repository under "Select repositories", "Install".
-     - **An app already:** a block "Your turn: in your browser": 1. **Make this Mac's key:**
-       Settings, "Developer settings", "GitHub Apps", "Edit" next to the app (for an
+     - **An app already:** a block "Your turn" in your browser, two steps: make this Mac's key
+       under Settings, "Developer settings", "GitHub Apps", "Edit" next to the app (for an
        organization's app, the organization's settings), then "Credentials", "Key pairs", "New
-       key"; a `.pem` file downloads. Note the App ID the app's page shows. 2. **Install it here
-       too, if it is not:** Settings, "Applications", "Installed GitHub Apps", "Configure" next
+       key" (a `.pem` file downloads), and note the App ID the app's page shows; install it here
+       too, if it is not: Settings, "Applications", "Installed GitHub Apps", "Configure" next
        to the app; under "Repository access", "Only select repositories", add this repository
        under "Select repositories", "Save".
 
      Then write `app_id: "<App ID>"` and `app_key: keychain` into `.claude/egon.local.md` (after
-     a yes), and give a block "Your turn: in your own terminal" with
+     a yes), and give a block "Your turn" in their own terminal with
      `egon app-key import <path of the .pem>` (usually in `~/Downloads`). It stores the key in
      the Keychain, proves it against GitHub, names the app and asks whether to delete the file.
      Never open, read or copy the key file yourself. Afterwards doctor shows the key's
@@ -220,7 +254,7 @@ Ask first how egon is to run for this repository on this Mac:
      always for the autonomous way: one bot per repository and machine, because Telegram lets
      only one process poll a bot. An autonomous project takes the bot of this checkout; while
      its daemon runs, nobody runs `egon run` in this checkout (doctor warns). A block "Your
-     turn: in Telegram": **Make the bot** with @BotFather, `/newbot`, a name and a username
+     turn" in Telegram: make the bot with @BotFather, `/newbot`, a name and a username
      ending in `bot`; BotFather answers with the token. Then the person stores it in their own
      terminal with `egon secret telegram-token` (step 3): it checks the token with Telegram,
      names the bot and ends with its own block, which says to send the bot `/start`. Then run
@@ -238,14 +272,15 @@ Ask first how egon is to run for this repository on this Mac:
      context.
 3. These steps are the person's own, in their own terminal, because they need a login or a
    hidden prompt (in Claude Code, `!` is not interactive, and a hidden prompt there stores an
-   empty value). Give each as a block "Your turn: in your own terminal, in <this checkout>",
+   empty value). Give each as a block "Your turn" in their own terminal, in this checkout,
    as shown above, and wait until the person says they are done:
    - `gh auth login`, when doctor says gh is not logged in: it asks a few questions; GitHub.com,
      HTTPS, and the browser for the login are the usual answers.
    - The Claude token: `claude setup-token`, then `egon secret claude-token`. The second asks
-     once and hidden for the token, checks its form, stores it and ends with the lines for
-     `.claude/egon.local.md` (`claude_token: keychain`, `claude_token_created`); write them
-     after a yes.
+     once and hidden for the token, checks its form, stores it, and notes
+     `claude_token: keychain` and `claude_token_created` in `.claude/egon.local.md` itself;
+     nothing for you to write. Only where it cannot change the file safely does it end with the
+     two lines in a block; then write them after a yes.
    - With Telegram, the bot token from @BotFather: `egon secret telegram-token`. It stores the
      token for this repository and checks it with Telegram.
 4. Run doctor again until it reports no error. Then offer

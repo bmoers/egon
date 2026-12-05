@@ -78,6 +78,16 @@ main() {
     tag="v$tag"
   fi
 
+  # Over SSH the login keychain stays locked, and nothing may ask to unlock it: egon secret and
+  # egon app-key import could not store there (two Macs, 2026-12-05). `security` ends with 36,
+  # errSecInteractionNotAllowed; then the block unlocks it before Claude Code starts.
+  locked=''
+  if command -v security >/dev/null 2>&1; then
+    rc=0
+    security show-keychain-info >/dev/null 2>&1 || rc=$?
+    if [ "$rc" -eq 36 ]; then locked=1; fi
+  fi
+
   # What is left is the person's: the block "Your turn", as egon's commands print it.
   say "Homebrew, node, gh and Claude Code are there, and gh is logged in."
   say ''
@@ -100,6 +110,15 @@ main() {
   say '       claude plugin install egon@egon --scope project'
   say ''
   n=$((n + 1))
+  if [ -n "$locked" ]; then
+    say "  $n  Unlock the login keychain: over SSH it stays locked, and egon keeps"
+    say '     your secrets there. It asks for your login password; nothing shows'
+    say '     while you type:'
+    say ''
+    say '       security unlock-keychain'
+    say ''
+    n=$((n + 1))
+  fi
   say "  $n  Start Claude Code there and trust the folder:"
   say ''
   say '       claude'

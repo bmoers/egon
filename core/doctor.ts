@@ -199,6 +199,24 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     });
   });
 
+  // The login keychain, where the person's secrets are or go (egon secret, egon app-key import).
+  // Over SSH it stays locked, and nothing may ask to unlock it: nothing in it can be read or
+  // stored. An unlock holds only in the SSH login it ran in: Claude Code, started in another,
+  // still found it locked (second Mac, 2026-12-05). Settings with every secret in a file need none.
+  if (local?.claudeToken?.source.kind !== 'file' || local.app?.key.kind === 'keychain' || local.telegram?.token.kind === 'keychain') {
+    await guard('keychain', async () => {
+      const state = await (options.keychain ?? new Keychain(ctx.config.env)).state();
+      if (state === 'locked') {
+        add({
+          area: 'keychain',
+          level: 'error',
+          detail: 'the login keychain is locked, and this terminal cannot ask to unlock it (as over SSH): nothing in it can be read or stored',
+          fix: 'security unlock-keychain in the terminal egon runs in; it asks for your login password. Every SSH login keeps its own: for Claude Code, /exit, unlock, then claude --continue',
+        });
+      } else if (state === 'open') add({ area: 'keychain', level: 'ok', detail: 'the login keychain is open' });
+    });
+  }
+
   if (local?.operation === 'autonomous') {
     const l = local;
     // The agent user (ADR-010 §2.5): sudo without a password, its work folder, and no secret of
@@ -260,7 +278,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
         area: 'claude token',
         level: 'error',
         detail: 'no long-lived token; sessions do not start without it',
-        fix: `in your own terminal: claude setup-token, then egon secret claude-token; it asks for the token, hidden, and names what goes into ${LOCAL_PATH}`,
+        fix: `in your own terminal: claude setup-token, then egon secret claude-token; it asks for the token, hidden, and notes it in ${LOCAL_PATH}`,
       });
       return;
     }
@@ -268,7 +286,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     const expiry = tokenExpiry(local, ctx.now());
     add(
       expiry?.warning
-        ? { area: 'claude token', level: Date.parse(expiry.expires.toISOString()) < ctx.now().getTime() ? 'error' : 'warn', detail: expiry.warning, fix: 'in your own terminal: claude setup-token, then egon secret claude-token; it names the new claude_token_created' }
+        ? { area: 'claude token', level: Date.parse(expiry.expires.toISOString()) < ctx.now().getTime() ? 'error' : 'warn', detail: expiry.warning, fix: 'in your own terminal: claude setup-token, then egon secret claude-token; it notes the new claude_token_created' }
         : { area: 'claude token', level: 'ok', detail: `${describeSecret(local.claudeToken.source)} (not shown), valid until ${expiry?.expires.toISOString().slice(0, 10) ?? '?'}` },
     );
   });

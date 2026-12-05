@@ -3,17 +3,19 @@
 // The person's way to put a token into the Keychain (Boris, 2026-12-05). It asks once and hidden,
 // says what it got (how many characters, never the value), checks the token before it stores it
 // (its form; a bot token also with Telegram's getMe), stores it through `security -i` on stdin,
-// never as an argument, and reads it back. It ends with what is left: the lines for
-// .claude/egon.local.md, or /start in Telegram. A person runs it in their own terminal; the
-// setup skill only names it, and no model sees the token. `security add-generic-password -w`,
-// which it replaces, asks twice, shows nothing and says nothing when it worked.
-import { readFileSync } from 'node:fs';
+// never as an argument, and reads it back. The Claude token it notes in .claude/egon.local.md
+// itself; it ends with what is left, such as /start in Telegram. A person runs it in their own
+// terminal; the setup skill only names it, and no model sees the token.
+// `security add-generic-password -w`, which it replaces, asks twice, shows nothing and says
+// nothing when it worked.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';
 import { EXIT, Refused, UsageError } from '../errors.ts';
 import { originRepoName } from '../github/client.ts';
-import { CLAUDE_TOKEN_SERVICE, loadLocal, LOCAL_PATH, TELEGRAM_TOKEN_SERVICE } from '../local.ts';
-import { locateRepo } from '../repo.ts';
+import { CLAUDE_TOKEN_SERVICE, loadLocal, LOCAL_PATH, parseLocal, TELEGRAM_TOKEN_SERVICE, withTopLevel, type LocalSettings } from '../local.ts';
+import { locateRepo, type Repo } from '../repo.ts';
 import { BotApi, telegramAccount } from '../telegram.ts';
 import { yourTurn, type TurnStep } from '../text.ts';
 import { Keychain } from '../wrap/keychain.ts';
@@ -83,7 +85,8 @@ export function secretCommand(deps: SecretDeps = { keychainOf: (env) => new Keyc
     writes: true,
     async run(ctx, args) {
       const { positionals } = parse('secret', args, {}, { min: 1, max: 1 });
-      const name = positionals[0] as Name;
+      // The settings write claude_token with an underscore: take that spelling too (second Mac, 2026-12-05).
+      const name = (positionals[0] ?? '').replace(/_/g, '-') as Name;
       if (!NAMES.includes(name)) throw new UsageError("egon secret takes claude-token or telegram-token; the app's key: egon app-key import <file>");
       const repo = await locateRepo(ctx);
       const local = loadLocal(repo).settings;
@@ -94,12 +97,26 @@ export function secretCommand(deps: SecretDeps = { keychainOf: (env) => new Keyc
         throw new UsageError(`${LOCAL_PATH}: ${key} names the file ${source.path}; put the token there (chmod 600, in a folder with chmod 700), and egon doctor checks it`);
       }
 
+      const keychain = deps.keychainOf(ctx.config.env);
+      // Over SSH the login keychain stays locked and nothing may ask to unlock it: say so before
+      // the token is pasted, not after (second Mac, 2026-12-05).
+      if ((await keychain.state()) === 'locked') {
+        ctx.out.print(
+          ['The login keychain is locked, and this terminal cannot ask to unlock it (as over SSH); nothing asked, nothing stored.', ...yourTurn({
+            where: 'In this terminal:',
+            steps: [
+              { say: 'Unlock the login keychain. It asks for your login password; nothing shows while you type.', copy: ['security unlock-keychain'] },
+              { say: 'Then store the token:', copy: [`egon secret ${name}`] },
+            ],
+          })].join('\n'),
+        );
+        return EXIT.refused;
+      }
       const value = (await deps.readValue(PROMPTS[name])).trim();
       if (value === '') throw new UsageError('nothing was pasted; nothing stored');
       ctx.out.print(`Got ${value.length} characters (not shown).`);
-      const keychain = deps.keychainOf(ctx.config.env);
       const steps: TurnStep[] = [];
-      let where: string;
+      let where = '';
 
       if (name === 'claude-token') {
         if (!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(value)) throw new UsageError('that is no token from claude setup-token (one word, it begins with sk-ant-); nothing stored');
@@ -108,10 +125,14 @@ export function secretCommand(deps: SecretDeps = { keychainOf: (env) => new Keyc
         await store(keychain, CLAUDE_TOKEN_SERVICE, account, value);
         ctx.out.print(`Stored the Claude token in the Keychain (${CLAUDE_TOKEN_SERVICE}, account ${account}).`);
         const today = ctx.now().toISOString().slice(0, 10);
-        const lines = [...(local.claudeToken?.source.kind === 'keychain' ? [] : ['claude_token: keychain']), ...(local.claudeToken?.created === today ? [] : [`claude_token_created: "${today}"`])];
-        where = `In ${LOCAL_PATH}; /egon:setup does it after a yes:`;
-        if (lines.length === 2) steps.push({ say: 'Note that the token is in the Keychain and when it was made, so egon warns before it expires:', copy: lines });
-        else if (lines.length === 1) steps.push({ say: lines[0]?.startsWith('claude_token_created') ? 'Note when the token was made, so egon warns before it expires:' : 'Note that the token is in the Keychain:', copy: lines });
+        const noted = `claude_token: keychain, claude_token_created: ${today}`;
+        const result = noteClaudeToken(repo, local, today);
+        if (result === 'same') ctx.out.print(`${LOCAL_PATH} says so already: ${noted}.`);
+        else if (result === 'noted') ctx.out.print(`Noted in ${LOCAL_PATH}: ${noted}, so egon warns before the token expires.`);
+        else {
+          where = `In ${LOCAL_PATH}; egon could not change it safely, so by hand:`;
+          steps.push({ say: 'Note that the token is in the Keychain and when it was made, so egon warns before it expires:', copy: ['claude_token: keychain', `claude_token_created: "${today}"`] });
+        }
       } else {
         if (!/^[0-9]{5,}:[A-Za-z0-9_-]{30,}$/.test(value)) throw new UsageError('that is no bot token from @BotFather (digits, a colon, then letters); nothing stored');
         let bot: string;
@@ -129,10 +150,36 @@ export function secretCommand(deps: SecretDeps = { keychainOf: (env) => new Keyc
           steps.push({ say: `Open https://t.me/${bot} and send /start to the bot.` }, { say: 'Then see who sent it, to confirm your user ID:', copy: ['egon telegram link'] });
         }
       }
-      ctx.out.print(steps.length > 0 ? yourTurn({ where, steps }).join('\n') : 'egon doctor checks it.');
+      ctx.out.print(steps.length > 0 ? yourTurn({ where, steps }).join('\n') : 'Nothing left to do here. egon doctor checks it; in /egon:setup, say done.');
       return EXIT.ok;
     },
   };
+}
+
+/**
+ * Notes in the local settings that the Claude token is in the Keychain and when it was made: the
+ * person ran the command, and the file is this machine's, never in git (Boris, 2026-12-05; a
+ * block that asked them to copy the two lines there was unclear). Line by line, so comments and
+ * the rest stay; written only when the result parses, says so, and changes nothing else.
+ */
+function noteClaudeToken(repo: Pick<Repo, 'main'>, local: LocalSettings, today: string): 'same' | 'noted' | 'by hand' {
+  if (local.claudeToken?.source.kind === 'keychain' && local.claudeToken.created === today) return 'same';
+  const path = join(repo.main, LOCAL_PATH);
+  const before = existsSync(path) ? readFileSync(path, 'utf8') : '---\n---\n';
+  let after: string;
+  let settings: LocalSettings;
+  try {
+    after = withTopLevel(before, { claude_token: 'keychain', claude_token_created: today });
+    settings = parseLocal(after);
+  } catch {
+    return 'by hand';
+  }
+  if (after === before) return 'same';
+  const rest = (s: LocalSettings) => JSON.stringify({ ...s, claudeToken: undefined });
+  if (settings.claudeToken?.source.kind !== 'keychain' || settings.claudeToken.created !== today || rest(settings) !== rest(local)) return 'by hand';
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, after);
+  return 'noted';
 }
 
 /** Stores the value and reads it back: what is in the Keychain is what was given. */
