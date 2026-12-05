@@ -300,7 +300,7 @@ Ask first how egon is to run for this repository on this Mac:
 
 Everything here that needs root is the person's, in their own terminal: you never run `sudo`
 and no `egon host` command but `egon host list` (ADR-010 §2.2). The shortcut `egon` runs
-`egon host install`, `absent`, `do` and `secret` through sudo by itself, with Homebrew's `node`
+`egon host install`, `absent`, `stop`, `start`, `do` and `secret` through sudo by itself, with Homebrew's `node`
 first; sudo asks for the person's password. It needs the current shortcut: where doctor names an
 older copy, `egon update` renews it, or you copy it after a yes (step 1 above). `install` ends
 with its block "Your turn": give its steps to the person as they are, in your block, which names
@@ -342,8 +342,10 @@ this checkout as the folder.
    once they are on the base in `ready/`; the questions and notices come over Telegram; nobody
    runs `egon run` in this checkout while the daemon runs. In their own terminal,
    `egon host do status` shows the run, `egon host do watch` follows its sessions (Ctrl-C ends
-   it), `egon host do resume` lifts a halt, `egon host do update` installs a new pin, and
-   `egon host absent` takes the project away again.
+   it), `egon host do resume` lifts a halt, `egon host do update` installs a new pin,
+   `egon host stop` stops it (it stays stopped after a restart too) and `egon host start` starts
+   it again, and `egon host absent` takes the project away again. Each acts on this project
+   alone; the other projects of the Mac run on.
 
 ## Never
 

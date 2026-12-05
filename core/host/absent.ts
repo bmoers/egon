@@ -7,7 +7,7 @@ import { join, relative, resolve } from 'node:path';
 import type { Ctx } from '../context.ts';
 import { Failure } from '../errors.ts';
 import type { InstallItem } from './install.ts';
-import { loaded, markedAccounts, sh, shRun, type HostSystem, type Project } from './system.ts';
+import { loaded, markedAccounts, sh, shRun, stopped, type HostSystem, type Project } from './system.ts';
 
 export interface AbsentPlan {
   readonly items: InstallItem[];
@@ -25,6 +25,9 @@ export async function absentPlan(ctx: Ctx, sys: HostSystem, p: Project): Promise
   const has = (name: string) => accounts.some((m) => m.name === name);
 
   if (await loaded(sys, p)) items.push({ what: `the daemon ${p.label}`, state: 'make', apply: async () => void (await sh(sys, 'launchctl', ['bootout', `system/${p.label}`])) });
+  // launchd keeps a stop (egon host stop) by its label, beyond the plist: a project of the same
+  // name later would start stopped.
+  if (await stopped(sys, p)) items.push({ what: `the stop of ${p.label} in launchd`, state: 'make', apply: async () => void (await sh(sys, 'launchctl', ['enable', `system/${p.label}`])) });
   for (const file of [p.plist, p.sudoers]) {
     if (marked(file, p.repoName)) items.push({ what: file, state: 'make', apply: async () => rmSync(file, { force: true }) });
     else if (existsSync(file)) items.push({ what: file, state: 'refuse', why: `it carries no marker of ${p.repoName}; egon leaves it` });

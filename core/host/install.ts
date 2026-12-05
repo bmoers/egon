@@ -15,6 +15,7 @@ import { parseProfile, PROFILE_PATH } from '../profile.ts';
 import { readAtRef, type Repo } from '../repo.ts';
 import { installedVersion, readPin, type Pin } from '../steps/update.ts';
 import { yourTurn } from '../text.ts';
+import type { RunResult } from '../wrap/proc.ts';
 import {
   accounts,
   chown,
@@ -27,6 +28,7 @@ import {
   openHomes,
   project,
   sh,
+  stopped,
   EGON_HOST,
   writeSafely,
   type HostSystem,
@@ -322,6 +324,16 @@ function unsafeSudoers(sys: HostSystem, st: Stats): boolean {
   return !st.isFile() || st.uid !== sys.rootUid || (st.mode & 0o022) !== 0;
 }
 
+/** egon doctor as the project's core user, in its repository: only a project it passes runs. */
+export function coreDoctor(ctx: Ctx, sys: HostSystem, p: Project): Promise<RunResult> {
+  return sys.runner(join(p.root, 'bin', 'egon'), ['doctor'], {
+    cwd: p.repo,
+    env: { PATH: sys.path, HOME: p.coreHome, DISABLE_AUTOUPDATER: '1' },
+    timeoutMs: 600_000,
+    asUser: { user: p.coreUser, sudo: ctx.config.bins.sudo },
+  });
+}
+
 /** Whether `home` is the person's: the same folder as /Users/<person>, whatever its case. */
 function isHomeOf(sys: HostSystem, home: string, person: string): boolean {
   if (person === '' || person === 'root') return false;
@@ -570,13 +582,13 @@ export async function applyInstall(ctx: Ctx, sys: HostSystem, plan: InstallPlan)
     );
     return { lines, ok: true };
   }
+  // A daemon a person stopped stays stopped: egon host start loads it, after the same doctor.
+  if (await stopped(sys, p)) {
+    lines.push(`keep: ${p.label} is stopped (${EGON_HOST} stop); ${EGON_HOST} start ${p.project} starts it`);
+    return { lines, ok: true };
+  }
   // The core's doctor, as the core: only a project it passes runs.
-  const doctor = await sys.runner(join(p.root, 'bin', 'egon'), ['doctor'], {
-    cwd: p.repo,
-    env: { PATH: sys.path, HOME: p.coreHome, DISABLE_AUTOUPDATER: '1' },
-    timeoutMs: 600_000,
-    asUser: { user: p.coreUser, sudo: ctx.config.bins.sudo },
-  });
+  const doctor = await coreDoctor(ctx, sys, p);
   if (doctor.code !== 0) {
     lines.push(`egon doctor as ${p.coreUser} found errors; the daemon is not loaded:`, ...[doctor.stdout.trim(), doctor.stderr.trim()].filter((l) => l !== ''));
     lines.push(...yourTurn({ where: inCheckout(plan), steps: [{ say: 'Fix what egon doctor found above, then run install again; it loads the daemon once doctor passes:', copy: [installAgain(plan)] }] }));
