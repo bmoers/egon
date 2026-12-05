@@ -1,7 +1,7 @@
 // Run-level state under <git common dir>/egon/: the lock (one egon per repository,
 // ADR-002 §2.3), the halt of the queue after stop condition 9 (ADR-005 §2.2), and the event
 // log. The halt is one of the four values only the run state holds (ADR-001 §2).
-import { appendFileSync, closeSync, openSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, openSync, readFileSync, readSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { Failure, Refused } from './errors.ts';
@@ -106,6 +106,36 @@ export function readHalt(repo: Repo): Halt | undefined {
 export function setHalt(repo: Repo, halt: Halt): void {
   ensureStateDir(repo);
   writeAtomic(join(repo.stateDir, 'halt.json'), `${JSON.stringify(halt, null, 2)}\n`, stateModes(repo).file);
+}
+
+/**
+ * The last time a run ended on an unexpected error. Autonomous, launchd starts the run again a
+ * few minutes later, and it may end the same way: the error is said once and kept here, where
+ * egon status shows it (second Mac, 2026-12-05: "Failed" every five minutes, and status said
+ * nothing). Gone once a run gets as far as watching again.
+ */
+export interface LastFailure {
+  readonly at: string;
+  readonly fr?: string;
+  readonly message: string;
+}
+
+export function readLastFailure(repo: Repo): LastFailure | undefined {
+  try {
+    return JSON.parse(readFileSync(join(repo.stateDir, 'last-failure.json'), 'utf8')) as LastFailure;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw new Failure(`the last failure in ${repo.stateDir} cannot be read: ${(error as Error).message}`);
+  }
+}
+
+export function setLastFailure(repo: Repo, failure: LastFailure): void {
+  ensureStateDir(repo);
+  writeAtomic(join(repo.stateDir, 'last-failure.json'), `${JSON.stringify(failure, null, 2)}\n`, stateModes(repo).file);
+}
+
+export function clearLastFailure(repo: Repo): void {
+  rmSync(join(repo.stateDir, 'last-failure.json'), { force: true });
 }
 
 /** Lifts the halt; only `egon resume`, called by a person, does this. */

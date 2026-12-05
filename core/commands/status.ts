@@ -9,7 +9,7 @@ import type { Command } from '../cli.ts';
 import { EXIT } from '../errors.ts';
 import { locateRepo } from '../repo.ts';
 import { frStates } from '../run.ts';
-import { processAlive, readHalt, readLock, readWatch } from '../runstate.ts';
+import { processAlive, readHalt, readLastFailure, readLock, readWatch, type LastFailure } from '../runstate.ts';
 import type { FrState } from '../state.ts';
 
 function frLines(s: FrState): string[] {
@@ -33,6 +33,13 @@ export const status: Command = {
     const repo = await locateRepo(ctx);
     const lock = readLock(repo);
     const halt = readHalt(repo);
+    // Only for a person to read: a file that cannot be read is said, never the end of status.
+    let lastFailure: LastFailure | string | undefined;
+    try {
+      lastFailure = readLastFailure(repo);
+    } catch (error) {
+      lastFailure = (error as Error).message;
+    }
     const base = readBaseVerify(repo);
     // A lock whose process is gone (killed, or a version before 0.1.3 stopped with Ctrl-C) holds
     // nothing: the next run takes it over. Its watch file is left over too: not watching.
@@ -46,6 +53,7 @@ export const status: Command = {
     const lines = [
       `lock: ${lock ? `'${lock.command}', pid ${lock.pid}, since ${lock.since}${alive ? '' : '; that process is gone, the next run takes the lock over'}` : 'free'}`,
       `halt: ${halt ? `since ${halt.at}: ${halt.reason} (egon resume)` : 'none'}`,
+      ...(typeof lastFailure === 'string' ? [`last failure: ${lastFailure}`] : lastFailure ? [`last run ended at ${lastFailure.at}${lastFailure.fr ? ` (FR ${lastFailure.fr})` : ''} on an unexpected error: ${lastFailure.message}`] : []),
       ...(halt?.rerun?.length ? [`  next: fix the cause, re-run the failed jobs (${halt.rerun.join('; ')}), then egon resume`] : []),
       ...(watch ? [`watching since ${watch.since}: ${watch.message}; next look ${watch.next}`] : []),
       `verify on the base: ${base ? `${base.sha.slice(0, 7)} ${base.ok ? 'green' : `red (${base.ended}), ${base.log}`}` : 'not run yet'}`,
