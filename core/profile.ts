@@ -53,7 +53,11 @@ const KEY_TREE: KeyTree = {
   identity: null,
   language: null,
   permission_mode: null,
-  sessions: { ...Object.fromEntries(ROLES.map((role) => [role, leaves(['model', 'effort'])])), build_allowed: leaves(['model', 'effort']) },
+  sessions: {
+    ...Object.fromEntries(ROLES.map((role) => [role, leaves(['model', 'effort'])])),
+    build_allowed: leaves(['model', 'effort']),
+    build_allowed_by_agent: leaves(['model', 'effort']),
+  },
   limits: leaves(['fix_rounds', 'session_minutes', 'command_minutes', 'ci_minutes', 'post_merge_minutes', 'answer_hours']),
   review: leaves(['code_review', 'low_max', 'medium_max']),
 };
@@ -125,12 +129,26 @@ export interface Profile {
   readonly language: string;
   readonly permissionMode: PermissionMode;
   readonly sessions: Readonly<Record<Role, RoleSettings>> & {
-    readonly buildAllowed: { readonly model: readonly string[]; readonly effort: readonly Effort[] };
+    /** What an FR of a person may choose with `build`; a list with values limits it, none leaves it open. */
+    readonly buildAllowed: BuildLimit;
+    /** The same for an FR egon writes (ADR-009): its own lists, each by default build_allowed's. */
+    readonly buildAllowedByAgent: BuildLimit;
   };
   readonly limits: Limits;
   readonly review: ReviewSettings;
   /** The text after the frontmatter: project instructions for the sessions. */
   readonly instructions: string;
+}
+
+/** What an FR may choose for its build: a list per kind, or none for no limit. */
+export interface BuildLimit {
+  readonly model?: readonly string[];
+  readonly effort?: readonly Effort[];
+}
+
+/** The limit for an FR of this origin (ADR-003, ADR-009). */
+export function buildLimitOf(profile: Profile, origin: 'owner' | 'agent'): BuildLimit {
+  return origin === 'agent' ? profile.sessions.buildAllowedByAgent : profile.sessions.buildAllowed;
 }
 
 export const DEFAULT_SESSIONS: Readonly<Record<Role, RoleSettings>> = {
@@ -295,17 +313,22 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
     if (!MODEL_NAME.test(model)) f.problem(`sessions.${role}.model`, 'is not a model name');
     return { model, effort: f.oneOf(raw['effort'], `sessions.${role}.effort`, EFFORTS, fallback.effort) };
   };
-  const allowed = f.map(rawSessions['build_allowed'], 'sessions.build_allowed', keysUnder('sessions.build_allowed'));
-  const allowedModels = f.stringList(allowed['model'], 'sessions.build_allowed.model');
-  for (const model of allowedModels) {
-    if (!MODEL_NAME.test(model)) f.problem('sessions.build_allowed.model', `'${model}' is not a model name`);
-  }
-  const allowedEfforts = f.stringList(allowed['effort'], 'sessions.build_allowed.effort');
-  for (const effort of allowedEfforts) {
-    if (!(EFFORTS as readonly string[]).includes(effort)) {
-      f.problem('sessions.build_allowed.effort', `'${effort}' is not one of ${EFFORTS.join(', ')}`);
+  // A list with values limits what an FR may choose with `build`; absent, empty or [], it leaves
+  // the choice open (Boris, 2026-12-05: a limit nobody set must not keep an FR from running;
+  // to fix the choice, list exactly the default). FRs egon writes have a limit of their own,
+  // by default the same.
+  const limitOf = (key: 'build_allowed' | 'build_allowed_by_agent'): BuildLimit => {
+    const raw = f.map(rawSessions[key], `sessions.${key}`, keysUnder(`sessions.${key}`));
+    const models = f.stringList(raw['model'], `sessions.${key}.model`);
+    for (const model of models) if (!MODEL_NAME.test(model)) f.problem(`sessions.${key}.model`, `'${model}' is not a model name`);
+    const efforts = f.stringList(raw['effort'], `sessions.${key}.effort`);
+    for (const effort of efforts) {
+      if (!(EFFORTS as readonly string[]).includes(effort)) f.problem(`sessions.${key}.effort`, `'${effort}' is not one of ${EFFORTS.join(', ')}`);
     }
-  }
+    return { ...(models.length > 0 ? { model: models } : {}), ...(efforts.length > 0 ? { effort: efforts as Effort[] } : {}) };
+  };
+  const buildAllowed = limitOf('build_allowed');
+  const byAgent = limitOf('build_allowed_by_agent');
 
   const rawLimits = f.map(top['limits'], 'limits', keysUnder('limits'));
   const limits: Limits = {
@@ -342,7 +365,8 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
       pick: roleSettings('pick'),
       build: roleSettings('build'),
       review: roleSettings('review'),
-      buildAllowed: { model: allowedModels, effort: allowedEfforts as Effort[] },
+      buildAllowed,
+      buildAllowedByAgent: { ...(buildAllowed.model || byAgent.model ? { model: byAgent.model ?? buildAllowed.model } : {}), ...(buildAllowed.effort || byAgent.effort ? { effort: byAgent.effort ?? buildAllowed.effort } : {}) },
     },
     limits,
     review,

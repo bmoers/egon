@@ -233,7 +233,10 @@ The core, the three sessions, the channels `local` and `telegram`, `identity: us
   it save against the full review (3 to 4 USD per round on egon.works)?
 - Evaluate the metrics of the first FRs (cost, review findings); adjust limits and stop
   conditions.
-- **ADR-009, FRs written by the agent**, and the command `report`.
+- **ADR-009, FRs written by the agent**, and the command `report`. Decided already (Boris,
+  2026-12-05, ADR-003): such an FR chooses its build's model and effort too, within
+  `sessions.build_allowed_by_agent`, by default `build_allowed`'s; the session that writes it
+  judges what fits, as `/egon:new` does.
 - Draft FR 0001 of the local page, built by egon on egon itself. First egon needs its own setup
   in this repository: `/egon:setup` for the profile, the pin and the app.
 
@@ -298,6 +301,17 @@ clones of its own and the core fetches from them. People's homes must be closed 
      `.claude/egon.local.md` itself, line by line, comments kept (Boris, 2026-12-05: the block
      that asked the person to copy them there was unclear); the template has both lines
      commented out, no placeholder date;
+   - an FR chooses its build's model and effort (ADR-003, changed 2026-12-05): `/egon:new`
+     asks for both, separately, recommending what the FR needs, and writes `build`; only a
+     `sessions.build_allowed` list with values limits it (it was: nothing allowed without one);
+     FRs egon writes choose within `build_allowed_by_agent`, by default the same (for
+     ADR-009); `egon doctor` shows which role and which FR in `ready/` runs with what, and
+     why; `egon run` names a refused FR while it takes others;
+   - `egon doctor` reads (Boris, 2026-12-05: 25 lines of ok with an error between them, lines
+     of 250 characters): what needs attention first, with its fix; then every group under a
+     heading (This Mac, Repository, GitHub, Channels, Sessions, Autonomous, Run state), one mark
+     per check (✓ ! ✗, in colour on a terminal, not with NO_COLOR), wrapped at the terminal's
+     width up to 100; the sessions as a table; `--json` unchanged;
    - `egon secret claude_token` and `telegram_token`, as the settings spell them, work too;
    - a bot that may join groups (`can_join_groups` from `getMe`, Bot API 10.5): doctor warns,
      `egon secret telegram-token` names `/setjoingroups` in BotFather, and so does the skill;

@@ -7,6 +7,7 @@
 // progress, the git exclude entries), under the run's lock and never inside a session, then
 // checks as without it. --autonomous adds what `sudo egon host install` needs and where this
 // repository's autonomous project on this Mac stands, without sudo (ADR-010).
+import { basename } from 'node:path';
 import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';
 import { doctor as check, formatChecks, repairRunState } from '../doctor.ts';
@@ -34,8 +35,11 @@ export const doctor: Command = {
       ctx.out.print(JSON.stringify(repairs ? { repairs, checks } : checks, null, 2));
     } else {
       // The core's doctor in an autonomous project leaves the next step to egon host install, which ran it.
-      const turn = await locateRepo(ctx).then((repo) => operationOf(repo) !== 'autonomous', () => true);
-      ctx.out.print([...(repairs ? [repairs.length > 0 ? repairs.join('\n') : 'Nothing to repair.', ''] : []), formatChecks(checks, { turn })].join('\n'));
+      const repo = await locateRepo(ctx).catch(() => undefined);
+      const turn = repo === undefined || operationOf(repo) !== 'autonomous';
+      const columns = ctx.out.columns;
+      const options = { turn, ...(repo ? { title: basename(repo.main) } : {}), ...(columns ? { width: columns, color: ctx.config.env['NO_COLOR'] === undefined } : {}) };
+      ctx.out.print([...(repairs ? [repairs.length > 0 ? repairs.join('\n') : 'Nothing to repair.', ''] : []), formatChecks(checks, options)].join('\n'));
     }
     return checks.some((c) => c.level === 'error') ? EXIT.refused : EXIT.ok;
   },

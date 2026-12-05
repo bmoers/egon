@@ -6,6 +6,7 @@ depends_on: []
 touches:
   - <a folder/ or a file the change may touch>
 new_dependencies: []
+# build: { model: opus, effort: high }   # the build session's model and effort; /egon:new asks for both; without it, sessions.build of the profile
 ---
 
 ## Goal

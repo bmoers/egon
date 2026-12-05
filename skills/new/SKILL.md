@@ -43,6 +43,17 @@ know".
    `new_dependencies`; stop conditions beyond the general ones, where the build session must ask
    instead of guessing; the owner checklist, what a person does by hand before or after the
    merge, or "None." (an FR with a checklist is merged by a person, with `merge: auto` too).
+5. **The build session:** the model, then the effort, as two questions of their own with
+   `AskUserQuestion`, each with your recommendation first and why. Recommend what this FR needs,
+   not the profile's default (`sessions.build`, for an FR without `build`): how far the change
+   reaches (`touches`, the number of requirements), what it risks (security, contracts, data,
+   migrations), and how much the build session must decide itself rather than follow. A
+   change of a few lines in one place is `sonnet` with `low` or `medium`; an ordinary feature
+   with its tests `sonnet` with `high`, or `opus` with `medium`; a change that reaches far, is
+   risky or leaves much to decide `opus` with `high`. Where the profile limits the choice
+   (`sessions.build_allowed`, a list with values), offer only what it allows; without a limit,
+   any model the person names (an alias or a full model name) and any of `low`, `medium`,
+   `high`, `xhigh`, `max`. The FR is built with exactly these (ADR-003).
 
 A later round may move an earlier answer: say so and settle it again.
 
@@ -69,7 +80,8 @@ person could defend each requirement to someone who was not here. Then:
 
 1. Run `${CLAUDE_PLUGIN_ROOT}/bin/egon id` for the ID.
 2. Write `<paths.features>/draft/<id>-<title-in-kebab-case>.md` (with `areas`, in
-   `draft/<area>/`) from the template, the text in the profile's `language`. Put the decisions
+   `draft/<area>/`) from the template, the text in the profile's `language`, with the answers
+   of round 5 as `build: { model: <model>, effort: <effort> }` in the frontmatter. Put the decisions
    worth keeping (alternatives weighed, defaults accepted, what was split off) in
    `## Review record`; `egon ready` removes it.
 3. Run `${CLAUDE_PLUGIN_ROOT}/bin/egon validate <path>` and fix until it reports no problem. A
@@ -84,7 +96,7 @@ long, the FR is probably too big: split it.
 
 - Write into `ready/`: that is `/egon:ready`, through a pull request.
 - Set `origin: agent` (FRs written by egon are ADR-009), or a `build` model or effort outside
-  `sessions.build_allowed`.
+  a limit `sessions.build_allowed` sets.
 - Name the agent configuration in `touches` (`.claude/`, `CLAUDE.md`, `AGENTS.md`, `.mcp.json`):
   only a human changes it, and egon refuses such an FR.
 - Put a secret, a token or a credential into an FR.
