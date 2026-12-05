@@ -698,6 +698,22 @@ test('watch: a halt still ends the run; --once and watch: false end where watchi
   assert.equal(slept, 0, 'watch: false in egon.local.md: no wait');
 });
 
+test('an FR egon refuses is named once while it takes the others, not only when nothing is left', async (t) => {
+  const w = await makeWorld(t, {
+    frs: {
+      'docs/features/ready/0001-a-small-feature.md': frText(),
+      'docs/features/ready/0002-a-page.md': frText({ id: '0002', frontmatter: 'design:\n  - "a page like the others"' }),
+    },
+  });
+  const r = await w.run();
+  assert.equal(r.end, 'idle');
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+  // First, before 0001 is taken; then, with nothing left, in the idle line as before.
+  assert.deepEqual(w.channel.notices[0], { event: 'info', line: 'not taken: 0002 (design FRs follow ADR-007, which is not built before Phase 4)', next: 'fix the FR and merge the fix; egon validate shows why' });
+  assert.deepEqual(w.channel.events(), ['info', 'merged', 'info']);
+  assert.match(w.channel.notices.at(-1)?.line ?? '', /^nothing to take; not taken: 0002/);
+});
+
 test('an FR in ready/ that egon does not take is named with why, not hidden behind nothing to take', async (t) => {
   const w = await makeWorld(t, { frs: { 'docs/features/ready/0002-a-page.md': frText({ id: '0002', frontmatter: 'design:\n  - "a page like the others"' }) } });
   const r = await w.run();

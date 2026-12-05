@@ -21,7 +21,10 @@ test('an empty profile gets the defaults of ADR-003', () => {
   assert.equal(p.language, 'en');
   assert.equal(p.permissionMode, 'auto');
   assert.deepEqual(p.sessions.build, DEFAULT_SESSIONS.build);
-  assert.deepEqual(p.sessions.buildAllowed, { model: [], effort: [] });
+  // No build_allowed: no limit on what an FR chooses with build (Boris, 2026-12-05).
+  assert.deepEqual(p.sessions.buildAllowed, {});
+  assert.deepEqual(p.sessions.buildAllowedByAgent, {});
+  assert.deepEqual(parseProfile(profileText('sessions:\n  build_allowed:\n    model: []\n')).sessions.buildAllowed, {}, '[] limits nothing either');
   assert.deepEqual(p.limits, {
     fixRounds: 2,
     sessionMinutes: 120,

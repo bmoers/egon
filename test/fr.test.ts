@@ -194,14 +194,30 @@ test('draft/ may still have its review record', () => {
   assert.deepEqual(problemsOf(frText({ append: '\n## Review record\n\nx\n' }), 'docs/features/draft/0001-x.md'), []);
 });
 
-test('build: only values from build_allowed, never for origin: agent', () => {
+test('build: only values from build_allowed; an FR egon writes within its own limit', () => {
   assert.deepEqual(problemsOf(frText({ frontmatter: 'build: { model: fable, effort: xhigh }' })), []);
   only(problemsOf(frText({ frontmatter: 'build: { model: opus }' })), /build\.model 'opus' is not in sessions\.build_allowed\.model/);
   only(problemsOf(frText({ frontmatter: 'build: { effort: max }' })), /build\.effort 'max' is not in/);
   only(problemsOf(frText({ frontmatter: 'build: { effort: huge }' })), /build\.effort must be one of/);
-  const agent = frText({ rawFrontmatter: 'id: "0001"\ntitle: x\norigin: agent\ncaused_by: "0002"\ndepends_on: []\ntouches: [a]\nnew_dependencies: {}\nbuild: { effort: xhigh }' });
-  const problems = problemsOf(agent, 'docs/features/draft/0001-x.md');
-  only(problems, /origin: agent may not choose model or effort/);
+  // egon's own FR (ADR-009) may choose too, within build_allowed_by_agent, by default build_allowed's.
+  const agent = (build: string) => frText({ rawFrontmatter: `id: "0001"\ntitle: x\norigin: agent\ncaused_by: "0002"\ndepends_on: []\ntouches: [a]\nnew_dependencies: {}\nbuild: ${build}` });
+  assert.deepEqual(problemsOf(agent('{ effort: xhigh }'), 'docs/features/draft/0001-x.md'), []);
+  only(problemsOf(agent('{ effort: max }'), 'docs/features/draft/0001-x.md'), /build\.effort 'max' is not in sessions\.build_allowed_by_agent\.effort of the profile \(or build_allowed's, where it has none\)/);
+});
+
+test("build: without a list with values an FR chooses freely; egon's own FRs have a limit of their own", () => {
+  const fr = read(frText({ frontmatter: 'build: { model: opus, effort: max }' })).fr;
+  assert.ok(fr);
+  for (const text of ['commands:\n  verify: "true"', 'sessions:\n  build_allowed:\n    model: []\n    effort: []', 'sessions:\n  build_allowed:\n    model:\n    effort:']) {
+    assert.deepEqual(checkFr(fr, parseProfile(profileText(text))), [], text);
+  }
+  // A team keeps egon narrower than people: its own list, the rest from build_allowed.
+  const team = parseProfile(profileText('sessions:\n  build_allowed:\n    model: [sonnet, opus]\n    effort: [medium, high, max]\n  build_allowed_by_agent:\n    model: [sonnet]'));
+  assert.deepEqual(team.sessions.buildAllowedByAgent, { model: ['sonnet'], effort: ['medium', 'high', 'max'] });
+  assert.deepEqual(checkFr(fr, team), []);
+  const agent = read(frText({ rawFrontmatter: 'id: "0001"\ntitle: x\norigin: agent\ncaused_by: "0002"\ndepends_on: []\ntouches: [a]\nnew_dependencies: {}\nbuild: { model: opus, effort: max }' }), 'docs/features/draft/0001-x.md').fr;
+  assert.ok(agent);
+  assert.deepEqual(checkFr(agent, team).map((p) => p.replace(/^[^:]*: /, '')), ["build.model 'opus' is not in sessions.build_allowed_by_agent.model of the profile (or build_allowed's, where it has none)"]);
 });
 
 test('design FRs are not taken before Phase 4', () => {
