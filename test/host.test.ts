@@ -15,7 +15,7 @@ import { parseLocal } from '../core/local.ts';
 import { yourTurn } from '../core/text.ts';
 import type { HostSystem } from '../core/host/system.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
-import type { RunOptions } from '../core/wrap/proc.ts';
+import type { RunOptions, RunResult } from '../core/wrap/proc.ts';
 import { fakeRunner, result, tempDir, testCtx } from './helpers/ctx.ts';
 import { profileText } from './helpers/fr.ts';
 import { makeRepo } from './helpers/repo.ts';
@@ -60,6 +60,8 @@ class FakeMac {
   marketplace = '';
   /** claude plugin update that leaves the version as it was. */
   updateStale = false;
+  /** What visudo -c says of all of sudo's files; fine when unset. */
+  visudoAll: RunResult | undefined;
 
   readonly coreHomeOf: (user: string) => string | undefined;
 
@@ -125,6 +127,7 @@ class FakeMac {
       writeFileSync(join(options.cwd ?? '', '.claude', 'settings.json'), '{"enabledPlugins":{}}\n');
       return result();
     }
+    if (command === 'visudo' && args[0] === '-c' && this.visudoAll) return this.visudoAll;
     // chown, visudo, plutil, dscacheutil, dseditgroup, pkill: recorded, fine.
     return result();
   };
@@ -155,7 +158,7 @@ async function world(t: TestContext, mine = MINE) {
   // The core user of any project: _egon_<project>, its home where install puts it.
   const mac = new FakeMac((user) => (/^_egon_[a-z0-9-]+$/.test(user) ? join(hostRoot, user.slice('_egon_'.length), 'home', 'core') : undefined));
   let uid = 0;
-  const system: HostSystem = { runner: mac.runner, launchDaemons: join(root, 'LaunchDaemons'), sudoersDir: join(root, 'sudoers.d'), usersDir: users, path: `${bin}:/usr/bin:/bin`, uid: () => uid };
+  const system: HostSystem = { runner: mac.runner, launchDaemons: join(root, 'LaunchDaemons'), sudoersDir: join(root, 'sudoers.d'), usersDir: users, path: `${bin}:/usr/bin:/bin`, uid: () => uid, rootUid: process.getuid?.() ?? 0 };
   let stdin = Buffer.from('');
   let tty = false;
   const command = hostCommand({ system, stdin: () => stdin, stdinIsTTY: () => tty });
@@ -258,9 +261,46 @@ test('install closes the person\'s own home and gets node and claude from Homebr
   old.mac.brewCode = 1;
   const failed = await old.host('install', '--yes');
   assert.notEqual(failed.code, EXIT.ok);
-  assert.match(failed.err, /brew as-brew-user install --yes --cask claude-code failed .*brew update, or brew install --cask claude-code in your own terminal/);
+  assert.match(failed.out, /^install stopped: brew as-brew-user install --yes --cask claude-code failed .*brew update, or brew install --cask claude-code in your own terminal$/m);
+  assert.match(failed.out, /Fix what the line above names\. What install made stays and is kept\.\n  Then run install again:\n\n {6}egon host install --yes\n/);
   // What was made before it failed is said, not lost with the error.
   assert.match(failed.out, /^made: chmod o-rx .*\/Users\/bo, bo's own home$/m);
+});
+
+test("sudo's files (second Mac): one only too readable install sets to 0440; one others can write it refuses; visudo -c first", async (t) => {
+  const mode = (path: string) => (statSync(path).mode & 0o777).toString(8);
+  // Colima's file, 0644 and root's: visudo -c refuses it, install sets it right, first.
+  const w = await world(t);
+  const colima = join(w.system.sudoersDir, 'colima');
+  writeFileSync(colima, '%admin ALL=(root) NOPASSWD: /opt/colima/bin/socket_vmnet\n', { mode: 0o644 });
+  chmodSync(colima, 0o644);
+  writeFileSync(join(w.system.sudoersDir, '.skipped.by.includedir'), 'x', { mode: 0o666 });
+  const look = await w.host('install');
+  assert.equal(look.code, EXIT.ok, look.out + look.err);
+  assert.match(look.out, /^would make: chmod 0440 .*\/sudoers\.d\/colima, a file of root's that no one else may write \(visudo -c refuses its mode 0644; sudo wants 0440\)$/m);
+  const made = await w.host('install', '--yes');
+  assert.equal(made.code, EXIT.ok, made.out + made.err);
+  assert.equal(mode(colima), '440');
+  assert.equal(readFileSync(colima, 'utf8'), '%admin ALL=(root) NOPASSWD: /opt/colima/bin/socket_vmnet\n', 'its content as it was');
+
+  // Writable by others: whoever changes it gets sudo; egon never touches it.
+  const open = await world(t);
+  const other = join(open.system.sudoersDir, 'other');
+  writeFileSync(other, 'x\n');
+  chmodSync(other, 0o666);
+  const refused = await open.host('install', '--yes');
+  assert.equal(refused.code, EXIT.refused);
+  assert.match(refused.out, /^refused: .*\/sudoers\.d\/other \(mode 0666: others can write it, so whoever can change it could give themselves sudo; egon does not touch it: look at it \(sudo cat .*\/other\); if it is right: sudo chown root:wheel .*\/other && sudo chmod 0440 .*\/other\)$/m);
+  assert.equal(mode(other), '666');
+
+  // sudo's own files fail visudo -c for a reason egon cannot see: it adds no rule, and says how on.
+  const broken = await world(t);
+  broken.mac.visudoAll = result('', 1, '/private/etc/sudoers.d/someone: syntax error near line 3');
+  const stopped = await broken.host('install', '--yes');
+  assert.notEqual(stopped.code, EXIT.ok);
+  assert.match(stopped.out, /^install stopped: sudo's own files fail visudo -c before egon adds its rule, so it adds none: \/private\/etc\/sudoers\.d\/someone: syntax error near line 3\. Fix the file named there \(sudo visudo -c names it again\)$/m);
+  assert.ok(!existsSync(join(broken.system.sudoersDir, 'egon-o-r')), 'no rule added');
+  assert.match(stopped.out, /^made: .*\/host\/o-r\/repo, the core's repository/m, 'what was made before is said');
 });
 
 function rmTool(sys: HostSystem, tool: string): void {
@@ -279,6 +319,23 @@ async function doctorAutonomous(t: TestContext, w: Awaited<ReturnType<typeof wor
   const all = await doctor(ctx, { autonomous: true, system: w.system, keychain, userSettings, repoName: { owner: 'o', name: 'r' } });
   return { all, mine: all.filter((c) => c.area === 'autonomous') };
 }
+
+test("doctor --autonomous: sudo's files, as install sees them, without sudo: one too readable a warning, one others can write an error", async (t) => {
+  const w = await world(t);
+  w.setUid(501);
+  const colima = join(w.system.sudoersDir, 'colima');
+  writeFileSync(colima, 'x\n');
+  chmodSync(colima, 0o644);
+  const other = join(w.system.sudoersDir, 'other');
+  writeFileSync(other, 'x\n');
+  chmodSync(other, 0o666);
+  const { mine } = await doctorAutonomous(t, w);
+  const about = (path: string) => mine.filter((c) => c.detail.startsWith(path));
+  assert.deepEqual(about(colima).map((c) => [c.level, c.detail]), [['warn', `${colima}: visudo -c refuses its mode 0644; sudo wants 0440; install --yes sets it to 0440 itself`]]);
+  assert.deepEqual(about(other).map((c) => c.level), ['error']);
+  assert.match(about(other)[0]?.detail ?? '', /mode 0666: others can write it, so whoever can change it could give themselves sudo/);
+  assert.match(about(other)[0]?.fix ?? '', /sudo chown root:wheel .*\/other && sudo chmod 0440 .*\/other/);
+});
 
 test('doctor --autonomous: what install would refuse is an error with its fix, found without sudo', async (t) => {
   const w = await world(t, MINE.replace(/app_id.*\napp_key.*\n/, '').replace(/  telegram:\n.*\n.*\n/, ''));
@@ -379,7 +436,8 @@ test('install --yes: the users with the marker, the folders, the core\'s reposit
   const sudoers = join(w.system.sudoersDir, 'egon-o-r');
   assert.equal(readFileSync(sudoers, 'utf8'), '# egon:o/r (egon host install; egon host absent removes it)\n_egon_o-r ALL=(_egon_o-r_agent) NOPASSWD: ALL\n');
   assert.equal(mode(sudoers), '440');
-  assert.deepEqual(w.mac.ran('visudo').map((c) => c.args[0]), ['-cf', '-c']);
+  // All of sudo's files before egon's rule, the rule alone, all of them with it.
+  assert.deepEqual(w.mac.ran('visudo').map((c) => c.args[0]), ['-c', '-cf', '-c']);
   const plist = readFileSync(join(w.system.launchDaemons, 'works.egon.o-r.plist'), 'utf8');
   assert.match(plist, /<key>UserName<\/key><string>_egon_o-r<\/string>/);
   assert.match(plist, /<key>ProgramArguments<\/key><array><string>.*\/o-r\/bin\/egon<\/string><string>run<\/string><\/array>/);
@@ -492,7 +550,7 @@ test('install with a new pin updates the core\'s plugin, and says made only once
   w.mac.updateStale = true;
   const stale = await w.host('install', '--yes');
   assert.notEqual(stale.code, EXIT.ok);
-  assert.match(stale.err, /after claude plugin update, _egon_o-r runs egon 0\.10\.0, not v0\.11\.0/);
+  assert.match(stale.out, /^install stopped: .*after claude plugin update, _egon_o-r runs egon 0\.10\.0, not v0\.11\.0/m);
   assert.doesNotMatch(stale.out, /^made: egon v0\.11\.0/m);
 });
 
