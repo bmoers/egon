@@ -1,6 +1,6 @@
 ---
 name: status
-description: Shows where egon stands in this repository and how to go on. Started by a person as /egon:status.
+description: Shows where egon stands in this repository and how to continue. Started by a person as /egon:status.
 disable-model-invocation: true
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon status *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon next *)
 ---
