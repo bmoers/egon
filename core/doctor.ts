@@ -347,10 +347,10 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     await guard('drafts', async () => {
       const state = await movedDraftState(ctx, r, p);
       for (const d of state.removable) {
-        add({ area: 'drafts', level: 'warn', detail: `the draft of FR ${d.id} is still in this checkout (${d.path}), and ${p.base} has it as ${d.landed}`, fix: 'egon doctor --fix removes it' });
+        add({ area: 'drafts', level: 'warn', detail: `the draft of FR ${d.id} is still in this checkout (${d.path}), and its pull request put it on ${p.base} as ${d.target}`, fix: 'egon doctor --fix removes it' });
       }
       for (const d of state.changed) {
-        add({ area: 'drafts', level: 'warn', detail: `the draft of FR ${d.id} (${d.path}) changed in this checkout since egon ready, and ${p.base} has the FR as ${d.landed}`, fix: `remove it once you don't need your changes: rm ${d.path}` });
+        add({ area: 'drafts', level: 'warn', detail: `the draft of FR ${d.id} (${d.path}) changed in this checkout since egon ready, and its pull request put the FR on ${p.base} as ${d.target}`, fix: `remove it once you don't need your changes: rm ${d.path}` });
       }
     });
   }

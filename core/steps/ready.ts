@@ -101,7 +101,7 @@ export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, 
   // person may change it. egon removes it once the base has it, while it is unchanged.
   const kept: string[] = [];
   if (localPath && localPath !== basePath) {
-    rememberMovedDraft(repo, ctx.now(), id, localPath, bytes);
+    rememberMovedDraft(repo, ctx.now(), { id, path: localPath, bytes, target, text });
     kept.push(`the draft in this checkout stays until the pull request is merged; egon removes it then, as long as it's unchanged (${localPath})`);
   }
   if (proposed.existed) return [...settled, `the PR for FR ${id} is open: ${proposed.url}; merge it, and egon run takes the FR`, ...kept];
