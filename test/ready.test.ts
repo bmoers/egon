@@ -2,13 +2,14 @@
 // the pull request that moves an FR from draft/ to ready/, which a person merges.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Refused, UsageError } from '../core/errors.ts';
 import { GitHub } from '../core/github/client.ts';
 import { parseProfile } from '../core/profile.ts';
 import { locateRepo } from '../core/repo.ts';
 import { nextId, ready } from '../core/steps/ready.ts';
+import { movedDraftState, readMovedDrafts, settleMovedDrafts } from '../core/drafts.ts';
 import { testCtx } from './helpers/ctx.ts';
 import { FakeGitHub } from './helpers/fake-github.ts';
 import { frText, profileText } from './helpers/fr.ts';
@@ -62,7 +63,7 @@ test('egon ready: a PR that moves the checkout\'s draft to ready/, without its r
   assert.equal(moved.code, 0);
   assert.equal(moved.stdout, frText({ id: '0003' }), 'the review record is gone, nothing else changed');
   assert.match(lines, /opened https:\/\/github\.test\/o\/r\/pull\/1: FR 0003 to ready/);
-  assert.match(lines, /the draft in this checkout stays; remove it once the pull request is merged/);
+  assert.match(lines, /the draft in this checkout stays until the pull request is merged; egon removes it then, as long as it's unchanged \(docs\/features\/draft\/0003-a-small-feature\.md\)/);
   assert.equal(existsSync(join(w.r.worktreesDir, 'docs-fr-0003-ready')), false, 'no worktree left behind');
 
   assert.match((await ready(w.ctx, w.r, w.profile, w.gh, '0003')).join('\n'), /the PR for FR 0003 is open: https:\/\/github\.test\/o\/r\/pull\/1/);
@@ -117,4 +118,60 @@ test('egon ready: an FR that would not pass in ready/ is refused with what is wr
   await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0001'), (error: unknown) => error instanceof Refused && /FR 0001 is neither a draft nor blocked: docs\/features\/done\//.test(error.message));
   await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0042'), (error: unknown) => error instanceof UsageError && /no FR 0042 in draft\/ or blocked\//.test(error.message));
   assert.equal(w.fake.prs.length, 0);
+});
+
+/** The ready PR of `id` merged: origin's main moves to its branch, and the checkout fetches. */
+async function mergeReady(w: Awaited<ReturnType<typeof world>>, id: string) {
+  await w.fake.git.run(['update-ref', 'refs/heads/main', `refs/heads/docs/fr-${id}-ready`], { cwd: w.repo.origin });
+  await w.repo.git.out(['fetch', '--quiet', 'origin'], { cwd: w.repo.work });
+}
+
+const DRAFT_0003 = 'docs/features/draft/0003-a-small-feature.md';
+
+test('a moved draft stays while its pull request is open, and goes once the base has it, unchanged (2026-12-06)', async (t) => {
+  const w = await world(t);
+  await ready(w.ctx, w.r, w.profile, w.gh, '0003');
+  assert.deepEqual(readMovedDrafts(w.r).map((d) => [d.id, d.path]), [['0003', DRAFT_0003]]);
+
+  assert.deepEqual(await settleMovedDrafts(w.ctx, w.r, w.profile), [], 'not merged yet: it stays');
+  assert.ok(existsSync(join(w.repo.work, DRAFT_0003)));
+
+  await mergeReady(w, '0003');
+  assert.deepEqual(await settleMovedDrafts(w.ctx, w.r, w.profile), [
+    `removed the draft of FR 0003 from this checkout (${DRAFT_0003}): it's on main as docs/features/ready/0003-a-small-feature.md`,
+  ]);
+  assert.equal(existsSync(join(w.repo.work, DRAFT_0003)), false);
+  assert.deepEqual(readMovedDrafts(w.r), [], 'forgotten');
+});
+
+test('a moved draft changed since egon ready stays, and is named, never removed', async (t) => {
+  const w = await world(t);
+  await ready(w.ctx, w.r, w.profile, w.gh, '0003');
+  w.local('0003-a-small-feature.md', frText({ id: '0003', append: `${REVIEW}\nA thought added later.\n` }));
+  await mergeReady(w, '0003');
+  assert.deepEqual(await settleMovedDrafts(w.ctx, w.r, w.profile), []);
+  assert.ok(existsSync(join(w.repo.work, DRAFT_0003)), "the person's changes stay");
+  const state = await movedDraftState(w.ctx, w.r, w.profile);
+  assert.deepEqual(state.changed.map((d) => [d.id, d.landed]), [['0003', 'docs/features/ready/0003-a-small-feature.md']]);
+  assert.deepEqual(state.removable, []);
+});
+
+test('the next egon ready removes a draft an earlier one moved, before it does its own', async (t) => {
+  const w = await world(t);
+  await ready(w.ctx, w.r, w.profile, w.gh, '0003');
+  await mergeReady(w, '0003');
+  w.local('0004-a-small-feature.md', frText({ id: '0004' }));
+  const lines = await ready(w.ctx, w.r, w.profile, w.gh, '0004');
+  assert.match(lines[0] ?? '', /^removed the draft of FR 0003 from this checkout/);
+  assert.equal(existsSync(join(w.repo.work, DRAFT_0003)), false);
+  assert.deepEqual(readMovedDrafts(w.r).map((d) => d.id), ['0004']);
+});
+
+test('a moved draft the person removed already is forgotten', async (t) => {
+  const w = await world(t);
+  await ready(w.ctx, w.r, w.profile, w.gh, '0003');
+  rmSync(join(w.repo.work, DRAFT_0003));
+  await mergeReady(w, '0003');
+  assert.deepEqual(await settleMovedDrafts(w.ctx, w.r, w.profile), []);
+  assert.deepEqual(readMovedDrafts(w.r), []);
 });
