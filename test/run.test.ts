@@ -460,7 +460,22 @@ test('merge: auto and an owner checklist: egon does not merge, a person does aft
   await w.mergeByHand(1);
   assert.deepEqual(await w.run(), { end: 'idle', message: 'nothing to take' });
   assert.equal(readFrState(w.r, '0001')?.status, 'complete');
-  assert.equal(w.channel.notices.find((n) => n.event === 'merged')?.detail, 'Before the merge: set the secret.', 'after the merge, once more');
+  const merged = w.channel.notices.find((n) => n.event === 'merged');
+  assert.equal(merged?.detail, undefined, 'what it names for before the merge is done by then (Boris, 2026-12-06)');
+  assert.equal(merged?.next, 'the run goes on with the queue');
+});
+
+test('after the merge, the notice carries what the owner checklist names for after the merge, and only that', async (t) => {
+  const checklist = '- Before the merge: set the secret.\n- After the merge: protect main.';
+  const fr = frText().replace('## Owner checklist\n\nNone.\n', `## Owner checklist\n\n${checklist}\n`);
+  const w = await makeWorld(t, { frs: { 'docs/features/ready/0001-a-small-feature.md': fr } });
+  assert.equal((await w.run()).end, 'waiting_approval');
+  assert.equal(w.channel.notices.find((n) => n.event === 'waiting_approval')?.detail, checklist, 'before the merge: all of it');
+  await w.mergeByHand(1);
+  await w.run();
+  const merged = w.channel.notices.find((n) => n.event === 'merged');
+  assert.equal(merged?.detail, '- After the merge: protect main.');
+  assert.equal(merged?.next, 'the steps below from the owner checklist are for after the merge, for a person');
 });
 
 test('an owner checklist reaches the person before the merge: in the PR and in the notice that waits for them', async (t) => {
