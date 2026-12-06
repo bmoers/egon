@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { commands } from '../core/cli.ts';
 import {
   claudeArgs,
@@ -51,6 +52,19 @@ test('settings: deny rules for GitHub, the core\'s writing commands, and the con
   assert.deepEqual(deny.slice(-2), ['Read(//repo/.egon/claude/**)', 'Edit(//repo/.egon/claude/**)']);
   // Exactly the commands that write.
   assert.deepEqual([...WRITING_COMMANDS].sort(), commands.filter((c) => c.writes).map((c) => c.name).sort());
+});
+
+test('build and review name a way to list tags that no deny rule blocks', () => {
+  // egon.works FR 0010 (2026-12-06): `git tag --sort` inside a clone's command line was denied,
+  // and the review took it for a denied clone and read another checkout instead.
+  const list = "git for-each-ref --sort=-v:refname --format='%(refname:short)' refs/tags";
+  const denies = (command: string) => DENY_RULES.some((rule) => command.startsWith(rule.slice('Bash('.length, -' *)'.length)));
+  assert.ok(denies('git tag --sort=-v:refname'));
+  assert.ok(!denies(list));
+  for (const skill of ['build', 'review']) {
+    const text = readFileSync(new URL(`../skills/${skill}/SKILL.md`, import.meta.url), 'utf8').replace(/\s+/g, ' ');
+    assert.ok(text.includes(`\`${list}\``), `${skill} names ${list}`);
+  }
 });
 
 const lines = (...events: unknown[]) => events.map((e) => JSON.stringify(e)).join('\n');
