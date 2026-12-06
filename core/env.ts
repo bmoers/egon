@@ -7,7 +7,7 @@ import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Config } from './config.ts';
 import type { Ctx } from './context.ts';
-import { UsageError } from './errors.ts';
+import { step, UsageError } from './errors.ts';
 import type { Repo } from './repo.ts';
 import { stateModes, type StateModes } from './state.ts';
 
@@ -190,7 +190,11 @@ export async function gitIdentity(ctx: Ctx, repo: Repo): Promise<GitIdentity> {
   const name = await ctx.git.userConfig('user.name', repo.main);
   const email = await ctx.git.userConfig('user.email', repo.main);
   if (name === '' || email === '') {
-    throw new UsageError('git user.name and user.email must be set for the main checkout: sessions and profile commands commit under them');
+    throw new UsageError('git user.name or user.email is not set for the main checkout, and sessions and profile commands commit under them', {
+      where: `In your own terminal, in ${repo.main}:`,
+      steps: [step('Set both:', 'git config user.name "<your name>"', 'git config user.email "<your email>"')],
+      again: true,
+    });
   }
   return { name, email };
 }

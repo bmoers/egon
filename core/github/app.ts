@@ -6,7 +6,7 @@
 // that separation is the agent user of operation: autonomous (ADR-010 §2.5).
 import { createHash, createPrivateKey, createPublicKey, sign, type KeyObject } from 'node:crypto';
 import type { Ctx } from '../context.ts';
-import { Failure, UsageError } from '../errors.ts';
+import { Failure, runIt, step, UsageError } from '../errors.ts';
 import { APP_KEY_SERVICE } from '../local.ts';
 import { readSecretFile, type SecretSource } from '../secret.ts';
 import type { Keychain } from '../wrap/keychain.ts';
@@ -52,7 +52,7 @@ export async function readAppKey(keychain: Keychain, app: { readonly id: string;
   if (app.key.kind === 'file') return privateKey(readSecretFile(app.key.path));
   const stored = await keychain.read(APP_KEY_SERVICE, app.id);
   if (stored === undefined) {
-    throw new UsageError(`the Keychain has no key of GitHub App ${app.id} (${APP_KEY_SERVICE}); import it with egon app-key import <file>`);
+    throw new UsageError(`the Keychain has no key of GitHub App ${app.id} (${APP_KEY_SERVICE})`, runIt('Import it from the key file GitHub gave you:', 'egon app-key import <file>', 'In your own terminal:'));
   }
   return privateKey(Buffer.from(stored, 'base64').toString('utf8'));
 }
@@ -88,7 +88,11 @@ export class GitHubApp {
   /** GET /app: proves the key and the App ID belong together. */
   async info(): Promise<AppInfo> {
     const r = await this.#ctx.http.github('GET', 'app', await this.#jwt());
-    if (r.status !== 200) throw new Failure(`GitHub App ${this.#appId}: GET /app answered ${r.status}; check app_id and the key`);
+    if (r.status !== 200) {
+      throw new Failure(`GitHub App ${this.#appId}: GET /app answered ${r.status}`, {
+        steps: [step("Check the App ID and the key: the key must be one of that app's (the app's page on GitHub: Credentials, Key pairs).")],
+      });
+    }
     const d = r.data as { id: number; slug: string; name: string };
     return { id: d.id, slug: d.slug, name: d.name };
   }
@@ -96,7 +100,12 @@ export class GitHubApp {
   /** The installation on the repository (ADR-006 §2.4). */
   async installation(repo: RepoName): Promise<number> {
     const r = await this.#ctx.http.github('GET', `repos/${repo.owner}/${repo.name}/installation`, await this.#jwt());
-    if (r.status === 404) throw new UsageError(`GitHub App ${this.#appId} is not installed on ${repo.owner}/${repo.name}; install it on the app's page`);
+    if (r.status === 404) {
+      throw new UsageError(`GitHub App ${this.#appId} is not installed on ${repo.owner}/${repo.name}`, {
+        steps: [step(`On the app's page on GitHub: Install App, then install it on ${repo.owner}/${repo.name}.`)],
+        again: true,
+      });
+    }
     if (r.status !== 200) throw new Failure(`GitHub App ${this.#appId}: installation of ${repo.owner}/${repo.name}: HTTP ${r.status}`);
     return (r.data as { id: number }).id;
   }

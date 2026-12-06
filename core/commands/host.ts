@@ -10,7 +10,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Command } from '../cli.ts';
-import { EgonError, EXIT, UsageError } from '../errors.ts';
+import { EgonError, EXIT, runIt, step, UsageError } from '../errors.ts';
 import { privateKey } from '../github/app.ts';
 import { originRepoName } from '../github/client.ts';
 import { absentPlan } from '../host/absent.ts';
@@ -19,7 +19,7 @@ import { defaultSystem, loaded, markedAccounts, project, sh, stopped, EGON_HOST,
 import { locateRepo } from '../repo.ts';
 import { WRITING_COMMANDS } from '../sessions.ts';
 import { installedVersion } from '../steps/update.ts';
-import { yourTurn } from '../text.ts';
+import { shellWord, yourTurn } from '../text.ts';
 import type { Ctx } from '../context.ts';
 
 export interface HostDeps {
@@ -34,9 +34,16 @@ const USAGE = 'host install [--name <project>] [--yes] | list | stop [<project>]
 /** Commands `do` does not run: the daemon runs the queue, and watch never ends. */
 const NOT_THROUGH_DO = ['run', 'host'];
 
-function asRoot(sys: HostSystem, what: string): void {
+function asRoot(sys: HostSystem, args: readonly string[]): void {
   // The shortcut egon calls sudo for it (templates/egon-shim); a copy from before v0.12 does not.
-  if (sys.uid() !== 0) throw new UsageError(`egon host ${what} changes the system: run it as root. The shortcut egon does that itself; with an older copy of it, run sudo "$(command -v egon)" host ${what}, and egon doctor names how to update the shortcut`);
+  if (sys.uid() !== 0) {
+    throw new UsageError(`egon host ${args[0] ?? ''} changes the system and runs only as root; the shortcut egon calls sudo itself, an older copy of it does not`, {
+      steps: [
+        step('Run it as root; sudo may ask for your password:', `sudo "$(command -v egon)" host ${args.map(shellWord).join(' ')}`),
+        step('See how to update the shortcut:', 'egon doctor'),
+      ],
+    });
+  }
 }
 
 function line(item: InstallItem, verb: string): string {
@@ -48,13 +55,13 @@ async function findProject(ctx: Ctx, sys: HostSystem, name: string | undefined):
   const marked = await markedAccounts(sys);
   if (name !== undefined) {
     const core = marked.find((m) => m.role === 'core' && m.name === `_egon_${name}`);
-    if (!core) throw new UsageError(`no project ${name} of egon on this Mac; egon host list shows them`);
+    if (!core) throw new UsageError(`no project ${name} of egon on this Mac`, runIt('See the projects:', `${EGON_HOST} list`));
     return project(ctx, sys, name, core.repoName);
   }
   const repo = await locateRepo(ctx);
   const repoName = Object.values(await originRepoName(ctx, repo)).join('/');
   const known = markedProject(marked, repoName);
-  if (!known) throw new UsageError(`${repoName} is no autonomous project on this Mac; egon host install sets it up`);
+  if (!known) throw new UsageError(`${repoName} is no autonomous project on this Mac`, runIt('Set it up; it lists what it would make first:', `${EGON_HOST} install`));
   return project(ctx, sys, known, repoName);
 }
 
@@ -106,7 +113,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           const apply = yes();
           noMore(0);
           // Also the list: only root sees into /var/egon/<project>/.
-          asRoot(sys, 'install');
+          asRoot(sys, args);
           const repo = await locateRepo(ctx);
           const plan = await installPlan(ctx, repo, sys, name === undefined ? {} : { name });
           const refused = plan.items.filter((i) => i.state === 'refuse');
@@ -136,7 +143,14 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
             // A stop says what stopped it and how to go on, never visudo's, brew's or the file
             // system's words alone (second Mac, 2026-12-05): what was made stays, install keeps
             // it the next time.
-            const turn = yourTurn({ where: inCheckout(plan), steps: [{ say: 'Fix what the line above names. What install made stays and is kept. Then run install again:', copy: [installAgain(plan)] }] });
+            const own = error instanceof EgonError ? error.turn : undefined;
+            const turn = yourTurn({
+              where: own?.where ?? inCheckout(plan),
+              steps: [
+                ...(own?.steps ?? [{ say: 'Fix what the line above names. What install made stays and is kept.' }]),
+                { say: 'Then run install again:', copy: [installAgain(plan)] },
+              ],
+            });
             ctx.out.print([`install stopped: ${(error as Error).message}`, ...turn].join('\n'));
             return error instanceof EgonError ? error.exitCode : EXIT.failed;
           }
@@ -178,7 +192,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
         // so it stays stopped after a restart of the Mac too.
         case 'stop': {
           noMore(1);
-          asRoot(sys, 'stop');
+          asRoot(sys, args);
           const p = await findProject(ctx, sys, rest[0]);
           const wasLoaded = await loaded(sys, p);
           if (!wasLoaded && (await stopped(sys, p))) {
@@ -199,7 +213,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
 
         case 'start': {
           noMore(1);
-          asRoot(sys, 'start');
+          asRoot(sys, args);
           const p = await findProject(ctx, sys, rest[0]);
           if (await loaded(sys, p)) {
             ctx.out.print(`${p.label} runs already; ${EGON_HOST} do status shows its run.`);
@@ -237,7 +251,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
         case 'absent': {
           const apply = yes();
           noMore(1);
-          asRoot(sys, 'absent');
+          asRoot(sys, args);
           const p = await findProject(ctx, sys, rest[0]);
           const plan = await absentPlan(ctx, sys, p);
           const refused = plan.items.filter((i) => i.state === 'refuse');
@@ -266,7 +280,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
 
         case 'do': {
           const name = flag('project');
-          asRoot(sys, 'do');
+          asRoot(sys, args);
           const command = rest[0];
           if (command === undefined) throw new UsageError('egon host do takes the command of egon to run, such as status or resume');
           if (NOT_THROUGH_DO.includes(command)) throw new UsageError(`egon host do does not run ${command}: ${command === 'host' ? 'it is a command of the person' : 'the daemon runs it'}`);
@@ -300,10 +314,14 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
         case 'secret': {
           const name = flag('project');
           noMore(1);
-          asRoot(sys, 'secret');
+          asRoot(sys, args);
           const which = rest[0] as SecretName | undefined;
           if (!which || !SECRET_NAMES.includes(which)) throw new UsageError(`egon host secret takes one of ${SECRET_NAMES.join(', ')}`);
-          if (deps.stdinIsTTY()) throw new UsageError('egon host secret reads the value from stdin, never from the terminal or an argument: pipe it in');
+          if (deps.stdinIsTTY()) {
+            throw new UsageError('egon host secret reads the value from stdin, never from the terminal or an argument', {
+              steps: [step(`Pipe the value in. ${EGON_HOST} install --yes names the command for each secret that is missing.`)],
+            });
+          }
           const p = await findProject(ctx, sys, name);
           const value = deps.stdin().toString('utf8').trimEnd();
           if (value.trim() === '') throw new UsageError('stdin was empty; nothing stored');

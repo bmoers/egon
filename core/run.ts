@@ -16,7 +16,7 @@ import { changedPaths, head, mergeBase } from './checks/range.ts';
 import { donePath } from './checks/scope.ts';
 import { verifyFr } from './checks/verify.ts';
 import type { Ctx } from './context.ts';
-import { Failure } from './errors.ts';
+import { errorText, Failure } from './errors.ts';
 import { execProfileCommand, tail } from './exec.ts';
 import { acceptanceItems, ownerChecklist, SECTION, testCount, type Fr } from './fr.ts';
 import { openFr, readyFrAt, type FrContext } from './frctx.ts';
@@ -188,7 +188,7 @@ export async function runQueue(ctx: Ctx, repo: Repo, deps: RunDeps, lockTakenOve
     clearLastFailure(repo);
     return result;
   } catch (error) {
-    const text = ((error as Error).message || String(error)).trim().split('\n').map((l) => l.trim()).filter((l) => l !== '').join('; ').slice(0, 600);
+    const text = errorText(error).split('\n').map((l) => l.trim()).filter((l) => l !== '').join('; ').slice(0, 600);
     // Started again by launchd a few minutes later, an autonomous run may end the same way: said
     // once, and kept for egon status (second Mac, 2026-12-05). Attended, a person started it and
     // hears it every time; what cannot be read is said again.
@@ -363,7 +363,7 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
         await notify({ event: 'updated', line, next: m.restartsWithIt, release: pinned.pinned });
         return { end: 'updated', message: line };
       } catch (error) {
-        const line = m.selfUpdateFailed(pinned.pinned, ((error as Error).message || String(error)).split('\n')[0] ?? '');
+        const line = m.selfUpdateFailed(pinned.pinned, errorText(error).split('\n')[0] ?? '');
         await notify({ event: 'failed', line, next: m.updateByHand });
         const ended = await settle('refused', line);
         if (ended) return ended;
@@ -703,7 +703,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
           appendEvent(repo, ctx.now(), { event: 'review-requested', fr: id, detail: gate.rerequest.join(', ') });
         } catch (error) {
           // The notice below still names who has to review; asking is a courtesy.
-          appendEvent(repo, ctx.now(), { event: 'review-request-failed', fr: id, detail: (error as Error).message });
+          appendEvent(repo, ctx.now(), { event: 'review-request-failed', fr: id, detail: errorText(error) });
         }
       }
       updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_approval' }), ctx.now());

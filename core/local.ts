@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { UsageError } from './errors.ts';
+import { runIt, step, UsageError } from './errors.ts';
 import { splitFrontmatter } from './frontmatter.ts';
 import { Fields, PERMISSION_MODES, type PermissionMode, type Profile } from './profile.ts';
 import type { Repo } from './repo.ts';
@@ -219,12 +219,18 @@ export function effectivePermissionMode(profile: Profile, local: LocalSettings):
   let mode = profile.permissionMode;
   if (local.permissionMode !== undefined) {
     if (rank(local.permissionMode) < rank(mode)) {
-      throw new UsageError(`${LOCAL_PATH}: permission_mode ${local.permissionMode} is looser than the profile's ${mode}; it may only tighten`);
+      throw new UsageError(`${LOCAL_PATH}: permission_mode ${local.permissionMode} is looser than the profile's ${mode}; it may only tighten`, {
+        where: `In ${LOCAL_PATH}:`,
+        steps: [step(`Remove permission_mode, or set the profile's mode or a stricter one:`, `permission_mode: ${mode}`)],
+      });
     }
     mode = local.permissionMode;
   }
   if (mode === 'bypassPermissions' && local.operation === 'attended') {
-    throw new UsageError('permission_mode bypassPermissions is refused in attended operation');
+    throw new UsageError('permission_mode bypassPermissions is refused in attended operation', {
+      where: `In ${LOCAL_PATH}:`,
+      steps: [step('Set a stricter mode, such as auto:', 'permission_mode: auto')],
+    });
   }
   return mode;
 }
@@ -235,13 +241,17 @@ export function effectivePermissionMode(profile: Profile, local: LocalSettings):
  */
 export async function readClaudeToken(keychain: Keychain, local: LocalSettings, account: string): Promise<string> {
   if (!local.claudeToken) {
-    throw new UsageError(
-      `sessions need the long-lived Claude token: make one with claude setup-token and store it with egon secret claude-token, both in your own terminal; it notes the token in ${LOCAL_PATH} (/egon:setup guides through it)`,
-    );
+    throw new UsageError(`sessions need the long-lived Claude token, and ${LOCAL_PATH} names none (/egon:setup guides through it)`, {
+      where: 'In your own terminal:',
+      steps: [step('Make the token:', 'claude setup-token'), step(`Store it; it asks for the token, hidden, and notes it in ${LOCAL_PATH}:`, 'egon secret claude-token')],
+    });
   }
   const token = await readSecret(local.claudeToken.source, keychain, CLAUDE_TOKEN_SERVICE, account);
   if (token === undefined) {
-    throw new UsageError(`${LOCAL_PATH} names claude_token: keychain, but the Keychain has no item ${CLAUDE_TOKEN_SERVICE} for ${account}`);
+    throw new UsageError(
+      `${LOCAL_PATH} names claude_token: keychain, but the Keychain has no item ${CLAUDE_TOKEN_SERVICE} for ${account}`,
+      runIt('Store the token; it asks for it, hidden:', 'egon secret claude-token', 'In your own terminal:'),
+    );
   }
   return token;
 }

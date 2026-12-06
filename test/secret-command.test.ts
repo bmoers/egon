@@ -5,9 +5,9 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { keyInput, secretCommand } from '../core/commands/secret.ts';
-import { EXIT, Failure } from '../core/errors.ts';
+import { EXIT, Failure, UsageError } from '../core/errors.ts';
 import { yourTurn } from '../core/text.ts';
 import type { Fetch } from '../core/wrap/http.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
@@ -124,10 +124,24 @@ test('secret claude-token: settings it cannot change safely stay as they are, an
 test('secret: what is no token is refused before anything is stored', async (t) => {
   const w = await world(t);
   await assert.rejects(w.run(['claude-token'], ''), /nothing was pasted; nothing stored/);
-  await assert.rejects(w.run(['claude-token'], 'claude setup-token printed this: sk-ant-oat01-x'), /that is no token from claude setup-token \(one word, it begins with sk-ant-\); nothing stored/);
-  await assert.rejects(w.run(['telegram-token'], 'sandbox_bot'), /that is no bot token from @BotFather \(digits, a colon, then letters\); nothing stored/);
+  // Where the right one comes from is the person's turn, then the same command again (2026-12-06).
+  await assert.rejects(
+    w.run(['claude-token'], 'claude setup-token printed this: sk-ant-oat01-x'),
+    (e: unknown) =>
+      e instanceof UsageError &&
+      e.message === 'that is no token from claude setup-token (one word, it begins with sk-ant-); nothing stored' &&
+      e.turn?.steps[0]?.copy?.[0] === 'claude setup-token' &&
+      e.turn.again === true,
+  );
+  await assert.rejects(
+    w.run(['telegram-token'], 'sandbox_bot'),
+    (e: unknown) => e instanceof UsageError && /^that is no bot token from @BotFather \(digits, a colon, then letters\); nothing stored$/.test(e.message) && /@BotFather/.test(e.turn?.steps[0]?.say ?? '') && e.turn?.again === true,
+  );
   assert.deepEqual(w.kc.calls.map((c) => c.args[0]), ['show-keychain-info', 'show-keychain-info', 'show-keychain-info'], 'nothing stored');
-  await assert.rejects(w.run(['app-key'], CLAUDE), /egon secret takes claude-token or telegram-token; the app's key: egon app-key import <file>/);
+  await assert.rejects(
+    w.run(['app-key'], CLAUDE),
+    (e: unknown) => e instanceof UsageError && e.message === 'egon secret takes claude-token or telegram-token' && e.turn?.steps[0]?.copy?.[0] === 'egon app-key import <file>',
+  );
 });
 
 test('secret telegram-token: checked with Telegram first, stored for this repository, then /start', async (t) => {
@@ -214,7 +228,13 @@ test('secret: a locked keychain that cannot ask (over SSH) is named before the t
 test('secret: settings that keep the token in a file are refused; the file is the place', async (t) => {
   const path = secretFile(secretsDir(t), 'claude-token', `${CLAUDE}\n`);
   const w = await world(t, `---\noperation: attended\nclaude_token: file:${path}\nclaude_token_created: "2026-12-05"\n---\n`);
-  await assert.rejects(w.run(['claude-token'], CLAUDE), new RegExp(`claude_token names the file ${path}; put the token there \\(chmod 600, in a folder with chmod 700\\)`));
+  await assert.rejects(w.run(['claude-token'], CLAUDE), (e: unknown) => {
+    assert.ok(e instanceof UsageError);
+    assert.equal(e.message, `.claude/egon.local.md: claude_token names the file ${path}, so the token goes there, not into the Keychain`);
+    // The chmods stand apart, exactly as they are to be run.
+    assert.deepEqual(e.turn?.steps.map((s) => s.copy), [[`chmod 600 ${path}`, `chmod 700 ${dirname(path)}`], ['egon doctor']]);
+    return true;
+  });
   assert.deepEqual(w.asked, [], 'nothing asked');
 });
 
@@ -257,7 +277,13 @@ test('Keychain.state: open; locked where nothing may ask (exit 36, as over SSH);
 
 test('Keychain.write: a locked keychain says how to unlock it', async () => {
   const keychain = new Keychain({}, fakeRunner(async () => result('security: SecKeychainItemCreateFromContent (<default>): User interaction is not allowed.\nadd-generic-password: returned -25308\n')).runner);
-  await assert.rejects(keychain.write('egon-claude-token', 'bo', CLAUDE), /^Failure: keychain item egon-claude-token cannot be stored: the login keychain is locked, and this terminal cannot ask to unlock it \(as over SSH\): security unlock-keychain unlocks it/);
+  await assert.rejects(
+    keychain.write('egon-claude-token', 'bo', CLAUDE),
+    (e: unknown) =>
+      e instanceof Failure &&
+      /^keychain item egon-claude-token cannot be stored: the login keychain is locked/.test(e.message) &&
+      e.turn?.steps[0]?.copy?.[0] === 'security unlock-keychain',
+  );
 });
 
 test('Keychain.describe: the account and the day an item was stored, never its value; undefined without one', async () => {

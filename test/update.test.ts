@@ -4,6 +4,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { errorText, Failure } from '../core/errors.ts';
 import { GitHub } from '../core/github/client.ts';
 import { parseProfile } from '../core/profile.ts';
 import { locateRepo } from '../core/repo.ts';
@@ -263,7 +264,13 @@ test('installPinned, the daemon following the pin: exactly the release the base 
   const w = await world(t);
   const profile = parseProfile(profileText(''));
   // Without a person, only from the source this daemon came from.
-  await assert.rejects(installPinned(w.ctx, w.r, profile, { configDir: w.configDir }), /the pin names o\/egon, and this daemon came from no source it can read: a new source is installed by a person, egon host do update/);
+  await assert.rejects(
+    installPinned(w.ctx, w.r, profile, { configDir: w.configDir }),
+    (e: unknown) =>
+      e instanceof Failure &&
+      e.message === 'the pin names o/egon, and this daemon came from no source it can read: a new source is installed by a person' &&
+      errorText(e).endsWith('; Install it: egon host do update'),
+  );
   const registry = (repo: string) => writeFileSync(join(w.configDir, 'plugins', 'known_marketplaces.json'), JSON.stringify({ egon: { source: { source: 'github', repo, ref: 'v0.1.5' } } }));
   registry('someone/else');
   await assert.rejects(installPinned(w.ctx, w.r, profile, { configDir: w.configDir }), /the pin names o\/egon, and this daemon came from someone\/else/);

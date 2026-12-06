@@ -8,7 +8,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { dirname, join } from 'node:path';
 import { hostProject } from '../agent.ts';
 import type { Ctx } from '../context.ts';
-import { Failure } from '../errors.ts';
+import { Failure, step } from '../errors.ts';
 import { originRepoName } from '../github/client.ts';
 import { loadLocal, LOCAL_PATH, type LocalSettings } from '../local.ts';
 import { parseProfile, PROFILE_PATH } from '../profile.ts';
@@ -250,7 +250,11 @@ export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Prom
       apply: async () => {
         // A cask of a few hundred MB: Homebrew's own progress, as it comes.
         const r = await sys.runner(brew, args, { env: { PATH: sys.path, HOME: '/var/root' }, timeoutMs: 1_800_000, onStdout: (chunk) => ctx.out.raw(chunk.toString()) });
-        if (r.code !== 0) throw new Failure(`brew ${args.join(' ')} failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().split('\n').slice(-2).join(' ')}; with a Homebrew older than as-brew-user: brew update, or ${fix} in your own terminal`);
+        if (r.code !== 0) {
+          throw new Failure(`brew ${args.join(' ')} failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().split('\n').slice(-2).join(' ')}`, {
+            steps: [step("A Homebrew older than as-brew-user can't do it. Update Homebrew, and install gets it itself:", 'brew update'), step(`Or install ${tool} yourself:`, fix)],
+          });
+        }
         if (!present()) throw new Failure(`${tool} is still not ${homebrewOnly ? "Homebrew's" : `on ${sys.path}`} after brew ${args.join(' ')}`);
       },
     });
@@ -491,7 +495,9 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
         // sudo's own files first: what fails without egon's rule gets none added to it.
         const before = await sys.runner('visudo', ['-c'], { env: { PATH: sys.path } });
         if (before.code !== 0) {
-          throw new Failure(`sudo's own files fail visudo -c before egon adds its rule, so it adds none: ${(before.stderr || before.stdout).trim()}. Fix the file named there (sudo visudo -c names it again)`);
+          throw new Failure(`sudo's own files fail visudo -c before egon adds its rule, so it adds none: ${(before.stderr || before.stdout).trim()}`, {
+            steps: [step('Fix the file named there; this names it again:', 'sudo visudo -c')],
+          });
         }
         // A name with a dot is one sudo's includedir skips: nothing half-written is ever read.
         const tmp = join(sys.sudoersDir, `.egon-${p.project}.check`);

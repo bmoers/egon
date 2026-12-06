@@ -12,12 +12,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';
-import { EXIT, Refused, UsageError } from '../errors.ts';
+import { EXIT, Refused, runIt, step, UsageError } from '../errors.ts';
 import { originRepoName } from '../github/client.ts';
 import { CLAUDE_TOKEN_SERVICE, loadLocal, LOCAL_PATH, parseLocal, TELEGRAM_TOKEN_SERVICE, withTopLevel, type LocalSettings } from '../local.ts';
 import { locateRepo, type Repo } from '../repo.ts';
 import { BotApi, telegramAccount } from '../telegram.ts';
-import { yourTurn, type TurnStep } from '../text.ts';
+import { shellWord, yourTurn, type TurnStep } from '../text.ts';
 import { Keychain } from '../wrap/keychain.ts';
 
 const NAMES = ['claude-token', 'telegram-token'] as const;
@@ -87,14 +87,19 @@ export function secretCommand(deps: SecretDeps = { keychainOf: (env) => new Keyc
       const { positionals } = parse('secret', args, {}, { min: 1, max: 1 });
       // The settings write claude_token with an underscore: take that spelling too (second Mac, 2026-12-05).
       const name = (positionals[0] ?? '').replace(/_/g, '-') as Name;
-      if (!NAMES.includes(name)) throw new UsageError("egon secret takes claude-token or telegram-token; the app's key: egon app-key import <file>");
+      if (!NAMES.includes(name)) throw new UsageError('egon secret takes claude-token or telegram-token', runIt("The GitHub App's key goes in with:", 'egon app-key import <file>'));
       const repo = await locateRepo(ctx);
       const local = loadLocal(repo).settings;
       // A machine that keeps the token as a file (ADR-010 §2.3) reads it there: one in the Keychain would be a second copy nobody reads.
       const source = name === 'claude-token' ? local.claudeToken?.source : local.telegram?.token;
       if (source?.kind === 'file') {
         const key = name === 'claude-token' ? 'claude_token' : 'channels.telegram.token';
-        throw new UsageError(`${LOCAL_PATH}: ${key} names the file ${source.path}; put the token there (chmod 600, in a folder with chmod 700), and egon doctor checks it`);
+        throw new UsageError(`${LOCAL_PATH}: ${key} names the file ${source.path}, so the token goes there, not into the Keychain`, {
+          steps: [
+            step('Put the token in that file, then close the file and its folder to others:', `chmod 600 ${shellWord(source.path)}`, `chmod 700 ${shellWord(dirname(source.path))}`),
+            step('Check it:', 'egon doctor'),
+          ],
+        });
       }
 
       const keychain = deps.keychainOf(ctx.config.env);
@@ -119,7 +124,12 @@ export function secretCommand(deps: SecretDeps = { keychainOf: (env) => new Keyc
       let where = '';
 
       if (name === 'claude-token') {
-        if (!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(value)) throw new UsageError('that is no token from claude setup-token (one word, it begins with sk-ant-); nothing stored');
+        if (!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(value)) {
+          throw new UsageError('that is no token from claude setup-token (one word, it begins with sk-ant-); nothing stored', {
+            steps: [step('Make one, if you have none at hand; it prints the token at the end:', 'claude setup-token')],
+            again: true,
+          });
+        }
         const account = ctx.config.env['USER'] ?? '';
         if (account === '') throw new UsageError('USER is not set; the Keychain account of the Claude token is your user name; nothing stored');
         await store(keychain, CLAUDE_TOKEN_SERVICE, account, value);
@@ -134,7 +144,12 @@ export function secretCommand(deps: SecretDeps = { keychainOf: (env) => new Keyc
           steps.push({ say: 'Note that the token is in the Keychain and when it was made, so egon warns before it expires:', copy: ['claude_token: keychain', `claude_token_created: "${today}"`] });
         }
       } else {
-        if (!/^[0-9]{5,}:[A-Za-z0-9_-]{30,}$/.test(value)) throw new UsageError('that is no bot token from @BotFather (digits, a colon, then letters); nothing stored');
+        if (!/^[0-9]{5,}:[A-Za-z0-9_-]{30,}$/.test(value)) {
+          throw new UsageError('that is no bot token from @BotFather (digits, a colon, then letters); nothing stored', {
+            steps: [step('In Telegram, copy the token from @BotFather: /mybots, the bot, API Token.')],
+            again: true,
+          });
+        }
         let bot: string;
         let groups: boolean;
         try {

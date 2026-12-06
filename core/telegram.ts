@@ -13,7 +13,7 @@
 //   questions carry text, options and context, shortened. Never a diff, a log or command output.
 import type { AskedQuestion, Channel, ChannelAnswer, Notice } from './channels.ts';
 import type { Ctx } from './context.ts';
-import { Failure, UsageError } from './errors.ts';
+import { Failure, runIt, step, UsageError } from './errors.ts';
 import { originRepoName, type RepoName } from './github/client.ts';
 import type { Messages } from './i18n.ts';
 import { LOCAL_PATH, operationOf, TELEGRAM_TOKEN_SERVICE, type TelegramSettings } from './local.ts';
@@ -40,7 +40,8 @@ export async function readBotToken(keychain: Keychain, account: string, source: 
   const token = await readSecret(source, keychain, TELEGRAM_TOKEN_SERVICE, account);
   if (token === undefined || token.trim() === '') {
     throw new UsageError(
-      `the Keychain has no Telegram bot token for ${account}; store it in your own terminal with: egon secret telegram-token`,
+      `the Keychain has no Telegram bot token for ${account}`,
+      runIt('Store it; it asks for the token, hidden, and checks it with Telegram:', 'egon secret telegram-token', 'In your own terminal:'),
     );
   }
   return token.trim();
@@ -54,7 +55,11 @@ export async function botApi(ctx: Ctx, repo: Repo, keychain: Keychain, token: Se
 
 /** The channel of `channels.telegram`, ready for `run` and `notify-test`. */
 export async function openTelegram(ctx: Ctx, repo: Repo, settings: TelegramSettings, m: Messages, keychain: Keychain): Promise<TelegramChannel> {
-  if (settings.userId === undefined) throw new UsageError(`channels.telegram has no user_id; egon telegram link shows it, then user_id in ${LOCAL_PATH}`);
+  if (settings.userId === undefined) {
+    throw new UsageError('channels.telegram has no user_id', {
+      steps: [step('See who sent /start to the bot, with the user ID:', 'egon telegram link'), step(`Note that ID as user_id under channels.telegram in ${LOCAL_PATH}.`)],
+    });
+  }
   return new TelegramChannel(ctx, repo, { api: await botApi(ctx, repo, keychain, settings.token), userId: settings.userId, bot: settings.bot ?? 'bot', m });
 }
 

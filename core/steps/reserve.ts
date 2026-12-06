@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { agentOf } from '../agent.ts';
 import { agentConfigBaseline } from '../checks/agent-config.ts';
 import type { Ctx } from '../context.ts';
-import { Failure } from '../errors.ts';
+import { Failure, runIt } from '../errors.ts';
 import { execProfileCommand, tail } from '../exec.ts';
 import { openFr, type FrContext } from '../frctx.ts';
 import type { GitHub } from '../github/client.ts';
@@ -28,7 +28,7 @@ export async function reserve(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile
 
   // Leftovers of an earlier attempt are a person's to clear; nothing is reset (ADR-001 §2).
   if (await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/fr/${id}`], { cwd: repo.main })) {
-    throw new Failure(`a local branch fr/${id} exists already; rename or delete it before FR ${id} starts again`);
+    throw new Failure(`a local branch fr/${id} exists already; FR ${id} starts again only without it`, runIt('Rename it; its commits stay on the new name:', `git branch -m fr/${id} fr/${id}-old`));
   }
   if (existsSync(join(frStateDir(repo, id), 'state.json'))) {
     // An FR that was merged and came back to ready/ (by a person) starts afresh, like one back
@@ -45,7 +45,7 @@ export async function reserve(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile
   if (existsSync(worktree)) throw new Failure(`the worktree ${worktree} exists already`);
   // The agent's clone is made by setup below (exec.ts); one left from before is a person's.
   const work = workPath(agentOf(ctx, repo), id);
-  if (existsSync(work)) throw new Failure(`the clone ${work} exists already; egon cleanup lists it`);
+  if (existsSync(work)) throw new Failure(`the clone ${work} exists already`, runIt('See what it holds and whether it can go:', 'egon cleanup'));
 
   const r = await gh.request('POST', gh.path('git/refs'), { ref: `refs/heads/fr/${id}`, sha: baseSha });
   if (r.status === 422 || r.status === 409) {

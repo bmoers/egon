@@ -52,7 +52,7 @@ export const resume: Command = {
       await fetchOrigin(ctx, repo);
       const { profile } = await loadBaseProfile(ctx, repo);
       const still = await haltStillRed(await connect(ctx, repo, profile), current, profile.base);
-      if (still) throw new Refused(still);
+      if (still) throw still;
     }
     const halt = await withLock(repo, 'resume', ctx.now(), async () => {
       const lifted = clearHalt(repo);

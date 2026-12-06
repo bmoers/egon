@@ -3,7 +3,7 @@
 // FR branch (ADR-003 §2.2, ADR-004 §2.6).
 import { basename, dirname, join } from 'node:path';
 import type { Ctx } from './context.ts';
-import { Failure, UsageError } from './errors.ts';
+import { Failure, runIt, UsageError } from './errors.ts';
 import { parseProfile, PROFILE_PATH, type Profile } from './profile.ts';
 
 export interface Repo {
@@ -145,9 +145,7 @@ export interface BaseProfile {
 async function profileAt(ctx: Ctx, repo: Repo, branch: string): Promise<Profile> {
   const bytes = await readAtRef(ctx, repo, `origin/${branch}`, PROFILE_PATH);
   if (!bytes) {
-    throw new UsageError(
-      `no ${PROFILE_PATH} on origin/${branch}; /egon:setup creates one from the template`,
-    );
+    throw new UsageError(`no ${PROFILE_PATH} on origin/${branch}`, runIt('Create one from the template with the setup skill:', '/egon:setup', 'In Claude Code, in this repository:'));
   }
   return parseProfile(bytes.toString('utf8'), `origin/${branch}:${PROFILE_PATH}`);
 }

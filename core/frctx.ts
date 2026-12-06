@@ -4,7 +4,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { agentOf, type Agent } from './agent.ts';
 import type { Ctx } from './context.ts';
-import { Failure, UsageError } from './errors.ts';
+import { Failure, runIt, UsageError } from './errors.ts';
 import { readFr, type Fr } from './fr.ts';
 import { parseProfile, PROFILE_PATH, type Profile } from './profile.ts';
 import { loadBaseProfile, locateRepo, readAtRef, type Repo } from './repo.ts';
@@ -90,7 +90,7 @@ export async function openFr(
   } else if (options.worktree !== 'optional') {
     // doctor --fix recreates it only for an FR in progress (FR 0012).
     const repairable = state !== undefined && ['running', 'waiting_input', 'waiting_approval'].includes(state.status);
-    throw new UsageError(`FR ${id} has no worktree at ${worktree}${repairable ? `; egon doctor --fix recreates it from fr/${id}` : ''}`);
+    throw new UsageError(`FR ${id} has no worktree at ${worktree}`, repairable ? runIt(`Recreate it from fr/${id}:`, 'egon doctor --fix') : undefined);
   }
   const fr = await readyFrAt(ctx, repo, frAt ?? baseRef, profile, id);
   return { repo, id, worktree, agent, work: workPath(agent, id), profile, baseRef, fr, ...(state ? { state } : {}) };

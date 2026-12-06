@@ -5,14 +5,16 @@
 // GET /app and names the app. Only then it offers to delete the downloaded file. A person runs
 // it; the setup skill only proposes it, and no model reads the key.
 import { readFileSync, unlinkSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';
-import { EXIT, UsageError } from '../errors.ts';
+import { EXIT, step, UsageError } from '../errors.ts';
 import { GitHubApp, privateKey, readAppKey } from '../github/app.ts';
 import { APP_KEY_SERVICE, loadLocal, LOCAL_PATH } from '../local.ts';
 import { locateRepo } from '../repo.ts';
 import { KEYCHAIN } from '../secret.ts';
+import { shellWord } from '../text.ts';
 import { Keychain } from '../wrap/keychain.ts';
 
 /** Asks on the terminal; false when there is none. Tests replace it. */
@@ -42,10 +44,20 @@ export function appKeyCommand(confirm: Confirm = terminalConfirm, keychainOf: (e
       const local = loadLocal(repo).settings.app;
       // A machine that keeps the key as a file (ADR-010 §2.3) reads it there: one in the Keychain would be a second copy nobody reads.
       if (local?.key.kind === 'file') {
-        throw new UsageError(`${LOCAL_PATH}: app_key names the file ${local.key.path}; copy the key there (chmod 600, in a folder with chmod 700), and egon doctor proves it`);
+        const path = local.key.path;
+        throw new UsageError(`${LOCAL_PATH}: app_key names the file ${path}, so the key goes there, not into the Keychain`, {
+          steps: [
+            step('Copy the key there and close the file and its folder to others:', `cp ${shellWord(file)} ${shellWord(path)}`, `chmod 600 ${shellWord(path)}`, `chmod 700 ${shellWord(dirname(path))}`),
+            step('Prove it:', 'egon doctor'),
+          ],
+        });
       }
       const appId = (flags['app-id'] as string | undefined) ?? local?.id;
-      if (!appId || !/^[0-9]+$/.test(appId)) throw new UsageError(`the App ID is missing: --app-id <id>, or app_id in ${LOCAL_PATH}`);
+      if (!appId || !/^[0-9]+$/.test(appId)) {
+        throw new UsageError('the App ID is missing', {
+          steps: [step(`Name it with --app-id, or as app_id in ${LOCAL_PATH}:`, `egon app-key import ${shellWord(file)} --app-id <id>`)],
+        });
+      }
 
       const pem = readFileSync(file, 'utf8');
       privateKey(pem);

@@ -9,7 +9,7 @@ import { existsSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { agentOf } from './agent.ts';
 import type { Ctx } from './context.ts';
-import { Failure } from './errors.ts';
+import { errorText, Failure } from './errors.ts';
 import type { Repo } from './repo.ts';
 import { frStates } from './run.ts';
 import type { Status } from './state.ts';
@@ -178,7 +178,7 @@ export async function applyCleanup(ctx: Ctx, repo: Repo, items: readonly Cleanup
     } catch (error) {
       // One folder that cannot go (Finder, a file written meanwhile) must not stop the rest.
       if (!(error instanceof Failure)) throw error;
-      kept.push({ ...item, remove: false, reason: error.message });
+      kept.push({ ...item, remove: false, reason: errorText(error) });
     }
   }
   const agent = agentOf(ctx, repo);
@@ -188,7 +188,7 @@ export async function applyCleanup(ctx: Ctx, repo: Repo, items: readonly Cleanup
       if (changes.length > 0) kept.push({ ...item, remove: false, reason: `uncommitted changes: ${changes.slice(0, 10).map((c) => c.slice(3)).join(', ')}` });
     } catch (error) {
       if (!(error instanceof Failure)) throw error;
-      kept.push({ ...item, remove: false, reason: error.message });
+      kept.push({ ...item, remove: false, reason: errorText(error) });
     }
   }
   for (const item of items.filter((i) => i.remove && i.kind === 'branch')) {

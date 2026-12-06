@@ -91,7 +91,15 @@ test('keychain: item, missing item, empty item, error', async () => {
   assert.equal(await kc.read('missing', 'me'), undefined);
   await assert.rejects(kc.read('empty', 'me'), /is empty/);
   // Over SSH the login keychain stays locked: the message names the way out (2026-12-05).
-  await assert.rejects(kc.read('locked', 'me'), (e: unknown) => e instanceof Failure && /^keychain item locked cannot be read: the login keychain is locked, and this terminal cannot ask to unlock it \(as over SSH\): security unlock-keychain unlocks it/.test(e.message));
+  // The way out is the person's turn, set apart after the line (2026-12-06), and the same command again.
+  await assert.rejects(
+    kc.read('locked', 'me'),
+    (e: unknown) =>
+      e instanceof Failure &&
+      /^keychain item locked cannot be read: the login keychain is locked, and this terminal can't ask to unlock it \(as over SSH\)$/.test(e.message) &&
+      e.turn?.steps[0]?.copy?.[0] === 'security unlock-keychain' &&
+      e.turn.again === true,
+  );
   await assert.rejects(kc.read('broken', 'me'), (e: unknown) => e instanceof Failure && /exit 51/.test(e.message));
 
   const configured = local('claude_token: keychain\nclaude_token_created: 2026-12-01');
