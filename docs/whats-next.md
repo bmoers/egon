@@ -95,7 +95,10 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   grill-me: only what earlier answers make answerable, facts from the repository, done when a
   stranger could decide every requirement), with the ID from `egon id` and the template
   `templates/fr.md`; `/egon:ready` and `egon ready <id>` open the pull request that moves it to
-  `ready/`, which a person merges. `draft/` and `ready/` keep a `.gitkeep`. No FR in a silo
+  `ready/`, which a person merges. `draft/` and `ready/` keep a `.gitkeep`. The draft `egon ready`
+  moved leaves the checkout once the base has it and it's unchanged (`egon run`, the next
+  `egon ready`, `egon doctor --fix`; Boris, 2026-12-06: it stayed behind after FR 0009 of
+  egon.works). No FR in a silo
   (Boris, 2026-12-06): `/egon:new` first reads the project's goal (the document `CLAUDE.md`
   names, else `docs/mission-vision.md`), its ADRs and every FR, `done/` included, and names
   them in the FR's `## Context`; the build session reads them too, as information, never as

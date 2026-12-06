@@ -27,6 +27,7 @@ import type { LookAgain, Sleep } from './look.ts';
 import type { Profile } from './profile.ts';
 import { queueView } from './queue.ts';
 import { fetchOrigin, loadBaseProfile, remoteFrBranches, type Repo } from './repo.ts';
+import { settleMovedDrafts } from './drafts.ts';
 import { basePin, claudeConfigDir, installPinned, runningRelease } from './steps/update.ts';
 import { changedLines, reviewLevel, reviewMode, securityReview, type ReviewMode } from './review-level.ts';
 import { prBody, readReview, reviewComment, saveReview } from './review-result.ts';
@@ -346,6 +347,9 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
   queue: for (;;) {
     await fetchOrigin(ctx, repo, await run.gh.gitEnv());
     const { profile: base, ref } = await loadBaseProfile(ctx, repo);
+    // Drafts that egon ready moved and the base has now leave this checkout (attended only: an
+    // autonomous run's repository is the core's, where nobody writes drafts).
+    for (const line of await settleMovedDrafts(ctx, repo, base)) ctx.out.print(line);
     // At the start and at every look while watching: a pin raised meanwhile ends the run.
     const pinned = await pinRefusal(ctx, repo, base.base, deps);
     if (pinned && autonomous && deps.installPinned) {
