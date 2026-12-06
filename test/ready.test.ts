@@ -128,6 +128,13 @@ async function mergeReady(w: Awaited<ReturnType<typeof world>>, id: string) {
 
 const DRAFT_0003 = 'docs/features/draft/0003-a-small-feature.md';
 
+/** Commits what is staged (and `paths`), never the untracked draft, and pushes it to origin's main. */
+async function commitOnly(w: Awaited<ReturnType<typeof world>>, message: string, ...paths: string[]) {
+  if (paths.length > 0) await w.repo.git.out(['add', '--', ...paths], { cwd: w.repo.work });
+  await w.repo.git.out(['commit', '--quiet', '-m', message], { cwd: w.repo.work });
+  await w.repo.push();
+}
+
 test('a moved draft stays while its pull request is open, and goes once the base has it, unchanged (2026-12-06)', async (t) => {
   const w = await world(t);
   await ready(w.ctx, w.r, w.profile, w.gh, '0003');
@@ -138,7 +145,7 @@ test('a moved draft stays while its pull request is open, and goes once the base
 
   await mergeReady(w, '0003');
   assert.deepEqual(await settleMovedDrafts(w.ctx, w.r, w.profile), [
-    `removed the draft of FR 0003 from this checkout (${DRAFT_0003}): it's on main as docs/features/ready/0003-a-small-feature.md`,
+    `removed the draft of FR 0003 from this checkout (${DRAFT_0003}): its pull request put it on main as docs/features/ready/0003-a-small-feature.md`,
   ]);
   assert.equal(existsSync(join(w.repo.work, DRAFT_0003)), false);
   assert.deepEqual(readMovedDrafts(w.r), [], 'forgotten');
@@ -152,7 +159,7 @@ test('a moved draft changed since egon ready stays, and is named, never removed'
   assert.deepEqual(await settleMovedDrafts(w.ctx, w.r, w.profile), []);
   assert.ok(existsSync(join(w.repo.work, DRAFT_0003)), "the person's changes stay");
   const state = await movedDraftState(w.ctx, w.r, w.profile);
-  assert.deepEqual(state.changed.map((d) => [d.id, d.landed]), [['0003', 'docs/features/ready/0003-a-small-feature.md']]);
+  assert.deepEqual(state.changed.map((d) => [d.id, d.target]), [['0003', 'docs/features/ready/0003-a-small-feature.md']]);
   assert.deepEqual(state.removable, []);
 });
 
@@ -174,4 +181,29 @@ test('a moved draft the person removed already is forgotten', async (t) => {
   await mergeReady(w, '0003');
   assert.deepEqual(await settleMovedDrafts(w.ctx, w.r, w.profile), []);
   assert.deepEqual(readMovedDrafts(w.r), []);
+});
+
+test('another FR with the same ID on the base removes nothing: only the merge of exactly this draft does', async (t) => {
+  const w = await world(t);
+  await ready(w.ctx, w.r, w.profile, w.gh, '0003');
+  // Someone else's FR 0003 lands while this pull request is still open: other text, same path.
+  w.repo.write({ 'docs/features/ready/0003-a-small-feature.md': frText({ id: '0003', append: '\nAnother author.\n' }) });
+  await commitOnly(w, 'docs(fr): another 0003', 'docs/features/ready/0003-a-small-feature.md');
+  await w.repo.git.out(['fetch', '--quiet', 'origin'], { cwd: w.repo.work });
+  assert.deepEqual(await settleMovedDrafts(w.ctx, w.r, w.profile), []);
+  assert.ok(existsSync(join(w.repo.work, DRAFT_0003)), 'the draft stays');
+  assert.deepEqual((await movedDraftState(w.ctx, w.r, w.profile)).pending.map((d) => d.id), ['0003']);
+});
+
+test('a merged draft whose FR moved on to done/ since is still recognised and removed', async (t) => {
+  const w = await world(t);
+  await ready(w.ctx, w.r, w.profile, w.gh, '0003');
+  await mergeReady(w, '0003');
+  // egon built it meanwhile: the FR left ready/ for done/, with notes.
+  await w.repo.git.out(['pull', '--quiet', 'origin', 'main'], { cwd: w.repo.work });
+  await w.repo.git.out(['mv', 'docs/features/ready/0003-a-small-feature.md', 'docs/features/done/0003-a-small-feature.md'], { cwd: w.repo.work });
+  await commitOnly(w, 'docs(fr): 0003 done');
+  await w.repo.git.out(['fetch', '--quiet', 'origin'], { cwd: w.repo.work });
+  assert.equal((await settleMovedDrafts(w.ctx, w.r, w.profile)).length, 1);
+  assert.equal(existsSync(join(w.repo.work, DRAFT_0003)), false);
 });
