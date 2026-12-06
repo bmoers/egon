@@ -1,7 +1,7 @@
 # What's next
 
 As of 2026-12-06. egon is at the end of phase 1 (attended, serial); v0.1.1 is the first public
-release, v0.19.0 the current one. The concept, its review and the decisions up to 2026-12-01 were
+release, v0.19.1 the current one. The concept, its review and the decisions up to 2026-12-01 were
 worked out in an earlier private history; the decisions themselves are in the [ADRs](architecture/README.md), the
 facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 
@@ -9,7 +9,7 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 
 ## 1. Where things stand
 
-### What v0.19.0 does
+### What v0.19.1 does
 
 - **The core** (`bin/egon`, TypeScript on Node ≥ 22.18, no build step, one vendored dependency):
   `run` (the loop without a model), `status`, `watch`, `resume`, `doctor`, `cleanup`, and the
