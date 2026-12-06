@@ -29,7 +29,7 @@ with you:
    pinned version by itself, and `/egon:setup` installs it. The run opens its local page in the
    browser when `channels.local` is set, asks there and notifies on this Mac. It works the
    queue FR by FR; when nothing is left, or an FR waits for an approval or a merge, it waits and
-   looks at GitHub again every two minutes, and goes on by itself. It ends when the queue
+   looks at GitHub again every two minutes, and continues on its own. It ends when the queue
    halts, when an FR fails, or with Ctrl-C. `egon run --once`, or `watch: false` in
    `.claude/egon.local.md`, ends it instead of waiting.
 3. While it runs: the local page shows each FR, the session that works on it with model and

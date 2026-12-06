@@ -33,7 +33,7 @@ test('normal path: build, checks, finalize, review, PR, CI, merge, finish; then 
   const reviewBrief = readFileSync(join(w.r.stateDir, 'fr', '0001', 'briefs', 'review-0.md'), 'utf8');
   assert.match(reviewBrief, /- Level of \/code-review: low \(2 changed line\(s\) without docs\/features\/ and the lockfiles\)/);
   // The FR's owner checklist says "None.": nothing for a person to do; the run goes on.
-  assert.equal(w.channel.notices[0]?.next, 'the run goes on with the queue');
+  assert.equal(w.channel.notices[0]?.next, 'the run continues with the queue');
   assert.equal(w.channel.notices[0]?.detail, undefined);
 });
 
@@ -462,7 +462,7 @@ test('merge: auto and an owner checklist: egon does not merge, a person does aft
   assert.equal(readFrState(w.r, '0001')?.status, 'complete');
   const merged = w.channel.notices.find((n) => n.event === 'merged');
   assert.equal(merged?.detail, undefined, 'what it names for before the merge is done by then (Boris, 2026-12-06)');
-  assert.equal(merged?.next, 'the run goes on with the queue');
+  assert.equal(merged?.next, 'the run continues with the queue');
 });
 
 test('after the merge, the notice carries what the owner checklist names for after the merge, and only that', async (t) => {
@@ -651,7 +651,7 @@ test('watch: merge manual waits for the merge, says so once, then finishes and w
   assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'review']);
   // Watching, nobody restarts the run (egon.works, 2026-12-02).
   const waiting = w.channel.notices.find((n) => n.event === 'waiting_approval')?.next ?? '';
-  assert.match(waiting, /egon is watching and goes on after the approval or the merge$/);
+  assert.match(waiting, /egon is watching and continues after the approval or the merge$/);
   assert.doesNotMatch(waiting, /start egon run again/);
 });
 

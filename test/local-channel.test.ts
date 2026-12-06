@@ -220,7 +220,7 @@ test('run with language de: the page in English, the desktop notification in Ger
   // The terminal channel of the run prints with English labels.
   const ctx = testCtx({ cwd: r.main });
   await new ConsoleChannel(ctx, catalogs.page).notify({ event: 'merged', fr: '0003', line: 'x', next: MESSAGES.en.queueGoesOn });
-  assert.match(ctx.captured.stdout.join('\n'), /^\[merged\] FR 0003: x\n  next: the run goes on with the queue$/m);
+  assert.match(ctx.captured.stdout.join('\n'), /^\[merged\] FR 0003: x\n  next: the run continues with the queue$/m);
 });
 
 test('Look again now ends the watching run\'s pause; it is guarded like an answer (FR 0007)', async (t) => {
