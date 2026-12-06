@@ -17,7 +17,9 @@ new_dependencies: []
 
 <Why now, what exists already that this builds on, and where it lives. Facts with their source
 (a file, an ADR, a page); no instruction to the build session that the requirements do not
-carry.>
+carry. Name with their paths the part of the project's goal this FR serves, the ADRs it keeps
+to and the FRs it builds on or must not undo: the build session reads them for the whole
+picture.>
 
 ## Scope
 

@@ -1,6 +1,6 @@
 # What's next
 
-As of 2026-12-05. egon is at the end of phase 1 (attended, serial); v0.1.1 is the first public
+As of 2026-12-06. egon is at the end of phase 1 (attended, serial); v0.1.1 is the first public
 release, v0.17.1 the current one. The concept, its review and the decisions up to 2026-12-01 were
 worked out in an earlier private history; the decisions themselves are in the [ADRs](architecture/README.md), the
 facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
@@ -95,7 +95,11 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   grill-me: only what earlier answers make answerable, facts from the repository, done when a
   stranger could decide every requirement), with the ID from `egon id` and the template
   `templates/fr.md`; `/egon:ready` and `egon ready <id>` open the pull request that moves it to
-  `ready/`, which a person merges. `draft/` and `ready/` keep a `.gitkeep`.
+  `ready/`, which a person merges. `draft/` and `ready/` keep a `.gitkeep`. No FR in a silo
+  (Boris, 2026-12-06): `/egon:new` first reads the project's goal (the document `CLAUDE.md`
+  names, else `docs/mission-vision.md`), its ADRs and every FR, `done/` included, and names
+  them in the FR's `## Context`; the build session reads them too, as information, never as
+  scope; `/egon:setup` offers to write the goal document where there is none.
 - **Updating egon:** `egon update` shows where a clone stands, installs the pinned version in it
   and, for a newer release, opens the pull request that raises the pin; a code owner merges it
   (ADR-006 2.6). An installed release that the base does not pin refuses to run (FR 0013).
@@ -140,13 +144,16 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   round gets a follow-up review. FR 0005 hung halfway through a block since the Finder race
   before v0.2.2; `egon doctor` named it, `egon doctor --fix` recreated its worktree, and
   `egon cleanup` then found nothing to remove. The follow-up review has not run live yet.
+- Autonomous operation under launchd, set up with a real `sudo egon host install`: on the
+  owner's Mac (2026-12-04, FRs 0001 and 0003, the question answered over Telegram) and on a
+  Mac mini set up from `install.sh` over SSH (2026-12-06, FR 0002). There the daemon also
+  followed a merged pin PR to v0.17.1 by itself and started again with it.
 
 ### Not yet
 
 - **macOS only:** the Keychain and the notifications are macOS; no Linux, no Docker image.
-- **Autonomous not run live yet:** `egon host` sets a project up, `/egon:setup` guides through
-  it and the core runs it as the agent user, but no project has run under launchd yet, and
-  `egon host` has not run with a real `sudo` on a Mac.
+- **Autonomous only in the sandbox:** the sandbox ran under launchd on two Macs; no real
+  project has run autonomously yet.
 - `test_env` is `none` only; `local`, `remote`, `up`, `down`, `env_url` and `uat` are refused.
   The paths `builds` and `reviews` are `off` only.
 - No FRs written by egon itself (ADR-009 is not written), no design session (ADR-007 is
@@ -319,7 +326,8 @@ clones of its own and the core fetches from them. People's homes must be closed 
      next look installs exactly that release as the core user, says so (Telegram names the
      release) and ends, and launchd starts the new one; only from the repository the daemon's
      marketplace came from, a new source stays a person's; no `egon host do update` any more, which
-     stays the way by hand when the install fails;
+     stays the way by hand when the install fails; checked live on the Mac mini, v0.17.0 to
+     v0.17.1 (sandbox PR #62);
    - `egon host stop` and `start` (Boris, 2026-12-05), one project at a time, so several run on
      one Mac and the others run on: stop disables and boots out its daemon, which stays stopped
      after a restart too; start loads it again once doctor passes as the core user; install
@@ -350,7 +358,12 @@ clones of its own and the core fetches from them. People's homes must be closed 
      asks twice and says nothing.
 
    `egon host absent` removed the project again (2026-12-05); the restart of the Mac was left
-   out (Boris). Left of this step: the Mac mini, set up from `install.sh`.
+   out (Boris).
+
+   The Mac mini, set up from `install.sh` over SSH (2026-12-05 and 06): the daemon built FR
+   0002 and merged it as the app (sandbox PR #59); after the pin PR for v0.17.1 (sandbox PR #62)
+   it installed that release itself and started again with it. Most of the points above came
+   from this setup.
 
 ### Phase 4: extensions
 

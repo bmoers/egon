@@ -580,6 +580,12 @@ Autonomous operation, checked live on 2026-12-02 on the owner's Mac (macOS 15.7.
   built FR 0002, opened and merged sandbox PR #59 as the app. An `egon host stop` that fell into
   `finish` left the FR `running` without worktree and branch; the run finishes it again, and
   doctor since sees it so.
+- The daemon followed the pin itself, first live on the second Mac (2026-12-06): the person
+  brought it to v0.17.0 by hand (`egon update`, sandbox pin PR #61, `egon update`,
+  `egon host do update`), the last time that was needed. egon#34 then released v0.17.1, the
+  person merged the sandbox's pin PR #62, and the running v0.17.0 installed v0.17.1 as the core
+  user at its next look, said so over Telegram ("egon folgt dem Pin und läuft ab jetzt mit
+  v0.17.1.") and ended; launchd started the new release, without `egon host do update`.
 - `launchctl print-disabled system` runs without root and lists `"<label>" => enabled` or
   `=> disabled` (checked on the owner's Mac, 2026-12-06): `egon host stop` disables the
   project's daemon there, so it stays off after a restart, and doctor sees it as the person.

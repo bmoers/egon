@@ -17,11 +17,26 @@ The idea may be loose; a plan is not needed to start. If `$ARGUMENTS` holds one,
 
 ## Before the first question
 
+Get the whole picture first. A good FR comes from someone who knows where the project is going,
+what it decided and what was built before it, not from the idea alone; an FR written in a silo
+undoes or duplicates the work around it.
+
 - Read `.claude/egon.md` (the profile: `paths.features`, `areas`, `commands`,
   `sessions.build_allowed`, `language`) and `${CLAUDE_PLUGIN_ROOT}/templates/fr.md`, the shape
   of an FR.
-- Read the FRs that exist (`${CLAUDE_PLUGIN_ROOT}/bin/egon next` and the files in the features
-  folders), for dependencies and for overlaps with what is planned or done.
+- **Where the project is going:** the document the project's `CLAUDE.md` names for its goal
+  (mission, vision), else `docs/mission-vision.md`. Without one, say so, ask the person in one
+  question what the project is for and for whom, and recommend writing it down
+  (`/egon:setup` offers it); that document is not part of the FR.
+- **What the project decided:** the architecture decisions (ADRs) that `CLAUDE.md` names, else
+  `docs/architecture/`: their index and every one the idea touches. An idea against an accepted
+  ADR is not settled by an FR: say so; either the FR keeps to the ADR, or a person changes the
+  ADR first.
+- **What was built and what is planned:** the title and goal of every FR in the features
+  folders, `done/` included (`${CLAUDE_PLUGIN_ROOT}/bin/egon next` lists what can be taken),
+  and in full those that share `touches`, the area or a dependency with the idea, or that the
+  person names: what the done ones built and why, what `ready/`, `draft/` and `blocked/` plan,
+  and where the idea overlaps with one of them, depends on one or would undo one.
 - Look facts up in the repository yourself instead of asking: which folders and files the change
   will touch, what exists today, which commands check it. Ask the person only what is theirs to
   decide.
@@ -33,10 +48,10 @@ an answer you have not heard yet. Ask one question at a time, with your recommen
 (from the code or from earlier answers); the person may take it, change it, or say "I don't
 know".
 
-1. **The decision:** what is true afterwards, and for whom (Goal); why now (Context); with
-   `areas`, in which area.
+1. **The decision:** what is true afterwards, and for whom (Goal); why now, and which part of
+   the project's goal it serves (Context); with `areas`, in which area.
 2. **The boundary:** what belongs in (Scope), what explicitly not and where it goes instead (Out
-   of scope); what exists already that the FR builds on.
+   of scope); what exists already that the FR builds on, the FRs and ADRs among it.
 3. **The measure:** acceptance requirements, numbered, each one decidable from the result alone;
    test requirements T1..Tn, which the build session writes first; affected contracts, if any.
 4. **The frame:** `touches` (checked against the repository), `depends_on`,
@@ -60,6 +75,8 @@ A later round may move an earlier answer: say so and settle it again.
 ## Push back
 
 - A vague answer ("fast", "clean", "robust"): ask for the result one could observe.
+- An idea that serves no part of the project's goal, or goes against an ADR or against what a
+  done FR built: say so before any requirement is written.
 - Scope that drifts from the goal, or an FR that keeps growing (more than about eight acceptance
   requirements, `touches` far apart, every answer adding something): propose several FRs with
   `depends_on`, the smallest first. An FR has to fit egon's fix rounds.
@@ -81,9 +98,12 @@ person could defend each requirement to someone who was not here. Then:
 1. Run `${CLAUDE_PLUGIN_ROOT}/bin/egon id` for the ID.
 2. Write `<paths.features>/draft/<id>-<title-in-kebab-case>.md` (with `areas`, in
    `draft/<area>/`) from the template, the text in the profile's `language`, with the answers
-   of round 5 as `build: { model: <model>, effort: <effort> }` in the frontmatter. Put the decisions
-   worth keeping (alternatives weighed, defaults accepted, what was split off) in
-   `## Review record`; `egon ready` removes it.
+   of round 5 as `build: { model: <model>, effort: <effort> }` in the frontmatter. `## Context`
+   names, with their paths, what gives the build session the whole picture, since it was not
+   in this conversation: the part of the goal document the FR serves, the ADRs it keeps to, the
+   FRs it builds on or must not undo. They are pointers, not requirements: the requirements
+   stay the measure. Put the decisions worth keeping (alternatives weighed, defaults accepted,
+   what was split off) in `## Review record`; `egon ready` removes it.
 3. Run `${CLAUDE_PLUGIN_ROOT}/bin/egon validate <path>` and fix until it reports no problem. A
    dependency on an FR that is not on the base yet is expected; say so.
 4. Read the FR back to the person in short and offer `/egon:ready <id>`, which opens the pull

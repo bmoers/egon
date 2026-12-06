@@ -132,6 +132,14 @@ with the next free ID (`egon id`). `/egon:ready <id>` then opens the pull reques
 to `ready/`, checked as it will lie there; you merge it, and a run takes the FR. `draft/` and
 `ready/` keep a `.gitkeep`, so you can also put an FR there by hand.
 
+An FR is no silo. Before its first question, `/egon:new` reads where the project is going (the
+document your `CLAUDE.md` names for it, else `docs/mission-vision.md`), the architecture
+decisions (named there, else `docs/architecture/`) and every FR, `done/` included (in full those
+near the idea); it says when an idea goes against an ADR or undoes what an FR built. The FR's
+`## Context` names these files, and the build session reads them too, for the whole picture; the
+FR's requirements stay the measure. Without a goal document, `/egon:setup` offers to write
+`docs/mission-vision.md` with you, and gives the line for your `CLAUDE.md`.
+
 ### Models and effort
 
 Three kinds of session run with the model and effort that `sessions` in `.claude/egon.md` sets:
