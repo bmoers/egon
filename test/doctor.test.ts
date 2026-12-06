@@ -276,6 +276,8 @@ test('a token named but not in the Keychain is an error', async (t) => {
   const s = await setup(t, { token: '' });
   const checks = await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect });
   assert.match(find(checks, 'claude token')[0]?.detail ?? '', /the Keychain has no item egon-claude-token for boris/);
+  // The error's own steps are the fix (2026-12-06).
+  assert.equal(find(checks, 'claude token')[0]?.fix, 'Store the token; it asks for it, hidden: egon secret claude-token');
 });
 
 test('a user-scope install, an apiKeyHelper and a wrong pin are errors', async (t) => {
@@ -422,7 +424,7 @@ test('telegram: no token in the Keychain is an error with the command to store i
   const checks = await doctor(s.ctx, { keychain, userSettings: s.userSettings, connect: s.connect, repoName: { owner: 'o', name: 'r' } });
   const telegram = find(checks, 'telegram')[0];
   assert.equal(telegram?.level, 'error');
-  assert.equal(telegram?.fix, 'in your own terminal: egon secret telegram-token; it asks for the token, hidden, and checks it with Telegram');
+  assert.equal(telegram?.fix, 'Store it; it asks for the token, hidden, and checks it with Telegram: egon secret telegram-token');
 });
 
 test('the Claude token in a file: read there and named; a file others can read is an error', async (t) => {
@@ -437,6 +439,7 @@ test('the Claude token in a file: read there and named; a file others can read i
   const open = find(await doctor(s.ctx, opts), 'claude token')[0];
   assert.equal(open?.level, 'error');
   assert.ok(open?.detail.includes(`${path} can be read by others (mode 0644)`), open?.detail);
+  assert.equal(open?.fix, `Close it to others: chmod 600 ${path}`);
   assert.ok(!JSON.stringify(open).includes('sk-ant-oat01-file'));
 });
 

@@ -11,7 +11,7 @@ import { BotApi, openTelegram, TelegramChannel, type TgUpdate } from '../core/te
 import { Http, type Fetch } from '../core/wrap/http.ts';
 import { fakeRunner, result, testCtx } from './helpers/ctx.ts';
 import { telegramCommand } from '../core/commands/telegram.ts';
-import { EXIT } from '../core/errors.ts';
+import { EXIT, UsageError } from '../core/errors.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
 import { makeRepo } from './helpers/repo.ts';
 import { secretFile, secretsDir } from './helpers/secret.ts';
@@ -369,7 +369,14 @@ test('telegram link with the token in a file: read there before user_id is known
 test('the channel without user_id: refused before anything is sent, with the command that finds it', async (t) => {
   const s = await setup(t);
   const keychain = new Keychain({}, fakeRunner(async () => result(`${TOKEN}\n`)).runner);
-  await assert.rejects(openTelegram(s.ctx, s.r, { token: KEYCHAIN }, MESSAGES.de, keychain), /channels\.telegram has no user_id; egon telegram link shows it/);
+  // The command that finds the ID stands apart in the turn, then where it goes (2026-12-06).
+  await assert.rejects(openTelegram(s.ctx, s.r, { token: KEYCHAIN }, MESSAGES.de, keychain), (e: unknown) => {
+    assert.ok(e instanceof UsageError);
+    assert.equal(e.message, 'channels.telegram has no user_id');
+    assert.deepEqual(e.turn?.steps[0]?.copy, ['egon telegram link']);
+    assert.equal(e.turn?.steps[1]?.say, 'Note that ID as user_id under channels.telegram in .claude/egon.local.md.');
+    return true;
+  });
   assert.deepEqual(s.bot.sent, []);
 });
 

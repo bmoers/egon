@@ -13,6 +13,7 @@ import { GitHub } from '../core/github/client.ts';
 import { tokenSource } from '../core/github/identity.ts';
 import { parseLocal } from '../core/local.ts';
 import { parseProfile } from '../core/profile.ts';
+import { KEYCHAIN } from '../core/secret.ts';
 import { Git } from '../core/wrap/git.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
 import type { Fetch } from '../core/wrap/http.ts';
@@ -100,7 +101,24 @@ test('the app: info, installation, a token reused until five minutes before its 
   assert.deepEqual(missingPermissions({ contents: 'read', metadata: 'read', checks: 'write' }), ['contents: write', 'pull_requests: write', 'workflows: write', 'statuses: read']);
 
   const none = new GitHubApp(testCtx({ http: fakeApi({ installed: false }).http, now: NOW }), '42', async () => privateKey(PEM));
-  await assert.rejects(none.token({ owner: 'o', name: 'r' }), /not installed on o\/r/);
+  // Installing it is the person's turn, set apart after the line; then the same command again (2026-12-06).
+  await assert.rejects(none.token({ owner: 'o', name: 'r' }), (e: unknown) => {
+    assert.ok(e instanceof UsageError);
+    assert.equal(e.message, 'GitHub App 42 is not installed on o/r');
+    assert.match(e.turn?.steps[0]?.say ?? '', /^On the app's page on GitHub: Install App, then install it on o\/r\.$/);
+    assert.equal(e.turn?.again, true);
+    return true;
+  });
+});
+
+test('no key of the app in the Keychain: the line names what is missing, the turn the command that imports it (2026-12-06)', async () => {
+  await assert.rejects(readAppKey(memoryKeychain().keychain, { id: '42', key: KEYCHAIN }), (e: unknown) => {
+    assert.ok(e instanceof UsageError);
+    assert.equal(e.message, 'the Keychain has no key of GitHub App 42 (egon-github-app-key)');
+    assert.equal(e.turn?.where, 'In your own terminal:');
+    assert.deepEqual(e.turn?.steps[0]?.copy, ['egon app-key import <file>']);
+    return true;
+  });
 });
 
 test('keychain write: the value on stdin of security -i, never as an argument', async () => {
@@ -162,7 +180,14 @@ test('identity app: the installation token goes to gh as GH_TOKEN; without app s
   assert.equal(fake.calls.at(-1)?.token, 'ghs_token1');
   assert.ok(!fake.calls.some((c) => c.args.join(' ').includes('ghs_')), 'the token is in no argument of gh');
   assert.equal(typeof source, 'function');
-  assert.throws(() => tokenSource(ctx, profile, parseLocal('---\n---\n'), { owner: 'o', name: 'r' }), /identity: app needs app_id and app_key \(keychain or file:<absolute path>\)/);
+  assert.throws(
+    () => tokenSource(ctx, profile, parseLocal('---\n---\n'), { owner: 'o', name: 'r' }),
+    (e: unknown) =>
+      e instanceof UsageError &&
+      e.message === 'identity: app needs app_id and app_key in .claude/egon.local.md' &&
+      /\(keychain or file:<absolute path>\)/.test(e.turn?.steps[0]?.say ?? '') &&
+      e.turn?.steps[0]?.copy?.join('\n') === 'app_id: "<ID>"\napp_key: keychain',
+  );
   // Autonomous, the app is the only identity, with identity: user as well (ADR-006 §2.3).
   assert.throws(() => tokenSource(ctx, parseProfile(profileText('')), parseLocal('---\noperation: autonomous\n---\n'), { owner: 'o', name: 'r' }), /identity: app needs app_id and app_key/);
   assert.equal(await tokenSource(ctx, parseProfile(profileText('')), parseLocal('---\n---\n'), { owner: 'o', name: 'r' })(), undefined, 'identity user: the gh login');

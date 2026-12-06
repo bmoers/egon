@@ -5,7 +5,7 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { readBaseVerify } from '../core/base-verify.ts';
 import { main } from '../core/cli.ts';
-import { EXIT } from '../core/errors.ts';
+import { EXIT, UsageError } from '../core/errors.ts';
 import { LookAgain } from '../core/look.ts';
 import { staleLock } from '../core/run.ts';
 import { processAlive, readWatch, setHalt } from '../core/runstate.ts';
@@ -313,8 +313,15 @@ test('T10 (FR 0012): an FR in progress whose worktree is gone: run names egon do
   const { w } = await waitingForOwner(t);
   rmSync(join(w.r.main, '.egon', 'worktrees', '0001'), { recursive: true, force: true });
   await w.repo.git.out(['worktree', 'prune'], { cwd: w.repo.work });
-  // The CLI prints the error as `egon run: <message>`.
-  await assert.rejects(w.run(), /FR 0001 has no worktree at .*; egon doctor --fix recreates it from fr\/0001/);
+  // The CLI prints the error as `egon run: <message>`, and the repair in the block "Your turn" after it.
+  await assert.rejects(
+    w.run(),
+    (e: unknown) =>
+      e instanceof UsageError &&
+      /^FR 0001 has no worktree at .*\/\.egon\/worktrees\/0001$/.test(e.message) &&
+      e.turn?.steps[0]?.say === 'Recreate it from fr/0001:' &&
+      e.turn.steps[0].copy?.[0] === 'egon doctor --fix',
+  );
 });
 
 const pinSettings = (ref: string) => `${JSON.stringify({ enabledPlugins: { 'egon@egon': true }, extraKnownMarketplaces: { egon: { source: { source: 'github', repo: 'o/egon', ref } } } }, null, 2)}\n`;

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { verifyFr } from '../core/checks/verify.ts';
-import { Failure } from '../core/errors.ts';
+import { Failure, Refused } from '../core/errors.ts';
 import { openFr, type FrContext } from '../core/frctx.ts';
 import { GitHub } from '../core/github/client.ts';
 import { parseProfile } from '../core/profile.ts';
@@ -243,13 +243,23 @@ test('stop 9 names how to re-run the failed jobs; resume looks at the merge comm
   assert.equal(halt.cause, 'checks');
   assert.deepEqual(halt.rerun, ['gh run rerun 4711 --failed -R o/r']);
 
-  // Still red: resume refuses and says how to go on; still running: it waits; green: it lifts.
-  assert.match(
-    (await haltStillRed(w.gh, halt, 'main')) ?? '',
-    /^main is still red at [0-9a-f]{7}: deploy \(https:\/\/github\.test\/o\/r\/actions\/runs\/4711\/job\/\d+\); fix the cause, re-run the failed jobs \(gh run rerun 4711 --failed -R o\/r\), then egon resume again; egon resume --accept-red lifts the halt while it is red$/,
+  // Still red: resume refuses, and the person's steps stand apart from the line (2026-12-06);
+  // still running: it waits; green: it lifts.
+  const still = await haltStillRed(w.gh, halt, 'main');
+  assert.ok(still instanceof Refused);
+  assert.match(still.message, /^main is still red at [0-9a-f]{7}: deploy \(https:\/\/github\.test\/o\/r\/actions\/runs\/4711\/job\/\d+\)$/);
+  assert.deepEqual(
+    still.turn?.steps.map((s) => [s.say, ...(s.copy ?? [])]),
+    [
+      ['Fix the cause, then re-run the failed jobs:', 'gh run rerun 4711 --failed -R o/r'],
+      ['Then lift the halt:', 'egon resume'],
+      ['Or lift it while it is red:', 'egon resume --accept-red'],
+    ],
   );
   w.fake.checks.set(outcome.sha, [{ name: 'check' }, { name: 'deploy', status: 'in_progress', conclusion: null, run: 4711 }]);
-  assert.match((await haltStillRed(w.gh, halt, 'main')) ?? '', /^the checks of [0-9a-f]{7} still run: deploy; egon resume once they are green$/);
+  const running = await haltStillRed(w.gh, halt, 'main');
+  assert.match(running?.message ?? '', /^the checks of [0-9a-f]{7} still run: deploy$/);
+  assert.deepEqual(running?.turn?.steps[0]?.copy, ['egon resume']);
   w.fake.checks.set(outcome.sha, [{ name: 'check' }, { name: 'deploy', run: 4711 }, { name: 'release', run: 4711 }]);
   assert.equal(await haltStillRed(w.gh, halt, 'main'), undefined);
   // A red post_merge command is no check on GitHub: the person's word counts.

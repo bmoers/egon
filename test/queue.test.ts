@@ -147,7 +147,7 @@ test('without a profile on the base, commands say how to get one', async (t) => 
   const repo = await makeRepo(t);
   const ctx = testCtx({ cwd: repo.work, env: repo.env });
   assert.equal(await main(['next'], ctx), EXIT.usage);
-  assert.match(ctx.captured.stderr.join(''), /no \.claude\/egon\.md on origin\/main; \/egon:setup/);
+  assert.match(ctx.captured.stderr.join(''), /no \.claude\/egon\.md on origin\/main\n[^]*── Your turn[^]*In Claude Code, in this repository:[^]*\n {6}\/egon:setup\n/);
 });
 
 test('touches against the tree of the base: directory without /, file with /', async (t) => {

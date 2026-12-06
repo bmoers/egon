@@ -6,6 +6,7 @@ import { chmodSync, mkdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { UsageError } from '../core/errors.ts';
 import { describeSecret, KEYCHAIN, parseSecretSource, readSecretFile } from '../core/secret.ts';
+import { shellWord } from '../core/text.ts';
 import { tempDir } from './helpers/ctx.ts';
 import { secretFile, secretsDir } from './helpers/secret.ts';
 
@@ -40,16 +41,30 @@ test('a secret file: read without its line end; 0600 and 0400 both do', (t) => {
   assert.equal(readSecretFile(secretFile(dir, 'key.pem', pem)), pem.trimEnd());
 });
 
+/** The chmod that fixes it is the person's turn, set apart from the line, then the same command again (2026-12-06). */
+function closeIt(read: () => unknown, chmod: string): void {
+  assert.throws(read, (e: unknown) => {
+    assert.ok(e instanceof UsageError);
+    assert.ok(!e.message.includes('chmod'), e.message);
+    assert.equal(e.turn?.steps[0]?.say, 'Close it to others:');
+    assert.deepEqual(e.turn?.steps[0]?.copy, [chmod]);
+    assert.equal(e.turn?.again, true);
+    return true;
+  });
+}
+
 test('a file others can read, or a folder others can enter: refused with the chmod that fixes it', (t) => {
   const dir = secretsDir(t);
   const group = secretFile(dir, 'group', VALUE, 0o640);
-  refused(() => readSecretFile(group), `${group} can be read by others (mode 0640)`, `chmod 600 ${JSON.stringify(group)}`);
+  refused(() => readSecretFile(group), `${group} can be read by others (mode 0640)`);
+  closeIt(() => readSecretFile(group), `chmod 600 ${shellWord(group)}`);
   const world = secretFile(dir, 'world', VALUE, 0o604);
   refused(() => readSecretFile(world), 'mode 0604');
 
   const good = secretFile(dir, 'good', VALUE);
   chmodSync(dir, 0o750);
-  refused(() => readSecretFile(good), `${dir} can be entered by others (mode 0750)`, `chmod 700 ${JSON.stringify(dir)}`);
+  refused(() => readSecretFile(good), `${dir} can be entered by others (mode 0750)`);
+  closeIt(() => readSecretFile(good), `chmod 700 ${shellWord(dir)}`);
 });
 
 test('another owner: refused, naming whose it is and who runs egon', (t) => {

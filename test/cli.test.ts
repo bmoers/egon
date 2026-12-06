@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { main, type Command } from '../core/cli.ts';
-import { EXIT, Failure } from '../core/errors.ts';
+import { EXIT, Failure, step } from '../core/errors.ts';
 import { testCtx } from './helpers/ctx.ts';
 
 const root = join(import.meta.dirname, '..');
@@ -103,4 +103,32 @@ test('errors map to their exit codes', async () => {
 test('bin/egon runs the core', () => {
   const out = execFileSync(join(root, 'bin', 'egon'), ['--version'], { encoding: 'utf8' });
   assert.equal(out, `${version}\n`);
+});
+
+test('an error with a turn: its line, then the block "Your turn"; with again, the same command once more (2026-12-06)', async () => {
+  const ctx = testCtx();
+  const registry = [
+    command('update', false, async () => {
+      throw new Failure('the login keychain is locked', {
+        where: 'In this terminal:',
+        steps: [step('Unlock the login keychain:', 'security unlock-keychain')],
+        again: true,
+      });
+    }),
+  ];
+  assert.equal(await main(['update', '--name', 'a b'], ctx, registry), EXIT.failed);
+  const out = ctx.captured.stderr.join('');
+  const line = out.indexOf('egon update: the login keychain is locked');
+  const block = out.indexOf('── Your turn');
+  assert.ok(line >= 0 && block > line, out);
+  assert.match(out, /In this terminal:/);
+  assert.match(out, /\n {7}security unlock-keychain\n/);
+  assert.match(out, /Then run the command again:\n\n {7}egon update --name 'a b'\n/);
+});
+
+test('an error without a turn stays one line', async () => {
+  const ctx = testCtx();
+  const registry = [command('boom', false, async () => Promise.reject(new Failure('network gone')))];
+  await main(['boom'], ctx, registry);
+  assert.doesNotMatch(ctx.captured.stderr.join(''), /Your turn/);
 });

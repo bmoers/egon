@@ -10,7 +10,7 @@ import { main } from '../core/cli.ts';
 import { hostCommand } from '../core/commands/host.ts';
 import { doctor, type Check } from '../core/doctor.ts';
 import { frBranches } from '../core/host/absent.ts';
-import { EXIT } from '../core/errors.ts';
+import { EgonError, EXIT, type ErrorTurn } from '../core/errors.ts';
 import { parseLocal } from '../core/local.ts';
 import { yourTurn } from '../core/text.ts';
 import type { HostSystem } from '../core/host/system.ts';
@@ -170,12 +170,15 @@ async function world(t: TestContext, mine = MINE) {
   const host = async (...args: string[]) => {
     const ctx = testCtx({ cwd: repo.work, env: { ...repo.env, SUDO_USER: 'bo' } });
     Object.assign(ctx.config, { hostRoot });
+    let turn: ErrorTurn | undefined;
     const code = await command.run(ctx, args).catch(async (e: unknown) => {
-      // As the command line would: a refusal by exception is a usage error with its message.
+      // As the command line would: a refusal by exception is a usage error with its message,
+      // and the person's steps it carries.
       ctx.captured.stderr.push((e as Error).message);
+      turn = e instanceof EgonError ? e.turn : undefined;
       return EXIT.usage;
     });
-    return { code, out: ctx.captured.stdout.join('\n'), err: ctx.captured.stderr.join('\n'), raw: ctx.captured.raw.join('') };
+    return { code, out: ctx.captured.stdout.join('\n'), err: ctx.captured.stderr.join('\n'), raw: ctx.captured.raw.join(''), turn };
   };
   const p = join(hostRoot, 'o-r');
   return {
@@ -195,7 +198,10 @@ test('install lists first and changes nothing without --yes; it says which secre
   const w = await world(t);
   w.setUid(501);
   // Only root sees into /var/egon/<project>/: the list too needs sudo.
-  assert.match((await w.host('install')).err, /run it as root\. The shortcut egon does that itself/);
+  // Not as root: the line says so, the turn runs the same command through sudo (2026-12-06).
+  const notRoot = await w.host('install', '--name', 'a b');
+  assert.match(notRoot.err, /^egon host install changes the system and runs only as root; the shortcut egon calls sudo itself/);
+  assert.deepEqual(notRoot.turn?.steps.map((s) => s.copy), [[`sudo "$(command -v egon)" host install --name 'a b'`], ['egon doctor']]);
   w.setUid(0);
   const r = await w.host('install');
   assert.equal(r.code, EXIT.ok, r.err);
@@ -266,8 +272,9 @@ test('install closes the person\'s own home and gets node and claude from Homebr
   old.mac.brewCode = 1;
   const failed = await old.host('install', '--yes');
   assert.notEqual(failed.code, EXIT.ok);
-  assert.match(failed.out, /^install stopped: brew as-brew-user install --yes --cask claude-code failed .*brew update, or brew install --cask claude-code in your own terminal$/m);
-  assert.match(failed.out, /Fix what the line above names\. What install made stays and is kept\.\n  Then run install again:\n\n {6}egon host install --yes\n/);
+  assert.match(failed.out, /^install stopped: brew as-brew-user install --yes --cask claude-code failed \(exit 1\): .*as-brew-user$/m);
+  // Its own steps stand apart in the block, before install again.
+  assert.match(failed.out, /and install gets it itself:\n\n {7}brew update\n\n  2  Or install claude yourself:\n\n {7}brew install --cask claude-code\n\n  3  Then run install again:\n\n {7}egon host install --yes\n/);
   // What was made before it failed is said, not lost with the error.
   assert.match(failed.out, /^made: chmod o-rx .*\/Users\/bo, bo's own home$/m);
 });
@@ -303,7 +310,8 @@ test("sudo's files (second Mac): one only too readable install sets to 0440; one
   broken.mac.visudoAll = result('', 1, '/private/etc/sudoers.d/someone: syntax error near line 3');
   const stopped = await broken.host('install', '--yes');
   assert.notEqual(stopped.code, EXIT.ok);
-  assert.match(stopped.out, /^install stopped: sudo's own files fail visudo -c before egon adds its rule, so it adds none: \/private\/etc\/sudoers\.d\/someone: syntax error near line 3\. Fix the file named there \(sudo visudo -c names it again\)$/m);
+  assert.match(stopped.out, /^install stopped: sudo's own files fail visudo -c before egon adds its rule, so it adds none: \/private\/etc\/sudoers\.d\/someone: syntax error near line 3$/m);
+  assert.match(stopped.out, /  1  Fix the file named there; this names it again:\n\n {7}sudo visudo -c\n\n  2  Then run install again:\n/);
   assert.ok(!existsSync(join(broken.system.sudoersDir, 'egon-o-r')), 'no rule added');
   assert.match(stopped.out, /^made: .*\/host\/o-r\/repo, the core's repository/m, 'what was made before is said');
 });
@@ -667,8 +675,14 @@ test('do: a reading command as the core; a writing one stops the daemon and star
   assert.equal(watch.out, '', 'not printed twice');
   const call = w.mac.calls.filter((c) => c.command.endsWith('/bin/egon')).at(-1);
   assert.equal(call?.options.timeoutMs, undefined);
+  // A project that is not there: the line says so, the turn lists the ones there are.
+  const none = await w.host('do', '--project', 'nope', 'status');
+  assert.equal(none.err, 'no project nope of egon on this Mac');
+  assert.deepEqual(none.turn?.steps[0]?.copy, ['egon host list']);
   w.setUid(501);
-  assert.match((await w.host('do', 'status')).err, /run it as root\. The shortcut egon does that itself/);
+  const notRoot = await w.host('do', 'status');
+  assert.match(notRoot.err, /^egon host do changes the system and runs only as root/);
+  assert.equal(notRoot.turn?.steps[0]?.copy?.[0], 'sudo "$(command -v egon)" host do status');
 });
 
 test('absent: names the work first, removes only what carries the marker, with --yes', async (t) => {

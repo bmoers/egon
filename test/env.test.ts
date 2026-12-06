@@ -152,5 +152,12 @@ test('places: empty at every start; author from the env of a session, else the m
   assert.deepEqual(await gitIdentity(inSession, r), { name: 'Bo', email: 'bo@example.test' });
   const env = Object.fromEntries(Object.entries(repo.env).filter(([k]) => !/^GIT_CONFIG_(COUNT|KEY_|VALUE_)/.test(k)));
   const plain = testCtx({ cwd: repo.work, env });
-  await assert.rejects(gitIdentity(plain, r), (e: unknown) => e instanceof UsageError && /user.name and user.email/.test(e.message));
+  await assert.rejects(
+    gitIdentity(plain, r),
+    (e: unknown) =>
+      e instanceof UsageError &&
+      /user\.name or user\.email is not set/.test(e.message) &&
+      e.turn?.steps[0]?.copy?.join('\n') === 'git config user.name "<your name>"\ngit config user.email "<your email>"' &&
+      e.turn.again === true,
+  );
 });

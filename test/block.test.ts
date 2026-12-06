@@ -141,5 +141,6 @@ test('reserve from the command line respects the halt and the queue', async (t) 
   setHalt(w.r, { fr: '0000', reason: 'red on main', at: 'now' });
   const halted = testCtx({ cwd: w.repo.work, env: w.repo.env });
   assert.equal(await main(['reserve', '0001'], halted), EXIT.refused);
-  assert.match(halted.captured.stderr.join(''), /the queue is halted .* egon resume/);
+  // The halt in the line; the command that lifts it in the block "Your turn" after it.
+  assert.match(halted.captured.stderr.join(''), /the queue is halted since now \(FR 0000: red on main\)\n[^]*── Your turn[^]*\n {6}egon resume\n/);
 });
