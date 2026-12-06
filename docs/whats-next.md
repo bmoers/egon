@@ -331,7 +331,8 @@ clones of its own and the core fetches from them. People's homes must be closed 
      `install` gets it like node and claude, doctor `--autonomous` names it first; a run's
      unexpected end is kept in the run state and said once, where launchd starts the run again
      every few minutes, then once a day while it lasts, and `egon status` shows it until a run
-     gets past it; the hint to `egon host do status` no longer says "with sudo" (the shortcut
+     gets past it (watching, an end of its own, or an FR that got somewhere: merged, waiting
+     for an approval, a stop); the hint to `egon host do status` no longer says "with sudo" (the shortcut
      calls it);
    - sudo's files before egon's rule (the second Mac: Colima's `/etc/sudoers.d/colima`, 0644,
      stopped `install` with visudo's words alone): a foreign file that is root's and written by

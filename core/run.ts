@@ -279,6 +279,11 @@ class QuietRepeats {
 async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOver?: string): Promise<RunResult> {
   const quiet = new QuietRepeats();
   const notify = async (n: Notice) => {
+    // An FR got somewhere (merged, waits for an approval, stopped, the queue halted after a
+    // merge): the run is past an earlier unexpected end, which egon status no longer shows
+    // (second Mac, 2026-12-06: FR 0002 merged, and status still named the end before it). Info
+    // and failed say nothing of that; watching clears it as well.
+    if (n.event !== 'failed' && n.event !== 'info') clearLastFailure(repo);
     if (!quiet.repeated(n)) await notifyAll(ctx, repo, deps.channels, n);
   };
   const m = deps.m;

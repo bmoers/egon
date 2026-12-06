@@ -5,7 +5,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { main } from '../core/cli.ts';
 import { failureRecord } from '../core/run.ts';
-import { readLastFailure } from '../core/runstate.ts';
+import { readLastFailure, setLastFailure } from '../core/runstate.ts';
 import { readFrState } from '../core/state.ts';
 import { testCtx } from './helpers/ctx.ts';
 import { makeWorld, REVIEW_CLEAN } from './helpers/run-world.ts';
@@ -142,6 +142,18 @@ test('an unexpected end is kept, egon status shows it until a run gets past it; 
   await main(['status'], broken);
   assert.match(broken.captured.stdout.join('\n'), /^last failure: the last failure in .* cannot be read/m);
   assert.match(broken.captured.stdout.join('\n'), /^halt: none$/m);
+
+  // A run that gets an FR merged is past it, even before it watches or ends.
+  setLastFailure(w.r, { at: '2026-12-05T23:37:00.000Z', message: 'git clone …: dubious ownership' });
+  w.fake.failOn = undefined;
+  let seen: unknown = 'not looked';
+  const merged = w.channel.notify.bind(w.channel);
+  w.channel.notify = async (n) => {
+    await merged(n);
+    if (n.event === 'merged') seen = readLastFailure(w.r);
+  };
+  await w.run();
+  assert.equal(seen, undefined, 'gone by the time merged is said');
 
   // A run that gets past it ends on its own: the last failure is over.
   w.fake.failOn = undefined;
