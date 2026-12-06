@@ -18,6 +18,7 @@ import { markedProject, prerequisites } from './host/install.ts';
 import { defaultSystem, loaded as daemonLoaded, markedAccounts, project, stopped as daemonStopped, EGON_HOST, type HostSystem } from './host/system.ts';
 import { frStates } from './run.ts';
 import type { Ctx } from './context.ts';
+import { EgonError, stepsText } from './errors.ts';
 import { claudeEnv, gitIdentity, isolation } from './env.ts';
 import { baseProtection } from './github/ci.ts';
 import { GitHub } from './github/client.ts';
@@ -98,7 +99,9 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     try {
       await work();
     } catch (error) {
-      add({ area, level: 'error', detail: (error as Error).message.split('\n')[0] ?? String(error) });
+      // The person's steps an error carries become the fix.
+      const turn = error instanceof EgonError ? error.turn : undefined;
+      add({ area, level: 'error', detail: (error as Error).message.split('\n')[0] ?? String(error), ...(turn ? { fix: stepsText(turn) } : {}) });
     }
   };
 
@@ -922,11 +925,12 @@ async function telegramChecks(ctx: Ctx, repo: Repo, settings: TelegramSettings, 
     api = await botApi(ctx, repo, options.keychain ?? new Keychain(ctx.config.env), settings.token, name);
   } catch (error) {
     const message = (error as Error).message;
-    // A file's message names its own fix (chmod, a missing file); the Keychain's gets the command that stores the token.
+    const turn = error instanceof EgonError ? error.turn : undefined;
+    // A file's error carries its own fix (chmod); the Keychain's gets the command that stores the token.
     add(
       settings.token.kind === 'file'
-        ? { area: 'telegram', level: 'error', detail: message }
-        : { area: 'telegram', level: 'error', detail: message.split(';')[0] ?? '', fix: 'in your own terminal: egon secret telegram-token; it asks for the token, hidden, and checks it with Telegram' },
+        ? { area: 'telegram', level: 'error', detail: message, ...(turn ? { fix: stepsText(turn) } : {}) }
+        : { area: 'telegram', level: 'error', detail: message, fix: turn ? stepsText(turn) : 'in your own terminal: egon secret telegram-token; it asks for the token, hidden, and checks it with Telegram' },
     );
     return;
   }

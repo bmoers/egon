@@ -1,6 +1,6 @@
 // The only way the core reads the macOS Keychain: `security find-generic-password -w`.
 // Secrets read here are never printed, logged or written to a file.
-import { Failure } from '../errors.ts';
+import { Failure, step, type ErrorTurn } from '../errors.ts';
 import { run as defaultRun, type Runner } from './proc.ts';
 
 /**
@@ -10,7 +10,14 @@ import { run as defaultRun, type Runner } from './proc.ts';
  */
 const LOCKED = /User interaction is not allowed|-25308/;
 
-export const KEYCHAIN_LOCKED = 'the login keychain is locked, and this terminal cannot ask to unlock it (as over SSH): security unlock-keychain unlocks it, asking for your login password';
+export const KEYCHAIN_LOCKED = "the login keychain is locked, and this terminal can't ask to unlock it (as over SSH)";
+
+/** The person's way out of a locked keychain: unlock it in this terminal, then the same command again. */
+export const UNLOCK_KEYCHAIN: ErrorTurn = {
+  where: 'In this terminal (an unlock holds only for the login it runs in):',
+  steps: [step('Unlock the login keychain. It asks for your login password; nothing shows while you type:', 'security unlock-keychain')],
+  again: true,
+};
 
 /** The login keychain: open; locked where nothing may ask to unlock it; or none to be had. */
 export type KeychainState = 'open' | 'locked' | 'none';
@@ -39,7 +46,7 @@ export class Keychain {
       input: `add-generic-password -U -a ${account} -s ${service} -w ${value}\n`,
       timeoutMs: 30_000,
     });
-    if (LOCKED.test(r.stdout + r.stderr)) throw new Failure(`keychain item ${service} cannot be stored: ${KEYCHAIN_LOCKED}`);
+    if (LOCKED.test(r.stdout + r.stderr)) throw new Failure(`keychain item ${service} cannot be stored: ${KEYCHAIN_LOCKED}`, UNLOCK_KEYCHAIN);
     if (r.code !== 0 || /error|fail/i.test(r.stdout + r.stderr)) throw new Failure(`keychain item ${service} cannot be stored: ${(r.stdout + r.stderr).trim().slice(0, 200)}`);
   }
 
@@ -85,7 +92,7 @@ export class Keychain {
     });
     // 44: errSecItemNotFound.
     if (r.code === 44) return undefined;
-    if (r.code === 36 || LOCKED.test(r.stderr)) throw new Failure(`keychain item ${service} cannot be read: ${KEYCHAIN_LOCKED}`);
+    if (r.code === 36 || LOCKED.test(r.stderr)) throw new Failure(`keychain item ${service} cannot be read: ${KEYCHAIN_LOCKED}`, UNLOCK_KEYCHAIN);
     if (r.code !== 0) throw new Failure(`keychain item ${service} cannot be read (exit ${r.code}): ${r.stderr.trim()}`);
     const secret = r.stdout.replace(/\n$/, '');
     if (secret === '') throw new Failure(`keychain item ${service} is empty`);

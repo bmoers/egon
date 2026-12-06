@@ -6,7 +6,8 @@
 // ACLs, which Node cannot read; `egon host install` makes the folder without one (ADR-010 §2.3).
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, normalize } from 'node:path';
-import { UsageError } from './errors.ts';
+import { runIt, UsageError, type ErrorTurn } from './errors.ts';
+import { shellWord } from './text.ts';
 import type { Keychain } from './wrap/keychain.ts';
 
 export type SecretSource = { readonly kind: 'keychain' } | { readonly kind: 'file'; readonly path: string };
@@ -31,6 +32,8 @@ export function describeSecret(source: SecretSource): string {
 }
 
 const mode = (m: number) => `0${(m & 0o777).toString(8).padStart(3, '0')}`;
+/** The chmod that closes a secret's file or folder to others, then the same command again. */
+const closeIt = (chmod: string): ErrorTurn => ({ ...runIt('Close it to others:', chmod), again: true });
 const owner = (path: string, actual: number, uid: number) => `${path} belongs to uid ${actual}, not to uid ${uid}, who runs egon; egon reads only its own secrets`;
 
 /**
@@ -49,7 +52,7 @@ export function readSecretFile(path: string, uid: number = process.getuid?.() ??
   }
   if (!dir.isDirectory()) throw new UsageError(`${folder} is not a folder; egon reads a secret only from a folder of its own, never through a link`);
   if (dir.uid !== uid) throw new UsageError(owner(folder, dir.uid, uid));
-  if ((dir.mode & 0o077) !== 0) throw new UsageError(`${folder} can be entered by others (mode ${mode(dir.mode)}); chmod 700 ${JSON.stringify(folder)}`);
+  if ((dir.mode & 0o077) !== 0) throw new UsageError(`${folder} can be entered by others (mode ${mode(dir.mode)})`, closeIt(`chmod 700 ${shellWord(folder)}`));
 
   let fd: number;
   try {
@@ -65,7 +68,7 @@ export function readSecretFile(path: string, uid: number = process.getuid?.() ??
     const file = fstatSync(fd);
     if (!file.isFile()) throw new UsageError(`${path} is not a plain file`);
     if (file.uid !== uid) throw new UsageError(owner(path, file.uid, uid));
-    if ((file.mode & 0o077) !== 0) throw new UsageError(`${path} can be read by others (mode ${mode(file.mode)}); chmod 600 ${JSON.stringify(path)}`);
+    if ((file.mode & 0o077) !== 0) throw new UsageError(`${path} can be read by others (mode ${mode(file.mode)})`, closeIt(`chmod 600 ${shellWord(path)}`));
     // Without the line end and any blank an editor or echo left: a token never ends in one.
     const value = readFileSync(fd, 'utf8').trimEnd();
     if (value.trim() === '') throw new UsageError(`${path} is empty`);

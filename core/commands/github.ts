@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { frIdArg, parse } from '../args.ts';
 import type { Command } from '../cli.ts';
 import type { Ctx } from '../context.ts';
-import { EXIT, Refused, UsageError } from '../errors.ts';
+import { EXIT, Refused, runIt, UsageError } from '../errors.ts';
 import { readyFrAt } from '../frctx.ts';
 import { connect } from '../github/identity.ts';
 import { parseProfile, PROFILE_PATH, type Profile } from '../profile.ts';
@@ -53,12 +53,12 @@ export const reserve: Command = {
     const repo = await locateRepo(ctx);
     return withLock(repo, 'reserve', ctx.now(), async () => {
       const halt = readHalt(repo);
-      if (halt) throw new Refused(`the queue is halted since ${halt.at} (FR ${halt.fr}: ${halt.reason}); a person runs egon resume`);
+      if (halt) throw new Refused(`the queue is halted since ${halt.at} (FR ${halt.fr}: ${halt.reason})`, runIt('Once the cause is fixed, lift the halt:', 'egon resume'));
       await fetchOrigin(ctx, repo);
       const { profile, ref } = await loadBaseProfile(ctx, repo);
       const view = queueView(await loadFrSet(ctx, repo, ref, profile), await remoteFrBranches(ctx, repo));
       if (view.inProgress.length > 0) throw new Refused(`FR ${view.inProgress.join(', ')} is in progress; one at a time`);
-      if (!view.eligible.includes(id)) throw new Refused(`FR ${id} cannot be taken now; see egon next`);
+      if (!view.eligible.includes(id)) throw new Refused(`FR ${id} cannot be taken now`, runIt('See why:', 'egon next'));
       const gh = await connect(ctx, repo, profile);
       const r = await reserveFr(ctx, repo, gh, profile, id);
       if (!r.reserved) throw new Refused(r.reason);

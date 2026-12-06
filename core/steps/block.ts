@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from
 import { join } from 'node:path';
 import { agentOf } from '../agent.ts';
 import type { Ctx } from '../context.ts';
-import { Failure } from '../errors.ts';
+import { errorText, Failure } from '../errors.ts';
 import { SECTION, type Fr } from '../fr.ts';
 import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
@@ -85,7 +85,7 @@ export async function block(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, 
     await removeWorktree(ctx, repo, worktree);
   } catch (error) {
     if (!(error instanceof Failure)) throw error;
-    appendEvent(repo, ctx.now(), { event: 'worktree-kept', fr: id, detail: error.message });
+    appendEvent(repo, ctx.now(), { event: 'worktree-kept', fr: id, detail: errorText(error) });
   }
   // The agent's clone likewise; what the session left uncommitted stays there for a person.
   const work = workPath(agentOf(ctx, repo), id);
@@ -94,7 +94,7 @@ export async function block(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, 
     if (left.length > 0) appendEvent(repo, ctx.now(), { event: 'clone-kept', fr: id, detail: `${work}: ${left.slice(0, 10).join(', ')}` });
   } catch (error) {
     if (!(error instanceof Failure)) throw error;
-    appendEvent(repo, ctx.now(), { event: 'clone-kept', fr: id, detail: error.message });
+    appendEvent(repo, ctx.now(), { event: 'clone-kept', fr: id, detail: errorText(error) });
   }
   if (await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/fr/${id}`], { cwd: repo.main })) {
     keptBranch = `fr/${id}-blocked-${await nextBlockedNumber(ctx, repo, id)}`;

@@ -24,9 +24,9 @@ import { verify } from './commands/verify.ts';
 import { watch } from './commands/watch.ts';
 import { weakening } from './commands/weakening.ts';
 import { createContext, type Ctx } from './context.ts';
-import { EgonError, EXIT, type ExitCode } from './errors.ts';
+import { EgonError, EXIT, type ErrorTurn, type ExitCode } from './errors.ts';
 import { originToken } from './github/identity.ts';
-import { wrap } from './text.ts';
+import { shellWord, wrap, yourTurn, type Turn } from './text.ts';
 
 export interface Command {
   readonly name: string;
@@ -113,6 +113,13 @@ function help(ctx: Ctx, registry: readonly Command[]): void {
   ctx.out.print([...lines, '', 'egon --version'].join('\n'));
 }
 
+/** An error's turn as the block shows it: with `again`, the step that runs the command again. */
+export function turnOf(turn: ErrorTurn, argv: readonly string[]): Turn {
+  const { again, ...rest } = turn;
+  if (!again) return rest;
+  return { ...rest, steps: [...rest.steps, { say: 'Then run the command again:', copy: [['egon', ...argv].map(shellWord).join(' ')] }] };
+}
+
 export async function main(
   argv: readonly string[],
   ctx: Ctx = createContext(),
@@ -146,6 +153,7 @@ export async function main(
   } catch (error) {
     if (error instanceof EgonError) {
       ctx.out.error(`egon ${name}: ${error.message}`);
+      if (error.turn) ctx.out.error(yourTurn(turnOf(error.turn, [name, ...args])).join('\n'));
       return error.exitCode;
     }
     ctx.out.error(`egon ${name}: unexpected error\n${(error as Error).stack ?? String(error)}`);

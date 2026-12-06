@@ -3,7 +3,7 @@
 // block (ADR-003 §2.3 no. 11) and record questions and answers (ADR-008).
 // Again after a fix round: the notes are rewritten from the base file, never edited.
 import type { Ctx } from '../context.ts';
-import { Failure, Refused } from '../errors.ts';
+import { Failure, Refused, runIt } from '../errors.ts';
 import type { FrContext } from '../frctx.ts';
 import { SECTION } from '../fr.ts';
 import { changedPaths, head, mergeBase, uncommitted } from '../checks/range.ts';
@@ -88,9 +88,7 @@ export async function finalize(ctx: Ctx, frc: FrContext): Promise<FinalizeResult
   const { worktree } = frc;
   const sha = await head(ctx, worktree);
   if (state.verified?.sha !== sha) {
-    throw new Refused(
-      `HEAD ${sha.slice(0, 7)} is not the verified commit (${state.verified?.sha.slice(0, 7) ?? 'none'}); verify first`,
-    );
+    throw new Refused(`HEAD ${sha.slice(0, 7)} is not the verified commit (${state.verified?.sha.slice(0, 7) ?? 'none'})`, runIt('Verify it first:', `egon verify ${frc.id}`));
   }
   if ((await uncommitted(ctx, worktree)).length > 0) throw new Refused('the worktree has uncommitted changes');
 

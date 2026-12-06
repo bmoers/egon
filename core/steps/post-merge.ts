@@ -4,7 +4,7 @@
 // runs `egon resume`. A check without a result is Failed (ADR-005 §2.3). A halt from red checks
 // names the commands that re-run the failed jobs, and resume looks at the checks again first.
 import type { Ctx } from '../context.ts';
-import { Failure } from '../errors.ts';
+import { Failure, Refused, step } from '../errors.ts';
 import { execProfileCommand, tail } from '../exec.ts';
 import type { FrContext } from '../frctx.ts';
 import { baseProtection, checksOf, rerunCommands, verdictOf, waitForChecks, type WaitOptions } from '../github/ci.ts';
@@ -58,11 +58,11 @@ export async function postMerge(
 }
 
 /**
- * Why a halt from red checks still holds, or undefined when the merge commit is green now
- * (ADR-005 §2.2): a person re-ran the failed jobs after fixing the cause. A halt from the
- * post_merge command has nothing on GitHub to look at; the person's word counts.
+ * Why a halt from red checks still holds, with the person's steps, or undefined when the merge
+ * commit is green now (ADR-005 §2.2): a person re-ran the failed jobs after fixing the cause. A
+ * halt from the post_merge command has nothing on GitHub to look at; the person's word counts.
  */
-export async function haltStillRed(gh: GitHub, halt: Halt, base: string): Promise<string | undefined> {
+export async function haltStillRed(gh: GitHub, halt: Halt, base: string): Promise<Refused | undefined> {
   if (halt.cause !== 'checks' || !halt.mergeSha) return undefined;
   const checks = await checksOf(gh, halt.mergeSha);
   const sha = halt.mergeSha.slice(0, 7);
@@ -70,12 +70,17 @@ export async function haltStillRed(gh: GitHub, halt: Halt, base: string): Promis
   if (verdict === 'red' || verdict === 'no_result') {
     const failed = checks.filter((c) => c.result === 'red' || c.result === 'no_result').map((c) => `${c.name} (${c.url})`);
     const rerun = rerunCommands(checks, gh.repo);
-    const how = rerun.length > 0 ? `re-run the failed jobs (${rerun.join('; ')})` : 'run the failed checks again';
-    return `${base} is still red at ${sha}: ${failed.join(', ')}; fix the cause, ${how}, then egon resume again; egon resume --accept-red lifts the halt while it is red`;
+    return new Refused(`${base} is still red at ${sha}: ${failed.join(', ')}`, {
+      steps: [
+        rerun.length > 0 ? step('Fix the cause, then re-run the failed jobs:', ...rerun) : step('Fix the cause, then run the failed checks again.'),
+        step('Then lift the halt:', 'egon resume'),
+        step('Or lift it while it is red:', 'egon resume --accept-red'),
+      ],
+    });
   }
   if (verdict === 'pending') {
     const running = checks.filter((c) => c.result === 'pending').map((c) => c.name);
-    return `the checks of ${sha} still run: ${running.join(', ')}; egon resume once they are green`;
+    return new Refused(`the checks of ${sha} still run: ${running.join(', ')}`, { steps: [step('Once they are green, lift the halt:', 'egon resume')] });
   }
   return undefined;
 }

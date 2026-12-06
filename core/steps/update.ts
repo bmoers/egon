@@ -8,7 +8,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { Ctx } from '../context.ts';
-import { Failure, UsageError } from '../errors.ts';
+import { Failure, runIt, step, UsageError } from '../errors.ts';
 import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
 import { fetchOrigin, followBase, readAtRef, type Repo } from '../repo.ts';
@@ -46,18 +46,21 @@ export function readPin(text: string): Pin | undefined {
   return { repo, ref };
 }
 
+/** Where egon cannot raise the pin safely itself. */
+const byHand = { steps: [step(`Raise the pin in ${SETTINGS} by hand, in a pull request.`)] };
+
 /** The settings with only the pin of egon raised to `to`, byte for byte otherwise. */
 export function raisePin(text: string, to: string): string {
   const pin = readPin(text);
   if (!pin) throw new UsageError(`${SETTINGS} pins no egon marketplace`);
   const pattern = new RegExp(`"ref"\\s*:\\s*"${pin.ref.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`, 'g');
   const count = text.match(pattern)?.length ?? 0;
-  if (count !== 1) throw new Failure(`"ref": "${pin.ref}" is in ${SETTINGS} ${count} times; raise the pin by hand`);
+  if (count !== 1) throw new Failure(`"ref": "${pin.ref}" is in ${SETTINGS} ${count} times`, byHand);
   const next = text.replace(pattern, (match) => match.replace(pin.ref, to));
   const expected = JSON.parse(text) as { extraKnownMarketplaces: Record<string, { source: Record<string, unknown> }> };
   const source = expected.extraKnownMarketplaces[MARKETPLACE]?.source;
   if (source) source['ref'] = to;
-  if (!isDeepStrictEqual(JSON.parse(next), expected)) throw new Failure(`raising the pin would change more than the ref in ${SETTINGS}; raise it by hand`);
+  if (!isDeepStrictEqual(JSON.parse(next), expected)) throw new Failure(`raising the pin would change more than the ref in ${SETTINGS}`, byHand);
   return next;
 }
 
@@ -194,7 +197,10 @@ export async function installPinned(ctx: Ctx, repo: Repo, profile: Profile, opti
   const from = registeredSource(configDir);
   if (!REPO_NAME.test(pin.repo)) throw new Failure(`the pin names '${pin.repo}', which is no GitHub repository owner/name`);
   if (from === undefined || from.toLowerCase() !== pin.repo.toLowerCase()) {
-    throw new Failure(`the pin names ${pin.repo}, and this daemon came from ${from ?? 'no source it can read'}: a new source is installed by a person, egon host do update`);
+    throw new Failure(
+      `the pin names ${pin.repo}, and this daemon came from ${from ?? 'no source it can read'}: a new source is installed by a person`,
+      runIt('Install it:', 'egon host do update', 'In your own terminal, in the checkout of the project:'),
+    );
   }
   const was = installedVersion(configDir, repo.main);
   if (was === pin.ref.slice(1)) return [];
@@ -222,7 +228,7 @@ export async function update(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub,
   const bytes = await readAtRef(ctx, repo, base, SETTINGS);
   const text = bytes?.toString('utf8');
   const pin = text === undefined ? undefined : readPin(text);
-  if (text === undefined || !pin) throw new UsageError(`${SETTINGS} on ${base} pins no egon release; pin one first (README, Installation)`);
+  if (text === undefined || !pin) throw new UsageError(`${SETTINGS} on ${base} pins no egon release`, { steps: [step('Pin one first, as the README says under Installation.')] });
   if (!TAG.test(pin.ref)) throw new UsageError(`the pin ${pin.ref} in ${SETTINGS} is not a release tag vX.Y.Z`);
 
   const configDir = options.configDir ?? claudeConfigDir(ctx);
@@ -309,7 +315,7 @@ async function install(ctx: Ctx, repo: Repo, profile: Profile, pin: Pin, baseTex
     }
   }
   const now = installedVersion(configDir, repo.main);
-  if (now !== pin.ref.slice(1)) throw new Failure(`after claude plugin update this clone runs ${now ?? 'no egon'}, not ${pin.ref}; see claude plugin list`);
+  if (now !== pin.ref.slice(1)) throw new Failure(`after claude plugin update this clone runs ${now ?? 'no egon'}, not ${pin.ref}`, runIt('See what Claude Code has installed:', 'claude plugin list'));
   appendEvent(repo, ctx.now(), { event: 'updated', detail: `${was ?? 'none'} -> ${pin.ref}` });
   lines.unshift(`Installed ${pin.ref} here.`);
   // The marketplace is registered per machine: the other clones go on with what they have.

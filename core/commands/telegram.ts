@@ -8,7 +8,7 @@
 // either. Read-only.
 import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';
-import { EXIT, UsageError } from '../errors.ts';
+import { EXIT, step, UsageError } from '../errors.ts';
 import { originRepoName } from '../github/client.ts';
 import { loadLocal, LOCAL_PATH, TELEGRAM_TOKEN_SERVICE } from '../local.ts';
 import { locateRepo } from '../repo.ts';
@@ -34,7 +34,10 @@ export function telegramCommand(keychainOf: (env: Readonly<Record<string, string
       const api = await botApi(ctx, repo, keychainOf(ctx.config.env), token, name);
       const me = await api.getMe();
       if ((await api.getWebhookInfo()).url !== '') {
-        throw new UsageError(`the bot @${me.username} has a webhook; getUpdates does not work while one is set (delete it with deleteWebhook)`);
+        throw new UsageError(`the bot @${me.username} has a webhook; getUpdates does not work while one is set`, {
+          steps: [step("Delete the webhook with the Bot API's deleteWebhook.")],
+          again: true,
+        });
       }
       const updates = await api.getUpdates(0, 0);
       const people = new Map<number, TgUser>();

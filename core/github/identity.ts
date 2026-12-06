@@ -2,7 +2,7 @@
 // attended the user's gh login, autonomous the app. identity: app means the app, always.
 import { dirname } from 'node:path';
 import type { Ctx } from '../context.ts';
-import { UsageError } from '../errors.ts';
+import { step, UsageError } from '../errors.ts';
 import { loadLocal, LOCAL_PATH, type LocalSettings } from '../local.ts';
 import type { Profile } from '../profile.ts';
 import type { Repo } from '../repo.ts';
@@ -28,7 +28,12 @@ export function tokenSource(ctx: Ctx, profile: Profile, local: LocalSettings, re
 /** The app's installation token; the key is read at the first call, the token reused for its hour. */
 function appToken(ctx: Ctx, local: LocalSettings, repo: RepoName): TokenSource {
   const app = local.app;
-  if (!app) throw new UsageError(`identity: app needs app_id and app_key (${SECRET_FORMS}) in ${LOCAL_PATH}`);
+  if (!app) {
+    throw new UsageError(`identity: app needs app_id and app_key in ${LOCAL_PATH}`, {
+      where: `In ${LOCAL_PATH}:`,
+      steps: [step(`Name the app's ID and where its key is (${SECRET_FORMS}); /egon:setup guides through it:`, 'app_id: "<ID>"', 'app_key: keychain')],
+    });
+  }
   const github = new GitHubApp(ctx, app.id, () => readAppKey(new Keychain(ctx.config.env), app));
   return async () => (await github.token(repo)).token;
 }

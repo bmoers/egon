@@ -5,8 +5,8 @@
 import { existsSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import type { Ctx } from './context.ts';
-import { Failure, UsageError } from './errors.ts';
-import { loadLocal, type LocalSettings } from './local.ts';
+import { Failure, step, UsageError } from './errors.ts';
+import { loadLocal, LOCAL_PATH, type LocalSettings } from './local.ts';
 import type { Repo } from './repo.ts';
 import { sessionConfigDir } from './sessions.ts';
 import { describeEnd, type AsUser, type RunResult } from './wrap/proc.ts';
@@ -85,7 +85,12 @@ export function agentOf(ctx: Ctx, repo: Repo, local: LocalSettings = loadLocal(r
   }
   const project = hostProject(repo.main, ctx.config.hostRoot);
   if (!project) {
-    throw new UsageError(`operation: autonomous needs the repository at ${ctx.config.hostRoot}/<project>/repo, where sudo egon host install puts it; this one is at ${repo.main}`);
+    throw new UsageError(`operation: autonomous needs the repository at ${ctx.config.hostRoot}/<project>/repo; this one is at ${repo.main}`, {
+      steps: [
+        step(`Set this checkout back to attended, in ${LOCAL_PATH}:`, 'operation: attended'),
+        step('To run the repository autonomously, set up its project; it lists what it would make first:', 'egon host install'),
+      ],
+    });
   }
   const host = hostLayout(ctx.config.hostRoot, project);
   return { user: host.agentUser, workDir: host.work, home: host.agentHome, claudeConfigDir: join(host.agentHome, 'claude'), sudo };

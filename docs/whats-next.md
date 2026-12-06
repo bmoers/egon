@@ -333,6 +333,10 @@ clones of its own and the core fetches from them. People's homes must be closed 
      after a restart too; start loads it again once doctor passes as the core user; install
      leaves a stopped daemon stopped, absent clears the stop; the shortcut (egon-shim 3) runs
      both through sudo;
+   - an error that asks the person to act carries its steps (Boris, 2026-12-06: the command in
+     the line of a locked keychain was easy to miss): the CLI prints them in a block "Your turn"
+     after the error's line, with the same command again where that is the next step; doctor
+     shows them as the fix, and a run's failure, a notice and an event keep them in their line;
    - `egon secret claude_token` and `telegram_token`, as the settings spell them, work too;
    - git from Homebrew for the autonomous way (the second Mac's first run: Apple's git 2.39.5
      refused the agent's `clone --no-local` of the core's repository as dubious ownership);
