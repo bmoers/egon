@@ -88,8 +88,8 @@ at this FR.
 ### 2.4 After the merge: `finish`
 
 Tear down the instance (with `test_env: local`), remove the worktree (never with uncommitted
-changes), delete the local and the remote branch. Then the core reports the FR's
-`## Owner checklist`, if there is one (ADR-003).
+changes), delete the local and the remote branch. Then the core reports what the FR's
+`## Owner checklist` names for after the merge, if anything (ADR-003).
 
 ## 3. Consequences
 

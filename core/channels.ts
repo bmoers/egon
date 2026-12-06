@@ -16,7 +16,7 @@ export interface Notice {
   readonly fr?: string;
   /** One line: what happened. */
   readonly line: string;
-  /** One line: how to go on (answer in the channel, a link, `egon resume`). */
+  /** One line: how to continue (answer in the channel, a link, `egon resume`). */
   readonly next: string;
   /** Path of a report or block reason, when there is one. */
   readonly path?: string;

@@ -16,7 +16,7 @@ export interface StopReport {
   /** `1` to `11`, or `fr-<n>` for the FR's own condition n. */
   readonly condition: string;
   readonly evidence: string;
-  /** What a person has to do or decide to go on. */
+  /** What a person has to do or decide to continue. */
   readonly needed: string;
 }
 

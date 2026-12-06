@@ -99,7 +99,7 @@ End with the final status (structured output), one of:
   before the code.
 - **`question`**, with `question.text`, `question.context` (where in the FR, what depends on
   it) and `question.options` (the choices you see, may be empty). Only when the FR leaves
-  open something only the owner can decide and you cannot go on without it; ask before you
+  open something only the owner can decide and you cannot continue without it; ask before you
   write what depends on it. Never ask what the FR, the code or the project already answer.
   The core sends the question to the owner and resumes you with the answer. An answer
   clarifies the FR; if it would change a test or acceptance requirement, report stop 2.

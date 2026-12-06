@@ -65,7 +65,7 @@ export function settingsLocalPath(repo: Repo): string {
 
 /** Fixed text for a session the run resumes after it was interrupted. */
 export const INTERRUPTED =
-  'The run of egon was interrupted while you worked. Go on where you stopped: check what is committed already, finish your task, and end with the final status as before.';
+  'The run of egon was interrupted while you worked. Continue where you stopped: check what is committed already, finish your task, and end with the final status as before.';
 
 /** The prompt: the fixed command, the answer as a marked quote (ADR-008 §2.1 no. 3), or a fixed text. */
 export function sessionPrompt(kind: SessionKind, id: string | undefined, launch: SessionRequest<SessionKind>['launch']): string {
@@ -76,7 +76,7 @@ export function sessionPrompt(kind: SessionKind, id: string | undefined, launch:
       '',
       quote(launch.answer),
       '',
-      'Go on with your task and end with the final status as before.',
+      'Continue your task and end with the final status as before.',
     ].join('\n');
   }
   return kind === 'pick' ? '/egon:pick' : `/egon:${kind} ${id ?? ''}`;

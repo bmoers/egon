@@ -1,12 +1,12 @@
 // finish (ADR-005 §2.4): after the merge, remove the worktree and the agent's clone (never with
 // uncommitted changes),
 // delete the local and the remote branch, let the person's checkout follow the base where that
-// is a safe fast-forward, and hand back the FR's `## Owner checklist`, which the core reports
-// over the channels without waiting for it (ADR-003 §2.3).
+// is a safe fast-forward, and hand back what the FR's `## Owner checklist` names for after the
+// merge, which the core reports over the channels without waiting for it (ADR-003 §2.3).
 import { agentOf } from '../agent.ts';
 import type { Ctx } from '../context.ts';
 import { Failure } from '../errors.ts';
-import { ownerChecklist, readFr } from '../fr.ts';
+import { afterMergeChecklist, readFr } from '../fr.ts';
 import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
 import { fetchOrigin, followBase, readAtRef, type Repo } from '../repo.ts';
@@ -17,8 +17,11 @@ import { removeWork, workPath } from '../work.ts';
 import { removeWorktree } from '../worktree.ts';
 
 export interface FinishResult {
-  /** The owner checklist of the FR as it lies in done/ on the base; absent when it has none. */
-  readonly ownerChecklist?: string;
+  /**
+   * What the owner checklist of the FR, as it lies in done/ on the base, names for after the
+   * merge; absent when it names nothing more.
+   */
+  readonly afterMerge?: string;
 }
 
 export async function finish(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, id: string): Promise<FinishResult> {
@@ -47,7 +50,7 @@ export async function finish(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile,
   const path = (await listFrPaths(ctx, repo, ref, profile.paths.features)).find((p) => p.startsWith(done) && (p.split('/').pop() ?? '').startsWith(`${id}-`));
   const bytes = path ? await readAtRef(ctx, repo, ref, path) : undefined;
   const fr = path && bytes ? readFr(path, bytes, profile.paths.features).fr : undefined;
-  const checklist = fr ? ownerChecklist(fr) : undefined;
+  const afterMerge = fr ? afterMergeChecklist(fr) : undefined;
 
   // A try only: the FR is merged and its branches are gone; the checkout is the person's.
   let stayed: string | undefined;
@@ -60,5 +63,5 @@ export async function finish(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile,
   updateFrState(repo, id, (s) => ({ ...s, stage: 'deploy', status: 'complete' }), now);
   appendEvent(repo, now, { event: 'finished', fr: id });
   appendEvent(repo, now, stayed ? { event: 'base-not-followed', fr: id, detail: stayed } : { event: 'base-followed', fr: id, detail: profile.base });
-  return checklist ? { ownerChecklist: checklist } : {};
+  return afterMerge ? { afterMerge } : {};
 }

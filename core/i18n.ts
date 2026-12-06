@@ -72,7 +72,8 @@ export interface Messages {
   /** After red checks on the base: the commands that re-run the failed jobs. */
   readonly rerunThenResume: (commands: string) => string;
   readonly merged: (id: string, sha: string) => string;
-  readonly checklistBelow: string;
+  /** After the merge: the owner checklist's steps that are left. */
+  readonly afterMergeBelow: string;
   /** While a PR waits for a person, before the merge. */
   readonly checklistBeforeMerge: string;
   readonly stillOpen: (text: string) => string;
@@ -89,7 +90,7 @@ export interface Messages {
     readonly loose: string;
     readonly alreadyAnswered: string;
     readonly taken: string;
-    /** Once the core has taken the answer: what it took, and that the FR goes on. */
+    /** Once the core has taken the answer: what it took, and that the FR continues. */
     readonly accepted: (answer: string, fr: string) => string;
     readonly test: string;
   };
@@ -443,7 +444,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     unexpectedStill: (since, error) => `the run still ends on the same unexpected error, since ${since}: ${error}`,
     conflictRoundLost: (reason, dropped) => `conflict round lost: ${reason}${dropped ? `; what the session tried: git show ${dropped}` : ''}`,
     notReserved: (r) => `not reserved: ${r}`,
-    queueGoesOn: 'the run goes on with the queue',
+    queueGoesOn: 'the run continues with the queue',
     fixThenResume: (id) => `fix the cause, then egon resume ${id}`,
     stateMissing: (id) => `fr/${id} exists on origin, but the run state of FR ${id} is missing`,
     restoreOrDelete: 'a person decides: restore the run state, or delete the branch',
@@ -451,17 +452,17 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     blockingPrClosed: (n) => `the blocking PR #${n} was closed without a merge`,
     personDecides: 'a person decides',
     personDecidesNothing: 'a person decides; the run does nothing with this FR',
-    afterApprovalOrMerge: (url, w) => `${url}; ${w ? 'egon is watching and goes on after the approval or the merge' : 'after the approval or the merge, start egon run again'}`,
-    afterApproval: (url, w) => `${url}; ${w ? 'egon is watching and goes on after the approval' : 'after the approval, start egon run again'}`,
-    afterMerge: (url, w) => `${url}; ${w ? 'egon is watching and goes on after the merge' : 'after the merge, start egon run again'}`,
+    afterApprovalOrMerge: (url, w) => `${url}; ${w ? 'egon is watching and continues after the approval or the merge' : 'after the approval or the merge, start egon run again'}`,
+    afterApproval: (url, w) => `${url}; ${w ? 'egon is watching and continues after the approval' : 'after the approval, start egon run again'}`,
+    afterMerge: (url, w) => `${url}; ${w ? 'egon is watching and continues after the merge' : 'after the merge, start egon run again'}`,
     stopped: (c, pr) => `stop condition ${c}; the FR goes to blocked/ with PR #${pr}`,
-    toGoOn: (url, needed) => `${url}; to go on: ${needed}`,
+    toGoOn: (url, needed) => `${url}; to continue: ${needed}`,
     blockingCi: (n, v) => `CI on the blocking PR #${n} is ${v}`,
     personLooks: (url) => `${url}; a person looks`,
     fixBaseThenResume: 'fix the base, then egon resume',
     rerunThenResume: (c) => `fix the cause, re-run the failed jobs (${c}), then egon resume`,
     merged: (id, sha) => `FR ${id} is merged (${sha})`,
-    checklistBelow: 'the owner checklist below is for a person',
+    afterMergeBelow: 'the steps below from the owner checklist are for after the merge, for a person',
     checklistBeforeMerge: 'the owner checklist below is for a person: what it names for before the merge comes first',
     stillOpen: (t) => `still open: ${t}`,
     tg: {
@@ -493,7 +494,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
       loose: 'Not taken as an answer: reply to the question message, or tap one of its options.',
       alreadyAnswered: 'This question is answered already or no longer open.',
       taken: 'Answer received.',
-      accepted: (a, fr) => `Answer taken: ${a}. FR ${fr} goes on.`,
+      accepted: (a, fr) => `Answer taken: ${a}. FR ${fr} continues.`,
       test: 'egon: test message. This channel works.',
     },
     answerInChannelBefore: (d) => `answer in a channel before ${d}`,
@@ -555,7 +556,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     fixBaseThenResume: 'Basis reparieren, dann egon resume',
     rerunThenResume: (c) => `Ursache beheben, die gescheiterten Jobs neu starten (${c}), dann egon resume`,
     merged: (id, sha) => `FR ${id} ist gemergt (${sha})`,
-    checklistBelow: 'die Owner-Checkliste unten ist für einen Menschen',
+    afterMergeBelow: 'die Schritte unten aus der Owner-Checkliste sind für nach dem Merge, für einen Menschen',
     checklistBeforeMerge: 'die Owner-Checkliste unten ist für einen Menschen: was sie vor dem Merge nennt, kommt zuerst',
     stillOpen: (t) => `noch offen: ${t}`,
     tg: {

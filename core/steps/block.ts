@@ -1,6 +1,6 @@
 // Blocking an FR (ADR-005 §2.2): a pull request of its own from origin/<base> that moves the FR
 // from ready/ to blocked/ under the same name and appends `## Blocked` with the reason, the
-// evidence and what it takes to go on; nothing else (ADR-005 §2.2). An open code PR is
+// evidence and what it takes to continue; nothing else (ADR-005 §2.2). An open code PR is
 // closed with the reason as a comment (its commits stay reachable); the reservation fr/<id>
 // is deleted on origin; the local branch stays as fr/<id>-blocked-<n> until a person deletes it.
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -26,7 +26,7 @@ export interface BlockReason {
   readonly condition: string;
   /** What the session saw, in its words; quoted in the FR. */
   readonly evidence: string;
-  /** What it takes to go on. */
+  /** What it takes to continue. */
   readonly needed: string;
 }
 
@@ -49,7 +49,7 @@ export function blockedSection(reason: BlockReason): string {
     '',
     quote(reason.evidence),
     '',
-    'To go on:',
+    'To continue:',
     '',
     quote(reason.needed),
     '',

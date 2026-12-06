@@ -48,7 +48,7 @@ test('the Blocked section: condition, quoted evidence, what it takes; unknown co
   const text = blockedSection(reason);
   assert.equal(
     text,
-    '## Blocked\n\nStop condition 1: the FR is ambiguous, and a question does not resolve it.\n\nEvidence:\n\n> T2 says "fast";\n> ## not a heading\n> how fast?\n\nTo go on:\n\n> Say how fast in T2.\n',
+    '## Blocked\n\nStop condition 1: the FR is ambiguous, and a question does not resolve it.\n\nEvidence:\n\n> T2 says "fast";\n> ## not a heading\n> how fast?\n\nTo continue:\n\n> Say how fast in T2.\n',
   );
   assert.match(blockedSection({ ...reason, condition: 'fr-3' }), /Stop condition fr-3: stop condition 3 of the FR\./);
   assert.throws(() => blockedSection({ ...reason, condition: '9' }), UsageError);

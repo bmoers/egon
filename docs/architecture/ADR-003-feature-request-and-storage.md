@@ -219,8 +219,10 @@ Sections, in this order, headings verbatim:
    the notice carries it too, so what comes before the merge reaches them before it (Boris,
    2026-12-02: a deploy went red on a missing secret the checklist named for before the merge,
    reported only after it). With a checklist, a person merges, with `merge: auto` too
-   (ADR-006). After the merge, egon reports it again; it does not wait for it.
-   Whoever wants to enforce an order moves the next FR to `ready/` only afterwards.
+   (ADR-006). After the merge, egon reports what it names for after the merge, all items but
+   those that begin with "Before the merge:" (Boris, 2026-12-06: they are done by then, and
+   repeating them was noise); it does not wait for it. Whoever wants to enforce an order moves
+   the next FR to `ready/` only afterwards.
 10. `## Review record`: the review in conversation; removed before `ready/` (`egon ready` does it).
 11. `## Implementation notes`: only by the core, appended in the `finalize` commit (ADR-004).
     Starts with a `metrics` block: `duration_minutes` (since the start, without the pauses:

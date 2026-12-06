@@ -89,7 +89,7 @@ test('the whole way: gate ok, squash merge with the core message, post_merge, fi
   assert.deepEqual(await postMerge(w.ctx, frc, w.gh, outcome.sha, quick), { ok: true });
 
   const done = await finish(w.ctx, w.r, w.gh, w.profile, '0001');
-  assert.equal(done.ownerChecklist, undefined, 'None. is nothing to do');
+  assert.equal(done.afterMerge, undefined, 'None. is nothing to do');
   assert.equal(existsSync(frc.worktree), false);
   assert.equal(await w.fake.refSha('refs/heads/fr/0001'), undefined);
   assert.equal(await w.repo.git.ok(['rev-parse', '--verify', '--quiet', 'refs/heads/fr/0001'], { cwd: w.repo.work }), false);

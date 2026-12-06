@@ -170,7 +170,7 @@ export const finish: Command = {
         return EXIT.ok;
       }
       const r = await finishFr(ctx, repo, gh, profile, id);
-      ctx.out.print(r.ownerChecklist ? `finished ${id}. Owner checklist:\n${r.ownerChecklist}` : `finished ${id}`);
+      ctx.out.print(r.afterMerge ? `finished ${id}. After the merge, from the owner checklist:\n${r.afterMerge}` : `finished ${id}`);
       return EXIT.ok;
     });
   },

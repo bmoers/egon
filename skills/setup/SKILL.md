@@ -15,7 +15,7 @@ out a fix only after the person said yes to exactly it.
 ## What the person does by hand
 
 Every step that is the person's (a command in their own terminal, a click in the browser, a
-message in Telegram) stands apart from the rest, so that it is never unclear how it goes on
+message in Telegram) stands apart from the rest, so that it is never unclear how to continue
 (Boris, 2026-12-05). egon's commands and `install.sh` print such steps as a block "Your turn";
 your messages use the same block, so that it looks the same wherever it comes from, and it is
 **always in English**, whatever language you speak with the person otherwise:
@@ -304,7 +304,7 @@ Ask first how egon is to run for this repository on this Mac:
    a line that names their folder.
 5. Run doctor again until it reports no error. Then offer
    `${CLAUDE_PLUGIN_ROOT}/bin/egon notify-test` (with Telegram it sends a real message), and, at a cost of a few tokens,
-   `${CLAUDE_PLUGIN_ROOT}/bin/egon doctor --live`. For the autonomous way, go on below.
+   `${CLAUDE_PLUGIN_ROOT}/bin/egon doctor --live`. For the autonomous way, continue below.
 6. End by naming what is left (warnings the person chose to keep) and how to start:
    `/egon:run` shows it.
 
@@ -350,7 +350,7 @@ this checkout as the folder.
    `${CLAUDE_PLUGIN_ROOT}/bin/egon doctor --autonomous --json`: the project runs, its daemon
    is loaded. The core's doctor, which `install` ran before loading it, has checked the bot with
    the core's token.
-4. End by saying how it goes on: FRs written in this checkout reach the daemon through GitHub,
+4. End by saying how it continues: FRs written in this checkout reach the daemon through GitHub,
    once they are on the base in `ready/`; the questions and notices come over Telegram; nobody
    runs `egon run` in this checkout while the daemon runs. In their own terminal,
    `egon host do status` shows the run, `egon host do watch` follows its sessions (Ctrl-C ends

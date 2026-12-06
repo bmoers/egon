@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkFr, readFr, sectionText, type Fr } from '../core/fr.ts';
+import { afterMergeChecklist, checkFr, readFr, sectionText, type Fr } from '../core/fr.ts';
 import { parseProfile, type Profile } from '../core/profile.ts';
 import { buildFrSet } from '../core/store.ts';
 import { frText, profileText, VALID_BODY } from './helpers/fr.ts';
@@ -51,6 +51,31 @@ test('headings inside code fences and ### headings are not sections', () => {
     ],
   );
   assert.match(sectionText(fr, 'Scope') ?? '', /## not a section, inside a fence/);
+});
+
+test('after the merge, the owner checklist leaves out what it names for before the merge', () => {
+  const after = (checklist: string) => {
+    const { fr } = read(frText().replace('## Owner checklist\n\nNone.\n', `## Owner checklist\n\n${checklist}\n`));
+    assert.ok(fr);
+    return afterMergeChecklist(fr);
+  };
+  assert.equal(
+    after(
+      [
+        '- Before the merge: create the token and put it in the environment',
+        '  `production`.',
+        '- Approve the pull request: it changes `.github/`.',
+        '- After the merge: the first green `main` deploys',
+        '  and publishes `v1.0.0`.',
+      ].join('\n'),
+    ),
+    ['- Approve the pull request: it changes `.github/`.', '- After the merge: the first green `main` deploys', '  and publishes `v1.0.0`.'].join('\n'),
+    'unmarked items stay: egon cannot tell they are done',
+  );
+  assert.equal(after('- Before the build: `egon update`.\n- **Before the merge:** read the diff.\n1. before the merge: one more.'), undefined);
+  assert.equal(after('Before the merge: read the diff of the pages,\nagainst the list in the PR.'), undefined, 'without a list, one item');
+  assert.equal(after('After the merge: protect main.'), 'After the merge: protect main.');
+  assert.equal(after('None.'), undefined);
 });
 
 test('not an FR file name or folder', () => {
