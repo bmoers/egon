@@ -72,7 +72,8 @@ export interface Messages {
   /** After red checks on the base: the commands that re-run the failed jobs. */
   readonly rerunThenResume: (commands: string) => string;
   readonly merged: (id: string, sha: string) => string;
-  readonly checklistBelow: string;
+  /** After the merge: the owner checklist's steps that are left. */
+  readonly afterMergeBelow: string;
   /** While a PR waits for a person, before the merge. */
   readonly checklistBeforeMerge: string;
   readonly stillOpen: (text: string) => string;
@@ -461,7 +462,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     fixBaseThenResume: 'fix the base, then egon resume',
     rerunThenResume: (c) => `fix the cause, re-run the failed jobs (${c}), then egon resume`,
     merged: (id, sha) => `FR ${id} is merged (${sha})`,
-    checklistBelow: 'the owner checklist below is for a person',
+    afterMergeBelow: 'the steps below from the owner checklist are for after the merge, for a person',
     checklistBeforeMerge: 'the owner checklist below is for a person: what it names for before the merge comes first',
     stillOpen: (t) => `still open: ${t}`,
     tg: {
@@ -555,7 +556,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     fixBaseThenResume: 'Basis reparieren, dann egon resume',
     rerunThenResume: (c) => `Ursache beheben, die gescheiterten Jobs neu starten (${c}), dann egon resume`,
     merged: (id, sha) => `FR ${id} ist gemergt (${sha})`,
-    checklistBelow: 'die Owner-Checkliste unten ist für einen Menschen',
+    afterMergeBelow: 'die Schritte unten aus der Owner-Checkliste sind für nach dem Merge, für einen Menschen',
     checklistBeforeMerge: 'die Owner-Checkliste unten ist für einen Menschen: was sie vor dem Merge nennt, kommt zuerst',
     stillOpen: (t) => `noch offen: ${t}`,
     tg: {

@@ -1027,8 +1027,8 @@ async function afterMerge(run: Run, frc: FrContext, mergeSha: string): Promise<D
     line: run.deps.m.merged(id, mergeSha.slice(0, 7)),
     // After a merge the run goes on with the queue, watching or not; "nothing to do" was wrong
     // while it took the next FR (egon.works, 2026-12-02).
-    next: done.ownerChecklist ? run.deps.m.checklistBelow : run.deps.m.queueGoesOn,
-    ...(done.ownerChecklist ? { detail: done.ownerChecklist } : {}),
+    next: done.afterMerge ? run.deps.m.afterMergeBelow : run.deps.m.queueGoesOn,
+    ...(done.afterMerge ? { detail: done.afterMerge } : {}),
   });
   return NEXT;
 }

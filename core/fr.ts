@@ -438,6 +438,31 @@ export function ownerChecklist(fr: Fr): string | undefined {
   return text === undefined || text === '' || /^(none|nothing)\.?$/i.test(text) ? undefined : text;
 }
 
+/** A top-level list item; the lines below it, up to the next one, belong to it. */
+const CHECKLIST_ITEM = /^(?:[-*+]|[0-9]+[.)])[ \t]+/;
+/** The template's mark of an item that is done before the merge; or before the build, earlier still. */
+const BEFORE_MERGE = /^[*_]*before the (?:merge|build)\b/i;
+
+/**
+ * What the owner checklist still names once the FR is merged (Boris, 2026-12-06): every item
+ * but those that begin with "Before the merge:", which the PR and the notice that waited for the
+ * person carried already. An item without a mark stays: egon cannot tell it is done. A checklist
+ * without a list is one item. Undefined when nothing is left.
+ */
+export function afterMergeChecklist(fr: Fr): string | undefined {
+  const text = ownerChecklist(fr);
+  if (text === undefined) return undefined;
+  const items: string[][] = [];
+  for (const line of text.split('\n')) {
+    const last = items.at(-1);
+    if (!last || CHECKLIST_ITEM.test(line)) items.push([line]);
+    else last.push(line);
+  }
+  const left = items.filter(([first = '']) => !BEFORE_MERGE.test(first.replace(CHECKLIST_ITEM, '')));
+  const rest = left.map((item) => item.join('\n')).join('\n').trim();
+  return rest === '' ? undefined : rest;
+}
+
 
 /** The acceptance requirements with their first line, for the PR description. */
 export function acceptanceItems(fr: Fr): { readonly n: number; readonly text: string }[] {

@@ -190,7 +190,7 @@ Implementation of `telegram` (Boris, 2026-12-01):
 | `stopped`          | stop condition carried out                                                                                    |
 | `waiting_approval` | a code owner's review, `merge: manual`, `main` without protection; with `## Owner checklist`, if there is one |
 | `failed`           | `Failed` per ADR-005 2.3                                                                                      |
-| `merged`           | an FR is merged; with `## Owner checklist`, if there is one                                                   |
+| `merged`           | an FR is merged; with what `## Owner checklist` names for after the merge, if anything                        |
 | `halted`           | halt of the queue after stop condition 9; after red checks, with the commands that re-run them                |
 | `report`           | output of the project's `report`                                                                              |
 

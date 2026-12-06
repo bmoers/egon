@@ -44,7 +44,9 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   `done/` for one); paths
   under CODEOWNERS wait for a code owner's approval, which egon requests again after a dismissal;
   an FR with an owner checklist waits for a person's merge, with `merge: auto` too, and the PR
-  and the notice carry the checklist.
+  and the notice carry the checklist; after the merge, the notice carries only what it names for
+  after the merge (Boris, 2026-12-06: FR 0009 of egon.works repeated "Before the merge: read the
+  diff" once merged).
 - **Identity** `user` (the owner's `gh` login) or `app` (a GitHub App: JWT in memory,
   installation token per repository; `doctor` checks app, key fingerprint, installation,
   permissions and the CI logs).
