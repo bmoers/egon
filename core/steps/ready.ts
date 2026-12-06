@@ -13,6 +13,7 @@ import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
 import { fetchOrigin, readAtRef, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
+import { rememberMovedDraft, settleMovedDrafts } from '../drafts.ts';
 import { buildFrSet, listFrPaths, loadFrFiles, loadTree } from '../store.ts';
 import { propose } from './propose.ts';
 
@@ -53,6 +54,8 @@ export async function nextId(ctx: Ctx, repo: Repo, profile: Profile): Promise<st
 /** The pull request that moves FR `id` from draft/ to ready/, or the one that is open already. */
 export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, id: string): Promise<string[]> {
   await fetchOrigin(ctx, repo, await gh.gitEnv());
+  // Drafts an earlier egon ready moved and the base has now: gone from this checkout first.
+  const settled = await settleMovedDrafts(ctx, repo, profile);
   const features = profile.paths.features;
   const base = `origin/${profile.base}`;
   const draft = `${features}/draft/`;
@@ -94,9 +97,14 @@ export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, 
     'A person merges this pull request; egon never does. Once it is on the base, `egon run` takes the FR when its dependencies are done; a run that watches sees it within two minutes.',
   ].join('\n');
   const proposed = await propose(ctx, repo, profile, gh, { branch: `docs/fr-${id}-ready`, changes, title: `docs(fr): ${id} to ready`, body });
-  if (proposed.existed) return [`the PR for FR ${id} is open: ${proposed.url}; merge it, and egon run takes the FR`];
+  // The draft stays until the merge: it is the only copy while the pull request is open, and the
+  // person may change it. egon removes it once the base has it, while it is unchanged.
+  const kept: string[] = [];
+  if (localPath && localPath !== basePath) {
+    rememberMovedDraft(repo, ctx.now(), { id, path: localPath, bytes, target, text });
+    kept.push(`the draft in this checkout stays until the pull request is merged; egon removes it then, as long as it's unchanged (${localPath})`);
+  }
+  if (proposed.existed) return [...settled, `the PR for FR ${id} is open: ${proposed.url}; merge it, and egon run takes the FR`, ...kept];
   appendEvent(repo, ctx.now(), { event: 'ready-proposed', fr: id, detail: proposed.url });
-  const lines = [`opened ${proposed.url}: FR ${id} to ready; a person merges it, and egon run takes the FR`];
-  if (localPath && localPath !== basePath) lines.push(`the draft in this checkout stays; remove it once the pull request is merged (${localPath})`);
-  return lines;
+  return [...settled, `opened ${proposed.url}: FR ${id} to ready; a person merges it, and egon run takes the FR`, ...kept];
 }

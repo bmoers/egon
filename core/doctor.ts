@@ -29,6 +29,7 @@ import { findOnPath, LSREGISTER, resolveNotifier } from './local-channel.ts';
 import { keeperPaths } from './fr.ts';
 import { PROFILE_PATH, type BuildLimit, type Profile } from './profile.ts';
 import { fetchOrigin, loadBaseProfile, readAtRef, locateRepo, type Repo } from './repo.ts';
+import { movedDraftState, settleMovedDrafts } from './drafts.ts';
 import { describeSecret } from './secret.ts';
 import { readHalt, readLock } from './runstate.ts';
 import { findShortcut, shimNumber, shimTemplate } from './shortcut.ts';
@@ -338,6 +339,21 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     const who = await gitIdentity(ctx, r);
     add({ area: 'git identity', level: 'ok', detail: `${who.name} <${who.email}>, author of the sessions' commits` });
   });
+
+  // Drafts egon ready moved that the base has now (2026-12-06): egon doctor --fix removes the
+  // unchanged ones; a changed one is the person's to remove.
+  if (profile) {
+    const p = profile;
+    await guard('drafts', async () => {
+      const state = await movedDraftState(ctx, r, p);
+      for (const d of state.removable) {
+        add({ area: 'drafts', level: 'warn', detail: `the draft of FR ${d.id} is still in this checkout (${d.path}), and its pull request put it on ${p.base} as ${d.target}`, fix: 'egon doctor --fix removes it' });
+      }
+      for (const d of state.changed) {
+        add({ area: 'drafts', level: 'warn', detail: `the draft of FR ${d.id} (${d.path}) changed in this checkout since egon ready, and its pull request put the FR on ${p.base} as ${d.target}`, fix: `remove it once you don't need your changes: rm ${d.path}` });
+      }
+    });
+  }
 
   await guard('git exclude', async () => {
     const path = join(r.commonDir, 'info', 'exclude');
@@ -711,6 +727,12 @@ export async function repairRunState(ctx: Ctx, repo: Repo): Promise<string[]> {
       lines.push(`not fixed: FR ${s.id}: ${((error as Error).message.split('\n')[0] ?? '').trim()}`);
     }
   }
+  try {
+    const { profile } = await loadBaseProfile(ctx, repo);
+    for (const line of await settleMovedDrafts(ctx, repo, profile)) lines.push(`fixed: ${line}`);
+  } catch {
+    // No profile on the base: no draft egon ready could have moved.
+  }
   const exclude = join(repo.commonDir, 'info', 'exclude');
   const text = existsSync(exclude) ? readFileSync(exclude, 'utf8') : '';
   const have = text.split('\n').map((l) => l.trim());
@@ -731,7 +753,7 @@ export async function repairRunState(ctx: Ctx, repo: Repo): Promise<string[]> {
 /** Where a check is shown, by its area; an area not named here goes to Other. */
 const GROUPS: readonly (readonly [string, readonly string[]])[] = [
   ['This Mac', ['node', 'git', 'gh', 'claude', 'claude token', 'live session', 'keychain', 'shortcut']],
-  ['Repository', ['repository', 'origin', 'profile', 'areas', 'fr folders', 'local settings', 'git identity', 'git exclude', 'codeowners', 'api key helper', 'plugin']],
+  ['Repository', ['repository', 'origin', 'profile', 'areas', 'fr folders', 'local settings', 'git identity', 'git exclude', 'drafts', 'codeowners', 'api key helper', 'plugin']],
   ['GitHub', ['github app', 'base protection']],
   ['Channels', ['channels', 'telegram', 'notifications']],
   ['Sessions', ['sessions']],

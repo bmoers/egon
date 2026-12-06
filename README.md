@@ -130,7 +130,10 @@ In Claude Code, `/egon:new` writes a feature request with you: it questions your
 rounds, looks up in the repository what it can, and writes the FR to `docs/features/draft/`
 with the next free ID (`egon id`). `/egon:ready <id>` then opens the pull request that moves it
 to `ready/`, checked as it will lie there; you merge it, and a run takes the FR. `draft/` and
-`ready/` keep a `.gitkeep`, so you can also put an FR there by hand.
+`ready/` keep a `.gitkeep`, so you can also put an FR there by hand. The draft in your checkout
+stays while that pull request is open; once it's merged, `egon run`, the next `egon ready` or
+`egon doctor --fix` removes it, as long as it's unchanged since `egon ready` read it. A changed
+draft stays, and `egon doctor` names it.
 
 An FR is no silo. Before its first question, `/egon:new` reads where the project is going (the
 document your `CLAUDE.md` names for it, else `docs/mission-vision.md`), the architecture
