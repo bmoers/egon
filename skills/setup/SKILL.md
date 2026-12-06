@@ -290,10 +290,22 @@ Ask first how egon is to run for this repository on this Mac:
      two lines in a block; then write them after a yes.
    - With Telegram, the bot token from @BotFather: `egon secret telegram-token`. It stores the
      token for this repository and checks it with Telegram.
-4. Run doctor again until it reports no error. Then offer
+4. **The project's goal,** once per repository: read the project's `CLAUDE.md` for the document
+   it names for the goal (mission, vision), else look for `docs/mission-vision.md`. `/egon:new`
+   and the build sessions read it, so that an FR fits where the project is going and not only
+   itself. When there is none, offer to write it with the person (`AskUserQuestion`; a no is
+   fine, and then it is only named among what is left, not asked again): a few questions, one at a time, each with your proposal from the README and the code:
+   what the project is for and for whom, what it gives them, where it should stand in a year,
+   what it is not. After a yes, write `docs/mission-vision.md` in the working tree, for a pull
+   request of the person's. `CLAUDE.md` is theirs to change: when it does not name the
+   document, give the line to add in a block "Your turn" in their editor, for example
+   `Where this project is going: docs/mission-vision.md. Read it before planning a change.`,
+   and, when the project keeps its architecture decisions elsewhere than `docs/architecture/`,
+   a line that names their folder.
+5. Run doctor again until it reports no error. Then offer
    `${CLAUDE_PLUGIN_ROOT}/bin/egon notify-test` (with Telegram it sends a real message), and, at a cost of a few tokens,
    `${CLAUDE_PLUGIN_ROOT}/bin/egon doctor --live`. For the autonomous way, go on below.
-5. End by naming what is left (warnings the person chose to keep) and how to start:
+6. End by naming what is left (warnings the person chose to keep) and how to start:
    `/egon:run` shows it.
 
 ## The autonomous way
