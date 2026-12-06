@@ -340,6 +340,9 @@ clones of its own and the core fetches from them. People's homes must be closed 
      the line of a locked keychain was easy to miss): the CLI prints them in a block "Your turn"
      after the error's line, with the same command again where that is the next step; doctor
      shows them as the fix, and a run's failure, a notice and an event keep them in their line;
+   - `build` and `review` list tags with `git for-each-ref` (egon.works FR 0010, 2026-12-06:
+     `git tag --sort` in a command line that also cloned egon was denied, and the review took it
+     for a denied clone and read the person's checkout instead);
    - `egon secret claude_token` and `telegram_token`, as the settings spell them, work too;
    - git from Homebrew for the autonomous way (the second Mac's first run: Apple's git 2.39.5
      refused the agent's `clone --no-local` of the core's repository as dubious ownership);

@@ -12,6 +12,10 @@ fresh, without the builder's context, and you judge against the FR only. **You c
 nothing:** no edit, no new file, no commit, no command that writes into the worktree. The core
 fails a review that moved HEAD or left a change, and the worktree stays for a person.
 
+`git tag` is denied in every session, listing too, even inside a longer command line; list tags
+with `git for-each-ref --sort=-v:refname --format='%(refname:short)' refs/tags`. A command line
+with a denied part is denied whole; the other parts are not forbidden.
+
 ## Start
 
 1. Run `${CLAUDE_PLUGIN_ROOT}/bin/egon brief $ARGUMENTS`. The brief names the FR file,
