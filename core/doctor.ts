@@ -8,18 +8,17 @@
 // halt or Failed (that is `egon resume`, a person's decision), never installs, logs in or
 // touches GitHub, the profile or the agent configuration, and never deletes work: leftovers of
 // finished FRs are `egon cleanup`'s, which doctor only names.
-import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, relative } from 'node:path';
-import { agentEnv, agentOf, agentProbe, asAgent } from './agent.ts';
+import { dirname, join, relative } from 'node:path';
+import { agentOf, agentProbe } from './agent.ts';
 import { cleanupPlan } from './cleanup.ts';
 import { markedProject, prerequisites } from './host/install.ts';
 import { defaultSystem, loaded as daemonLoaded, markedAccounts, project, stopped as daemonStopped, EGON_HOST, type HostSystem } from './host/system.ts';
 import { frStates } from './run.ts';
 import type { Ctx } from './context.ts';
 import { EgonError, stepsText } from './errors.ts';
-import { claudeEnv, gitIdentity, isolation } from './env.ts';
+import { gitIdentity } from './env.ts';
 import { baseProtection } from './github/ci.ts';
 import { GitHub } from './github/client.ts';
 import { appFormUrl, GitHubApp, keyFingerprint, missingPermissions, readAppKey } from './github/app.ts';
@@ -28,16 +27,16 @@ import { connect, localHere, usesApp } from './github/identity.ts';
 import { APP_KEY_SERVICE, CLAUDE_TOKEN_SERVICE, loadLocal, operationOf, readClaudeToken, tokenExpiry, LOCAL_PATH, type LocalSettings, type NotifyMethod, type TelegramSettings } from './local.ts';
 import { findOnPath, LSREGISTER, resolveNotifier } from './local-channel.ts';
 import { keeperPaths } from './fr.ts';
+import { liveSession } from './live-session.ts';
 import { PROFILE_PATH, type BuildLimit, type Profile } from './profile.ts';
 import { fetchOrigin, loadBaseProfile, readAtRef, locateRepo, type Repo } from './repo.ts';
 import { movedDraftState, settleMovedDrafts } from './drafts.ts';
 import { describeSecret } from './secret.ts';
 import { readHalt, readLock } from './runstate.ts';
 import { findShortcut, shimNumber, shimTemplate } from './shortcut.ts';
-import { shareRunState, stateDirOf, stateModes, type FrState, type Status } from './state.ts';
+import type { FrState, Status } from './state.ts';
 import { isWorktree, strayFiles } from './worktree.ts';
 import { loadFrSet, loadTree, type FrSet } from './store.ts';
-import { claudeArgs, parseStream, sessionSettings, unexpectedLoad } from './sessions.ts';
 import { botApi, telegramAccount, type BotApi } from './telegram.ts';
 import { wrap, yourTurn } from './text.ts';
 import { Keychain } from './wrap/keychain.ts';
@@ -586,36 +585,12 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     await guard('live session', async () => {
       const token = await readClaudeToken(options.keychain ?? new Keychain(ctx.config.env), l, ctx.config.env['USER'] ?? '');
       // As the sessions run: the agent, with its Claude configuration (ADR-010 §2.4).
-      const agent = agentOf(ctx, r, l);
-      const configDir = agent.claudeConfigDir;
-      if (!agent.user) mkdirSync(configDir, { recursive: true });
-      // The agent reads it, as a session's (ADR-010 §2.4); what a version before left private
-      // is opened, as egon run does.
-      if (operationOf(r) === 'autonomous') shareRunState(r);
-      const settingsFile = join(stateDirOf(r, r.stateDir), 'doctor-settings.json');
-      writeFileSync(settingsFile, JSON.stringify(sessionSettings(join(realpathSync(dirname(configDir)), basename(configDir)), ctx.config.pluginRoot)), { mode: stateModes(r).file });
-      const env = agentEnv(agent, claudeEnv(ctx.config, p.envPass, await isolation(ctx, r), { token, configDir }, { EGON_SESSION: 'doctor' }));
-      const schema = { type: 'object', properties: { status: { enum: ['done'] } }, required: ['status'], additionalProperties: false };
-      const args = claudeArgs('Reply with the final status done. Use no tool.', { kind: 'start', sessionId: randomUUID() }, {
-        pluginDirs: [ctx.config.pluginRoot],
-        settingsFile,
-        permissionMode: 'dontAsk',
-        model: 'haiku',
-        effort: 'low',
-        schema,
-      });
-      const result = await ctx.claude.run(args, { cwd: agent.user ? agent.workDir : r.main, env, timeoutMs: 180_000, ...asAgent(agent) });
-      const out = parseStream(result.stdout);
-      const unexpected = out.init ? unexpectedLoad(out.init) : ['no init event'];
-      if (!out.result || out.result.isError) {
-        add({ area: 'live session', level: 'error', detail: `the session failed: ${out.result?.text.slice(0, 200) ?? result.stderr.trim().slice(0, 200)}`, fix: 'check the token (claude setup-token) and the login' });
+      const live = await liveSession(ctx, r, p, l, token);
+      if (!live.ok) {
+        add({ area: 'live session', level: 'error', detail: live.detail, fix: 'check the token (claude setup-token) and the login' });
         return;
       }
-      add({
-        area: 'live session',
-        level: unexpected.length === 0 ? 'ok' : 'warn',
-        detail: `answered; apiKeySource ${out.init?.apiKeySource ?? '?'}, plugins ${out.init?.plugins.map((x) => x.source).join(', ') ?? '?'}${out.result.costUsd === undefined ? '' : `, ${out.result.costUsd.toFixed(3)} USD`}${unexpected.length > 0 ? `; beyond egon: ${unexpected.join(', ')}` : ''}`,
-      });
+      add({ area: 'live session', level: live.unexpected.length === 0 ? 'ok' : 'warn', detail: live.detail });
     });
   }
   return checks;

@@ -7,9 +7,10 @@ import { MESSAGES, type Messages } from './i18n.ts';
 import type { Repo } from './repo.ts';
 import { appendEvent } from './runstate.ts';
 import { readFrState, updateFrState, type QuestionRecord, type Stage } from './state.ts';
+import type { ToolsNews } from './tools.ts';
 
 /** ADR-008 §2.3. */
-export type NoticeEvent = 'question' | 'stopped' | 'waiting_approval' | 'failed' | 'merged' | 'halted' | 'report' | 'info' | 'updated';
+export type NoticeEvent = 'question' | 'stopped' | 'waiting_approval' | 'failed' | 'merged' | 'halted' | 'report' | 'info' | 'updated' | 'tools';
 
 export interface Notice {
   readonly event: NoticeEvent;
@@ -28,6 +29,8 @@ export interface Notice {
   readonly since?: string;
   /** The release egon installed itself (updated): a tag, may leave the machine. */
   readonly release?: string;
+  /** The tools of an autonomous Mac (tools): names and versions, may leave the machine. */
+  readonly tools?: ToolsNews;
 }
 
 export interface AskedQuestion {

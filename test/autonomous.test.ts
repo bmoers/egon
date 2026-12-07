@@ -6,8 +6,10 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { ToolsDeps } from '../core/run.ts';
 import { setHalt } from '../core/runstate.ts';
 import { readFrState } from '../core/state.ts';
+import { parseToolsStatus } from '../core/tools.ts';
 import { makeWorld } from './helpers/run-world.ts';
 import { fakeSudo } from './helpers/sudo.ts';
 
@@ -183,4 +185,84 @@ test('autonomous: the pinned release installed already, yet the old one runs: sa
   const failed = w.channel.notices.filter((n) => n.event === 'failed');
   assert.equal(failed.length, 1);
   assert.equal(failed[0]?.line, 'the pin asks for egon v0.1.10, and installing it failed: it is installed already, but this run is still egon v0.1.5');
+});
+
+// The tools of the Mac (ADR-010 §2.10): the nightly job's report, a new claude, a new node.
+const tools = (over: Partial<ToolsDeps> = {}): ToolsDeps => ({
+  report: () => undefined,
+  claudeVersion: async () => '2.1.332',
+  liveCheck: async () => ({ ok: true, detail: 'answered' }),
+  nodeVersion: async () => process.versions.node,
+  ...over,
+});
+
+const REPORT = {
+  format: 1,
+  at: '2026-12-01T02:30:11.000Z',
+  owner: 'mini',
+  tools: { claude: { before: '2.1.332', after: '2.1.339' }, git: { before: '2.56.0', after: '2.56.0' }, node: { before: '26.14.0', after: '26.14.0' } },
+  failed: [],
+  held: [],
+  major: { node: { version: '27.0.0', running: '26.14.0' } },
+};
+
+test('autonomous: the nightly report is told once; a waiting major is said at every start of the run (Boris, 2026-12-07)', async (t) => {
+  const { w } = await autonomousWorld(t);
+  const report = parseToolsStatus(REPORT);
+  const deps = { tools: tools({ report: () => report }) };
+  assert.equal((await w.run(undefined, deps)).end, 'idle');
+  assert.equal((await w.run(undefined, deps)).end, 'idle');
+  const told = w.channel.notices.filter((n) => n.event === 'tools');
+  assert.equal(told.length, 1, 'once, not at every run');
+  assert.deepEqual(told[0]?.tools, { updated: [{ tool: 'claude', from: '2.1.332', to: '2.1.339' }], failed: [], major: { tool: 'node', version: '27.0.0', running: '26.14.0' } });
+  assert.equal(told[0]?.next, 'egon host list shows the tools and their last night');
+  const major = /^node 27\.0\.0 is out, and egon's tools stay on node 26\.14\.0 until a person takes it: .* as mini: brew upgrade node$/;
+  assert.equal(w.ctx.captured.stdout.filter((l) => major.test(l)).length, 2, 'at both starts');
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete', 'the tools stop nothing');
+});
+
+test('autonomous: a new claude takes up no FR until one real session passes; a failure is said once and tried again after 30 minutes', async (t) => {
+  const { w } = await autonomousWorld(t);
+  const sessionsAtCheck: number[] = [];
+  const deps = tools({
+    claudeVersion: async () => '2.1.339',
+    liveCheck: async () => {
+      sessionsAtCheck.push(w.sessions.length);
+      return sessionsAtCheck.length === 1 ? { ok: false, detail: 'the session failed: 401' } : { ok: true, detail: 'answered' };
+    },
+  });
+  let looks = 0;
+  await w.run(undefined, { once: false, stopWatching: () => ++looks >= 20, tools: deps });
+  assert.deepEqual(sessionsAtCheck, [0, 0], 'twice, both before any session of the FR');
+  const told = w.channel.notices.filter((n) => n.event === 'tools');
+  assert.equal(told.length, 1);
+  assert.equal(told[0]?.line, "claude 2.1.339 failed egon's check of a new Claude Code, so no FR goes on: the session failed: 401");
+  assert.deepEqual(told[0]?.tools, { updated: [], failed: [], check: { version: '2.1.339' } });
+  assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'review']);
+  assert.ok(w.ctx.captured.stdout.includes("claude 2.1.339 passed egon's check of a new Claude Code"));
+
+  // The same claude again: checked once, never again.
+  await w.run(undefined, { tools: deps });
+  assert.equal(sessionsAtCheck.length, 2);
+});
+
+test('autonomous: with no FR open, a run on an older node than Homebrew\'s ends, and launchd starts it on the new one; never twice for one node', async (t) => {
+  const { w } = await autonomousWorld(t);
+  const deps = { tools: tools({ nodeVersion: async () => '99.0.0' }) };
+  const r = await w.run(undefined, deps);
+  assert.deepEqual(r, { end: 'updated', message: `Homebrew's node is 99.0.0, this run's ${process.versions.node}: the run ends, and launchd starts it on the new one` });
+  assert.deepEqual(w.sessions, [], 'before the next FR');
+  // Started again, and still another node: the run goes on instead of ending every few minutes.
+  assert.equal((await w.run(undefined, deps)).end, 'idle');
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+});
+
+test('attended, the tools of autonomous operation play no part', async (t) => {
+  const w = await makeWorld(t);
+  const untouched = (): never => {
+    throw new Error('the tools were asked');
+  };
+  const r = await w.run(undefined, { tools: { report: untouched, claudeVersion: untouched, liveCheck: untouched, nodeVersion: untouched } });
+  assert.equal(r.end, 'idle');
+  assert.equal(w.channel.notices.filter((n) => n.event === 'tools').length, 0);
 });

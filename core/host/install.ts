@@ -15,6 +15,7 @@ import { parseProfile, PROFILE_PATH } from '../profile.ts';
 import { readAtRef, type Repo } from '../repo.ts';
 import { installedVersion, readPin, type Pin } from '../steps/update.ts';
 import { yourTurn } from '../text.ts';
+import { toolsInstallItems } from './tools.ts';
 import type { RunResult } from '../wrap/proc.ts';
 import {
   accounts,
@@ -531,6 +532,9 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
       },
     });
   }
+
+  // The nightly job of the Mac's tools (§2.10), one for all projects: the same items each time.
+  items.push(...(await toolsInstallItems(ctx, sys, (path, owner, mode) => folder(path, owner, mode, sys))));
 
   const user = ctx.config.env['SUDO_USER'] ?? ctx.config.env['USER'] ?? '';
   const secrets = SECRET_NAMES.map((n) => {

@@ -355,7 +355,9 @@ this checkout as the folder.
    runs `egon run` in this checkout while the daemon runs. In their own terminal,
    `egon host do status` shows the run, `egon host do watch` follows its sessions (Ctrl-C ends
    it), `egon host do resume` lifts a halt, the daemon installs a raised pin itself once the
-   pin PR is merged (`egon host do update` does it by hand),
+   pin PR is merged (`egon host do update` does it by hand), a job every night keeps Claude
+   Code, `git` and `node` current as the owner of Homebrew and reports over Telegram, while a new
+   major of `node` waits for them and `egon host list` shows the last night,
    `egon host stop` stops it (it stays stopped after a restart too) and `egon host start` starts
    it again, and `egon host absent` takes the project away again. Each acts on this project
    alone; the other projects of the Mac run on.

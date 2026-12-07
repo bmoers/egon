@@ -62,6 +62,8 @@ class FakeMac {
   marketplace = '';
   /** claude plugin update that leaves the version as it was. */
   updateStale = false;
+  /** Whom Homebrew's prefix belongs to: the nightly job of the tools runs as that user. */
+  brewOwner = 'bo';
   /** What visudo -c says of all of sudo's files; fine when unset. */
   visudoAll: RunResult | undefined;
 
@@ -133,6 +135,8 @@ class FakeMac {
       return result();
     }
     if (command === 'visudo' && args[0] === '-c' && this.visudoAll) return this.visudoAll;
+    // Homebrew's prefix belongs to the person, as on a Mac Homebrew was installed on (§2.10).
+    if (command === 'stat' && args[0] === '-f' && args[1] === '%Su') return result(`${this.brewOwner}\n`);
     // chown, visudo, plutil, dscacheutil, dseditgroup, pkill: recorded, fine.
     return result();
   };
@@ -457,7 +461,8 @@ test('install --yes: the users with the marker, the folders, the core\'s reposit
   assert.match(plist, /<key>ThrottleInterval<\/key><integer>300<\/integer>/);
   assert.match(plist, /<key>Umask<\/key><string>027<\/string>/);
   assert.equal(readFileSync(join(w.p, 'bin', 'egon'), 'utf8'), readFileSync(join(import.meta.dirname, '..', 'templates', 'egon-shim'), 'utf8'));
-  assert.equal(w.mac.loaded.size, 0);
+  // Only the nightly job of the tools (ADR-010 §2.10): the daemon waits for the secrets.
+  assert.deepEqual([...w.mac.loaded], ['system/works.egon.tools']);
   assert.match(r.out, /^missing: .*\/secrets\/claude-token$/m);
   const turn = yourTurn({
     where: `In your own terminal, in ${realpathSync(w.repo.work)}, one command at a time:`,
@@ -517,7 +522,7 @@ test('the secrets from stdin, then install again: doctor as the core passes, the
   assert.match(failed.out, /egon doctor as _egon_o-r found errors; the daemon is not loaded/);
   const fix = yourTurn({ where: `In your own terminal, in ${realpathSync(w.repo.work)}:`, steps: [{ say: 'Fix what egon doctor found above, then run install again; it loads the daemon once doctor passes:', copy: ['egon host install --yes'] }] });
   assert.ok(failed.out.endsWith(fix.join('\n')), failed.out);
-  assert.equal(w.mac.loaded.size, 0);
+  assert.deepEqual([...w.mac.loaded], ['system/works.egon.tools'], 'the daemon is not loaded');
 
   w.mac.doctorCode = 0;
   const ok = await w.host('install', '--yes');
@@ -556,7 +561,7 @@ test('stop and start one project (Boris, 2026-12-05): it stays stopped after a r
   assert.equal(stop.code, EXIT.ok, stop.out + stop.err);
   assert.match(stop.out, /^stopped: works\.egon\.o-r; the run ended\. It stays stopped, also after a restart of this Mac\. Users, folders, secrets and an FR in progress stay as they are; the other projects of this Mac run on\.$/m);
   assert.match(stop.out, /^ {6}egon host start o-r$/m);
-  assert.deepEqual([...w.mac.loaded], ['system/works.egon.other']);
+  assert.deepEqual([...w.mac.loaded], ['system/works.egon.tools', 'system/works.egon.other']);
   assert.ok(w.mac.disabled.has('system/works.egon.o-r'));
   assert.ok(existsSync(w.p), 'everything of the project stays');
   assert.match((await w.host('stop')).out, /^works\.egon\.o-r is stopped already; egon host start o-r starts it\.$/m);
@@ -660,7 +665,8 @@ test('do: a reading command as the core; a writing one stops the daemon and star
 
   const resume = await w.host('do', 'resume', '0003');
   assert.equal(resume.code, EXIT.ok);
-  assert.deepEqual(w.mac.ran('launchctl').filter((c) => c.args[0] !== 'print').map((c) => c.args[0]), ['bootout', 'bootstrap']);
+  const daemon = (c: Call) => c.args[0] !== 'print' && !c.args.some((a) => a.includes('works.egon.tools'));
+  assert.deepEqual(w.mac.ran('launchctl').filter(daemon).map((c) => c.args[0]), ['bootout', 'bootstrap']);
   assert.match(resume.err, /stopped works\.egon\.o-r for egon resume/);
   assert.ok(w.mac.loaded.has('system/works.egon.o-r'));
 
@@ -708,10 +714,87 @@ test('absent: names the work first, removes only what carries the marker, with -
   assert.ok(!existsSync(w.p));
   assert.ok(!existsSync(join(w.system.sudoersDir, 'egon-o-r')));
   assert.ok(!existsSync(join(w.system.launchDaemons, 'works.egon.o-r.plist')));
+  // The Mac's last project takes the nightly job of the tools with it (ADR-010 §2.10).
+  assert.match(r.out, /^removed: .*\/_tools with the job's script and its reports$/m);
+  assert.ok(!existsSync(join(w.hostRoot, '_tools')));
+  assert.ok(!existsSync(join(w.system.launchDaemons, 'works.egon.tools.plist')));
   assert.equal(w.mac.loaded.size, 0);
   assert.ok(!w.mac.users.has('_egon_o-r') && !w.mac.users.has('_egon_o-r_agent') && !w.mac.groups.has('_egon_o-r'));
   assert.ok(w.mac.users.has('taken'), 'nobody else is touched');
   assert.deepEqual(w.mac.ran('pkill').map((c) => c.args.at(-1)), ['_egon_o-r_agent', '_egon_o-r']);
+});
+
+test('install sets up the nightly job of the tools once per Mac: its script root\'s, its reports Homebrew\'s owner\'s, as that owner every night (ADR-010 §2.10)', async (t) => {
+  const w = await world(t);
+  w.setUid(0);
+  const r = await w.host('install', '--yes');
+  assert.equal(r.code, EXIT.ok, r.err);
+  const dir = join(w.hostRoot, '_tools');
+  const script = join(dir, 'egon-tools.mjs');
+  assert.equal(readFileSync(script, 'utf8'), readFileSync(join(import.meta.dirname, '..', 'templates', 'egon-tools.mjs'), 'utf8'));
+  assert.equal(statSync(script).mode & 0o777, 0o755);
+  assert.ok(w.mac.ran('chown').some((c) => c.args.join(' ') === `-h root:wheel ${script}`), 'root\'s');
+  assert.ok(w.mac.ran('chown').some((c) => c.args.join(' ') === `bo ${join(dir, 'state')}`), 'the reports Homebrew\'s owner\'s');
+  const plist = readFileSync(join(w.system.launchDaemons, 'works.egon.tools.plist'), 'utf8');
+  assert.match(plist, /<key>UserName<\/key><string>bo<\/string>/);
+  assert.match(plist, /<key>ProgramArguments<\/key><array><string>.*\/opt-bin\/node<\/string><string>.*\/_tools\/egon-tools\.mjs<\/string><string>.*\/_tools\/state<\/string><\/array>/);
+  assert.match(plist, /<key>StartCalendarInterval<\/key><dict><key>Hour<\/key><integer>3<\/integer><key>Minute<\/key><integer>30<\/integer><\/dict>/);
+  assert.doesNotMatch(plist, /RunAtLoad|KeepAlive|GroupName/);
+  assert.ok(w.mac.loaded.has('system/works.egon.tools'));
+  assert.match(r.out, /^made: .*works\.egon\.tools\.plist: every night at 03:30, brew as bo updates claude, git, and node within its major$/m);
+
+  // Again: all kept; a newer release's script stays.
+  writeFileSync(script, '// egon-tools 99\n');
+  const again = await w.host('install');
+  assert.match(again.out, /^keep: .*\/_tools\/egon-tools\.mjs, the script of the nightly job \(root's\) \(a newer release's, egon-tools 99\)$/m);
+  assert.match(again.out, /^keep: .*works\.egon\.tools\.plist: every night at 03:30/m);
+
+  // Homebrew that belongs to root: brew refuses root, so there is no job to make.
+  w.mac.brewOwner = 'root';
+  const refused = await w.host('install');
+  assert.equal(refused.code, EXIT.refused);
+  assert.match(refused.out, /^refused: the nightly job of the tools, works\.egon\.tools \(Homebrew's prefix .* belongs to root, and brew runs only as a user of its own\)$/m);
+});
+
+test('the tools: absent leaves the job while another project runs on; list shows it, and what waits for a person comes first at every egon host command', async (t) => {
+  const w = await world(t);
+  w.setUid(0);
+  await w.host('install', '--yes');
+  w.mac.users.set('_egon_o-other', new Map([['Comment', 'egon:o/other:core'], ['UniqueID', '460']]));
+  const state = join(w.hostRoot, '_tools', 'state');
+  writeFileSync(
+    join(state, 'status.json'),
+    JSON.stringify({
+      format: 1,
+      at: '2026-12-08T02:30:11.000Z',
+      owner: 'bo',
+      tools: { claude: { before: '2.1.332', after: '2.1.339' }, git: { before: '2.56.0', after: '2.56.0' }, node: { before: '26.14.0', after: '26.14.0' } },
+      failed: [{ tool: 'git', step: 'upgrade' }],
+      held: [],
+      major: { node: { version: '27.0.0', running: '26.14.0' } },
+    }),
+  );
+  w.setUid(501);
+  const list = await w.host('list');
+  assert.match(list.out, /^attention: node 27\.0\.0 is out, and egon's tools stay on node 26\.14\.0 until a person takes it: .* as bo: brew upgrade node\n/, 'first');
+  assert.match(list.out, /^attention: the nightly update of egon's tools failed \(2026-12-08 02:30 UTC\): git \(brew upgrade\); brew's output is in .*\/_tools\/state\/update\.log, and the next night tries again$/m);
+  assert.match(list.out, /^tools: works\.egon\.tools loaded, every night at 03:30; last night 2026-12-08 02:30 UTC as bo: failed; claude 2\.1\.339, git 2\.56\.0, node 26\.14\.0$/m);
+
+  w.setUid(0);
+  const r = await w.host('absent', 'o-r', '--yes');
+  assert.equal(r.code, EXIT.ok, r.out);
+  assert.match(r.out, /^attention: node 27\.0\.0 is out/, 'at every egon host command');
+  assert.ok(existsSync(join(w.hostRoot, '_tools', 'egon-tools.mjs')), 'the other project still needs it');
+  assert.ok(w.mac.loaded.has('system/works.egon.tools'));
+});
+
+test('the tools: a Mac set up before the job existed is told how to get it; the daemon cannot make it without root', async (t) => {
+  const w = await world(t);
+  w.setUid(0);
+  await w.host('install', '--yes');
+  rmSync(join(w.hostRoot, '_tools'), { recursive: true });
+  w.mac.loaded.delete('system/works.egon.tools');
+  assert.match((await w.host('list')).out, /^tools: no nightly job on this Mac yet; egon host install --yes sets it up and keeps everything else$/m);
 });
 
 test('absent refuses a plist or sudoers file without the marker', async (t) => {

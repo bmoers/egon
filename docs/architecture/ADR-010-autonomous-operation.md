@@ -1,6 +1,6 @@
 # ADR-010: Autonomous operation
 
-**Status:** Accepted (Boris, 2026-12-03)\
+**Status:** Accepted (Boris, 2026-12-03); §2.10 added (Boris, 2026-12-07)\
 **Date:** 2026-12-02\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -282,8 +282,8 @@ own directory under `.git/worktrees/`. Hence:
 - `claude` and `node` come from outside any person's home, for both users: Homebrew
   (`brew install node`, `brew install --cask claude-code`, `/opt/homebrew/bin`). The cask
   follows the native install by a few versions (2.1.330 against 2.1.334 on 2026-12-02; 2.1.332
-  against 2.1.335 on 2026-12-04). `DISABLE_AUTOUPDATER=1` for both users; a person updates with
-  brew. Where one is missing, `install` lists it and gets it with `--yes`, before the plugin
+  against 2.1.335 on 2026-12-04). `DISABLE_AUTOUPDATER=1` for both users; egon's nightly job
+  updates them (§2.10). Where one is missing, `install` lists it and gets it with `--yes`, before the plugin
   needs `claude`: Homebrew refuses root (`brew.sh`, "Running Homebrew as root is extremely
   dangerous"), and `brew as-brew-user install --yes <formula>` is its way from an
   administrative script (Homebrew 7.0.19, `brew help as-brew-user`): it runs as the owner of
@@ -291,6 +291,10 @@ own directory under `.git/worktrees/`. Hence:
   root does already, whose `node` egon runs on. Without Homebrew, `install` refuses and names
   https://brew.sh (Boris, 2026-12-04). Only Apple silicon's Homebrew counts (`/opt/homebrew`);
   one in `/usr/local` on an Intel Mac is not on the daemon's PATH, and the refusal says so.
+- The cask's lag is by design (code.claude.com, Setup, read 2026-12-07): `claude-code` follows
+  Claude Code's stable channel, about a week behind the newest release and without releases
+  with major regressions; `claude-code@latest` would follow the newest. Homebrew installs never
+  update themselves; since §2.10 egon's nightly job does.
 - The plugin: the core user installs it, `claude plugin marketplace add` and
   `claude plugin install` without a login (P1, P2); its files have mode 0640, the agent reads
   them for `--plugin-dir` and cannot change them (P4, P5).
@@ -310,6 +314,52 @@ On 2026-12-02 on the owner's Mac (macOS 15.7.4, sudo 1.9.13p2, git 2.56.0, Claud
 run removed what it made. Not checked: the start at boot; two projects side by side; an FR from
 start to merge under the two users, which is the live run with the sandbox at the end of phase 3.
 
+### 2.10 The tools stay current
+
+Boris (2026-12-07): egon updates the binaries it runs on itself, and the person always hears
+how it went, a failure too.
+
+- **One job per Mac,** not per project, because the projects share Homebrew's binaries (2.8):
+  `/Library/LaunchDaemons/works.egon.tools.plist`, every night at 03:30
+  (`StartCalendarInterval`; a Mac asleep then runs it when it wakes), with `UserName` the owner of
+  Homebrew's prefix. No root and no sudo rule: Homebrew runs as its owner, as `install` already
+  lets it (2.7). `install` sets the job up with the first project, `list` shows it and its last
+  night, and `absent` of the last project removes it. A Mac set up before needs
+  `egon host install --yes` once: the daemon follows a pin without root (2.6), and `list` says
+  so.
+- **Its script is root's:** `/var/egon/_tools/egon-tools.mjs`, mode 0755, copied from the release
+  that installed it and numbered like the shortcut (`// egon-tools 1`); `install` puts its own in
+  place of a lower number, never of a higher one. It runs on Homebrew's `node` and imports
+  nothing. Not chosen: the daemon updating through a sudo rule, or the job running the egon the
+  core has: that egon lies in the core user's home, and code a core user can change must never
+  run as root or as Homebrew's owner. Its reports lie in `/var/egon/_tools/state/`, the owner's,
+  0755: `status.json` and `update.log`, the output of the last night. The `_` keeps them apart
+  from the projects, whose names have none.
+- **What it updates:** `brew update`, then the cask `claude-code`, `git`, and `node` within its
+  major. A new major of `node` (the formula follows the newest) waits for a person: a project may
+  not accept it (egon.works on 2026-12-07: `engines` with `engine-strict` refused Node 26, and no
+  FR started). A formula a person pinned (`brew pin`) stays as it is.
+- **Nothing stops for it.** A new `claude` or `git` takes effect from the next session or
+  command; `node` within its major keeps its ABI. The daemon itself goes on on the `node` it
+  started with; once no FR is open and Homebrew's `node` is another, the run ends and launchd
+  starts it on the new one.
+- **The report goes to the person every time something happened.** Each daemon reads
+  `status.json` at every look and says a new report once over its channels: what was updated
+  (from, to), what failed (the tool and the step; brew's output stays on the machine, ADR-008),
+  and a new major of `node` that waits, with the command (`brew upgrade node`, as Homebrew's
+  owner). A night with nothing to update says nothing. As long as a major waits or the last night
+  failed, every `egon host` command says so first, and so does every start of the run in its
+  log, so it is not lost.
+- **A new `claude` is checked before egon goes on with it.** When `claude --version` at a look is
+  not the last version that passed, the run takes up no FR, a new one or an open one, until one
+  real session as the agent passes, as `egon doctor --live` runs it: it starts, answers with
+  structured output and loads nothing beyond egon. A failure is said once and tried again every
+  30 minutes. An FR the run is driving between two looks goes on with the new `claude`. The check does not probe
+  the deny rules (`test/live/probes.ts` stays a person's); autonomous, the users of 2.1 are the
+  first barrier.
+- Not chosen: updating only between FRs (the job cannot read the projects' run state, and the
+  update needs no pause); taking a new major of `node` by itself.
+
 ## 3. Consequences
 
 - The residual gap H1 closes for these projects: a session runs as a user without the owner's
@@ -325,4 +375,6 @@ start to merge under the two users, which is the live run with the sandbox at th
   stays as it is.
 - `egon update` runs as the core user, per project, because each pair has its own registration
   of the marketplace.
+- The binaries of an autonomous Mac stay current without a person (2.10); a person decides a new
+  major of `node` and hears of every update and every failure.
 - ADR-002 §2.5 keeps its table; this ADR is how its line "autonomous" is built.

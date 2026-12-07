@@ -16,9 +16,12 @@ import { originRepoName } from '../github/client.ts';
 import { absentPlan } from '../host/absent.ts';
 import { applyInstall, coreDoctor, inCheckout, installAgain, installPlan, markedProject, SECRET_FILES, SECRET_NAMES, type InstallItem, type SecretName } from '../host/install.ts';
 import { defaultSystem, loaded, markedAccounts, project, sh, stopped, EGON_HOST, writeSafely, type HostSystem, type Project } from '../host/system.ts';
+import { toolsListLine } from '../host/tools.ts';
+import { MESSAGES } from '../i18n.ts';
 import { locateRepo } from '../repo.ts';
 import { WRITING_COMMANDS } from '../sessions.ts';
 import { installedVersion } from '../steps/update.ts';
+import { readToolsStatus, toolsAttention, toolsLayout } from '../tools.ts';
 import { shellWord, yourTurn } from '../text.ts';
 import type { Ctx } from '../context.ts';
 
@@ -89,6 +92,10 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
     async run(ctx, args) {
       const sys = deps.system;
       const action = args[0];
+      // What waits for a person about the Mac's tools comes first, at every egon host command, so
+      // it is not lost (ADR-010 §2.10). The reports are readable without sudo.
+      const tools = toolsLayout(ctx.config.hostRoot);
+      for (const l of toolsAttention(MESSAGES.en, readToolsStatus(tools.status), tools)) ctx.out.print(`attention: ${l}`);
       const rest = args.slice(1);
       const flag = (name: string): string | undefined => {
         const at = rest.indexOf(`--${name}`);
@@ -184,6 +191,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
             }
             ctx.out.print(parts.join('; '));
           }
+          ctx.out.print(await toolsListLine(ctx, sys));
           return EXIT.ok;
         }
 
