@@ -595,7 +595,12 @@ Autonomous operation, checked live on 2026-12-02 on the owner's Mac (macOS 15.7.
   reads the file either way.
 - The owner's home had mode 755: the agent read `~/Apps`, `~/.gitconfig`,
   `~/.docker/config.json` and ran `claude` from `~/.local`. `brew install --cask claude-code`
-  exists (2.1.330 against the native 2.1.334 that day).
+  exists (2.1.330 against the native 2.1.334 that day). The lag is by design (code.claude.com,
+  Setup, read 2026-12-07): the cask `claude-code` follows Claude Code's stable channel, about a
+  week behind and without releases with major regressions, `claude-code@latest` the newest;
+  Homebrew installs never update themselves. The cask has no `auto_updates`, so
+  `brew upgrade --cask claude-code` needs no `--greedy` (Homebrew API, 2026-12-07). Since ADR-010
+  §2.10 a nightly job of egon's updates the Mac's tools.
 
 The first autonomous live run, 2026-12-04 on the owner's Mac (macOS 15.7.4, Homebrew 7.0.19, the
 cask `claude-code` 2.1.332 against the native 2.1.335), the sandbox (private), in three attempts:

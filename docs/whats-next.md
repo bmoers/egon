@@ -65,7 +65,13 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   `egon host do <command>` runs a command as the core user (`watch` follows its sessions), and
   `egon host absent` removes a project again; the shortcut `egon` calls sudo for them. An autonomous run waits out a halt or a failed FR instead of ending.
   `/egon:setup` guides through it; `egon doctor --autonomous` names, without sudo, what
-  `install` would refuse and how far the project is.
+  `install` would refuse and how far the project is. A nightly job per Mac keeps the tools
+  current (ADR-010 §2.10, Boris, 2026-12-07): as the owner of Homebrew, never as root, it
+  updates the cask `claude-code`, `git`, and `node` within its major; a new major of `node`
+  waits for a person. Every daemon tells its person what was updated or failed; a waiting major
+  and a failed night come first at every `egon host` command and every start of the run. A new
+  `claude` passes one real session before the run takes up an FR with it, and a run on an older
+  `node` than Homebrew's ends once no FR is open, so launchd starts it on the new one.
 - **Watching** (ADR-002 §2.3, v0.1.3): where nothing is left to do, or an FR waits for an
   approval or a merge, `run` waits and looks at GitHub every two minutes instead of ending; it
   ends on a halt, on `Failed` and with Ctrl-C. `watch: false` or `egon run --once` end it. An

@@ -8,6 +8,7 @@ import type { Ctx } from '../context.ts';
 import { Failure } from '../errors.ts';
 import type { InstallItem } from './install.ts';
 import { loaded, markedAccounts, sh, shRun, stopped, type HostSystem, type Project } from './system.ts';
+import { toolsAbsentItems } from './tools.ts';
 
 export interface AbsentPlan {
   readonly items: InstallItem[];
@@ -21,7 +22,8 @@ function marked(path: string, repoName: string): boolean {
 
 export async function absentPlan(ctx: Ctx, sys: HostSystem, p: Project): Promise<AbsentPlan> {
   const items: InstallItem[] = [];
-  const accounts = (await markedAccounts(sys)).filter((m) => m.repoName === p.repoName);
+  const all = await markedAccounts(sys);
+  const accounts = all.filter((m) => m.repoName === p.repoName);
   const has = (name: string) => accounts.some((m) => m.name === name);
 
   if (await loaded(sys, p)) items.push({ what: `the daemon ${p.label}`, state: 'make', apply: async () => void (await sh(sys, 'launchctl', ['bootout', `system/${p.label}`])) });
@@ -46,6 +48,8 @@ export async function absentPlan(ctx: Ctx, sys: HostSystem, p: Project): Promise
     if (inside !== p.project) throw new Failure(`${p.root} is not a project folder of ${ctx.config.hostRoot}`);
     items.push({ what: `${p.root} with the core's repository, the clones, the secrets and the logs`, state: 'make', apply: async () => rmSync(p.root, { recursive: true, force: true }) });
   }
+  // The last project of the Mac takes the nightly job of the tools with it (ADR-010 §2.10).
+  if (!all.some((m) => m.role === 'core' && m.repoName !== p.repoName)) items.push(...(await toolsAbsentItems(ctx, sys)));
   if (items.length > 0) items.push({ what: 'the directory cache', state: 'make', why: 'flushed after the accounts', apply: async () => void (await sh(sys, 'dscacheutil', ['-flushcache'])) });
 
   const work: string[] = [];

@@ -45,7 +45,10 @@ import { publish } from './steps/publish.ts';
 import { reserve } from './steps/reserve.ts';
 import { loadFrSet } from './store.ts';
 import { resetWork, workMergeOpen } from './work.ts';
+import { liveSession } from './live-session.ts';
+import { CLAUDE_RETRY_MS, readToolsSeen, readToolsStatus, toolsAttention, toolsLayout, toolsLine, toolsNews, writeToolsSeen, type ToolsStatus } from './tools.ts';
 import { Keychain } from './wrap/keychain.ts';
+import { run as runProcess } from './wrap/proc.ts';
 
 /** What a run needs from outside; tests replace each. */
 export interface RunDeps {
@@ -76,7 +79,23 @@ export interface RunDeps {
    * exactly that release in its clone and ends, and launchd starts the new one. Tests replace it.
    */
   readonly installPinned?: (profile: Profile) => Promise<string[]>;
+  /** Autonomous: the tools of the Mac (ADR-010 §2.10). Tests replace them; without, nothing of it runs. */
+  readonly tools?: ToolsDeps;
 }
+
+export interface ToolsDeps {
+  /** The nightly job's last report. */
+  readonly report: () => ToolsStatus | undefined;
+  /** The version of the claude on the PATH; undefined when it does not answer. */
+  readonly claudeVersion: () => Promise<string | undefined>;
+  /** One real session as egon's sessions run (egon doctor --live). */
+  readonly liveCheck: (token: string, profile: Profile) => Promise<{ readonly ok: boolean; readonly detail: string }>;
+  /** The version of Homebrew's node on the PATH, which launchd starts the daemon on. */
+  readonly nodeVersion: () => Promise<string | undefined>;
+}
+
+/** The first version in a tool's answer to --version: 2.1.332 of "2.1.332 (Claude Code)". */
+const versionIn = (text: string): string | undefined => /([0-9]+\.[0-9]+\.[0-9]+)/.exec(text)?.[1];
 
 const release = (version: string | undefined): { installedRelease?: string } => (version === undefined ? {} : { installedRelease: version });
 
@@ -112,6 +131,22 @@ export function defaultDeps(ctx: Ctx, repo: Repo, channels: readonly Channel[], 
     readToken: async () => readClaudeToken(new Keychain(ctx.config.env), loadLocal(repo).settings, ctx.config.env['USER'] ?? ''),
     ...release(runningRelease(ctx.config.pluginRoot, claudeConfigDir(ctx))),
     installPinned: (profile) => installPinned(ctx, repo, profile),
+    tools: {
+      report: () => readToolsStatus(toolsLayout(ctx.config.hostRoot).status),
+      claudeVersion: async () => {
+        const r = await ctx.claude.run(['--version'], { cwd: repo.main, env: { PATH: ctx.config.env['PATH'] ?? '', HOME: ctx.config.env['HOME'] ?? '', DISABLE_AUTOUPDATER: '1' }, timeoutMs: 60_000 });
+        return r.code === 0 ? versionIn(r.stdout) : undefined;
+      },
+      liveCheck: async (token, profile) => {
+        const live = await liveSession(ctx, repo, profile, loadLocal(repo).settings, token);
+        // Autonomous, nothing beyond egon may load (ADR-010 §2.10): that fails the check too.
+        return { ok: live.ok && live.unexpected.length === 0, detail: live.detail };
+      },
+      nodeVersion: async () => {
+        const r = await runProcess('node', ['--version'], { env: { PATH: ctx.config.env['PATH'] ?? '' }, timeoutMs: 30_000 });
+        return r.code === 0 ? versionIn(r.stdout) : undefined;
+      },
+    },
   };
 }
 
@@ -284,7 +319,7 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     // merge): the run is past an earlier unexpected end, which egon status no longer shows
     // (second Mac, 2026-12-06: FR 0002 merged, and status still named the end before it). Info
     // and failed say nothing of that; watching clears it as well.
-    if (n.event !== 'failed' && n.event !== 'info') clearLastFailure(repo);
+    if (n.event !== 'failed' && n.event !== 'info' && n.event !== 'tools') clearLastFailure(repo);
     if (!quiet.repeated(n)) await notifyAll(ctx, repo, deps.channels, n);
   };
   const m = deps.m;
@@ -297,6 +332,9 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
   // say the same again: a refusal or an end is waited out instead, said once, and looked at
   // again like watching (ADR-010 §2.6). `egon host do resume` stops the daemon for the person.
   const autonomous = local.settings.operation === 'autonomous';
+  // What waits for a person about the Mac's tools is said at every start, into the daemon's log
+  // too, so it is not lost (ADR-010 §2.10).
+  if (autonomous && deps.tools) for (const line of toolsAttention(m, deps.tools.report(), toolsLayout(ctx.config.hostRoot))) ctx.out.print(line);
   const pause = async (end: RunEnd, message: string) => {
     // As far as watching again: an earlier unexpected end is over.
     clearLastFailure(repo);
@@ -377,6 +415,18 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
       continue;
     }
 
+    // The Mac's tools (ADR-010 §2.10): the nightly job's report, and a new claude checked before
+    // the run takes up an FR with it.
+    if (autonomous && deps.tools) {
+      await tellTools(run, deps.tools);
+      const unchecked = await claudeGate(run, deps.tools, base);
+      if (unchecked) {
+        const ended = await settle('refused', unchecked);
+        if (ended) return ended;
+        continue;
+      }
+    }
+
     // The open FR first (ADR-002 §2.3: one at a time): a branch on origin, a blocking PR, or
     // run state that is not complete.
     const remote = await remoteFrBranches(ctx, repo);
@@ -395,6 +445,12 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
       }
       // Merges and blocks changed origin: fetch again before the next choice.
       continue;
+    }
+
+    // No FR open: a run on an older node than Homebrew's ends, and launchd starts it on the new one.
+    if (autonomous && deps.tools) {
+      const restart = await nodeRestart(run, deps.tools);
+      if (restart) return restart;
     }
 
     const halt = readHalt(repo);
@@ -449,6 +505,66 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     appendEvent(repo, ctx.now(), { event: 'started', fr: picked.id });
     delete at.fr;
   }
+}
+
+/** A new report of the nightly job, told once (ADR-010 §2.10). */
+async function tellTools(run: Run, tools: ToolsDeps): Promise<void> {
+  const status = tools.report();
+  if (!status) return;
+  const seen = readToolsSeen(run.repo);
+  if (seen.report === status.at) return;
+  const news = toolsNews(status, seen);
+  writeToolsSeen(run.repo, { ...seen, report: status.at, ...(status.major.node ? { major: status.major.node.version } : {}) });
+  if (!news) return;
+  const m = run.deps.m;
+  await run.notify({ event: 'tools', line: toolsLine(m, news, status, toolsLayout(run.ctx.config.hostRoot)), next: m.toolsNext, tools: news });
+}
+
+/**
+ * A claude the run has not seen pass gets one real session, as egon's sessions run, before the run
+ * takes up an FR with it (ADR-010 §2.10). The line while it has not passed; a failure is said once
+ * per version and tried again after CLAUDE_RETRY_MS.
+ */
+async function claudeGate(run: Run, tools: ToolsDeps, profile: Profile): Promise<string | undefined> {
+  const { ctx, repo, deps } = run;
+  const m = deps.m;
+  const version = (await tools.claudeVersion()) ?? 'unknown';
+  const last = readToolsSeen(repo).claude;
+  if (last?.version === version) {
+    if (last.ok) return undefined;
+    if (ctx.now().getTime() - Date.parse(last.at) < CLAUDE_RETRY_MS) return last.line;
+  }
+  let result: { readonly ok: boolean; readonly detail: string };
+  try {
+    result = version === 'unknown' ? { ok: false, detail: 'claude --version does not answer' } : await tools.liveCheck(run.start.token, profile);
+  } catch (error) {
+    result = { ok: false, detail: errorText(error).split('\n')[0] ?? '' };
+  }
+  const line = result.ok ? m.claudeChecked(version) : m.claudeCheckFailed(version, result.detail);
+  writeToolsSeen(repo, { ...readToolsSeen(repo), claude: { version, ok: result.ok, at: ctx.now().toISOString(), line } });
+  if (result.ok) {
+    ctx.out.print(line);
+    return undefined;
+  }
+  if (last?.version !== version) await run.notify({ event: 'tools', line, next: m.claudeCheckNext, tools: { updated: [], failed: [], check: { version } } });
+  return line;
+}
+
+/**
+ * No FR open, and Homebrew's node is another than this run's: the run ends, and launchd starts it
+ * on the new one (ADR-010 §2.10). Never twice for the same node: a start on it that still runs
+ * another would otherwise end every few minutes.
+ */
+async function nodeRestart(run: Run, tools: ToolsDeps): Promise<RunResult | undefined> {
+  const homebrew = await tools.nodeVersion();
+  const mine = process.versions.node;
+  if (homebrew === undefined || homebrew === mine) return undefined;
+  const seen = readToolsSeen(run.repo);
+  if (seen.restartFor === homebrew) return undefined;
+  writeToolsSeen(run.repo, { ...seen, restartFor: homebrew });
+  const line = run.deps.m.nodeRestart(homebrew, mine);
+  run.ctx.out.print(line);
+  return { end: 'updated', message: line };
 }
 
 /** One eligible FR is taken as it is; for several, pick chooses and the core checks. */

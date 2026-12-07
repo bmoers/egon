@@ -6,6 +6,11 @@
 
 import type { NoticeEvent } from './channels.ts';
 import type { Stage, Status } from './state.ts';
+import type { ToolsNews } from './tools.ts';
+
+/** `claude 2.1.332 → 2.1.339, git …`: names and versions only, which may leave the machine. */
+const updatedOf = (news: ToolsNews) => news.updated.map((u) => `${u.tool} ${u.from} → ${u.to}`).join(', ');
+const failedOf = (news: ToolsNews) => [...new Set(news.failed.map((f) => f.tool))].join(', ');
 
 export type Lang = 'en' | 'de';
 
@@ -30,6 +35,17 @@ export interface Messages {
   readonly selfUpdateFailed: (to: string, error: string) => string;
   readonly pinnedButOld: (running: string) => string;
   readonly restartsWithIt: string;
+  /** The tools of an autonomous Mac (ADR-010 §2.10). */
+  readonly toolsUpdated: (list: string) => string;
+  readonly toolsFailed: (list: string, log: string) => string;
+  /** The same, said again at every start while it stands: since that night (UTC). */
+  readonly toolsFailedAt: (at: string, list: string, log: string) => string;
+  readonly toolsMajor: (tool: string, version: string, running: string, owner: string) => string;
+  readonly toolsNext: string;
+  readonly claudeChecked: (version: string) => string;
+  readonly claudeCheckFailed: (version: string, detail: string) => string;
+  readonly claudeCheckNext: string;
+  readonly nodeRestart: (to: string, from: string) => string;
   readonly updateByHand: string;
   readonly updateThenRun: string;
   readonly seeStatus: string;
@@ -85,6 +101,8 @@ export interface Messages {
     readonly sameSince: (since: string) => string;
     /** egon installed the pinned release itself (updated). */
     readonly updated: (release: string) => string;
+    /** The tools of an autonomous Mac: tool names and versions only (ADR-010 §2.10). */
+    readonly tools: (news: ToolsNews) => string | undefined;
     readonly question: (fr: string, stage: string) => string;
     readonly howToAnswer: (deadline: string, withOptions: boolean) => string;
     readonly loose: string;
@@ -238,7 +256,7 @@ const PAGE_EN: PageMessages = {
   stepDone: ' (done)',
   stepCurrent: ' (current)',
   stepFailed: ' (failed)',
-  kind: { question: 'Question', waiting_approval: 'Needs approval', failed: 'Failed', merged: 'Merged', halted: 'Halted', stopped: 'Stopped', report: 'Report', info: 'Info', updated: 'Updated' },
+  kind: { question: 'Question', waiting_approval: 'Needs approval', failed: 'Failed', merged: 'Merged', halted: 'Halted', stopped: 'Stopped', report: 'Report', info: 'Info', updated: 'Updated', tools: 'Tools' },
   openQuestions: 'Open questions',
   openCount: (n) => `${n} open, soonest deadline first`,
   inProgress: 'In progress',
@@ -331,7 +349,7 @@ const PAGE_DE: PageMessages = {
   stepDone: ' (erledigt)',
   stepCurrent: ' (aktuell)',
   stepFailed: ' (fehlgeschlagen)',
-  kind: { question: 'Frage', waiting_approval: 'Braucht Freigabe', failed: 'Fehlgeschlagen', merged: 'Gemergt', halted: 'Angehalten', stopped: 'Gestoppt', report: 'Bericht', info: 'Info', updated: 'Aktualisiert' },
+  kind: { question: 'Frage', waiting_approval: 'Braucht Freigabe', failed: 'Fehlgeschlagen', merged: 'Gemergt', halted: 'Angehalten', stopped: 'Gestoppt', report: 'Bericht', info: 'Info', updated: 'Aktualisiert', tools: 'Werkzeuge' },
   openQuestions: 'Offene Fragen',
   openCount: (n) => `${n} offen, früheste Frist zuerst`,
   inProgress: 'In Arbeit',
@@ -425,6 +443,16 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     selfUpdateFailed: (to, error) => `the pin asks for egon ${to}, and installing it failed: ${error}`,
     pinnedButOld: (running) => `it is installed already, but this run is still egon ${running}`,
     restartsWithIt: 'the daemon starts again with it within a few minutes',
+    toolsUpdated: (list) => `egon's tools on this Mac were updated: ${list}`,
+    toolsFailed: (list, log) => `the nightly update of egon's tools failed: ${list}; brew's output is in ${log}`,
+    toolsFailedAt: (at, list, log) => `the nightly update of egon's tools failed (${at} UTC): ${list}; brew's output is in ${log}, and the next night tries again`,
+    toolsMajor: (tool, version, running, owner) =>
+      `${tool} ${version} is out, and egon's tools stay on ${tool} ${running} until a person takes it: once every project on this Mac accepts it (engines in package.json, for one), as ${owner}: brew upgrade ${tool}`,
+    toolsNext: 'egon host list shows the tools and their last night',
+    claudeChecked: (v) => `claude ${v} passed egon's check of a new Claude Code`,
+    claudeCheckFailed: (v, detail) => `claude ${v} failed egon's check of a new Claude Code, so no FR goes on: ${detail}`,
+    claudeCheckNext: 'egon tries it again every 30 minutes; meanwhile a person may take another claude, as the owner of Homebrew: brew upgrade --cask claude-code',
+    nodeRestart: (to, from) => `Homebrew's node is ${to}, this run's ${from}: the run ends, and launchd starts it on the new one`,
     updateByHand: 'egon host do update tries it by hand; egon host do status shows the run',
     updateThenRun: 'egon update, then egon run',
     seeStatus: 'see egon status',
@@ -468,6 +496,17 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     tg: {
       sameSince: (since) => `The same since ${since.slice(0, 16).replace('T', ' ')} UTC.`,
       updated: (release) => `egon follows the pin and runs ${release} from now on.`,
+      tools: (news) => {
+        const parts = [
+          ...(news.updated.length > 0 ? [`egon's tools on this Mac were updated: ${updatedOf(news)}.`] : []),
+          ...(news.failed.length > 0 ? [`The nightly update of egon's tools failed: ${failedOf(news)}.`] : []),
+          ...(news.major ? [`${news.major.tool} ${news.major.version} is out; egon stays on ${news.major.tool} ${news.major.running} until a person takes it on this Mac.`] : []),
+          ...(news.check ? [`claude ${news.check.version} failed egon's check of a new Claude Code; no FR goes on until it passes.`] : []),
+        ];
+        if (parts.length === 0) return undefined;
+        const look = news.failed.length > 0 || news.major || news.check;
+        return [...parts, ...(look ? ['Details on the machine: egon host list.'] : [])].join(' ');
+      },
       notice: (event, fr, status = 'egon status') => {
         const of = fr ? `FR ${fr}` : 'the run';
         switch (event) {
@@ -519,6 +558,16 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     selfUpdateFailed: (to, error) => `der Pin verlangt egon ${to}, und die Installation schlug fehl: ${error}`,
     pinnedButOld: (running) => `sie ist schon installiert, aber dieser Lauf ist noch egon ${running}`,
     restartsWithIt: 'der Daemon startet in wenigen Minuten damit neu',
+    toolsUpdated: (list) => `egons Werkzeuge auf diesem Mac sind aktualisiert: ${list}`,
+    toolsFailed: (list, log) => `das nächtliche Update von egons Werkzeugen schlug fehl: ${list}; die Ausgabe von brew steht in ${log}`,
+    toolsFailedAt: (at, list, log) => `das nächtliche Update von egons Werkzeugen schlug fehl (${at} UTC): ${list}; die Ausgabe von brew steht in ${log}, und die nächste Nacht versucht es wieder`,
+    toolsMajor: (tool, version, running, owner) =>
+      `${tool} ${version} ist erschienen, und egons Werkzeuge bleiben bei ${tool} ${running}, bis eine Person es übernimmt: sobald jedes Projekt auf diesem Mac es annimmt (etwa engines in package.json), als ${owner}: brew upgrade ${tool}`,
+    toolsNext: 'egon host list zeigt die Werkzeuge und ihre letzte Nacht',
+    claudeChecked: (v) => `claude ${v} hat egons Prüfung eines neuen Claude Code bestanden`,
+    claudeCheckFailed: (v, detail) => `claude ${v} hat egons Prüfung eines neuen Claude Code nicht bestanden, deshalb geht kein FR weiter: ${detail}`,
+    claudeCheckNext: 'egon versucht es alle 30 Minuten wieder; bis dahin kann eine Person ein anderes claude nehmen, als Besitzer von Homebrew: brew upgrade --cask claude-code',
+    nodeRestart: (to, from) => `Homebrews node ist ${to}, dieser Lauf ${from}: der Lauf endet, und launchd startet ihn auf dem neuen`,
     updateByHand: 'egon host do update versucht es von Hand; egon host do status zeigt den Lauf',
     updateThenRun: 'egon update, dann egon run',
     seeStatus: 'siehe egon status',
@@ -562,6 +611,17 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     tg: {
       sameSince: (since) => `Gleich seit ${since.slice(0, 16).replace('T', ' ')} UTC.`,
       updated: (release) => `egon folgt dem Pin und läuft ab jetzt mit ${release}.`,
+      tools: (news) => {
+        const parts = [
+          ...(news.updated.length > 0 ? [`egons Werkzeuge auf diesem Mac sind aktualisiert: ${updatedOf(news)}.`] : []),
+          ...(news.failed.length > 0 ? [`Das nächtliche Update von egons Werkzeugen schlug fehl: ${failedOf(news)}.`] : []),
+          ...(news.major ? [`${news.major.tool} ${news.major.version} ist erschienen; egon bleibt bei ${news.major.tool} ${news.major.running}, bis eine Person es auf diesem Mac übernimmt.`] : []),
+          ...(news.check ? [`claude ${news.check.version} hat egons Prüfung eines neuen Claude Code nicht bestanden; kein FR geht weiter, bis sie besteht.`] : []),
+        ];
+        if (parts.length === 0) return undefined;
+        const look = news.failed.length > 0 || news.major || news.check;
+        return [...parts, ...(look ? ['Details auf dem Rechner: egon host list.'] : [])].join(' ');
+      },
       notice: (event, fr, status = 'egon status') => {
         const of = fr ? `FR ${fr}` : 'Der Lauf';
         switch (event) {

@@ -138,6 +138,7 @@ const NOTICES: Readonly<Record<NoticeEvent, { readonly tone: string; readonly ic
   report: { tone: 'neutral', icon: 'report' },
   info: { tone: 'neutral', icon: 'info' },
   updated: { tone: 'neutral', icon: 'info' },
+  tools: { tone: 'neutral', icon: 'info' },
 };
 
 const STAGES: readonly Stage[] = ['build', 'review', 'deploy'];

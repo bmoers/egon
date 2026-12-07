@@ -252,6 +252,20 @@ test('notices of an autonomous project name egon host do status: the run state l
   ]);
 });
 
+test('the tools of the Mac (ADR-010 §2.10): names and versions go out, the line with its log path and account stays on the machine', async (t) => {
+  const s = await setup(t);
+  const channel = s.channel();
+  await channel.notify({
+    event: 'tools',
+    line: "the nightly update of egon's tools failed: claude (brew upgrade); brew's output is in /var/egon/_tools/state/update.log",
+    next: 'egon host list shows the tools and their last night',
+    tools: { updated: [{ tool: 'git', from: '2.56.0', to: '2.56.1' }], failed: [{ tool: 'claude', step: 'upgrade' }] },
+  });
+  // A tools notice without its news says nothing.
+  await channel.notify({ event: 'tools', line: 'x', next: 'x' });
+  assert.deepEqual(s.bot.messages(), ['egons Werkzeuge auf diesem Mac sind aktualisiert: git 2.56.0 → 2.56.1. Das nächtliche Update von egons Werkzeugen schlug fehl: claude. Details auf dem Rechner: egon host list.']);
+});
+
 test('a network error or a second poller never ends the run: logged without the token, then a growing pause; 409 is said once', async (t) => {
   const s = await setup(t);
   const channel = s.channel();

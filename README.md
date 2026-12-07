@@ -204,6 +204,15 @@ daemon once `egon doctor` passes as the project's user. `egon host list` shows t
 project (the checkout's, or the one named), so several can run on one Mac and the others run
 on. `egon host absent` takes a project away again.
 
+With the first project, `install` also sets up one job for the whole Mac that keeps egon's tools
+current: every night at 03:30, as the owner of Homebrew (never as root), it updates Claude Code
+(the cask `claude-code`, Claude Code's stable channel), `git`, and `node` within its major. A new
+major of `node` waits for you, because a project may not accept it yet. Each project's daemon
+tells you over Telegram what was updated and what failed; a waiting major and a failed night
+come first at every `egon host` command, and `egon host list` shows the last night. A new Claude
+Code passes one real session before egon goes on with it. `egon host absent` of the Mac's last
+project takes the job away too.
+
 ## For projects: approvals by code owners
 
 When an FR changes a path under CODEOWNERS, its pull request waits for a code owner's approval
