@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { agentOf, prepareAgent } from './agent.ts';
+import { agentOf, hostProject, prepareAgent } from './agent.ts';
 import { verifyBase } from './base-verify.ts';
 import { writeBrief, type QuotedText, type ReviewBriefMode } from './brief.ts';
 import { notifyAll, awaitAnswer, type Channel, type Notice } from './channels.ts';
@@ -45,8 +45,10 @@ import { publish } from './steps/publish.ts';
 import { reserve } from './steps/reserve.ts';
 import { loadFrSet } from './store.ts';
 import { resetWork, workMergeOpen } from './work.ts';
+import { projectLevel, releaseHostLevel } from './host/level.ts';
+import { daemonLabel, defaultSystem } from './host/system.ts';
 import { liveSession } from './live-session.ts';
-import { CLAUDE_RETRY_MS, readToolsSeen, readToolsStatus, toolsAttention, toolsLayout, toolsLine, toolsNews, writeToolsSeen, type ToolsStatus } from './tools.ts';
+import { CLAUDE_RETRY_MS, readToolsSeen, readToolsStatus, toolsAttention, toolsLayout, toolsLine, toolsNews, writeToolsSeen, type HostBehind, type ToolsSeen, type ToolsStatus } from './tools.ts';
 import { Keychain } from './wrap/keychain.ts';
 import { run as runProcess } from './wrap/proc.ts';
 
@@ -92,6 +94,8 @@ export interface ToolsDeps {
   readonly liveCheck: (token: string, profile: Profile) => Promise<{ readonly ok: boolean; readonly detail: string }>;
   /** The version of Homebrew's node on the PATH, which launchd starts the daemon on. */
   readonly nodeVersion: () => Promise<string | undefined>;
+  /** The level this project is set up at by egon host install, and the level this release needs (§2.11). */
+  readonly hostLevel: () => { readonly level: number; readonly need: number } | undefined;
 }
 
 /** The first version in a tool's answer to --version: 2.1.332 of "2.1.332 (Claude Code)". */
@@ -145,6 +149,10 @@ export function defaultDeps(ctx: Ctx, repo: Repo, channels: readonly Channel[], 
       nodeVersion: async () => {
         const r = await runProcess('node', ['--version'], { env: { PATH: ctx.config.env['PATH'] ?? '' }, timeoutMs: 30_000 });
         return r.code === 0 ? versionIn(r.stdout) : undefined;
+      },
+      hostLevel: () => {
+        const name = hostProject(repo.main, ctx.config.hostRoot);
+        return name === undefined ? undefined : { level: projectLevel(defaultSystem().launchDaemons, daemonLabel(name)), need: releaseHostLevel(ctx.config.pluginRoot) };
       },
     },
   };
@@ -334,7 +342,7 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
   const autonomous = local.settings.operation === 'autonomous';
   // What waits for a person about the Mac's tools is said at every start, into the daemon's log
   // too, so it is not lost (ADR-010 §2.10).
-  if (autonomous && deps.tools) for (const line of toolsAttention(m, deps.tools.report(), toolsLayout(ctx.config.hostRoot))) ctx.out.print(line);
+  if (autonomous && deps.tools) for (const line of toolsAttention(m, deps.tools.report(), toolsLayout(ctx.config.hostRoot), behindOf(deps.tools))) ctx.out.print(line);
   const pause = async (end: RunEnd, message: string) => {
     // As far as watching again: an earlier unexpected end is over.
     clearLastFailure(repo);
@@ -507,17 +515,32 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
   }
 }
 
-/** A new report of the nightly job, told once (ADR-010 §2.10). */
+/** This project set up below the level this release needs (§2.11); undefined when it is not. */
+function behindOf(tools: ToolsDeps): HostBehind | undefined {
+  const at = tools.hostLevel();
+  return at && at.level < at.need ? at : undefined;
+}
+
+/** A new report of the nightly job, and a Mac set up below this release's level: each told once (ADR-010 §2.10, §2.11). */
 async function tellTools(run: Run, tools: ToolsDeps): Promise<void> {
-  const status = tools.report();
-  if (!status) return;
   const seen = readToolsSeen(run.repo);
-  if (seen.report === status.at) return;
-  const news = toolsNews(status, seen);
-  writeToolsSeen(run.repo, { ...seen, report: status.at, ...(status.major.node ? { major: status.major.node.version } : {}) });
-  if (!news) return;
+  const status = tools.report();
+  const news = status && seen.report !== status.at ? toolsNews(status, seen) : undefined;
+  const behind = behindOf(tools);
+  const behindKey = behind ? `${behind.level}<${behind.need}` : undefined;
+  const host = behind && seen.host !== behindKey ? behind : undefined;
+  const { host: _told, ...rest } = seen;
+  const now: ToolsSeen = {
+    ...rest,
+    ...(status ? { report: status.at, ...(status.major.node ? { major: status.major.node.version } : {}) } : {}),
+    // Once it is not behind any more, the same level is news again should it come back.
+    ...(behindKey ? { host: behindKey } : {}),
+  };
+  if (JSON.stringify(now) !== JSON.stringify(seen)) writeToolsSeen(run.repo, now);
+  if (!news && !host) return;
   const m = run.deps.m;
-  await run.notify({ event: 'tools', line: toolsLine(m, news, status, toolsLayout(run.ctx.config.hostRoot)), next: m.toolsNext, tools: news });
+  const line = [...(host ? [m.hostBehind(host.level, host.need)] : []), ...(news && status ? [toolsLine(m, news, status, toolsLayout(run.ctx.config.hostRoot))] : [])].join('; ');
+  await run.notify({ event: 'tools', line, next: m.toolsNext, tools: { ...(news ?? { updated: [], failed: [] }), ...(host ? { host: { level: host.level, need: host.need } } : {}) } });
 }
 
 /**

@@ -54,9 +54,14 @@ export interface Project extends HostLayout {
   readonly sudoers: string;
 }
 
+/** The label of a project's LaunchDaemon. */
+export function daemonLabel(name: string): string {
+  return `works.egon.${name}`;
+}
+
 export function project(ctx: Ctx, sys: HostSystem, name: string, repoName: string): Project {
   const host = hostLayout(ctx.config.hostRoot, name);
-  const label = `works.egon.${name}`;
+  const label = daemonLabel(name);
   return { ...host, repoName, group: host.coreUser, label, plist: join(sys.launchDaemons, `${label}.plist`), sudoers: join(sys.sudoersDir, `egon-${name}`) };
 }
 

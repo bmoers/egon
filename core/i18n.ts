@@ -46,6 +46,8 @@ export interface Messages {
   readonly claudeCheckFailed: (version: string, detail: string) => string;
   readonly claudeCheckNext: string;
   readonly nodeRestart: (to: string, from: string) => string;
+  /** This Mac is set up by egon host install below the level this egon needs (ADR-010 §2.11). */
+  readonly hostBehind: (level: number, need: number) => string;
   readonly updateByHand: string;
   readonly updateThenRun: string;
   readonly seeStatus: string;
@@ -453,6 +455,8 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     claudeCheckFailed: (v, detail) => `claude ${v} failed egon's check of a new Claude Code, so no FR goes on: ${detail}`,
     claudeCheckNext: 'egon tries it again every 30 minutes; meanwhile a person may take another claude, as the owner of Homebrew: brew upgrade --cask claude-code',
     nodeRestart: (to, from) => `Homebrew's node is ${to}, this run's ${from}: the run ends, and launchd starts it on the new one`,
+    hostBehind: (level, need) =>
+      `egon host install has to run once more on this Mac: it is set up at level ${level}, and this egon needs level ${need}. In your own terminal, in the project's checkout: egon host install --yes; it keeps everything else`,
     updateByHand: 'egon host do update tries it by hand; egon host do status shows the run',
     updateThenRun: 'egon update, then egon run',
     seeStatus: 'see egon status',
@@ -502,9 +506,10 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
           ...(news.failed.length > 0 ? [`The nightly update of egon's tools failed: ${failedOf(news)}.`] : []),
           ...(news.major ? [`${news.major.tool} ${news.major.version} is out; egon stays on ${news.major.tool} ${news.major.running} until a person takes it on this Mac.`] : []),
           ...(news.check ? [`claude ${news.check.version} failed egon's check of a new Claude Code; no FR goes on until it passes.`] : []),
+          ...(news.host ? [`egon host install --yes has to run once more on this Mac (set up at level ${news.host.level}, this egon needs ${news.host.need}).`] : []),
         ];
         if (parts.length === 0) return undefined;
-        const look = news.failed.length > 0 || news.major || news.check;
+        const look = news.failed.length > 0 || news.major || news.check || news.host;
         return [...parts, ...(look ? ['Details on the machine: egon host list.'] : [])].join(' ');
       },
       notice: (event, fr, status = 'egon status') => {
@@ -568,6 +573,8 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     claudeCheckFailed: (v, detail) => `claude ${v} hat egons Prüfung eines neuen Claude Code nicht bestanden, deshalb geht kein FR weiter: ${detail}`,
     claudeCheckNext: 'egon versucht es alle 30 Minuten wieder; bis dahin kann eine Person ein anderes claude nehmen, als Besitzer von Homebrew: brew upgrade --cask claude-code',
     nodeRestart: (to, from) => `Homebrews node ist ${to}, dieser Lauf ${from}: der Lauf endet, und launchd startet ihn auf dem neuen`,
+    hostBehind: (level, need) =>
+      `egon host install muss auf diesem Mac noch einmal laufen: er ist auf Stufe ${level} eingerichtet, und dieses egon braucht Stufe ${need}. In deinem eigenen Terminal, im Checkout des Projekts: egon host install --yes; alles andere bleibt, wie es ist`,
     updateByHand: 'egon host do update versucht es von Hand; egon host do status zeigt den Lauf',
     updateThenRun: 'egon update, dann egon run',
     seeStatus: 'siehe egon status',
@@ -617,9 +624,10 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
           ...(news.failed.length > 0 ? [`Das nächtliche Update von egons Werkzeugen schlug fehl: ${failedOf(news)}.`] : []),
           ...(news.major ? [`${news.major.tool} ${news.major.version} ist erschienen; egon bleibt bei ${news.major.tool} ${news.major.running}, bis eine Person es auf diesem Mac übernimmt.`] : []),
           ...(news.check ? [`claude ${news.check.version} hat egons Prüfung eines neuen Claude Code nicht bestanden; kein FR geht weiter, bis sie besteht.`] : []),
+          ...(news.host ? [`egon host install --yes muss auf diesem Mac noch einmal laufen (eingerichtet auf Stufe ${news.host.level}, dieses egon braucht ${news.host.need}).`] : []),
         ];
         if (parts.length === 0) return undefined;
-        const look = news.failed.length > 0 || news.major || news.check;
+        const look = news.failed.length > 0 || news.major || news.check || news.host;
         return [...parts, ...(look ? ['Details auf dem Rechner: egon host list.'] : [])].join(' ');
       },
       notice: (event, fr, status = 'egon status') => {

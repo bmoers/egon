@@ -193,6 +193,7 @@ const tools = (over: Partial<ToolsDeps> = {}): ToolsDeps => ({
   claudeVersion: async () => '2.1.332',
   liveCheck: async () => ({ ok: true, detail: 'answered' }),
   nodeVersion: async () => process.versions.node,
+  hostLevel: () => ({ level: 2, need: 2 }),
   ...over,
 });
 
@@ -262,7 +263,28 @@ test('attended, the tools of autonomous operation play no part', async (t) => {
   const untouched = (): never => {
     throw new Error('the tools were asked');
   };
-  const r = await w.run(undefined, { tools: { report: untouched, claudeVersion: untouched, liveCheck: untouched, nodeVersion: untouched } });
+  const r = await w.run(undefined, { tools: { report: untouched, claudeVersion: untouched, liveCheck: untouched, nodeVersion: untouched, hostLevel: untouched } });
   assert.equal(r.end, 'idle');
   assert.equal(w.channel.notices.filter((n) => n.event === 'tools').length, 0);
+});
+
+test('autonomous: a Mac set up below the level this release needs is told once, and at every start of the run (ADR-010 §2.11)', async (t) => {
+  const { w } = await autonomousWorld(t);
+  let at = { level: 1, need: 2 };
+  const deps = { tools: tools({ hostLevel: () => at }) };
+  assert.equal((await w.run(undefined, deps)).end, 'idle');
+  assert.equal((await w.run(undefined, deps)).end, 'idle');
+  const told = w.channel.notices.filter((n) => n.event === 'tools');
+  assert.equal(told.length, 1, 'once');
+  assert.deepEqual(told[0]?.tools, { updated: [], failed: [], host: { level: 1, need: 2 } });
+  const line = "egon host install has to run once more on this Mac: it is set up at level 1, and this egon needs level 2. In your own terminal, in the project's checkout: egon host install --yes; it keeps everything else";
+  assert.equal(told[0]?.line, line);
+  assert.equal(w.ctx.captured.stdout.filter((l) => l === line).length, 2, 'at both starts');
+
+  // Set up again: nothing more to say; behind again later is news again.
+  at = { level: 2, need: 2 };
+  await w.run(undefined, deps);
+  at = { level: 2, need: 3 };
+  await w.run(undefined, deps);
+  assert.deepEqual(w.channel.notices.filter((n) => n.event === 'tools').map((n) => n.tools?.host), [{ level: 1, need: 2 }, { level: 2, need: 3 }]);
 });

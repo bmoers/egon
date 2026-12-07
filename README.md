@@ -213,6 +213,12 @@ come first at every `egon host` command, and `egon host list` shows the last nig
 Code passes one real session before egon goes on with it. `egon host absent` of the Mac's last
 project takes the job away too.
 
+The daemon follows a raised pin by itself, without root. A release that changes what
+`egon host install` sets up as root (the sudo rule, the LaunchDaemons, the shortcut, the job of the
+tools) raises its level; `egon update`, the daemon over Telegram and every `egon host` command
+then tell you to run `egon host install --yes` once in the project's checkout. It keeps
+everything else.
+
 ## For projects: approvals by code owners
 
 When an FR changes a path under CODEOWNERS, its pull request waits for a code owner's approval

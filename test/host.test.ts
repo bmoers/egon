@@ -797,6 +797,24 @@ test('the tools: a Mac set up before the job existed is told how to get it; the 
   assert.match((await w.host('list')).out, /^tools: no nightly job on this Mac yet; egon host install --yes sets it up and keeps everything else$/m);
 });
 
+test('the level (ADR-010 §2.11): install writes it into both LaunchDaemons; a Mac below it is told first at every egon host command but install', async (t) => {
+  const w = await world(t);
+  w.setUid(0);
+  await w.host('install', '--yes');
+  const project = join(w.system.launchDaemons, 'works.egon.o-r.plist');
+  for (const plist of [project, join(w.system.launchDaemons, 'works.egon.tools.plist')]) assert.match(readFileSync(plist, 'utf8'), /^<!-- egon:\S+ \(egon host install, level 2; /m, plist);
+  assert.doesNotMatch((await w.host('list')).out, /^attention:/m);
+
+  // As a release before levels left it.
+  writeFileSync(project, readFileSync(project, 'utf8').replace('egon host install, level 2;', 'egon host install;'));
+  w.setUid(501);
+  assert.match((await w.host('list')).out, /^attention: this Mac is set up at level 1, and this egon needs level 2: egon host install --yes, in your own terminal in the checkout of o-r; it keeps everything else\n/);
+  w.setUid(0);
+  const plan = await w.host('install');
+  assert.doesNotMatch(plan.out, /^attention:/m, 'install is the way');
+  assert.match(plan.out, /^would make: .*works\.egon\.o-r\.plist: egon run as _egon_o-r/m, 'it writes the plist with its level again');
+});
+
 test('absent refuses a plist or sudoers file without the marker', async (t) => {
   const w = await world(t);
   await w.host('install', '--yes');
