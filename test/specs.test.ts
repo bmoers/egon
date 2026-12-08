@@ -3,7 +3,7 @@
 // FR's requirements word for word and writes the index; the scope check leaves them to it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { verifyFr } from '../core/checks/verify.ts';
 import { checkFr, readFr, requirementsOf } from '../core/fr.ts';
@@ -275,4 +275,43 @@ test('a requirement the base took away while the FR waited: after the catch-up, 
   const events = readFileSync(join(w.r.stateDir, 'events.jsonl'), 'utf8');
   assert.match(events, /"event":"blocked","fr":"0001","detail":"stop condition 2;/);
   assert.ok(w.channel.notices.some((n) => n.event === 'stopped' && n.fr === '0001'));
+});
+
+test('a fix round that changes only a spec named in touches gets a review again, not the last one carried', async (t) => {
+  // An FR about a spec's wording: touches names the spec, its requirement changes no spec.
+  const body = REQUIREMENTS_BODY.replace(/## Requirements\n[\s\S]*?(?=## Stop conditions)/, `## Requirements\n\n${req(1, 'Wording', 'none')}\n`);
+  const w = await makeWorld(t, { frs: { 'docs/features/ready/0001-a-small-feature.md': frText({ body, touches: '[src/, docs/specs/jobs/]' }), 'docs/specs/jobs/spec.md': JOBS } });
+  w.fake.defaultChecks = [{ name: 'quality', conclusion: 'failure' }];
+  const review = { status: 'done', clean: true, title: 'docs(jobs): wording', evidence: [{ requirement: 'R1', evidence: 'docs/specs/jobs/spec.md' }], tests: [{ id: 'R1.1', where: 'src/a.test.ts' }], findings: [], triaged: [], weakening: [] };
+  let builds = 0;
+  w.script = async (s) => {
+    if (s.kind === 'review') return review;
+    builds += 1;
+    if (builds === 1) await w.build(s.cwd);
+    else {
+      // The fix of the red check touches only the spec.
+      writeFileSync(join(s.cwd, 'docs/specs/jobs/spec.md'), JOBS.replace('every night', 'every night at 02:00'));
+      await w.repo.git.out(['commit', '--quiet', '-am', 'docs(jobs): say when'], { cwd: s.cwd });
+      w.fake.defaultChecks = [{ name: 'quality' }];
+    }
+    return { status: 'done', summary: 'a' };
+  };
+  await w.run();
+  assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'review', 'build', 'review']);
+  assert.doesNotMatch(readFileSync(join(w.r.stateDir, 'events.jsonl'), 'utf8'), /"event":"review-carried"/);
+});
+
+test('the review fixes: an unreadable base spec is named, paths.specs never in the agent configuration, untouched parts stay', () => {
+  const tree = { ref: 'origin/main', files: new Set<string>(), dirs: new Set<string>(), specs: new Map([['jobs', '# Jobs\n\n## Requirements\n']]) };
+  const f = fr(req(1, 'Nightly', 'jobs, changed'));
+  const problems = [...buildFrSet(new Map([[f.path, Buffer.from(f.text)]]), profile, tree).problems.values()].flat().join('\n');
+  assert.match(problems, /the core cannot read the spec of 'jobs' on origin\/main \(jobs:3: '## Requirements' comes after '## Purpose'/);
+  assert.throws(() => parseProfile(profileText('paths:\n  specs: .claude/specs')), /paths\.specs lies in the agent configuration/);
+  // A spec written by hand keeps its blank lines where the FR changes nothing.
+  const loose = '# Jobs\n\n## Purpose\n\nP.\n\n\n## Requirements\n\n### Requirement: Nightly\n\nA job runs every night.\n\n\n### Requirement: Weekly\n\nA job runs every week.\n';
+  const add = fr(req(1, 'Monthly', 'jobs, added'));
+  const edits = specEdits(requirementsOf(readFr(add.path, Buffer.from(add.text), 'docs/features').fr!));
+  const out = applyEdits(new Map([['jobs', loose]]), edits, { id: '0001', goal: [] }, (c) => `docs/specs/${c}/spec.md`).files.get('docs/specs/jobs/spec.md') ?? '';
+  assert.ok(out.startsWith(loose), out);
+  assert.match(out, /every week\.\n\n### Requirement: Monthly\n/);
 });

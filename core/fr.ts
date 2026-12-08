@@ -26,6 +26,15 @@ export function keeperPaths(profile: Pick<Profile, 'paths' | 'areas'>): string[]
   ]);
 }
 
+/**
+ * The folder of the specs keeps a `.gitkeep` too (ADR-011 §2.1), and with `areas` each area's
+ * folder in it: so it is there before the first FR writes a spec, and stays when the last goes.
+ */
+export function specKeeperPaths(profile: Pick<Profile, 'paths' | 'areas'>): string[] {
+  const specs = profile.paths.specs;
+  return specs === 'off' ? [] : [`${specs}/.gitkeep`, ...profile.areas.map((area) => `${specs}/${area}/.gitkeep`)];
+}
+
 /** Where an FR lies in `status`: same area, same file name (finalize, the blocking PR). */
 export function frPathIn(fr: Pick<Fr, 'path' | 'area'>, features: string, status: FrStatus): string {
   return `${features}/${status}/${fr.area === undefined ? '' : `${fr.area}/`}${fr.path.split('/').pop() ?? ''}`;

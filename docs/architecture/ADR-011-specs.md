@@ -45,6 +45,9 @@ rule for naming a capability (Boris, 2026-12-08)\
   `areas` (ADR-003 §2.3) the first level is the area, `<specs>/<area>/<capability>/spec.md`.
 - Layout and format are OpenSpec's, so a project that keeps OpenSpec's specs sets
   `paths.specs: openspec/specs` (2.8).
+- The folder of the specs keeps an empty `.gitkeep`, and with `areas` each area's folder in it,
+  as the folders for FRs do (ADR-003 §2.1; Boris, 2026-12-08): it is there before the first FR
+  writes a spec. `/egon:setup` creates them; `egon doctor` names one that is missing.
 - **Naming a capability** (Boris, 2026-12-08, after OpenSpec's guidance): for a lasting
   behaviour of the system (`user-auth`), not for the work of one FR (`add-login-endpoint`); a
   boundary that can take related requirements as the system grows, never a catch-all; specs

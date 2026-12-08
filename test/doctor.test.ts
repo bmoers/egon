@@ -33,6 +33,7 @@ async function setup(t: TestContext, options: { local?: string; profile?: string
     '.github/CODEOWNERS': '.claude/ @bo\nCLAUDE.md @bo\nAGENTS.md @bo\n.mcp.json @bo\n',
     'docs/features/draft/.gitkeep': '',
     'docs/features/ready/.gitkeep': '',
+    'docs/specs/.gitkeep': '',
     ...options.files,
   });
   await repo.commit('docs: profile');
@@ -260,6 +261,12 @@ test('specs: doctor says how many, and names one the core cannot read (ADR-011)'
   assert.match(broken?.detail ?? '', /the core cannot read docs\/specs\/mail\/spec\.md:3: '## Requirements' comes after '## Purpose'/);
   const off = await setup(t, { profile: profileText('commands:\n  verify: "true"\npaths:\n  specs: off') });
   assert.equal(await run(off), undefined);
+  // The folder keeps a .gitkeep, and with areas each area's folder (ADR-011 §2.1).
+  const areas = await setup(t, { profile: profileText('commands:\n  verify: "true"\nareas: [web]'), files: { 'docs/features/draft/web/.gitkeep': '', 'docs/features/ready/web/.gitkeep': '' } });
+  const keep = find(await doctor(areas.ctx, { keychain: areas.keychain, userSettings: areas.userSettings, connect: areas.connect }), 'specs');
+  assert.equal(keep[0]?.level, 'warn');
+  assert.match(keep[0]?.detail ?? '', /^missing on origin\/main: docs\/specs\/web\/\.gitkeep; without it the folder of the specs is not there/);
+  assert.match(keep[0]?.fix ?? '', /\/egon:setup does it/);
 });
 
 test('fr folders: draft/ and ready/, and their areas, keep a .gitkeep, or they vanish once empty', async (t) => {

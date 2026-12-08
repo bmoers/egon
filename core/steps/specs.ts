@@ -2,13 +2,14 @@
 // the specs as they are on the base, word for word, writes the index again, and stages it all
 // exactly. Always from the base, so a catch-up or a second finalize gives the same files.
 import type { Ctx } from '../context.ts';
+import { Refused } from '../errors.ts';
 import { requirementsOf, sectionText, SECTION, specFilePath, type Fr } from '../fr.ts';
 import type { Profile } from '../profile.ts';
 import { applyEdits, capabilityOf, INDEX_FILE, renderIndex, specEdits } from '../specs.ts';
 import { stageExact } from './files.ts';
 
 /** The requirements of an FR cannot be applied to the specs of the base: stop 2 (ADR-011 §2.5). */
-export class SpecsNotApplied extends Error {
+export class SpecsNotApplied extends Refused {
   readonly problems: readonly string[];
   constructor(problems: readonly string[]) {
     super(`the requirements do not fit the specs on the base: ${problems.join('; ')}`);

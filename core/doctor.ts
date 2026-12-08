@@ -26,7 +26,7 @@ import { originRepoName, type RepoName } from './github/client.ts';
 import { connect, localHere, usesApp } from './github/identity.ts';
 import { APP_KEY_SERVICE, CLAUDE_TOKEN_SERVICE, loadLocal, operationOf, readClaudeToken, tokenExpiry, LOCAL_PATH, type LocalSettings, type NotifyMethod, type TelegramSettings } from './local.ts';
 import { findOnPath, LSREGISTER, resolveNotifier } from './local-channel.ts';
-import { keeperPaths, specFilePath } from './fr.ts';
+import { keeperPaths, specFilePath, specKeeperPaths } from './fr.ts';
 import { liveSession } from './live-session.ts';
 import { PROFILE_PATH, type BuildLimit, type Profile } from './profile.ts';
 import { fetchOrigin, loadBaseProfile, readAtRef, locateRepo, type Repo } from './repo.ts';
@@ -211,6 +211,15 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
       const tree = await loadTree(ctx, r, `origin/${p.base}`, specs);
       const all = [...(tree.specs ?? new Map<string, string>())];
       const broken = all.flatMap(([capability, text]) => parseSpec(text, specFilePath(specs, capability)).problems);
+      const missing = specKeeperPaths(p).filter((path) => !tree.files.has(path));
+      if (missing.length > 0) {
+        add({
+          area: 'specs',
+          level: 'warn',
+          detail: `missing on origin/${p.base}: ${missing.join(', ')}; without it the folder of the specs is not there before the first FR writes one`,
+          fix: 'add these empty files through a pull request; /egon:setup does it',
+        });
+      }
       add(
         broken.length > 0
           ? { area: 'specs', level: 'warn', detail: `the core cannot read ${broken.join('; ')}`, fix: 'correct the spec in a pull request; an FR that names it stops in finalize until then' }

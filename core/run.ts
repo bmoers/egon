@@ -879,9 +879,15 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
 async function onlyFrFiles(ctx: Ctx, frc: FrContext, from: string, to: string): Promise<boolean> {
   if (!(await ctx.git.ok(['merge-base', '--is-ancestor', from, to], { cwd: frc.worktree }))) return false;
   const changes = await changedPaths(ctx, frc.worktree, from, to);
-  // FR files and specs: the core writes both, from the FR and the base (ADR-011 §2.5).
+  // FR files, the specs the core writes for this FR, and specs as the base has them: none of it
+  // a session's (ADR-011 §2.5). A spec the branch itself changes is reviewed again.
+  const owned = new Set(specPathsOf(frc.fr, frc.profile));
   const specs = frc.profile.paths.specs;
-  if (!changes.every((c) => c.path.startsWith(`${frc.profile.paths.features}/`) || (specs !== 'off' && c.path.startsWith(`${specs}/`)))) return false;
+  for (const c of changes) {
+    if (c.path.startsWith(`${frc.profile.paths.features}/`) || owned.has(c.path)) continue;
+    if (specs === 'off' || !c.path.startsWith(`${specs}/`)) return false;
+    if (!(await ctx.git.ok(['diff', '--quiet', frc.baseRef, to, '--', c.path], { cwd: frc.worktree }))) return false;
+  }
   const name = frc.fr.path.split('/').pop() ?? '';
   for (const change of changes.filter((c) => c.path.split('/').pop() === name)) {
     const text = async (sha: string) => {

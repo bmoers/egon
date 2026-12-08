@@ -78,9 +78,11 @@ function specsAgainstTree(fr: Fr, byId: ReadonlyMap<string, readonly Fr[]>, spec
   if (edits.length === 0) return [];
   // Capability → its requirement names, on the base, then after each dependency still to come.
   const known = new Map<string, Set<string>>();
+  const unreadable = new Map<string, readonly string[]>();
   for (const [capability, text] of specs) {
-    const doc = parseSpec(text, capability).doc;
-    if (doc) known.set(capability, new Set(doc.requirements.map((r) => r.name.trim().toLowerCase())));
+    const read = parseSpec(text, capability);
+    if (read.doc) known.set(capability, new Set(read.doc.requirements.map((r) => r.name.trim().toLowerCase())));
+    else unreadable.set(capability, read.problems);
   }
   const order: Fr[] = [];
   const seen = new Set<string>([fr.id]);
@@ -108,7 +110,10 @@ function specsAgainstTree(fr: Fr, byId: ReadonlyMap<string, readonly Fr[]>, spec
   for (const e of edits) {
     const { id, line, name } = e.requirement;
     const has = known.get(e.capability)?.has(name.trim().toLowerCase()) ?? false;
-    if (e.change === 'new' && before.has(e.capability)) {
+    const broken = unreadable.get(e.capability);
+    if (broken) {
+      problems.push(`${where(id, line)}: the core cannot read the spec of '${e.capability}' on ${ref} (${broken.join('; ')}); a person corrects it first`);
+    } else if (e.change === 'new' && before.has(e.capability)) {
       problems.push(`${where(id, line)}: '${e.capability}' has a spec on ${ref} already, or gets one from depends_on; it is not new: say added, changed or removed`);
     } else if ((e.change === 'added' || e.change === 'new') && has) {
       problems.push(`${where(id, line)}: '${e.capability}' has the requirement '${name}' already; say changed, or give it another name`);

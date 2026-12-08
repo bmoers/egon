@@ -124,11 +124,17 @@ export function parseSpec(text: string, path: string): { doc?: SpecDoc; problems
   };
 }
 
-/** The spec as a file: one blank line between its parts, a newline at the end. */
+/**
+ * The spec as a file. What the core did not change stays as it was, blank lines included; a
+ * blank line goes in only where two parts would touch. A newline at the end.
+ */
 export function renderSpec(doc: SpecDoc): string {
-  const parts = [trimBlank(doc.head), ...doc.requirements.map((r) => trimBlank(r.lines))];
-  if (doc.tail.length > 0) parts.push(trimBlank(doc.tail));
-  return `${parts.filter((p) => p.length > 0).map((p) => p.join('\n')).join('\n\n')}\n`;
+  const out: string[] = [...doc.head];
+  for (const part of [...doc.requirements.map((r) => r.lines), ...(doc.tail.length > 0 ? [doc.tail] : [])]) {
+    if (out.length > 0 && (out.at(-1) ?? '').trim() !== '') out.push('');
+    out.push(...part);
+  }
+  return `${trimBlank(out).join('\n')}\n`;
 }
 
 /** An FR's requirement as it stands in a spec: `### Requirement:`, its text, its scenarios. */

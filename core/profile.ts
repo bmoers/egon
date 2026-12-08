@@ -3,7 +3,7 @@
 import { BASE_VARS, reservedName } from './env.ts';
 import { UsageError } from './errors.ts';
 import { splitFrontmatter } from './frontmatter.ts';
-import { touchesEntryProblem } from './touches.ts';
+import { isAgentConfig, touchesEntryProblem } from './touches.ts';
 import { isMap, parseYaml, type YamlValue } from './yaml.ts';
 
 export const PROFILE_PATH = '.claude/egon.md';
@@ -256,6 +256,7 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
   const specs = f.string(paths['specs'], 'paths.specs', 'docs/specs');
   const specsProblem = specs === 'off' ? undefined : (touchesEntryProblem(specs) ?? (specs.endsWith('/') ? 'must not end with /' : undefined));
   if (specsProblem) f.problem('paths.specs', specsProblem);
+  else if (specs !== 'off' && isAgentConfig(`${specs}/x/spec.md`)) f.problem('paths.specs', 'lies in the agent configuration, which only a human changes');
   else if (specs !== 'off' && (specs === features || specs.startsWith(`${features}/`) || features.startsWith(`${specs}/`))) {
     f.problem('paths.specs', `must lie apart from paths.features (${features})`);
   }
