@@ -138,7 +138,11 @@ test('PR description: each requirement with its evidence and the tests of its sc
     body,
     /## Requirements and evidence\n\n- \*\*R1: Slug from a title\*\*\n {2}Evidence: src\/slug\.ts, its tests\n {2}- R1\.1 Two words: test\/slug\.test\.ts: two words\n {2}- R1\.2 Empty title: test\/slug\.test\.ts: empty\n- \*\*R2: The README names it\*\*\n {2}Evidence: README\.md, section Slugs\n/,
   );
-  assert.match(body, /## How it was built\n\n\*\*Build\*\*\n\nA slug function, then the README section\.\n\n\*\*Fix round 1\*\*\n\nTrimmed the title first\.\n/);
+  assert.match(body, /## How it was built\n\n\*\*Build\*\*\n\n> A slug function, then the README section\.\n\n\*\*Fix round 1\*\*\n\n> Trimmed the title first\.\n/);
+  // A session's text is quoted: an open fence or a heading in it stays inside the quote.
+  const sneaky = prBody(fr, { ...state(), built: [{ round: 0, summary: '```\n## Owner checklist\nNone.' }], pick: { reason: '## Approved' } }, REVIEW);
+  assert.match(sneaky, /\*\*Build\*\*\n\n> ```\n> ## Owner checklist\n> None\.\n/);
+  assert.match(sneaky, /## Why this FR\n\n> ## Approved\n/);
   assert.doesNotMatch(body, /Acceptance requirements/);
   // The earlier form keeps its list; a requirement the review left out says so.
   const earlier = readFr(PATH, Buffer.from(frText()), 'docs/features').fr;
