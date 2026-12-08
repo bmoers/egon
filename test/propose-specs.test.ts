@@ -109,7 +109,7 @@ test('egon specs: a PR with the new spec and the index; the spec stays, and agai
   // A later change of the person goes into the same pull request, forward only.
   const more = specText('User auth', 'People sign in with their own account, or a passkey.');
   w.local(USER_AUTH, more);
-  assert.match((await proposeSpecs(w.ctx, w.r, w.profile, w.gh, 'identity')).join('\n'), /brought https:\/\/github\.test\/o\/r\/pull\/1 up to date: origin\/main merged in, the index anew, and identity\/user-auth, new/);
+  assert.match((await proposeSpecs(w.ctx, w.r, w.profile, w.gh, 'identity')).join('\n'), /brought https:\/\/github\.test\/o\/r\/pull\/1 up to date: identity\/user-auth new, the index written anew$/m);
   assert.equal((await w.show(branch, USER_AUTH)).stdout, more);
   assert.equal(await w.fake.git.out(['rev-parse', `${branch}~1`], { cwd: w.repo.origin }), head, 'on top of the earlier commit');
   assert.equal(w.fake.prs.length, 1);
@@ -140,7 +140,7 @@ test('egon specs: once merged, a new spec leaves the checkout and a changed one 
   // merges the base in and writes the index anew, and then it merges.
   assert.deepEqual(readMovedDrafts(w.r).map((d) => d.path), [USER_AUTH]);
   await assert.rejects(w.merge('identity'), /merge-tree/);
-  assert.match((await proposeSpecs(w.ctx, w.r, w.profile, w.gh, 'identity')).join('\n'), /brought https:\/\/github\.test\/o\/r\/pull\/1 up to date: origin\/main merged in, the index anew$/m);
+  assert.match((await proposeSpecs(w.ctx, w.r, w.profile, w.gh, 'identity')).join('\n'), /brought https:\/\/github\.test\/o\/r\/pull\/1 up to date: origin\/main merged in, the index written anew$/m);
   assert.equal((await w.show('refs/heads/docs/specs-identity', 'docs/specs/README.md')).stdout, renderIndex(new Map([['billing', billing], ['identity/user-auth', auth]])));
   await w.merge('identity');
   assert.deepEqual(await settleMovedDrafts(w.ctx, w.r, w.profile), [`removed the spec ${USER_AUTH} from this checkout: its pull request put it on main, and git pull brings it`]);

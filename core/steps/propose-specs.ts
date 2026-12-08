@@ -131,9 +131,14 @@ export async function proposeSpecs(ctx: Ctx, repo: Repo, profile: Profile, gh: G
   if (open) {
     const updated = await bringUpToDate(ctx, repo, profile, gh, { branch, specs, scope, files: proposed });
     for (const p of proposed) rememberProposedSpec(repo, ctx.now(), { capability: p.capability, path: p.path, bytes: p.bytes, branch });
-    if (!updated) return [...settled, `the PR for the specs of ${scope} is up to date: ${open}`, ...warn, ...skipped];
+    if (!updated.pushed) return [...settled, `the PR for the specs of ${scope} is up to date: ${open}`, ...warn, ...skipped];
     appendEvent(repo, ctx.now(), { event: 'specs-updated', detail: `${scope} ${open}` });
-    return [...settled, `brought ${open} up to date: ${base} merged in, the index anew${proposed.length === 0 ? '' : `, and ${listed}`}`, ...warn, ...skipped, ...(proposed.length === 0 ? [] : [stay])];
+    const what = [
+      ...(updated.merged ? [`${base} merged in`] : []),
+      ...proposed.map((p) => `${p.capability} ${p.isNew ? 'new' : 'changed'}`),
+      ...(updated.index ? ['the index written anew'] : []),
+    ];
+    return [...settled, `brought ${open} up to date: ${what.join(', ')}`, ...warn, ...skipped, ...(proposed.length === 0 ? [] : [stay])];
   }
 
   const indexPath = `${specs}/${INDEX_FILE}`;
@@ -182,7 +187,8 @@ async function brokenFrs(ctx: Ctx, repo: Repo, profile: Profile, tree: Awaited<R
 /**
  * The open pull request brought up to date, on its own branch and only forward: the base merged
  * in, the specs of `files` written, the index from the specs the result holds. A conflict
- * anywhere but in the index stops it, and nothing is pushed. False when nothing changed.
+ * anywhere but in the index stops it, and nothing is pushed. What it did: whether it pushed,
+ * merged the base in, and changed the index.
  */
 async function bringUpToDate(
   ctx: Ctx,
@@ -190,20 +196,20 @@ async function bringUpToDate(
   profile: Profile,
   gh: GitHub,
   p: { branch: string; specs: string; scope: string; files: readonly Proposed[] },
-): Promise<boolean> {
+): Promise<{ pushed: boolean; merged: boolean; index: boolean }> {
   const index = `${p.specs}/${INDEX_FILE}`;
   const tree = join(repo.worktreesDir, p.branch.replaceAll('/', '-'));
   await ctx.git.out(['worktree', 'add', '--quiet', '--detach', tree, `origin/${p.branch}`], { cwd: repo.main });
   try {
     const head = await ctx.git.out(['rev-parse', 'HEAD'], { cwd: tree });
-    const merged = await ctx.git.run(['merge', '--quiet', '--no-edit', `origin/${profile.base}`], { cwd: tree });
-    if (merged.code !== 0) {
+    const merge = await ctx.git.run(['merge', '--quiet', '--no-edit', `origin/${profile.base}`], { cwd: tree });
+    if (merge.code !== 0) {
       const unmerged = (await ctx.git.out(['diff', '--name-only', '--diff-filter=U'], { cwd: tree })).split('\n').filter(Boolean);
       const others = unmerged.filter((path) => path !== index);
       if (unmerged.length === 0 || others.length > 0) {
         await ctx.git.run(['merge', '--abort'], { cwd: tree });
         throw new Refused(
-          `the branch ${p.branch} conflicts with origin/${profile.base} ${others.length > 0 ? `in ${others.join(', ')}` : `(${merged.stderr.trim() || merged.stdout.trim()})`}: settle it in the pull request; egon writes only the index anew`,
+          `the branch ${p.branch} conflicts with origin/${profile.base} ${others.length > 0 ? `in ${others.join(', ')}` : `(${merge.stderr.trim() || merge.stdout.trim()})`}: settle it in the pull request; egon writes only the index anew`,
         );
       }
     }
@@ -221,13 +227,16 @@ async function bringUpToDate(
     }
     await stageExact(ctx, tree, index, Buffer.from(renderIndex(all)));
     const merging = (await ctx.git.run(['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'], { cwd: tree })).code === 0;
+    // A clean merge has committed already, a conflicted one waits for the commit below.
+    const merged = merging || (await ctx.git.out(['rev-parse', 'HEAD'], { cwd: tree })) !== head;
+    const indexChanged = (await ctx.git.run(['diff', '--cached', '--quiet', head, '--', index], { cwd: tree })).code !== 0;
     const staged = (await ctx.git.run(['diff', '--cached', '--quiet'], { cwd: tree })).code !== 0;
     if (merging) await ctx.git.out(['commit', '--quiet', '--no-verify', '--no-edit'], { cwd: tree });
     else if (staged) await ctx.git.out(['commit', '--quiet', '--no-verify', '-m', `docs(specs): ${p.scope}`], { cwd: tree });
-    if ((await ctx.git.out(['rev-parse', 'HEAD'], { cwd: tree })) === head) return false;
+    if ((await ctx.git.out(['rev-parse', 'HEAD'], { cwd: tree })) === head) return { pushed: false, merged: false, index: false };
     const pushed = await ctx.git.run(['push', '--quiet', '--no-follow-tags', 'origin', `HEAD:refs/heads/${p.branch}`], { cwd: tree, env: await gh.gitEnv(), timeoutMs: 300_000 });
     if (pushed.code !== 0) throw new Failure(`push of ${p.branch} failed: ${pushed.stderr.trim()}`);
-    return true;
+    return { pushed: true, merged, index: indexChanged };
   } finally {
     await ctx.git.run(['worktree', 'remove', '--force', tree], { cwd: repo.main });
   }

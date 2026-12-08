@@ -11,7 +11,10 @@ export const INDEX_FILE = 'README.md';
 export interface SpecDoc {
   /** `# <title>` */
   readonly title: string;
-  /** The line "Started by FR …" of a spec that does not describe its capability whole yet. */
+  /**
+   * The line "Started by FR …" of a spec that does not describe its capability whole yet: a quote
+   * below the title, `> Started by FR 0042. Run /egon:specs …`; before v0.25.0 a plain line.
+   */
   readonly startedBy?: string;
   /** The text of `## Purpose`. */
   readonly purpose: readonly string[];
@@ -29,7 +32,7 @@ const TITLE = /^#[ \t]+(.+?)[ \t]*$/;
 const SECTION = /^ {0,3}##(?!#)[ \t]+(.+?)[ \t]*$/;
 const REQUIREMENT = /^ {0,3}###(?!#)[ \t]+Requirement:[ \t]*(.*?)[ \t]*$/;
 const OTHER_H3 = /^ {0,3}###(?!#)[ \t]/;
-export const STARTED_BY = /^Started by FR [0-9]{4}\b/;
+export const STARTED_BY = /^(?:>[ \t]*)?Started by FR ([0-9]{4})\b/;
 
 /** The lines of a text, without the empty one after its last newline. */
 function linesOf(text: string): string[] {
@@ -150,9 +153,13 @@ export function capabilityTitle(capability: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** The line of a spec the core starts for a capability that had behaviour before its first FR. */
+/**
+ * The line of a spec the core starts for a capability that had behaviour before its first FR: a
+ * quote below the title, a call to the person (Boris, 2026-12-08), since the spec itself is the
+ * project's and says what the system does.
+ */
 export function startedByLine(id: string): string {
-  return `Started by FR ${id}: describes what FRs added since; /egon:specs completes what was there before.`;
+  return `> Started by FR ${id}. Run /egon:specs to complete this spec with what was there before.`;
 }
 
 /** A requirement of the FR with the capability its line `Spec:` names. */
@@ -249,7 +256,8 @@ export function renderIndex(specs: ReadonlyMap<string, string>): string {
     .map(([capability, text]) => {
       const doc = parseSpec(text, capability).doc;
       const paragraph = trimBlank(doc?.purpose ?? []).join('\n').split(/\n[ \t]*\n/)[0]?.replace(/\s+/g, ' ').trim() ?? '';
-      const open = doc?.startedBy ? ` Not complete yet: ${doc.startedBy.replace(/:.*$/, '')}.` : '';
+      const started = doc?.startedBy ? STARTED_BY.exec(doc.startedBy)?.[1] : undefined;
+      const open = started ? ` Not complete yet (started by FR ${started}).` : '';
       return { capability, line: `${paragraph || 'Its purpose is not written yet.'}${open}` };
     })
     .sort((a, b) => (a.capability < b.capability ? -1 : 1));
