@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadConfig } from '../core/config.ts';
-import { checkFr, readFr, withoutSection } from '../core/fr.ts';
+import { checkFr, readFr, testIds, withoutSection } from '../core/fr.ts';
 import { parseLocal, withTopLevel } from '../core/local.ts';
 import { parseProfile, PROFILE_KEYS } from '../core/profile.ts';
 import { splitFrontmatter } from '../core/frontmatter.ts';
@@ -27,6 +27,8 @@ test('the FR template is an FR in draft/ once it has an ID; in ready/ only its r
   const draft = readFr('docs/features/draft/0001-x.md', Buffer.from(text), 'docs/features');
   assert.ok(draft.fr);
   assert.deepEqual([...draft.problems, ...checkFr(draft.fr, profile)], []);
+  // The form of ADR-011 §2.2: requirements with scenarios, not acceptance and test requirements.
+  assert.deepEqual(testIds(draft.fr), ['R1.1']);
   const ready = readFr('docs/features/ready/0001-x.md', Buffer.from(text), 'docs/features');
   assert.ok(ready.fr);
   assert.deepEqual(checkFr(ready.fr, profile), ["docs/features/ready/0001-x.md: section '## Review record' must be removed before the FR moves to ready/"]);

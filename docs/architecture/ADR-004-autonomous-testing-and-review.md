@@ -88,8 +88,10 @@ the run. A change is `Failed` (ADR-005 2.3); no further session starts (Boris, 2
    notice, not a `Failed` FR: no FR starts and no session starts, and a new base commit is
    checked again on its own (Boris, 2026-12-01; ADR-002 §2.3 no. 8). This way a red `main`
    does not reach the FR as a finding.
-2. Session `build`: first the tests from `## Test requirements`, committed alone with type
-   `test`; then the code. It never pushes.
+2. Session `build`: first the tests of the scenarios of `## Requirements` (ADR-011 §2.2; of
+   `## Test requirements` in the earlier form), committed alone with type `test`; then the
+   code, keeping to `## Approach` where the FR has one. It never pushes. Its summary says how
+   it built the FR, and the core puts it into the PR description (ADR-011 §2.4).
 3. Core: `verify`, `scope`, `weakening`. Whether `verify` is green, the core determines
    itself: command, exit code, commit, clean working tree. `tests_commit` is the branch's
    first commit; the core checks that it carries the type `test`. With `test_env: local`,
@@ -122,15 +124,16 @@ justified or a stop condition (ADR-005).
 
 ### 2.6 What the core checks and what the review session judges
 
-| Core, deterministic                                                                                                                                                                            | Review session, judgment                                    |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| Scope: changed paths ⊆ `touches` (read from the FR file on the base), plus the move of the FR, `lockfiles` for a named dependency, `<builds>/<id>.md` and `<reviews>/<id>.md` when switched on | Acceptance: every acceptance requirement has green evidence |
-| FR file byte for byte equal to the base, except for the appended section                                                                                                                       | Test requirements: every `Tn` exists as a test              |
-| Commit messages per Conventional Commits, no CI skip markers (ADR-006)                                                                                                                         | Assessment of the hits from `weakening`                     |
-| Raw data on weakening (2.5)                                                                                                                                                                    | Code review with `/code-review`                             |
-| `verify`, `pr`, with `local` `uat`                                                                                                                                                             | Security review with `/security-review`                     |
-| Level of `/code-review`, whether `/security-review` runs, full or follow-up review (2.7)                                                                                                       | Dependencies: nothing new except `new_dependencies`         |
-|                                                                                                                                                                                                | Design (ADR-007, from phase 4)                              |
+| Core, deterministic                                                                                                                                                                            | Review session, judgment                                   |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Scope: changed paths ⊆ `touches` (read from the FR file on the base), plus the move of the FR, `lockfiles` for a named dependency, `<builds>/<id>.md` and `<reviews>/<id>.md` when switched on | Requirements: every requirement has green evidence         |
+| FR file byte for byte equal to the base, except for the appended section                                                                                                                       | Tests: every scenario (every `Tn`) exists as a test        |
+| Commit messages per Conventional Commits, no CI skip markers (ADR-006)                                                                                                                         | Assessment of the hits from `weakening`                    |
+| Raw data on weakening (2.5)                                                                                                                                                                    | Code review with `/code-review`                            |
+| `verify`, `pr`, with `local` `uat`                                                                                                                                                             | Security review with `/security-review`                    |
+| Level of `/code-review`, whether `/security-review` runs, full or follow-up review (2.7)                                                                                                       | Dependencies: nothing new except `new_dependencies`        |
+|                                                                                                                                                                                                | Approach: the change keeps to `## Approach` (ADR-011 §2.3) |
+|                                                                                                                                                                                                | Design (ADR-007, from phase 4)                             |
 
 **Triage against the FR.** Before it blocks anything, the review session checks every finding
 against the FR. If the FR asks for exactly what is objected to (a fixture, a negative test, a

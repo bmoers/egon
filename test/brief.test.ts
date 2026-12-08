@@ -66,7 +66,7 @@ test('a follow-up review brief: the fix range and files, the last result and the
   const last = {
     clean: false,
     title: 'feat: slugify a text',
-    evidence: [{ requirement: 1, evidence: 'test/slug.test.js T1' }],
+    evidence: [{ requirement: '1', evidence: 'test/slug.test.js T1' }],
     tests: [{ id: 'T1', where: 'test/slug.test.js:5' }],
     findings: [
       { level: 'fix' as const, source: 'code-review', where: 'src/slug.js:3', text: 'off by one' },

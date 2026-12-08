@@ -23,7 +23,8 @@ They apply to every FR; an FR can name more in `## Stop conditions`. A session r
 condition with its number and evidence; the core carries it out.
 
 1. The FR is ambiguous, and a question does not resolve it.
-2. A test or acceptance requirement of the FR would have to change, even if the answer to a
+2. A requirement or scenario of the FR (a test or acceptance requirement in the earlier form,
+   ADR-011 §2.7) would have to change, or its `## Approach` cannot work, even if the answer to a
    question suggests it.
 3. A contract or decision of the project (for example `docs/contracts/`, `docs/architecture/`)
    would have to change without the FR naming it in `touches`. If the FR names it, it is not a

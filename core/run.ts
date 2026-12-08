@@ -18,7 +18,7 @@ import { verifyFr } from './checks/verify.ts';
 import type { Ctx } from './context.ts';
 import { errorText, Failure } from './errors.ts';
 import { execProfileCommand, tail } from './exec.ts';
-import { acceptanceItems, ownerChecklist, SECTION, testCount, type Fr } from './fr.ts';
+import { evidenceItems, ownerChecklist, SECTION, testIds, type Fr } from './fr.ts';
 import { openFr, readyFrAt, type FrContext } from './frctx.ts';
 import { failedJobLog, baseProtection, waitForChecks } from './github/ci.ts';
 import type { GitHub } from './github/client.ts';
@@ -33,7 +33,7 @@ import { changedLines, reviewLevel, reviewMode, securityReview, type ReviewMode 
 import { prBody, readReview, reviewComment, saveReview } from './review-result.ts';
 import { catchUpMessage, dropRound, resolutionProblem, resolved, startMerge } from './steps/conflict.ts';
 import { appendEvent, clearLastFailure, clearWatch, readHalt, readLastFailure, readLock, setLastFailure, setWatch, type LastFailure } from './runstate.ts';
-import type { ReviewDone, StopReport } from './schemas.ts';
+import type { BuildDone, ReviewDone, StopReport } from './schemas.ts';
 import { runSession, settingsLocalPath, type RunStart, type SessionOutcome } from './session-run.ts';
 import { readFrState, shareRunState, updateFrState, type FrState, type NextRound, type PendingConflict, type SessionKind, type SessionRecord } from './state.ts';
 import { block, finishBlock, readBlockState } from './steps/block.ts';
@@ -957,7 +957,7 @@ async function session(run: Run, frc: FrContext, kind: SessionKind, round: numbe
     round,
     brief,
     launch,
-    ...(kind === 'review' ? { expect: { acceptance: acceptanceItems(frc.fr).length, tests: testCount(frc.fr) } } : {}),
+    ...(kind === 'review' ? { expect: { requirements: evidenceItems(frc.fr).map((i) => i.id), tests: testIds(frc.fr) } } : {}),
     // A conflict round: the merge waits open in the clone for the build session.
     ...(kind === 'build' && state.conflict ? { conflict: { pending: state.conflict, message: catchUpMessage(frc.profile.base, frc.id) } } : {}),
   });
@@ -1006,7 +1006,10 @@ async function handle(run: Run, frc: FrContext, kind: SessionKind, round: number
       (s) => {
         // What the round was for stays, for a follow-up review (ADR-004 §2.7).
         const { next, ...rest } = s;
-        return { ...rest, ...(next ? { lastRound: next } : {}), stage: 'build', status: 'running' };
+        // What it built goes into the PR description; a round's last word counts (ADR-011 §2.4).
+        const summary = (status.done as BuildDone).summary;
+        const built = [...(s.built ?? []).filter((b) => b.round !== round), { round, summary }];
+        return { ...rest, ...(next ? { lastRound: next } : {}), built, stage: 'build', status: 'running' };
       },
       ctx.now(),
     );

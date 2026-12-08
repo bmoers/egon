@@ -113,7 +113,14 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   (Boris, 2026-12-06): `/egon:new` first reads the project's goal (the document `CLAUDE.md`
   names, else `docs/mission-vision.md`), its ADRs and every FR, `done/` included, and names
   them in the FR's `## Context`; the build session reads them too, as information, never as
-  scope; `/egon:setup` offers to write the goal document where there is none.
+  scope; `/egon:setup` offers to write the goal document where there is none. An FR's measure
+  is `## Requirements` (ADR-011 §2.2, Boris, 2026-12-08): `R1`..`Rn` with their scenarios
+  `R1.1`.., each a WHEN and a THEN, and every scenario a test the build session writes first;
+  the review gives evidence by these IDs, and the PR description shows each requirement with
+  where the tests of its scenarios are. An optional `## Approach` binds the build and the
+  review; the build session's summary goes into the PR as "How it was built". FRs in the earlier
+  form (`## Acceptance requirements`, `## Test requirements`) stay valid. The specs that these
+  requirements land in come next (ADR-011 §2.1, §2.5).
 - **Updating egon:** `egon update` shows where a clone stands, installs the pinned version in it
   and, for a newer release, opens the pull request that raises the pin; a code owner merges it
   (ADR-006 2.6). An installed release that the base does not pin refuses to run (FR 0013).
@@ -214,7 +221,7 @@ approve or reject on the page: egon never approves.
 | 007 | Design in egon                                 | design system in `docs/design/`, Figma only in conversation, `design` replaces `build`                                      | Proposed, from phase 4 |
 | 008 | Questions and channels                         | the core as the messenger, `--resume` with the answer; adapters `local`, `telegram`, `command`                              | Accepted               |
 | 010 | Autonomous operation                           | two hidden users per project, the agent in clones of its own, secrets as files, one LaunchDaemon per project                | Accepted               |
-| 011 | Specs: what the system does today              | `docs/specs/` per capability; FR requirements with scenarios; the core updates the spec in `finalize`                       | Proposed               |
+| 011 | Specs: what the system does today              | `docs/specs/` per capability; FR requirements with scenarios; the core updates the spec in `finalize`                       | Accepted, in steps     |
 
 ---
 
