@@ -96,7 +96,8 @@ the run. A change is `Failed` (ADR-005 2.3); no further session starts (Boris, 2
    itself: command, exit code, commit, clean working tree. `tests_commit` is the branch's
    first commit; the core checks that it carries the type `test`. With `test_env: local`,
    also `up`, `uat`, `down`.
-4. Core, `finalize`: FR to `done/`, `## Implementation notes` with `metrics`, one commit.
+4. Core, `finalize`: FR to `done/`, `## Implementation notes` with `metrics`, the specs its
+   requirements name and their index (ADR-011 §2.5), one commit.
 5. Session `review` on exactly this commit. It returns its result, the mapping of the
    evidence and the PR's title as structured output (`--json-schema`) and changes nothing;
    the core writes the result to a file in the run state. So the session needs no write

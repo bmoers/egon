@@ -41,7 +41,8 @@ and the merge. The FR is the only measure of what to build.
   `exec setup` when dependencies are missing): only there do environment and time limit
   hold, and only its result goes into the run.
 - **Only what the FR allows.** Write files only inside this worktree, and change only paths
-  named in `touches`. Never change the FR file,
+  named in `touches`. Never change the FR file, nor the specs its lines `Spec:` name and their
+  index: the core writes them from the requirements (a change of yours there is overwritten),
   and never `.claude/`, `CLAUDE.md`, `AGENTS.md` or `.mcp.json`, at any depth. Nothing new
   beyond `new_dependencies`: no package, binary, action, secret or permission.
 - **No weakening.** No ignore comment, no skipped or loosened test or assertion, no lowered
@@ -69,6 +70,9 @@ first:
 - Lockfiles the brief names are never resolved by hand: take the base's version with
   `git checkout --theirs -- <file>`, and when the profile has `setup`, let
   `${CLAUDE_PLUGIN_ROOT}/bin/egon exec setup` regenerate them.
+- The specs the FR names and their index (below `paths.specs`) are never resolved by hand
+  either: take the base's version with `git checkout --theirs -- <file>`. The core writes them
+  again from the FR's requirements.
 - Then `git add` the files and `git commit --no-edit --cleanup=strip`. The merge commit changes
   only the files that had conflicts: nothing else goes into it. Never `git merge --abort`,
   never a rebase, never a new merge of your own.

@@ -249,6 +249,19 @@ test('doctor for a person: what needs attention first, with its fix; then every 
   assert.doesNotMatch(formatChecks(checks), /\x1b\[/);
 });
 
+test('specs: doctor says how many, and names one the core cannot read (ADR-011)', async (t) => {
+  const run = async (s: Awaited<ReturnType<typeof setup>>) => find(await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect }), 'specs')[0];
+  const none = await run(await setup(t));
+  assert.equal(none?.level, 'ok');
+  assert.match(none?.detail ?? '', /^none in docs\/specs\/ yet/);
+  const good = '# Jobs\n\n## Purpose\n\nP.\n\n## Requirements\n';
+  const broken = await run(await setup(t, { files: { 'docs/specs/jobs/spec.md': good, 'docs/specs/mail/spec.md': '# Mail\n\n## Requirements\n' } }));
+  assert.equal(broken?.level, 'warn');
+  assert.match(broken?.detail ?? '', /the core cannot read docs\/specs\/mail\/spec\.md:3: '## Requirements' comes after '## Purpose'/);
+  const off = await setup(t, { profile: profileText('commands:\n  verify: "true"\npaths:\n  specs: off') });
+  assert.equal(await run(off), undefined);
+});
+
 test('fr folders: draft/ and ready/, and their areas, keep a .gitkeep, or they vanish once empty', async (t) => {
   const s = await setup(t);
   assert.equal(find(await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect }), 'fr folders')[0]?.level, 'ok');

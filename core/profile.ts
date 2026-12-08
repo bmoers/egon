@@ -42,7 +42,7 @@ type KeyTree = { readonly [key: string]: KeyTree | null };
 const leaves = (names: readonly string[]): KeyTree => Object.fromEntries(names.map((n) => [n, null]));
 const KEY_TREE: KeyTree = {
   base: null,
-  paths: leaves(['features', 'builds', 'reviews']),
+  paths: leaves(['features', 'specs', 'builds', 'reviews']),
   areas: null,
   test_env: null,
   commands: leaves(COMMAND_NAMES),
@@ -115,7 +115,8 @@ export interface Limits {
 
 export interface Profile {
   readonly base: string;
-  readonly paths: { readonly features: string; readonly builds: 'off'; readonly reviews: 'off' };
+  /** `specs`: the specs of what the system does today (ADR-011), or `off`. */
+  readonly paths: { readonly features: string; readonly specs: string; readonly builds: 'off'; readonly reviews: 'off' };
   /** The areas of a monorepo (ADR-003 §2.3); empty: the status folders have no subfolders. */
   readonly areas: readonly string[];
   readonly testEnv: 'none';
@@ -251,6 +252,13 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
   if (featuresProblem || features.endsWith('/')) {
     f.problem('paths.features', featuresProblem ?? 'must not end with /');
   }
+  // The specs (ADR-011 §2.1): on by default, `off` for a project without them.
+  const specs = f.string(paths['specs'], 'paths.specs', 'docs/specs');
+  const specsProblem = specs === 'off' ? undefined : (touchesEntryProblem(specs) ?? (specs.endsWith('/') ? 'must not end with /' : undefined));
+  if (specsProblem) f.problem('paths.specs', specsProblem);
+  else if (specs !== 'off' && (specs === features || specs.startsWith(`${features}/`) || features.startsWith(`${specs}/`))) {
+    f.problem('paths.specs', `must lie apart from paths.features (${features})`);
+  }
   for (const key of ['builds', 'reviews'] as const) {
     const value = f.string(paths[key], `paths.${key}`, 'off');
     if (value !== 'off') f.problem(`paths.${key}`, 'must be off: own evidence files come later');
@@ -350,7 +358,7 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
 
   const profile: Profile = {
     base,
-    paths: { features, builds: 'off', reviews: 'off' },
+    paths: { features, specs, builds: 'off', reviews: 'off' },
     areas,
     testEnv: 'none',
     commands,

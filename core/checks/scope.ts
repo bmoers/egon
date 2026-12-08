@@ -4,6 +4,7 @@
 import type { Fr } from '../fr.ts';
 import { frPathIn, SECTION } from '../fr.ts';
 import type { Profile } from '../profile.ts';
+import { specPathsOf } from '../specs.ts';
 import { covers, isAgentConfig } from '../touches.ts';
 import type { Change } from './range.ts';
 
@@ -54,6 +55,8 @@ export function scopeViolations(
   const done = donePath(fr, profile);
   const features = `${profile.paths.features}/`;
   const status = new Map(changes.map((c) => [c.path, c.status]));
+  // The specs the FR names and their index are the core's to write in finalize (ADR-011 §2.5).
+  const specs = new Set(specPathsOf(fr, profile));
 
   for (const { path, status: kind } of changes) {
     if (path === fr.path) {
@@ -71,6 +74,7 @@ export function scopeViolations(
       if (problem) violations.push({ path, reason: problem });
       continue;
     }
+    if (specs.has(path)) continue;
     if (fr.meta.touches.some((entry) => covers(entry, path))) continue;
     if (fr.meta.hasNewDependencies && profile.lockfiles.includes(path)) continue;
     if (isAgentConfig(path)) {

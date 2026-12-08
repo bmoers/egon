@@ -39,7 +39,12 @@ checks the diff against it. A decision beyond this FR is an ADR, not an approach
 
 ### R1: <a name for one behaviour, unique in this FR>
 
-<A statement about the result that someone who was not in the conversation can decide true or
+Spec: none
+
+<The line above says what this requirement does to the specs of what the system does today:
+'Spec: <capability>, new' for a capability that has no spec yet, 'added', 'changed' or 'removed'
+for a requirement of one that has, or 'Spec: none' for what is no behaviour of the system.
+A statement about the result that someone who was not in the conversation can decide true or
 false from the FR and the result alone. A requirement no command can test has no scenarios and
 says here how the review decides it.>
 

@@ -35,6 +35,8 @@ export interface FrWorktree {
 export interface FrWorktreeOptions {
   readonly profile?: string;
   readonly fr?: string;
+  /** Further files on the base, path → text (the specs of ADR-011, say). */
+  readonly files?: Record<string, string>;
   /** Write run state (with a profile snapshot), as `run` does after reserving. */
   readonly state?: boolean;
   readonly baseline?: AgentConfigBaseline;
@@ -44,7 +46,7 @@ export interface FrWorktreeOptions {
 export async function makeFrWorktree(t: TestContext, options: FrWorktreeOptions = {}): Promise<FrWorktree> {
   const repo = await makeRepo(t);
   const profile = options.profile ?? profileText('commands:\n  verify: test -f src/a.ts');
-  repo.write({ '.claude/egon.md': profile, [FR_PATH]: options.fr ?? frText() });
+  repo.write({ '.claude/egon.md': profile, [FR_PATH]: options.fr ?? frText(), ...options.files });
   await repo.commit('docs: profile and FR 0001');
   await repo.push();
   appendFileSync(join(repo.work, '.git', 'info', 'exclude'), '.egon/\n');

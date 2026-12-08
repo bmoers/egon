@@ -21,7 +21,7 @@ Get the whole picture first. A good FR comes from someone who knows where the pr
 what it decided and what was built before it, not from the idea alone; an FR written in a silo
 undoes or duplicates the work around it.
 
-- Read `.claude/egon.md` (the profile: `paths.features`, `areas`, `commands`,
+- Read `.claude/egon.md` (the profile: `paths.features`, `paths.specs`, `areas`, `commands`,
   `sessions.build_allowed`, `language`) and `${CLAUDE_PLUGIN_ROOT}/templates/fr.md`, the shape
   of an FR.
 - **Where the project is going:** the document the project's `CLAUDE.md` names for its goal
@@ -32,6 +32,8 @@ undoes or duplicates the work around it.
   `docs/architecture/`: their index and every one the idea touches. An idea against an accepted
   ADR is not settled by an FR: say so; either the FR keeps to the ADR, or a person changes the
   ADR first.
+- **What the system does today:** with `paths.specs` on, the index `<paths.specs>/README.md`
+  and in full the specs of the capabilities the idea touches.
 - **What was built and what is planned:** the title and goal of every FR in the features
   folders, `done/` included (`${CLAUDE_PLUGIN_ROOT}/bin/egon next` lists what can be taken),
   and in full those that share `touches`, the area or a dependency with the idea, or that the
@@ -61,7 +63,21 @@ know".
    one case each, with a WHEN and a THEN line. Every scenario is a test the build session writes
    first, so it must be one a command can run. A requirement no command can test (the wording
    of a page, a manual step) has no scenarios and says how the review decides it. At least one
-   scenario in the FR. Then affected contracts, if any. That the pull request maps every
+   scenario in the FR. With `paths.specs` on, the first line below each requirement's heading
+   is its line `Spec:`, which says what it does to the specs (ADR-011):
+   - `Spec: <capability>, added`, `changed` or `removed` for a capability that has a spec;
+     `changed` and `removed` name the requirement exactly as the spec does;
+   - `Spec: <capability>, new` for a capability that has no spec and no behaviour yet. A
+     capability without a spec whose behaviour exists in the code already takes `added`: its
+     spec then says it is not complete (recommend `/egon:specs` for it). Ask which it is;
+   - `Spec: none` for what is no behaviour of the system (the wording of a page, a CI job).
+
+   A capability is named for a lasting behaviour of the system (`user-auth`), not for the work
+   of this FR (`add-login-endpoint`), with a boundary that can take related requirements as the
+   system grows, never a catch-all, in kebab-case, in a folder where the specs group by domain
+   (`identity/user-auth`; with `areas`, the area first). Before a new one, name the closest
+   existing capabilities from the index and take one of them where it fits; a near duplicate
+   is the failure. Then affected contracts, if any. That the pull request maps every
    requirement to its evidence is egon's rule: it is no requirement of the FR.
 4. **The frame:** `touches` (checked against the repository), `depends_on`,
    `new_dependencies`; stop conditions beyond the general ones, where the build session must ask

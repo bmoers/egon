@@ -4,7 +4,7 @@
 import { UsageError } from './errors.ts';
 import { splitFrontmatter } from './frontmatter.ts';
 import { AREA_NAME, buildLimitOf, EFFORTS, Fields, MODEL_NAME, type Effort, type Profile } from './profile.ts';
-import { isAgentConfig, touchesEntryProblem } from './touches.ts';
+import { covers, isAgentConfig, touchesEntryProblem } from './touches.ts';
 import { parseYamlDocument, type ParsedYaml, type YamlValue } from './yaml.ts';
 
 export const STATUSES = ['draft', 'ready', 'done', 'blocked'] as const;
@@ -208,15 +208,39 @@ export interface Scenario {
   readonly body: readonly string[];
 }
 
+/** What a requirement does to the specs (ADR-011 §2.2): the line `Spec:` below its heading. */
+export const SPEC_CHANGES = ['new', 'added', 'changed', 'removed'] as const;
+export type SpecChange = (typeof SPEC_CHANGES)[number];
+export type SpecTarget = { readonly kind: 'none' } | { readonly kind: 'capability'; readonly capability: string; readonly change: SpecChange };
+
+/** A capability's path below `paths.specs`: kebab-case segments, `identity/user-auth`. */
+export const CAPABILITY = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)*$/;
+
 /** A requirement of `## Requirements`, `### R<n>: <name>` (ADR-011 §2.2). */
 export interface Requirement {
   /** `R1` */
   readonly id: string;
   readonly name: string;
   readonly line: number;
-  /** Its text below the heading, up to its first scenario. */
+  /** Its line `Spec:`, when it has one; undefined without. */
+  readonly spec?: SpecTarget;
+  /** Its text below the heading, up to its first scenario, without the line `Spec:`. */
   readonly text: readonly string[];
   readonly scenarios: readonly Scenario[];
+}
+
+const SPEC_LINE = /^Spec:[ \t]*(.*?)[ \t]*$/;
+
+/** The line `Spec: <capability>, <change>` or `Spec: none`, or what is wrong with it. */
+export function parseSpecLine(value: string): SpecTarget | string {
+  if (value === 'none') return { kind: 'none' };
+  const m = /^([^,\s]+)[ \t]*,[ \t]*([a-z]+)$/.exec(value);
+  if (!m) return `'Spec: ${value}' is not 'Spec: <capability>, <${SPEC_CHANGES.join('|')}>' or 'Spec: none'`;
+  const capability = m[1] ?? '';
+  const change = m[2] ?? '';
+  if (!CAPABILITY.test(capability)) return `capability '${capability}' is not kebab-case segments separated by / (e.g. identity/user-auth)`;
+  if (!(SPEC_CHANGES as readonly string[]).includes(change)) return `'${change}' is not one of ${SPEC_CHANGES.join(', ')}`;
+  return { kind: 'capability', capability, change: change as SpecChange };
 }
 
 const REQUIREMENT_HEADING = /^ {0,3}###(?!#)[ \t]+R([0-9]+):[ \t]*(.*?)[ \t]*$/;
@@ -234,7 +258,7 @@ const THEN = /^ {0,3}[-*+][ \t]+(?:\*\*)?THEN\b/;
 export function parseRequirements(section: Section, source: string): { requirements: Requirement[]; problems: string[] } {
   const problems: string[] = [];
   const at = (line: number) => `${source}:${line}`;
-  const requirements: { id: string; n: number; name: string; line: number; text: string[]; scenarios: { id: string; m: number; name: string; line: number; body: string[] }[] }[] = [];
+  const requirements: { id: string; n: number; name: string; line: number; spec?: SpecTarget; text: string[]; scenarios: { id: string; m: number; name: string; line: number; body: string[] }[] }[] = [];
   let fence: { char: string; length: number } | undefined;
   section.raw.forEach((text, index) => {
     const line = section.line + 1 + index;
@@ -277,6 +301,16 @@ export function parseRequirements(section: Section, source: string): { requireme
       problems.push(`${at(line)}: '${text.trim()}' in ## ${SECTION.requirements}: a requirement is '### R<n>: <name>', a scenario '#### R<n>.<m>: <name>'`);
       return;
     }
+    // The line `Spec:` is the first line of a requirement's text (ADR-011 §2.2).
+    const spec = SPEC_LINE.exec(text);
+    if (spec && current && !scenario && current.text.every((l) => l.trim() === '')) {
+      const target = parseSpecLine(spec[1] ?? '');
+      if (typeof target === 'string') problems.push(`${at(line)}: ${current.id}: ${target}`);
+      else if (current.spec) problems.push(`${at(line)}: ${current.id} has two lines 'Spec:'`);
+      else current.spec = target;
+      return;
+    }
+    if (spec && current) problems.push(`${at(line)}: the line 'Spec:' of ${current.id} comes first, right below its heading`);
     into(text);
   });
 
@@ -305,6 +339,7 @@ export function parseRequirements(section: Section, source: string): { requireme
       id: r.id,
       name: r.name,
       line: r.line,
+      ...(r.spec ? { spec: r.spec } : {}),
       text: r.text,
       scenarios: r.scenarios.map((sc) => ({ id: sc.id, name: sc.name, line: sc.line, body: sc.body })),
     })),
@@ -521,6 +556,8 @@ export function checkFr(fr: Fr, profile: Profile): string[] {
       break;
   }
 
+  if (fr.status === 'draft' || fr.status === 'ready') problems.push(...specLineProblems(fr, profile));
+
   if (fr.meta.design !== undefined && fr.status === 'ready') {
     problems.push(`${fr.path}: design FRs follow ADR-007, which is not built before Phase 4`);
   }
@@ -539,6 +576,51 @@ export function checkFr(fr: Fr, profile: Profile): string[] {
     }
   }
   return problems;
+}
+
+/** Where a capability's spec lies (ADR-011 §2.1). */
+export function specFilePath(specs: string, capability: string): string {
+  return `${specs}/${capability}/spec.md`;
+}
+
+/**
+ * The lines `Spec:` against the profile, for an FR still to be built (ADR-011 §2.2): one below
+ * every requirement while `paths.specs` is on, none while it is off; with `areas`, a capability
+ * lies in one; a capability the FR creates (`new`) takes nothing but `new`; and `touches` leaves
+ * the specs the core writes to the core.
+ */
+function specLineProblems(fr: Fr, profile: Profile): string[] {
+  const requirements = requirementsOf(fr);
+  if (requirements.length === 0) return [];
+  const problems: string[] = [];
+  const specs = profile.paths.specs;
+  if (specs === 'off') {
+    for (const r of requirements.filter((r) => r.spec)) problems.push(`${fr.path}:${r.line}: ${r.id} has a line 'Spec:', but paths.specs is off in the profile`);
+    return problems;
+  }
+  const kinds = new Map<string, Set<SpecChange>>();
+  for (const r of requirements) {
+    if (!r.spec) {
+      problems.push(`${fr.path}:${r.line}: ${r.id} has no line 'Spec:' below its heading: 'Spec: <capability>, <${SPEC_CHANGES.join('|')}>', or 'Spec: none' for what is no behaviour of the system`);
+      continue;
+    }
+    if (r.spec.kind === 'none') continue;
+    const { capability, change } = r.spec;
+    const area = capability.split('/')[0] ?? '';
+    if (profile.areas.length > 0 && !profile.areas.includes(area)) {
+      problems.push(`${fr.path}:${r.line}: ${r.id}: capability '${capability}' lies in no area; with areas in the profile (${profile.areas.join(', ')}), its first segment is one`);
+    }
+    kinds.set(capability, new Set([...(kinds.get(capability) ?? []), change]));
+    const file = specFilePath(specs, capability);
+    const toucher = fr.meta.touches.find((entry) => covers(entry, file));
+    if (toucher) problems.push(`${fr.path}: touches entry '${toucher}' covers ${file}, which the core writes from the requirements; leave it out of touches`);
+  }
+  for (const [capability, changes] of kinds) {
+    if (changes.has('new') && changes.size > 1) {
+      problems.push(`${fr.path}: capability '${capability}' is new and ${[...changes].filter((c) => c !== 'new').join(', ')} at once; every requirement of a new capability says 'new'`);
+    }
+  }
+  return [...new Set(problems)];
 }
 
 /** The text of a section, for briefs and notices; undefined when the FR has none. */

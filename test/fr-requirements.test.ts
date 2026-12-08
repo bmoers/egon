@@ -13,15 +13,17 @@ import { initialFrState } from '../core/state.ts';
 import { frText, profileText, REQUIREMENTS_BODY } from './helpers/fr.ts';
 
 const profile = parseProfile(profileText());
+/** Without specs: no line `Spec:` (ADR-011 §2.2). */
+const off = parseProfile(profileText('paths:\n  specs: off'));
 const PATH = 'docs/features/ready/0001-a-small-feature.md';
 
 function read(body: string) {
   return readFr(PATH, Buffer.from(frText({ body })), 'docs/features');
 }
 
-function problemsOf(body: string): string[] {
+function problemsOf(body: string, p = profile): string[] {
   const { fr, problems } = read(body);
-  return [...problems, ...(fr ? checkFr(fr, profile) : [])];
+  return [...problems, ...(fr ? checkFr(fr, p) : [])];
 }
 
 /** The body with `## Requirements` replaced by `requirements`. */
@@ -41,6 +43,9 @@ test('requirements: a valid FR in the new form, with its requirements, scenarios
     ['R2', 'The README names it', []],
   ]);
   assert.match(requirements[0]?.text.join('\n') ?? '', /words in lower case, joined by hyphens/);
+  // The line `Spec:` is read, and is not part of the text the spec gets (ADR-011 §2.2).
+  assert.deepEqual(requirements.map((r) => r.spec), [{ kind: 'capability', capability: 'slugs', change: 'new' }, { kind: 'none' }]);
+  assert.doesNotMatch(requirements[0]?.text.join('\n') ?? '', /Spec:/);
   assert.match(requirements[0]?.scenarios[1]?.body.join('\n') ?? '', /\*\*AND\*\* nothing is thrown/);
   // The heading inside the fence is text of R2, not a requirement.
   assert.match(requirements[1]?.text.join('\n') ?? '', /### R9: not a requirement, inside a fence/);
@@ -91,12 +96,12 @@ test('requirements: numbers, names, text and scenarios are checked', () => {
     [`### R1: A\n\nText.\n\n${scenario('R1.1')}\n### Notes\n\nx\n`, /'### Notes' in ## Requirements: a requirement is '### R<n>: <name>'/],
   ];
   for (const [requirements, pattern] of cases) {
-    const problems = problemsOf(withRequirements(requirements));
+    const problems = problemsOf(withRequirements(requirements), off);
     assert.equal(problems.length, 1, `${requirements}\n${problems.join('\n')}`);
     assert.match(problems[0] ?? '', pattern);
   }
   // A scenario without bold keywords counts too.
-  assert.deepEqual(problemsOf(withRequirements('### R1: A\n\nText.\n\n#### R1.1: S\n\n- WHEN x\n- THEN y\n')), []);
+  assert.deepEqual(problemsOf(withRequirements('### R1: A\n\nText.\n\n#### R1.1: S\n\n- WHEN x\n- THEN y\n'), off), []);
 });
 
 const REVIEW: ReviewDone = {

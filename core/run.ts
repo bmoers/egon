@@ -32,6 +32,8 @@ import { basePin, claudeConfigDir, installPinned, runningRelease } from './steps
 import { changedLines, reviewLevel, reviewMode, securityReview, type ReviewMode } from './review-level.ts';
 import { prBody, readReview, reviewComment, saveReview } from './review-result.ts';
 import { catchUpMessage, dropRound, resolutionProblem, resolved, startMerge } from './steps/conflict.ts';
+import { specPathsOf } from './specs.ts';
+import { SpecsNotApplied } from './steps/specs.ts';
 import { appendEvent, clearLastFailure, clearWatch, readHalt, readLastFailure, readLock, setLastFailure, setWatch, type LastFailure } from './runstate.ts';
 import type { BuildDone, ReviewDone, StopReport } from './schemas.ts';
 import { runSession, settingsLocalPath, type RunStart, type SessionOutcome } from './session-run.ts';
@@ -742,7 +744,18 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
 
   // 7. finalize: FR to done/, notes; the core's own commit counts as verified.
   if (state.finalized?.sha !== sha) {
-    const f = await finalize(ctx, frc);
+    let f: Awaited<ReturnType<typeof finalize>>;
+    try {
+      f = await finalize(ctx, frc);
+    } catch (error) {
+      // A requirement that no longer fits the specs of the base (ADR-011 §2.5): stop 2.
+      if (!(error instanceof SpecsNotApplied)) throw error;
+      return stopFr(run, frc, {
+        condition: '2',
+        evidence: `The requirements do not fit the specs on ${frc.baseRef}:\n${error.problems.join('\n')}`,
+        needed: 'A person changes the FR to the specs as they are now (Spec: lines, names), or the specs.',
+      });
+    }
     updateFrState(repo, id, (s) => ({ ...s, verified: { sha: f.sha, at: ctx.now().toISOString() }, finalized: { sha: f.sha, at: ctx.now().toISOString() } }));
     return 'again';
   }
@@ -866,7 +879,9 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
 async function onlyFrFiles(ctx: Ctx, frc: FrContext, from: string, to: string): Promise<boolean> {
   if (!(await ctx.git.ok(['merge-base', '--is-ancestor', from, to], { cwd: frc.worktree }))) return false;
   const changes = await changedPaths(ctx, frc.worktree, from, to);
-  if (!changes.every((c) => c.path.startsWith(`${frc.profile.paths.features}/`))) return false;
+  // FR files and specs: the core writes both, from the FR and the base (ADR-011 §2.5).
+  const specs = frc.profile.paths.specs;
+  if (!changes.every((c) => c.path.startsWith(`${frc.profile.paths.features}/`) || (specs !== 'off' && c.path.startsWith(`${specs}/`)))) return false;
   const name = frc.fr.path.split('/').pop() ?? '';
   for (const change of changes.filter((c) => c.path.split('/').pop() === name)) {
     const text = async (sha: string) => {
@@ -1052,6 +1067,19 @@ async function catchUp(run: Run, frc: FrContext): Promise<Driven | 'again'> {
   if (merged.kind === 'merged') {
     const rules = merged.directoryRenames ? '' : ' (without detection of renamed folders: the FR folder)';
     appendEvent(repo, ctx.now(), { event: 'caught-up', fr: frc.id, detail: `${at}: ${message}${rules}` });
+    return 'again';
+  }
+  // Conflicts only in the specs the core writes: the base's side holds, and finalize applies the
+  // FR's requirements to it again (ADR-011 §2.5). No session needed.
+  const owned = new Set(specPathsOf(frc.fr, frc.profile));
+  if (merged.files.every((f) => owned.has(f))) {
+    for (const file of merged.files) {
+      const theirs = await ctx.git.ok(['cat-file', '-e', `${base}:${file}`], { cwd: frc.worktree });
+      if (theirs) await ctx.git.out(['checkout', '--theirs', '--', file], { cwd: frc.worktree });
+      await ctx.git.out(theirs ? ['add', '--', file] : ['rm', '--quiet', '--', file], { cwd: frc.worktree });
+    }
+    await ctx.git.out(['commit', '--quiet', '--no-verify', '--no-edit'], { cwd: frc.worktree });
+    appendEvent(repo, ctx.now(), { event: 'caught-up', fr: frc.id, detail: `${at}: ${message} (the specs from the base; finalize writes them again)` });
     return 'again';
   }
   // The core's worktree never keeps a merge open: the session resolves it in its clone, where

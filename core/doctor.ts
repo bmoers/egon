@@ -26,7 +26,7 @@ import { originRepoName, type RepoName } from './github/client.ts';
 import { connect, localHere, usesApp } from './github/identity.ts';
 import { APP_KEY_SERVICE, CLAUDE_TOKEN_SERVICE, loadLocal, operationOf, readClaudeToken, tokenExpiry, LOCAL_PATH, type LocalSettings, type NotifyMethod, type TelegramSettings } from './local.ts';
 import { findOnPath, LSREGISTER, resolveNotifier } from './local-channel.ts';
-import { keeperPaths } from './fr.ts';
+import { keeperPaths, specFilePath } from './fr.ts';
 import { liveSession } from './live-session.ts';
 import { PROFILE_PATH, type BuildLimit, type Profile } from './profile.ts';
 import { fetchOrigin, loadBaseProfile, readAtRef, locateRepo, type Repo } from './repo.ts';
@@ -36,6 +36,7 @@ import { readHalt, readLock } from './runstate.ts';
 import { findShortcut, shimNumber, shimTemplate } from './shortcut.ts';
 import type { FrState, Status } from './state.ts';
 import { isWorktree, strayFiles } from './worktree.ts';
+import { parseSpec } from './specs.ts';
 import { loadFrSet, loadTree, type FrSet } from './store.ts';
 import { botApi, telegramAccount, type BotApi } from './telegram.ts';
 import { wrap, yourTurn } from './text.ts';
@@ -198,6 +199,22 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
               detail: `missing on origin/${p.base}: ${missing.join(', ')}; without it a folder vanishes once it is empty, and nobody can put an FR into it`,
               fix: 'add these empty files through a pull request; /egon:setup does it',
             },
+      );
+    });
+  }
+
+  if (profile && profile.paths.specs !== 'off') {
+    const p: Profile = profile;
+    const specs = profile.paths.specs;
+    // The specs the core reads in finalize (ADR-011 §2.5): one it cannot read stops the FR that names it.
+    await guard('specs', async () => {
+      const tree = await loadTree(ctx, r, `origin/${p.base}`, specs);
+      const all = [...(tree.specs ?? new Map<string, string>())];
+      const broken = all.flatMap(([capability, text]) => parseSpec(text, specFilePath(specs, capability)).problems);
+      add(
+        broken.length > 0
+          ? { area: 'specs', level: 'warn', detail: `the core cannot read ${broken.join('; ')}`, fix: 'correct the spec in a pull request; an FR that names it stops in finalize until then' }
+          : { area: 'specs', level: 'ok', detail: all.length === 0 ? `none in ${specs}/ yet: an FR's requirements start them, /egon:specs writes them for what is there` : `${all.length} in ${specs}/, each readable` },
       );
     });
   }
@@ -731,7 +748,7 @@ export async function repairRunState(ctx: Ctx, repo: Repo): Promise<string[]> {
 /** Where a check is shown, by its area; an area not named here goes to Other. */
 const GROUPS: readonly (readonly [string, readonly string[]])[] = [
   ['This Mac', ['node', 'git', 'gh', 'claude', 'claude token', 'live session', 'keychain', 'shortcut']],
-  ['Repository', ['repository', 'origin', 'profile', 'areas', 'fr folders', 'local settings', 'git identity', 'git exclude', 'drafts', 'codeowners', 'api key helper', 'plugin']],
+  ['Repository', ['repository', 'origin', 'profile', 'areas', 'fr folders', 'specs', 'local settings', 'git identity', 'git exclude', 'drafts', 'codeowners', 'api key helper', 'plugin']],
   ['GitHub', ['github app', 'base protection']],
   ['Channels', ['channels', 'telegram', 'notifications']],
   ['Sessions', ['sessions']],

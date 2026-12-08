@@ -163,6 +163,9 @@ Ask first how egon is to run for this repository on this Mac:
      - `merge`: `auto` only when `egon doctor` reports no problem with `base protection`,
        else `manual`.
      - `language`: the language of the repository's documentation and commit messages.
+     - `paths.specs`: `docs/specs`, where the core keeps the specs of what the system does
+       today (ADR-011); `openspec/specs` where the project keeps OpenSpec's specs; `off` only
+       when the person wants no specs.
      - Settings Phase 1 does not build yet (`test_env` other than `none`, `paths.builds`,
        `paths.reviews`, the commands `up`, `down`, `env_url`, `uat`): say so, and keep the
        default.

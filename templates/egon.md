@@ -5,6 +5,7 @@
 base: main
 paths:
   features: docs/features      # FRs in <features>/<status>/NNNN-title.md
+  specs: docs/specs            # what the system does today, <specs>/<capability>/spec.md; or off
   builds: off
   reviews: off
 areas: []                      # monorepo: e.g. [web, api, shared]; FRs in <features>/<status>/<area>/

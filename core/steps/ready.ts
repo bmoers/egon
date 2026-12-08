@@ -86,7 +86,7 @@ export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, 
   const files = await loadFrFiles(ctx, repo, base, features);
   for (const path of [...files.keys()]) if (name(path) === name(target)) files.delete(path);
   files.set(target, Buffer.from(text));
-  const problems = buildFrSet(files, profile, await loadTree(ctx, repo, base)).problems.get(target) ?? [];
+  const problems = buildFrSet(files, profile, await loadTree(ctx, repo, base, profile.paths.specs)).problems.get(target) ?? [];
   if (problems.length > 0) throw new Refused(`FR ${id} would not pass in ready/:\n${problems.join('\n')}`);
 
   const changes = new Map<string, string | null>([[target, text]]);
