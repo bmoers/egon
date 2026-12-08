@@ -249,6 +249,23 @@ The review's schema (ADR-011 §2.2), checked live on 2026-12-08 with Claude Code
   `structured_output` (Failed for the core); another gave the status `question` and asked which
   ID to use. No ID outside the pattern reached the core.
 
+Specs, first live run in the sandbox, 2026-12-08, v0.24.0, Sonnet (FR 0006: R1
+`Spec: slugs, added`, R2 `Spec: text/word-count, new`, an approach):
+
+- `egon run` merged sandbox #66 as the app. The merge commit held code, tests, both specs and
+  the index, the requirements word for word. `slugs` began with the line "Started by FR
+  0006", `text/word-count` without. The review gave evidence by `R1` and `R1.1` and checked
+  the approach. Build 22 s and 0.14 USD, review 36 s and 0.25 USD.
+- **A new spec's purpose is the FR's goal** (§2.5): with two capabilities in one FR, both specs
+  and their index lines carried the goal of both. The review saw it and took it as the core's
+  output. Open.
+- The plain line "Started by FR …" read as if it described `/egon:specs`; since v0.24.1 a
+  quote below the title calls on the reader (Boris).
+- `/egon:specs` followed by hand for `slugs`, then `egon specs slugs`: sandbox #67, one
+  commit. Run again after a change, it pushed a second commit on top, no force push, and wrote
+  the index anew. After the merge (squash), `egon doctor` named the copy in the checkout,
+  `egon doctor --fix` put back the committed version, and `git pull` went through.
+
 First live run in the sandbox, 2026-12-01, Claude Code 2.1.333, Sonnet, `bmoers/egon-sandbox`
 (FRs 0001, 0002, 0004; `test/live` is the probe, this was `egon run` itself):
 
