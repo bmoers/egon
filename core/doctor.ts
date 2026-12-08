@@ -210,7 +210,10 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     await guard('specs', async () => {
       const tree = await loadTree(ctx, r, `origin/${p.base}`, specs);
       const all = [...(tree.specs ?? new Map<string, string>())];
-      const broken = all.flatMap(([capability, text]) => parseSpec(text, specFilePath(specs, capability)).problems);
+      const read = all.map(([capability, text]) => parseSpec(text, specFilePath(specs, capability)));
+      const broken = read.flatMap((x) => x.problems);
+      // Specs an FR started for a capability that had behaviour before (ADR-011 §2.6).
+      const open = read.filter((x) => x.doc?.startedBy !== undefined).length;
       const missing = specKeeperPaths(p).filter((path) => !tree.files.has(path));
       if (missing.length > 0) {
         add({
@@ -223,7 +226,14 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
       add(
         broken.length > 0
           ? { area: 'specs', level: 'warn', detail: `the core cannot read ${broken.join('; ')}`, fix: 'correct the spec in a pull request; an FR that names it stops in finalize until then' }
-          : { area: 'specs', level: 'ok', detail: all.length === 0 ? `none in ${specs}/ yet: an FR's requirements start them, /egon:specs writes them for what is there` : `${all.length} in ${specs}/, each readable` },
+          : {
+              area: 'specs',
+              level: 'ok',
+              detail:
+                all.length === 0
+                  ? `none in ${specs}/ yet: an FR's requirements start them, /egon:specs writes them for what is there`
+                  : `${all.length} in ${specs}/, each readable${open === 0 ? '' : `; ${open} not complete yet (a line "Started by FR …"): /egon:specs completes them`}`,
+            },
       );
     });
   }
@@ -375,10 +385,26 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     await guard('drafts', async () => {
       const state = await movedDraftState(ctx, r, p);
       for (const d of state.removable) {
-        add({ area: 'drafts', level: 'warn', detail: `the draft of FR ${d.id} is still in this checkout (${d.path}), and its pull request put it on ${p.base} as ${d.target}`, fix: 'egon doctor --fix removes it' });
+        add(
+          d.kind === 'spec'
+            ? { area: 'drafts', level: 'warn', detail: `the spec ${d.path} is still changed in this checkout, and its pull request put it on ${p.base}; git pull refuses to overwrite it`, fix: "egon doctor --fix puts back this checkout's committed version; git pull then brings the merged one" }
+            : { area: 'drafts', level: 'warn', detail: `the draft of FR ${d.id} is still in this checkout (${d.path}), and its pull request put it on ${p.base} as ${d.target}`, fix: 'egon doctor --fix removes it' },
+        );
+      }
+      for (const d of state.gone) {
+        add({
+          area: 'drafts',
+          level: 'warn',
+          detail: `the spec ${d.path} was proposed on ${d.branch}, which is gone from origin, and ${p.base} does not have it as proposed`,
+          fix: `if its pull request was merged, drop your copy (git checkout -- ${d.path}, or remove a new file) and git pull; if it was closed, egon specs proposes it again`,
+        });
       }
       for (const d of state.changed) {
-        add({ area: 'drafts', level: 'warn', detail: `the draft of FR ${d.id} (${d.path}) changed in this checkout since egon ready, and its pull request put the FR on ${p.base} as ${d.target}`, fix: `remove it once you don't need your changes: rm ${d.path}` });
+        add(
+          d.kind === 'spec'
+            ? { area: 'drafts', level: 'warn', detail: `the spec ${d.path} changed in this checkout since egon specs, and its pull request put the earlier version on ${p.base}`, fix: 'your changes are yours: propose them with egon specs once the checkout has the merged version, or drop them' }
+            : { area: 'drafts', level: 'warn', detail: `the draft of FR ${d.id} (${d.path}) changed in this checkout since egon ready, and its pull request put the FR on ${p.base} as ${d.target}`, fix: `remove it once you don't need your changes: rm ${d.path}` },
+        );
       }
     });
   }

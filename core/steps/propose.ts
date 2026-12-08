@@ -2,13 +2,13 @@
 // given changes, pushed and opened; a person merges it, never egon. `egon update` raises the pin
 // with it, `egon ready` moves an FR to ready/ (ADR-003 §2.3). The worktree and the local branch
 // are egon's own and go again; a branch of that name on origin is never forced.
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import type { Ctx } from '../context.ts';
 import { Failure } from '../errors.ts';
 import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
 import type { Repo } from '../repo.ts';
+import { stageExact } from './files.ts';
 
 export interface Proposal {
   readonly branch: string;
@@ -25,22 +25,25 @@ export interface Proposed {
   readonly existed: boolean;
 }
 
+/** The URL of the open pull request from `branch`, if there is one. */
+export async function openPull(gh: GitHub, branch: string): Promise<string | undefined> {
+  const open = await gh.call<{ number: number; html_url: string }[]>('GET', gh.path(`pulls?state=open&head=${encodeURIComponent(`${gh.repo.owner}:${branch}`)}`));
+  return open[0]?.html_url;
+}
+
 export async function propose(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, p: Proposal): Promise<Proposed> {
-  const open = await gh.call<{ number: number; html_url: string }[]>('GET', gh.path(`pulls?state=open&head=${encodeURIComponent(`${gh.repo.owner}:${p.branch}`)}`));
-  if (open[0]) return { url: open[0].html_url, existed: true };
+  const url = await openPull(gh, p.branch);
+  if (url) return { url, existed: true };
 
   const tree = join(repo.worktreesDir, p.branch.replaceAll('/', '-'));
   // -b, not -B: a local branch of that name is someone's, never reset.
   await ctx.git.out(['worktree', 'add', '--quiet', '-b', p.branch, tree, `origin/${profile.base}`], { cwd: repo.main });
   try {
+    // Through git's index, never through the file system: a link the base holds at that path
+    // or above it would carry the write outside the worktree.
     for (const [path, content] of p.changes) {
-      if (content === null) {
-        await ctx.git.out(['rm', '--quiet', '--', path], { cwd: tree });
-      } else {
-        mkdirSync(dirname(join(tree, path)), { recursive: true });
-        writeFileSync(join(tree, path), content);
-        await ctx.git.out(['add', '--', path], { cwd: tree });
-      }
+      if (content === null) await ctx.git.out(['rm', '--quiet', '--', path], { cwd: tree });
+      else await stageExact(ctx, tree, path, Buffer.from(content));
     }
     await ctx.git.out(['commit', '--quiet', '--no-verify', '-m', p.title], { cwd: tree });
     const pushed = await ctx.git.run(['push', '--quiet', '--no-follow-tags', 'origin', `HEAD:refs/heads/${p.branch}`], { cwd: tree, env: await gh.gitEnv(), timeoutMs: 300_000 });
@@ -49,7 +52,12 @@ export async function propose(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub
     await ctx.git.run(['worktree', 'remove', '--force', tree], { cwd: repo.main });
     await ctx.git.run(['branch', '-D', p.branch], { cwd: repo.main });
   }
+  return { url: await createPull(gh, profile, p), existed: false };
+}
+
+/** Opens the pull request from `p.branch`, which is on origin already; its URL. */
+export async function createPull(gh: GitHub, profile: Profile, p: Pick<Proposal, 'branch' | 'title' | 'body'>): Promise<string> {
   const created = await gh.request<{ number: number; html_url: string }>('POST', gh.path('pulls'), { title: p.title, head: p.branch, base: profile.base, body: p.body });
   if (created.status !== 201) throw new Failure(`creating the PR for ${p.branch}: HTTP ${created.status}`);
-  return { url: created.data.html_url, existed: false };
+  return created.data.html_url;
 }

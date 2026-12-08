@@ -114,7 +114,7 @@ test('the index lists every capability with its purpose, folders under their nam
     [
       '# Specs',
       '',
-      'What the system does today, one spec per capability. egon writes this list whenever an FR',
+      'What the system does today, one spec per capability. egon writes this list whenever it',
       'changes a spec; change the specs, never this list.',
       '',
       '- [rate-limiting](rate-limiting/spec.md): Clients cannot flood the API.',

@@ -1,8 +1,8 @@
 # ADR-011: Specs: what the system does today
 
-**Status:** Accepted (Boris, 2026-12-08); built in steps: §2.2 without the line `Spec:`, §2.3,
-§2.4 and §2.7 first; then §2.1, the line `Spec:`, §2.5 and §2.8, with `new`, the index and the
-rule for naming a capability (Boris, 2026-12-08)\
+**Status:** Accepted (Boris, 2026-12-08); built in three steps: §2.2 without the line `Spec:`,
+§2.3, §2.4 and §2.7 first; then §2.1, the line `Spec:`, §2.5 and §2.8, with `new`, the index and
+the rule for naming a capability; then §2.6 and §2.9, with `egon specs` (Boris, 2026-12-08)\
 **Date:** 2026-12-08\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -56,7 +56,8 @@ rule for naming a capability (Boris, 2026-12-08)\
   index and takes one where it fits: the specs must not fragment, since people read them.
 - **The index** `<specs>/README.md` lists every capability with the first paragraph of its
   purpose, those in a folder under its name, and marks a spec that is not complete yet. The
-  core writes it in `finalize` whenever an FR changes a spec, from the specs themselves; a
+  core writes it in `finalize` whenever an FR changes a spec, and with `egon specs` (2.6), from
+  the specs themselves; a
   person changes the specs, never the index. It is where a person starts reading, and where
   `/egon:new` looks before it names a capability.
 - A spec says what the system does, for someone who does not read the code: no file names, no
@@ -196,7 +197,8 @@ it there. It binds no one.
     through them one capability or area at a time.
   - Its sources, in this order: the requirement documents the project already has (FRs
     written before egon, in any format, the later over the earlier), the ADRs and the docs,
-    then the code and its tests, which say what is built.
+    then the code and its tests, which say what is built. Where the earlier requirements are,
+    it asks the person each time; no setting keeps it (Boris, 2026-12-08).
   - It writes only what the code does today. A requirement nothing builds yet is no spec; it
     names it to the person as a candidate for an FR.
   - Where the sources disagree (an old FR says one thing, the code does another, a later FR
@@ -205,6 +207,19 @@ it there. It binds no one.
   - Each capability or area is a pull request a person merges, never egon (as with
     `egon ready`). A project with a hundred FRs gets several small pull requests, so that
     someone can still review them.
+  - **`egon specs <capability or area>`** opens it (Boris, 2026-12-08): the specs below that
+    folder that differ from the base, checked as the core reads specs, and the index. It removes
+    no spec, and refuses a spec whose version in the checkout's commit is not the base's (an FR
+    may have changed it since). It names the FRs on the base whose lines `Spec:` would no longer
+    fit the new specs, without refusing: the person decides which goes first, and an FR that
+    comes second catches up or stops with condition 2 (2.5). The specs stay in the checkout
+    until the pull request is merged; then egon puts back the committed version, so that
+    `git pull` brings the merged one, as it removes a draft `egon ready` moved (ADR-003 §2.3).
+    Git refuses to overwrite a local change, even one equal to what it brings. Run again while
+    the pull request is open, it brings it up to date on its own branch, never with a force
+    push: the base merged in, the later changes of the checkout, the index written anew. Two
+    pull requests that change the index, of specs or of FRs, conflict there once the first is
+    merged, and the index is the core's to write; a conflict in a spec is the person's.
   - It writes nothing but specs: no FR, no code.
   - It recommends the person's strongest model at the start, since every later FR is written
     against the specs; the person's session decides.
@@ -268,7 +283,7 @@ nothing forbids reading them.
 
 - ADR-003: `docs/specs/` in the storage table, `paths.specs` in the profile; the FR's sections
   with `## Requirements` instead of acceptance and test requirements and with `## Approach`;
-  the template; `egon validate` for both forms; a template for a spec.
+  the template; `egon validate` for both forms; a template for a spec (`templates/spec.md`).
 - ADR-004: tests first from the scenarios; the evidence per requirement and scenario as
   egon's rule; `finalize` applies the requirements to the specs; the review checks the
   approach; the build session's plan in the PR description.
@@ -279,4 +294,4 @@ nothing forbids reading them.
   first, writes the scenarios as tests and keeps to the approach; `review` checks both; `setup`
   offers `/egon:specs`; `specs` is new.
 - Core: `validate`, `finalize`, the scope check of specs, `doctor` for specs the core cannot
-  read.
+  read and for specs not complete yet, `egon specs`.

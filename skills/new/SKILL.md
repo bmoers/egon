@@ -33,12 +33,15 @@ undoes or duplicates the work around it.
   ADR is not settled by an FR: say so; either the FR keeps to the ADR, or a person changes the
   ADR first.
 - **What the system does today:** with `paths.specs` on, the index `<paths.specs>/README.md`
-  and in full the specs of the capabilities the idea touches.
+  and in full the specs of the capabilities the idea touches. They come first (ADR-011 §2.9): a
+  complete spec, one without a line "Started by FR …", stands for the FRs in `done/` that built
+  its capability; it is shorter and holds nothing a later FR replaced.
 - **What was built and what is planned:** the title and goal of every FR in the features
   folders, `done/` included (`${CLAUDE_PLUGIN_ROOT}/bin/egon next` lists what can be taken),
   and in full those that share `touches`, the area or a dependency with the idea, or that the
-  person names: what the done ones built and why, what `ready/`, `draft/` and `blocked/` plan,
-  and where the idea overlaps with one of them, depends on one or would undo one.
+  person names: what `ready/`, `draft/` and `blocked/` plan, and where the idea overlaps with
+  one of them, depends on one or would undo one. A done FR in full where no complete spec covers
+  what it built, or where its why matters.
 - Look facts up in the repository yourself instead of asking: which folders and files the change
   will touch, what exists today, which commands check it. Ask the person only what is theirs to
   decide.
