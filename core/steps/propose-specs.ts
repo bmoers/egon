@@ -13,8 +13,8 @@
 // (never a force push), the later changes of this checkout, and the index written anew. Another
 // pull request of specs, or an FR, that changed the index meanwhile leaves a conflict there,
 // which only the core's own file has; a conflict in a spec is the person's to settle.
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Ctx } from '../context.ts';
 import { proposedOn, rememberProposedSpec, settleMovedDrafts } from '../drafts.ts';
 import { Failure, Refused, UsageError } from '../errors.ts';
@@ -25,6 +25,7 @@ import { fetchOrigin, readAtRef, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
 import { capabilityOf, INDEX_FILE, parseSpec, renderIndex } from '../specs.ts';
 import { buildFrSet, loadFrFiles, loadTree } from '../store.ts';
+import { stageExact } from './files.ts';
 import { createPull, openPull, propose } from './propose.ts';
 
 const KEEPER = '.gitkeep';
@@ -206,20 +207,19 @@ async function bringUpToDate(
         );
       }
     }
-    for (const f of p.files) {
-      mkdirSync(dirname(join(tree, f.path)), { recursive: true });
-      writeFileSync(join(tree, f.path), f.bytes);
-      await ctx.git.out(['add', '--', f.path], { cwd: tree });
-    }
-    // The index from the specs the result holds, as finalize writes it.
-    const listed = (await ctx.git.out(['ls-files', '-z', '--', p.specs], { cwd: tree })).split('\0').filter(Boolean);
+    // Through git's index and its blobs, never through the file system: a link the base holds
+    // at a spec, at the index or above them would carry a read or a write outside the worktree.
+    for (const f of p.files) await stageExact(ctx, tree, f.path, f.bytes);
+    // The index from the specs the result holds, as finalize writes it: their blobs, as
+    // loadTree reads them.
+    const listed = (await ctx.git.out(['ls-files', '--stage', '-z', '--', p.specs], { cwd: tree })).split('\0').filter(Boolean);
     const all = new Map<string, string>();
-    for (const path of listed) {
-      const capability = capabilityOf(p.specs, path);
-      if (capability !== undefined) all.set(capability, readFileSync(join(tree, path), 'utf8'));
+    for (const entry of listed) {
+      const m = /^[0-7]+ ([0-9a-f]+) 0\t(.+)$/s.exec(entry);
+      const capability = m ? capabilityOf(p.specs, m[2] ?? '') : undefined;
+      if (m && capability !== undefined) all.set(capability, (await ctx.git.bytes(['cat-file', 'blob', m[1] ?? ''], { cwd: tree })).toString('utf8'));
     }
-    writeFileSync(join(tree, index), renderIndex(all));
-    await ctx.git.out(['add', '--', index], { cwd: tree });
+    await stageExact(ctx, tree, index, Buffer.from(renderIndex(all)));
     const merging = (await ctx.git.run(['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'], { cwd: tree })).code === 0;
     const staged = (await ctx.git.run(['diff', '--cached', '--quiet'], { cwd: tree })).code !== 0;
     if (merging) await ctx.git.out(['commit', '--quiet', '--no-verify', '--no-edit'], { cwd: tree });

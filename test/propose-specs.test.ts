@@ -3,7 +3,7 @@
 // merged, and egon then puts back the committed version, so that git pull brings the merged one.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { movedDraftState, readMovedDrafts, settleMovedDrafts } from '../core/drafts.ts';
 import { Refused, UsageError } from '../core/errors.ts';
@@ -287,4 +287,44 @@ test('a proposed spec whose branch is gone from origin, the base without it as p
   assert.deepEqual(state.gone.map((d) => [d.path, d.branch]), [[BILLING, 'docs/specs-billing']]);
   assert.deepEqual(await settleMovedDrafts(w.ctx, w.r, w.profile), []);
   assert.equal(w.read(BILLING), billing);
+});
+
+test('links the base holds at the index or a spec carry no read or write outside the worktree', async (t) => {
+  const w = await world(t);
+  // Files of the person outside the checkout, and a clone that commits links to them on main.
+  const secret = join(w.repo.root, 'secret.md');
+  writeFileSync(secret, specText('Secret', 'SECRET-PURPOSE of the person.'));
+  const precious = join(w.repo.root, 'precious.txt');
+  writeFileSync(precious, 'keep me\n');
+  const other = join(w.repo.root, 'other');
+  await w.repo.git.out(['clone', '--quiet', w.repo.origin, other], { cwd: w.repo.root });
+  const linkOnMain = async (links: Record<string, string>) => {
+    await w.repo.git.out(['pull', '--quiet', 'origin', 'main'], { cwd: other });
+    for (const [path, target] of Object.entries(links)) {
+      rmSync(join(other, path), { force: true });
+      mkdirSync(dirname(join(other, path)), { recursive: true });
+      symlinkSync(target, join(other, path));
+    }
+    await w.repo.git.out(['add', '-A'], { cwd: other });
+    await w.repo.git.out(['commit', '--quiet', '-m', 'chore: links'], { cwd: other });
+    await w.repo.git.out(['push', '--quiet', 'origin', 'HEAD:main'], { cwd: other });
+  };
+  await linkOnMain({ 'docs/specs/README.md': precious });
+  await w.repo.git.out(['pull', '--quiet', 'origin', 'main'], { cwd: w.repo.work });
+
+  // A new pull request: the index goes in as a file of its own.
+  w.local(USER_AUTH, specText('User auth', 'People sign in with their own account.'));
+  await proposeSpecs(w.ctx, w.r, w.profile, w.gh, 'identity');
+  assert.equal(readFileSync(precious, 'utf8'), 'keep me\n');
+  const branch = 'refs/heads/docs/specs-identity';
+  assert.match((await w.fake.git.out(['ls-tree', branch, 'docs/specs/README.md'], { cwd: w.repo.origin })), /^100644 blob /);
+
+  // Brought up to date over a base with more links: still nothing read or written outside.
+  await linkOnMain({ 'docs/specs/evil/spec.md': secret });
+  w.local(USER_AUTH, specText('User auth', 'People sign in with their own account, or a passkey.'));
+  await proposeSpecs(w.ctx, w.r, w.profile, w.gh, 'identity');
+  assert.equal(readFileSync(precious, 'utf8'), 'keep me\n');
+  const index = (await w.show(branch, 'docs/specs/README.md')).stdout;
+  assert.doesNotMatch(index, /SECRET-PURPOSE/);
+  assert.match(index, /\[evil\]\(evil\/spec\.md\): Its purpose is not written yet\./);
 });
