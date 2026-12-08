@@ -51,8 +51,8 @@ export const REVIEW_CLEAN = {
   clean: true,
   title: 'feat: a small feature',
   evidence: [
-    { requirement: 1, evidence: 'src/a.test.ts' },
-    { requirement: 2, evidence: 'this result' },
+    { requirement: '1', evidence: 'src/a.test.ts' },
+    { requirement: '2', evidence: 'this result' },
   ],
   tests: [
     { id: 'T1', where: 'src/a.test.ts' },

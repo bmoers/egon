@@ -51,9 +51,18 @@ know".
 1. **The decision:** what is true afterwards, and for whom (Goal); why now, and which part of
    the project's goal it serves (Context); with `areas`, in which area.
 2. **The boundary:** what belongs in (Scope), what explicitly not and where it goes instead (Out
-   of scope); what exists already that the FR builds on, the FRs and ADRs among it.
-3. **The measure:** acceptance requirements, numbered, each one decidable from the result alone;
-   test requirements T1..Tn, which the build session writes first; affected contracts, if any.
+   of scope); what exists already that the FR builds on, the FRs and ADRs among it. Then the
+   approach, if one matters: the way the FR is meant to be built and what it rules out, with
+   why (`## Approach`). It binds the build session, so ask only for what the person really
+   wants decided; without one, the build session chooses. A decision beyond this FR belongs in
+   an ADR, not here.
+3. **The measure:** the requirements `R1`..`Rn`, each a name and a statement about the result
+   that someone who was not here can decide true or false; under each its scenarios `R1.1`, …,
+   one case each, with a WHEN and a THEN line. Every scenario is a test the build session writes
+   first, so it must be one a command can run. A requirement no command can test (the wording
+   of a page, a manual step) has no scenarios and says how the review decides it. At least one
+   scenario in the FR. Then affected contracts, if any. That the pull request maps every
+   requirement to its evidence is egon's rule: it is no requirement of the FR.
 4. **The frame:** `touches` (checked against the repository), `depends_on`,
    `new_dependencies`; stop conditions beyond the general ones, where the build session must ask
    instead of guessing; the owner checklist, what a person does by hand before or after the
@@ -77,7 +86,7 @@ A later round may move an earlier answer: say so and settle it again.
 - A vague answer ("fast", "clean", "robust"): ask for the result one could observe.
 - An idea that serves no part of the project's goal, or goes against an ADR or against what a
   done FR built: say so before any requirement is written.
-- Scope that drifts from the goal, or an FR that keeps growing (more than about eight acceptance
+- Scope that drifts from the goal, or an FR that keeps growing (more than about eight
   requirements, `touches` far apart, every answer adding something): propose several FRs with
   `depends_on`, the smallest first. An FR has to fit egon's fix rounds.
 - Agreement without thought is the failure: when the person agrees to everything, ask which of

@@ -1,6 +1,7 @@
 # ADR-011: Specs: what the system does today
 
-**Status:** Proposed (Boris, 2026-12-08)\
+**Status:** Accepted (Boris, 2026-12-08); built in steps: §2.2 without the line `Spec:`, §2.3,
+§2.4 and §2.7 first\
 **Date:** 2026-12-08\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\

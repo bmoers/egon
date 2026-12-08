@@ -5,7 +5,7 @@ import { UsageError } from './errors.ts';
 
 export const GENERAL_STOPS: Readonly<Record<string, string>> = {
   '1': 'the FR is ambiguous, and a question does not resolve it',
-  '2': 'a test or acceptance requirement of the FR would have to change',
+  '2': 'a requirement or scenario of the FR would have to change (a test or acceptance requirement in the earlier form)',
   '3': 'a contract or decision of the project would have to change, and the FR does not name it in touches',
   '4': 'a dependency, binary, action, secret or permission would be needed that new_dependencies does not name',
   '5': "a dependency has a licence outside the project's allowed list",

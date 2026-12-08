@@ -550,6 +550,9 @@ test('pick: with two to take, the pick session chooses; its reason goes into the
   assert.deepEqual(w.sessions.map((s) => s.kind), ['pick', 'build', 'review', 'build', 'review']);
   assert.match(w.fake.prs[0]?.body ?? '', /Feature request 0002[\s\S]*## Why this FR\n\nIt unblocks the most\./);
   assert.match(w.fake.prs[1]?.body ?? '', /Feature request 0001[\s\S]*It was the only FR that could be taken\./);
+  // What the build session said it built goes into the PR (ADR-011 §2.4).
+  assert.match(w.fake.prs[0]?.body ?? '', /## How it was built\n\n\*\*Build\*\*\n\n0002\n/);
+  assert.deepEqual(readFrState(w.r, '0002')?.built, [{ round: 0, summary: '0002' }]);
   // The pick session counts for the FR it chose, in the run state and in the PR.
   assert.deepEqual(readFrState(w.r, '0002')?.sessions.map((s) => s.kind), ['pick', 'build', 'review']);
   assert.match(w.fake.prs[0]?.body ?? '', /## Sessions\n\n\| Session \| Round \| Seconds \| Input \| Cache read \| Cache write \| Output \| USD  \|\n[\s\S]*\| pick    \| 0     \|/);

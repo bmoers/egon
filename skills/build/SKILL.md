@@ -26,12 +26,16 @@ and the merge. The FR is the only measure of what to build.
 
 ## Rules
 
-- **Tests first.** Write the tests of `## Test requirements`, every `Tn` with its input and
-  expectation, and commit them alone with type `test`, for example
-  `test(slug): cover T1 to T4`. Run them once before you write any code: a `Tn` that is
+- **Tests first.** Every scenario of `## Requirements` is a test: `R1.1`, `R1.2`, … with its
+  WHEN and THEN. Write them and commit them alone with type `test`, for example
+  `test(slug): cover R1.1 to R3.2`. Run them once before you write any code: a scenario that is
   already green says the FR or the test is off; name it in your summary. Then the code, in
   commits of its own. In a fix round the tests commit exists already: a further test goes
-  into a new commit.
+  into a new commit. An FR in the earlier form has `## Acceptance requirements` and
+  `## Test requirements` instead: there every `Tn` is such a test.
+- **The approach binds.** Where the FR has `## Approach`, build it that way; the review checks
+  the diff against it. If it cannot work, that is a question, or stop 2 when only another
+  approach would do.
 - **Iterate freely, count only verify.** To iterate you may run single tests or the test
   runner directly. What counts is `${CLAUDE_PLUGIN_ROOT}/bin/egon exec verify` (and
   `exec setup` when dependencies are missing): only there do environment and time limit
@@ -89,7 +93,8 @@ again: keep the fix where the problem is.
 - `egon exec verify` is green on your last commit.
 - `${CLAUDE_PLUGIN_ROOT}/bin/egon scope $ARGUMENTS` reports nothing outside `touches`.
 - The working tree is clean: everything is committed.
-- Every `Tn` has its test, and every acceptance requirement is met by the code.
+- Every scenario (every `Tn` in the earlier form) has its test, and every requirement (every
+  acceptance requirement) is met.
 
 A red check is yours to fix. Stop or ask only for what you cannot fix within the FR.
 
@@ -97,19 +102,22 @@ A red check is yours to fix. Stop or ask only for what you cannot fix within the
 
 End with the final status (structured output), one of:
 
-- **`done`**, with `summary`: what you built, in a few lines, and every `Tn` that was green
-  before the code.
+- **`done`**, with `summary`: how you built it, in a few lines a reviewer reads in the pull
+  request: the parts in the order you built them, and why where it was not obvious; in a fix
+  round, what you changed and why. Name every scenario (every `Tn`) that was green before the
+  code.
 - **`question`**, with `question.text`, `question.context` (where in the FR, what depends on
   it) and `question.options` (the choices you see, may be empty). Only when the FR leaves
   open something only the owner can decide and you cannot continue without it; ask before you
   write what depends on it. Never ask what the FR, the code or the project already answer.
   The core sends the question to the owner and resumes you with the answer. An answer
-  clarifies the FR; if it would change a test or acceptance requirement, report stop 2.
+  clarifies the FR; if it would change a requirement or a scenario, report stop 2.
 - **`stop`**, with `stop.condition`, `stop.evidence` (quote the FR, the code, the output) and
   `stop.needed` (what a person has to do or decide). The conditions:
   1. The FR is ambiguous, and a question does not resolve it.
-  2. A test or acceptance requirement of the FR would have to change, even if an answer
-     suggests it.
+  2. A requirement or scenario of the FR (a test or acceptance requirement in the earlier
+     form) would have to change, or its approach would not work, even if an answer suggests
+     it.
   3. A contract or decision of the project would have to change, and `touches` does not name
      it.
   4. A dependency, binary, action, secret or permission would be needed that

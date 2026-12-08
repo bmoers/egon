@@ -32,41 +32,45 @@ with a denied part is denied whole; the other parts are not forbidden.
 
 ## What you judge: full review
 
-1. **Acceptance:** every acceptance requirement 1..N has evidence: a test or a place in the
-   code. When a requirement concerns the pull request itself, your result is the evidence.
-   `## Implementation notes` are the builder's statements, not evidence.
-2. **Tests:** every `Tn` of `## Test requirements` exists as a test, with its input and
-   expectation; name where.
-3. **Weakening:** run `${CLAUDE_PLUGIN_ROOT}/bin/egon weakening $ARGUMENTS`. Judge every
+1. **Requirements:** every requirement `R1`..`Rn` of `## Requirements` has evidence: its
+   tests, a place in the code, or for one without scenarios what its text says the review
+   decides it by. When a requirement concerns the pull request itself, your result is the
+   evidence. `## Implementation notes` are the builder's statements, not evidence. In an FR of
+   the earlier form, the acceptance requirements `1`..`N` take their place.
+2. **Tests:** every scenario `R1.1`, `R1.2`, … exists as a test with its WHEN and THEN (every
+   `Tn` of `## Test requirements` in the earlier form); name where.
+3. **Approach:** where the FR has `## Approach`, the change keeps to it. A deviation is a
+   finding with level `fix`; an approach that cannot work is stop 2.
+4. **Weakening:** run `${CLAUDE_PLUGIN_ROOT}/bin/egon weakening $ARGUMENTS`. Judge every
    hit: justified (say why) or not.
-4. **Dependencies:** nothing new beyond `new_dependencies`.
-5. **Code review:** run `/code-review <level> <target>` with the level and the target exactly
+5. **Dependencies:** nothing new beyond `new_dependencies`.
+6. **Code review:** run `/code-review <level> <target>` with the level and the target exactly
    as the brief names them: the target is the range, never the branch, so the review sees
    exactly this FR's change. Always name the level. Never add `--fix`, `--comment` or
    `--max-findings`, and never use another level.
-6. **Security review:** run `/security-review` on the same range, whatever the size of the
+7. **Security review:** run `/security-review` on the same range, whatever the size of the
    change, unless the brief says it is skipped because the change is documentation only. Then
    look through the diff yourself for a secret (stop 8) and for active content: raw HTML,
    scripts, embeds or links that load something from elsewhere.
-7. **Triage against the FR.** Before a finding counts, check it against the FR. When the FR
+8. **Triage against the FR.** Before a finding counts, check it against the FR. When the FR
    asks for exactly that (a fixture, a negative test, a synthetic key), it is not a finding:
    put it under `triaged` with the place in the FR and why. Whatever the FR does not ask for
    explicitly stays a finding. A real secret always stays: report stop 8.
-8. **Conflicts with the base:** when the brief has `## Conflict with origin/<base> resolved`,
+9. **Conflicts with the base:** when the brief has `## Conflict with origin/<base> resolved`,
    read the base commits it names (`git show <sha>`) and check that their intent is kept in
    the files that had conflicts. A change of the base the resolution dropped or undid is a
    finding with level `fix`.
-9. **Level** every remaining finding:
-   - `fix` when it can be fixed within the FR and is more than form: a bug, missing evidence
-     or a missing test, a rule of the project broken in substance. A fix round follows.
-   - `polish` when it is form only, even where a rule of the project asks for it: whitespace,
-     the alignment of a table, a typo, wording that keeps the meaning. It never sends the FR
-     back on its own; the builder fixes it along when a fix round comes anyway, otherwise it
-     goes to the pull request.
-   - `note` for a hint in the pull request.
+10. **Level** every remaining finding:
+    - `fix` when it can be fixed within the FR and is more than form: a bug, missing evidence
+      or a missing test, a rule of the project broken in substance. A fix round follows.
+    - `polish` when it is form only, even where a rule of the project asks for it: whitespace,
+      the alignment of a table, a typo, wording that keeps the meaning. It never sends the FR
+      back on its own; the builder fixes it along when a fix round comes anyway, otherwise it
+      goes to the pull request.
+    - `note` for a hint in the pull request.
 
-   What cannot be fixed within the FR is no level: report the stop condition it meets.
-   Counting fix rounds is the core's (stop 7).
+    What cannot be fixed within the FR is no level: report the stop condition it meets.
+    Counting fix rounds is the core's (stop 7).
 
 ## What you judge: follow-up
 
@@ -80,13 +84,14 @@ for a follow-up instead of a full review. You run neither `/code-review` nor
 2. **The fix itself:** judge the diff of the fix and the files it changed, read in full, as a
    careful reviewer would: bugs, broken rules of the project, and security problems (a
    secret is stop 8). What the fix broke elsewhere in those files counts too.
-3. **Acceptance and tests:** renew the evidence of every requirement and every `Tn` that lies
-   in a file the fix changed. Take over the rest from the last review as it is. Your result
-   holds them all, as in a full review.
+3. **Requirements and tests:** renew the evidence of every requirement and every scenario
+   (every `Tn`) that lies in a file the fix changed, and check the fix keeps to the approach.
+   Take over the rest from the last review as it is. Your result holds them all, as in a full
+   review.
 4. **Weakening:** run `${CLAUDE_PLUGIN_ROOT}/bin/egon weakening $ARGUMENTS` and judge every
    hit; the last review's judgment of a hit whose line did not change may be taken over.
 5. **Dependencies:** nothing new beyond `new_dependencies`.
-6. **Triage and level** as in a full review (7 and 9). Take over the last review's `note`
+6. **Triage and level** as in a full review (8 and 10). Take over the last review's `note`
    and `polish` findings and its triage that still hold, so the pull request shows them.
 
 The core has already checked scope, commit messages and `verify`; repeat none of it, but
@@ -111,18 +116,20 @@ End with the final status (structured output), one of:
   - `clean`: true when no finding has level `fix` and every weakening hit is justified
     (`polish` and `note` findings do not count);
   - `title`;
-  - `evidence`: each requirement number with its evidence (all of them when clean);
-  - `tests`: each `Tn` with where its test is (all of them when clean);
-  - `findings`: level, source (`code-review`, `security-review`, `acceptance`, `tests`,
-    `weakening`, `dependencies`, …), where, text;
+  - `evidence`: each requirement with its evidence, by its id: `R1`, `R2`, … (`1`, `2`, … in
+    the earlier form); all of them when clean;
+  - `tests`: each scenario with where its test is, by its id: `R1.1`, … (`T1`, … in the
+    earlier form); all of them when clean;
+  - `findings`: level, source (`code-review`, `security-review`, `requirements`, `tests`,
+    `approach`, `weakening`, `dependencies`, …), where, text;
   - `triaged`: finding, `fr_reference`, reason;
   - `weakening`: every hit with `justified` and the reason.
 
   Texts for people are in the profile's `language`.
 - **`stop`**, with `stop.condition`, `stop.evidence` and `stop.needed`, when a stop condition
-  holds: 2 (a test or acceptance requirement would have to change), 3 (a contract changes
-  that `touches` does not name), 4 (something new beyond `new_dependencies`), 5 (a licence
-  outside the allowed list), 8 (a secret in the diff the FR does not ask for, or a security
-  finding that survives the triage and cannot be fixed within the FR), 10 (an unconfirmed UI
-  element), `fr-<n>`.
+  holds: 2 (a requirement or scenario would have to change, or the approach cannot work), 3 (a
+  contract changes that `touches` does not name), 4 (something new beyond `new_dependencies`), 5
+  (a licence outside the allowed list), 8 (a secret in the diff the FR does not ask for, or a
+  security finding that survives the triage and cannot be fixed within the FR), 10 (an
+  unconfirmed UI element), `fr-<n>`.
 - **`question`**, only when judging needs a decision of the owner that the FR leaves open.

@@ -60,6 +60,63 @@ None beyond the general ones.
 None.
 `;
 
+/** A valid body in the form of ADR-011 §2.2: requirements with scenarios, and an approach. */
+export const REQUIREMENTS_BODY = `# Title line
+
+## Goal
+
+Do the thing.
+
+## Context
+
+Why.
+
+## Scope
+
+What.
+
+## Out of scope
+
+Nothing else.
+
+## Approach
+
+A plain function; no new module.
+
+## Requirements
+
+### R1: Slug from a title
+
+The slug of a title is its words in lower case, joined by hyphens.
+
+#### R1.1: Two words
+
+- **WHEN** the title is "Hello World"
+- **THEN** the slug is "hello-world"
+
+#### R1.2: Empty title
+
+- **WHEN** the title is empty
+- **THEN** the slug is empty
+- **AND** nothing is thrown
+
+### R2: The README names it
+
+The README says how a slug is made. The review decides it from the README.
+
+\`\`\`
+### R9: not a requirement, inside a fence
+\`\`\`
+
+## Stop conditions
+
+None beyond the general ones.
+
+## Owner checklist
+
+None.
+`;
+
 export function frText(options: FrOptions = {}): string {
   const id = options.id ?? '0001';
   const frontmatter =

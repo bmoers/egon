@@ -38,6 +38,11 @@ export interface BuildDone {
  * a level (Boris, 01.12.2026).
  */
 export const FINDING_LEVELS = ['fix', 'polish', 'note'] as const;
+
+/** A requirement of the FR: `R1` (ADR-011 §2.2), or `1` in the earlier form. */
+export const REQUIREMENT_ID = /^R?[1-9][0-9]*$/;
+/** A test the FR asks for: its scenario `R1.1`, or `T1` in the earlier form. */
+export const TEST_ID = /^(?:R[1-9][0-9]*\.[1-9][0-9]*|T[1-9][0-9]*)$/;
 export type FindingLevel = (typeof FINDING_LEVELS)[number];
 
 export interface Finding {
@@ -53,9 +58,9 @@ export interface ReviewDone {
   readonly clean: boolean;
   /** The PR title, Conventional Commits; the core checks its form. */
   readonly title: string;
-  /** Each acceptance requirement (1..N) and its evidence. */
-  readonly evidence: readonly { readonly requirement: number; readonly evidence: string }[];
-  /** Each test requirement (T1..Tn) and where its test is. */
+  /** Each requirement (R1..Rn; 1..N in the earlier form) and its evidence. */
+  readonly evidence: readonly { readonly requirement: string; readonly evidence: string }[];
+  /** Each scenario (R1.1..; T1..Tn in the earlier form) and where its test is. */
   readonly tests: readonly { readonly id: string; readonly where: string }[];
   readonly findings: readonly Finding[];
   /** Findings the FR asks for, so not findings (ADR-004 §2.6): what, where in the FR, why. */
@@ -99,7 +104,7 @@ const DONE_PROPERTIES: Record<SessionKind, Record<string, object>> = {
       type: 'array',
       items: {
         type: 'object',
-        properties: { requirement: { type: 'integer', minimum: 1 }, evidence: text },
+        properties: { requirement: { type: 'string', pattern: REQUIREMENT_ID.source }, evidence: text },
         required: ['requirement', 'evidence'],
         additionalProperties: false,
       },
@@ -108,7 +113,7 @@ const DONE_PROPERTIES: Record<SessionKind, Record<string, object>> = {
       type: 'array',
       items: {
         type: 'object',
-        properties: { id: { type: 'string', pattern: '^T[1-9][0-9]*$' }, where: text },
+        properties: { id: { type: 'string', pattern: TEST_ID.source }, where: text },
         required: ['id', 'where'],
         additionalProperties: false,
       },
@@ -162,10 +167,10 @@ export function statusSchema(kind: SessionKind): object {
 
 /** What the core knows about the FR to check a review against. */
 export interface ReviewExpectation {
-  /** Number of acceptance requirements. */
-  readonly acceptance: number;
-  /** Number of test requirements. */
-  readonly tests: number;
+  /** The requirements, R1..Rn (1..N in the earlier form). */
+  readonly requirements: readonly string[];
+  /** The scenarios, R1.1.. (T1..Tn in the earlier form). */
+  readonly tests: readonly string[];
 }
 
 type Obj = Record<string, unknown>;
@@ -244,14 +249,14 @@ function readDone(kind: SessionKind, v: Obj, expect: ReviewExpectation | undefin
   };
   if (typeof v['clean'] !== 'boolean') problems.push('review: clean must be true or false');
   if (!nonEmpty(v['title'])) problems.push('review: title is missing');
-  const evidence = list('evidence').map((e) => ({ requirement: e['requirement'] as number, evidence: e['evidence'] as string }));
+  const evidence = list('evidence').map((e) => ({ requirement: e['requirement'] as string, evidence: e['evidence'] as string }));
   const tests = list('tests').map((t) => ({ id: t['id'] as string, where: t['where'] as string }));
   const findings = list('findings').map((f) => ({ level: f['level'] as FindingLevel, source: f['source'] as string, where: f['where'] as string, text: f['text'] as string }));
   const triaged = list('triaged').map((t) => ({ finding: t['finding'] as string, frReference: t['fr_reference'] as string, reason: t['reason'] as string }));
   const weakening = list('weakening').map((w) => ({ hit: w['hit'] as string, justified: w['justified'] as boolean, reason: w['reason'] as string }));
 
-  if (evidence.some((e) => !Number.isInteger(e.requirement) || e.requirement < 1 || !nonEmpty(e.evidence))) problems.push('review: every evidence names a requirement number and its evidence');
-  if (tests.some((t) => typeof t.id !== 'string' || !/^T[1-9][0-9]*$/.test(t.id) || !nonEmpty(t.where))) problems.push('review: every test names Tn and where it is');
+  if (evidence.some((e) => typeof e.requirement !== 'string' || !REQUIREMENT_ID.test(e.requirement) || !nonEmpty(e.evidence))) problems.push('review: every evidence names a requirement (R1, or 1 in the earlier form) and its evidence');
+  if (tests.some((t) => typeof t.id !== 'string' || !TEST_ID.test(t.id) || !nonEmpty(t.where))) problems.push('review: every test names its scenario (R1.1, or T1 in the earlier form) and where it is');
   // The schema allows no other level; one that comes anyway is a broken status: Failed.
   if (findings.some((f) => !(FINDING_LEVELS as readonly string[]).includes(f.level) || !nonEmpty(f.text) || !nonEmpty(f.where) || !nonEmpty(f.source))) {
     problems.push(`review: every finding has a level (${FINDING_LEVELS.join(', ')}), source, where and text`);
@@ -265,8 +270,8 @@ function readDone(kind: SessionKind, v: Obj, expect: ReviewExpectation | undefin
   if (!clean && open === 0) problems.push('review: not clean, yet no finding needs a fix');
   if (clean && expect) {
     const missing = [
-      ...Array.from({ length: expect.acceptance }, (_, i) => i + 1).filter((n) => !evidence.some((e) => e.requirement === n)).map((n) => `requirement ${n}`),
-      ...Array.from({ length: expect.tests }, (_, i) => `T${i + 1}`).filter((id) => !tests.some((t) => t.id === id)),
+      ...expect.requirements.filter((id) => !evidence.some((e) => e.requirement === id)).map((id) => `requirement ${id}`),
+      ...expect.tests.filter((id) => !tests.some((t) => t.id === id)),
     ];
     if (missing.length > 0) problems.push(`review: clean, yet without evidence for ${missing.join(', ')}`);
   }

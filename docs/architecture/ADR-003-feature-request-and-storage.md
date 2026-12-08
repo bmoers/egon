@@ -168,7 +168,8 @@ owner's call. It takes no run lock, so FRs can be added while a run watches.
 The text is in the language set by `language`; **headings and keys stay English**, whatever
 the language, because the core reads them. egon also writes notes, blocking reasons, PR titles
 and descriptions in `language`. The PR description gives the reason for choosing the FR and
-maps every acceptance requirement to its evidence.
+maps every requirement to its evidence; that is egon's rule, no requirement of the FR
+(ADR-011 §2.2).
 
 Front matter (read with `yaml`, IDs as strings):
 
@@ -209,9 +210,15 @@ Sections, in this order, headings verbatim:
 2. `## Context`
 3. `## Scope`
 4. `## Out of scope`
-5. `## Acceptance requirements`: numbered 1..N, each one testable. The last one requires the
-   PR description to map every requirement to its evidence.
-6. `## Test requirements`: `T1`..`Tn`, with input and expected result, edge cases included.
+5. `## Approach` (optional): the approach the FR was written for and what it rules out, with
+   why. It binds the build session, and the review checks the diff against it (ADR-011 §2.3).
+6. `## Requirements`: `### R1: <name>` .. `### Rn: <name>`, each a statement decidable from
+   the result alone, with its scenarios `#### R1.1: <name>` .., each with a WHEN and a THEN
+   line. Every scenario is a test the build session writes first; a requirement no command can
+   test has no scenarios and says how the review decides it; the FR has at least one scenario
+   (ADR-011 §2.2). An FR of the earlier form has instead `## Acceptance requirements`, numbered
+   1..N, and `## Test requirements`, `T1`..`Tn` with input and expected result; it stays valid
+   (ADR-011 §2.7), never both forms in one FR.
 7. `## Affected contracts` (optional)
 8. `## Stop conditions`: in addition to the general ones (ADR-005).
 9. `## Owner checklist`: what a human must do by hand before or after the merge. The PR

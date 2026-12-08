@@ -149,7 +149,7 @@ test('before the start: a changed egon.local.md is Failed, changed agent config 
 });
 
 test('review: a session that moves HEAD or leaves changes is Failed', async (t) => {
-  const review = { status: 'done', clean: true, title: 'feat: x', evidence: [{ requirement: 1, evidence: 'e' }, { requirement: 2, evidence: 'e' }], tests: [{ id: 'T1', where: 'w' }, { id: 'T2', where: 'w' }], findings: [], triaged: [], weakening: [] };
+  const review = { status: 'done', clean: true, title: 'feat: x', evidence: [{ requirement: '1', evidence: 'e' }, { requirement: '2', evidence: 'e' }], tests: [{ id: 'T1', where: 'w' }, { id: 'T2', where: 'w' }], findings: [], triaged: [], weakening: [] };
   let move = true;
   const s = await setup(t, {
     answer: async (call) => {
@@ -161,7 +161,7 @@ test('review: a session that moves HEAD or leaves changes is Failed', async (t) 
   });
   const sha = await s.w.repo.git.out(['rev-parse', 'HEAD'], { cwd: s.w.worktree });
   updateFrState(s.w.r, '0001', (st) => ({ ...st, finalized: { sha, at: 'now' } }));
-  const req = { kind: 'review' as const, repo: s.w.r, profile: s.frc.profile, frc: s.frc, round: 0, brief: s.brief, expect: { acceptance: 2, tests: 2 }, launch: { kind: 'start' as const, sessionId: ID } };
+  const req = { kind: 'review' as const, repo: s.w.r, profile: s.frc.profile, frc: s.frc, round: 0, brief: s.brief, expect: { requirements: ['1', '2'], tests: ['T1', 'T2'] }, launch: { kind: 'start' as const, sessionId: ID } };
   const out = await runSession(s.ctx, s.start, req);
   assert.match(out.kind === 'failed' ? out.message : '', /left changes in the clone: +M README.md/);
   await s.w.repo.git.out(['checkout', '--', 'README.md'], { cwd: s.frc.work });

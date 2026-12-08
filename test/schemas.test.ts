@@ -7,8 +7,8 @@ const review = {
   clean: true,
   title: 'feat: slugify a text',
   evidence: [
-    { requirement: 1, evidence: 'test/slug.test.js T1' },
-    { requirement: 2, evidence: 'PR description' },
+    { requirement: '1', evidence: 'test/slug.test.js T1' },
+    { requirement: '2', evidence: 'PR description' },
   ],
   tests: [{ id: 'T1', where: 'test/slug.test.js:5' }],
   findings: [{ level: 'note', source: 'code-review', where: 'src/slug.js:3', text: 'could be shorter' }],
@@ -29,7 +29,7 @@ test('done: pick, build and a clean review that covers the FR', () => {
     status: { status: 'done', done: { id: '0003', reason: 'smallest first' } },
   });
   assert.equal(readStatus('build', { status: 'done', summary: 'slugify with tests' }).ok, true);
-  const r = readStatus('review', review, { acceptance: 2, tests: 1 });
+  const r = readStatus('review', review, { requirements: ['1', '2'], tests: ['T1'] });
   assert.ok(r.ok);
   if (r.ok && r.status.status === 'done') assert.equal(r.status.done.triaged[0]?.frReference, 'T2');
 });
@@ -53,7 +53,7 @@ test('question and stop: only with their status; stops 7, 9 and 11 are the core\
 });
 
 test('review: clean must match the findings, and a clean review covers every requirement and Tn', () => {
-  const problems = (value: unknown, expect = { acceptance: 2, tests: 1 }) => {
+  const problems = (value: unknown, expect: { requirements: string[]; tests: string[] } = { requirements: ['1', '2'], tests: ['T1'] }) => {
     const r = readStatus('review', value, expect);
     return r.ok ? '' : r.problems.join('\n');
   };
@@ -64,7 +64,7 @@ test('review: clean must match the findings, and a clean review covers every req
   // polish is form only: a clean review may carry it, and it alone never makes a review unclean.
   assert.equal(problems({ ...review, findings: [{ level: 'polish', source: 'code-review', where: 'README.md:3', text: 'a missing space in a table' }] }), '');
   assert.match(problems({ ...review, clean: false, findings: [{ level: 'polish', source: 'code-review', where: 'README.md:3', text: 'a missing space' }] }), /not clean, yet no finding/);
-  assert.match(problems(review, { acceptance: 3, tests: 2 }), /without evidence for requirement 3, T2/);
+  assert.match(problems(review, { requirements: ['1', '2', '3'], tests: ['T1', 'T2'] }), /without evidence for requirement 3, T2/);
   assert.match(problems({ ...review, title: '' }), /title is missing/);
   // A review with findings need not cover everything: the fix round comes first.
   assert.equal(problems({ ...review, clean: false, evidence: [], findings: [{ level: 'fix', source: 'security-review', where: 'x', text: 'y' }] }), '');

@@ -23,8 +23,9 @@ know it is done.
 1. **Discuss.** `/egon:new` grills you on your idea, one question at a time. It reads the
    project's goal, its architecture decisions and earlier FRs first, so nothing gets planned in a
    vacuum.
-2. **Specify.** Out comes a standard FR in `draft/`: goal, scope, acceptance and test
-   requirements, stop conditions, and the model and effort to build it with.
+2. **Specify.** Out comes a standard FR in `draft/`: goal, scope, the requirements with the
+   scenarios that become its tests, an approach where one matters, stop conditions, and the
+   model and effort to build it with.
 3. **Release.** `/egon:ready` opens a pull request that moves the FR to `ready/`. Merge it, and
    egon picks it up: `ready/` is your steering wheel.
 4. **Build and review.** egon builds it test-first with exactly that model and effort, has a

@@ -196,6 +196,8 @@ export interface FrState {
   readonly reviewLevel?: 'low' | 'medium' | 'high';
   /** Why pick chose this FR, for the PR description. */
   readonly pick?: { readonly reason: string };
+  /** What each build session said it built, by round, for the PR description (ADR-011 §2.4). */
+  readonly built?: readonly { readonly round: number; readonly summary: string }[];
   readonly pr?: { readonly number: number; readonly url: string };
   readonly failure?: { readonly at: string; readonly message: string };
   readonly agentConfigBaseline?: AgentConfigBaseline;

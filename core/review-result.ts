@@ -3,7 +3,7 @@
 // PR description, the findings of the next fix round. Never from the PR.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { acceptanceItems, ownerChecklist, type Fr } from './fr.ts';
+import { evidenceItems, ownerChecklist, requirementsOf, SECTION, type Fr } from './fr.ts';
 import type { ReviewDone } from './schemas.ts';
 import { frStateDir, stateModes, updateFrState, writeAtomic, type FrState } from './state.ts';
 import type { Repo } from './repo.ts';
@@ -18,7 +18,9 @@ export function saveReview(repo: Repo, id: string, sha: string, review: ReviewDo
 }
 
 export function readReview(file: string): ReviewDone {
-  return (JSON.parse(readFileSync(file, 'utf8')) as { review: ReviewDone }).review;
+  const review = (JSON.parse(readFileSync(file, 'utf8')) as { review: ReviewDone }).review;
+  // Before ADR-011 a requirement was a number; a review saved then reads as its id.
+  return { ...review, evidence: review.evidence.map((e) => ({ ...e, requirement: String(e.requirement) })) };
 }
 
 /** The review result as a PR comment. */
@@ -40,14 +42,43 @@ export function reviewComment(review: ReviewDone, sha: string): string {
     lines.push('');
   }
   if (review.tests.length > 0) {
-    lines.push('### Test requirements', '', ...review.tests.map((t) => `- ${t.id}: ${t.where}`), '');
+    lines.push('### Tests', '', ...review.tests.map((t) => `- ${t.id}: ${t.where}`), '');
   }
   return lines.join('\n');
 }
 
-/** The PR description: why this FR, each acceptance requirement with its evidence, Q&A. */
+const oneLine = (text: string) => text.replace(/\n+/g, ' ');
+
+/**
+ * Each requirement with its evidence (ADR-011 §2.2): R1..Rn with where the test of each scenario
+ * is, or in the earlier form the acceptance requirements 1..N.
+ */
+function evidenceLines(fr: Fr, review: ReviewDone): string[] {
+  const evidence = new Map(review.evidence.map((e) => [String(e.requirement), e.evidence]));
+  const given = (id: string) => oneLine(evidence.get(id) ?? 'none given');
+  if (!fr.sections.some((s) => s.title === SECTION.requirements)) {
+    return ['## Acceptance requirements and evidence', '', ...evidenceItems(fr).map((a) => `${a.id}. ${a.text}\n   Evidence: ${given(a.id)}`), ''];
+  }
+  const where = new Map(review.tests.map((t) => [t.id, t.where]));
+  return [
+    '## Requirements and evidence',
+    '',
+    ...requirementsOf(fr).map((r) =>
+      [`- **${r.id}: ${r.name}**`, `  Evidence: ${given(r.id)}`, ...r.scenarios.map((s) => `  - ${s.id} ${s.name}: ${oneLine(where.get(s.id) ?? 'no test named')}`)].join('\n'),
+    ),
+    '',
+  ];
+}
+
+/** How the build sessions built it, round by round, in their own words (ADR-011 §2.4); binds no one. */
+function builtLines(state: FrState): string[] {
+  const built = state.built ?? [];
+  if (built.length === 0) return [];
+  return ['## How it was built', '', ...built.flatMap((b) => [b.round === 0 ? '**Build**' : `**Fix round ${b.round}**`, '', b.summary.trim(), ''])];
+}
+
+/** The PR description: why this FR, each requirement with its evidence, how it was built, Q&A. */
 export function prBody(fr: Fr, state: FrState, review: ReviewDone): string {
-  const evidence = new Map(review.evidence.map((e) => [e.requirement, e.evidence]));
   const lines = [
     `Feature request ${fr.meta.id}: ${fr.meta.title} (\`${fr.path}\`).`,
     '',
@@ -55,10 +86,8 @@ export function prBody(fr: Fr, state: FrState, review: ReviewDone): string {
     '',
     state.pick?.reason ?? 'It was the only FR that could be taken.',
     '',
-    '## Acceptance requirements and evidence',
-    '',
-    ...acceptanceItems(fr).map((a) => `${a.n}. ${a.text}\n   Evidence: ${(evidence.get(a.n) ?? 'none given').replace(/\n+/g, ' ')}`),
-    '',
+    ...evidenceLines(fr, review),
+    ...builtLines(state),
   ];
   const answered = state.questions.filter((q) => q.answer);
   if (answered.length > 0) {

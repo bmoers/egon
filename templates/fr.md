@@ -29,15 +29,24 @@ picture.>
 
 - <What does not belong in, and where it goes instead (a later FR, a person's task).>
 
-## Acceptance requirements
+## Approach
 
-1. <A statement about the result that someone who was not in the conversation can decide true
-   or false from the FR and the result alone.>
-2. The PR description maps every requirement to its evidence.
+<Optional: delete the section when there is nothing to say. The approach this FR was written
+for, and what it rules out with why. It binds: the build session keeps to it, and the review
+checks the diff against it. A decision beyond this FR is an ADR, not an approach.>
 
-## Test requirements
+## Requirements
 
-- T1: <the input and the expected result; the build session writes these tests first.>
+### R1: <a name for one behaviour, unique in this FR>
+
+<A statement about the result that someone who was not in the conversation can decide true or
+false from the FR and the result alone. A requirement no command can test has no scenarios and
+says here how the review decides it.>
+
+#### R1.1: <a name for one case>
+
+- **WHEN** <the situation or the input>
+- **THEN** <the result one can observe; the build session writes this test first>
 
 ## Stop conditions
 

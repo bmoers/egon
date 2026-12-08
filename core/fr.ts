@@ -36,6 +36,8 @@ export const SECTION = {
   context: 'Context',
   scope: 'Scope',
   outOfScope: 'Out of scope',
+  approach: 'Approach',
+  requirements: 'Requirements',
   acceptance: 'Acceptance requirements',
   tests: 'Test requirements',
   contracts: 'Affected contracts',
@@ -48,13 +50,15 @@ export const SECTION = {
 
 /** All sections in their required order. */
 const ORDER: readonly string[] = Object.values(SECTION);
+/**
+ * Required in every FR. Its measure is `## Requirements` (ADR-011 §2.2), or in the earlier form
+ * `## Acceptance requirements` and `## Test requirements`, which stay valid (ADR-011 §2.7).
+ */
 const REQUIRED: readonly string[] = [
   SECTION.goal,
   SECTION.context,
   SECTION.scope,
   SECTION.outOfScope,
-  SECTION.acceptance,
-  SECTION.tests,
   SECTION.stopConditions,
   SECTION.ownerChecklist,
 ];
@@ -178,6 +182,134 @@ function checkSectionOrder(sections: readonly Section[], source: string, problem
   for (const title of REQUIRED) {
     if (!seen.has(title)) problems.push(`${source}: section '## ${title}' is missing`);
   }
+  // The measure, in one form or the other (ADR-011 §2.2, §2.7).
+  const earlier = [SECTION.acceptance, SECTION.tests].filter((title) => seen.has(title));
+  if (seen.has(SECTION.requirements)) {
+    if (earlier.length > 0) {
+      problems.push(`${source}: '## ${SECTION.requirements}' replaces ${earlier.map((t) => `'## ${t}'`).join(' and ')}; an FR has one form or the other`);
+    }
+  } else if (earlier.length === 0) {
+    problems.push(`${source}: section '## ${SECTION.requirements}' is missing`);
+  } else {
+    for (const title of [SECTION.acceptance, SECTION.tests]) {
+      if (!seen.has(title)) problems.push(`${source}: section '## ${title}' is missing`);
+    }
+  }
+}
+
+/** A scenario of a requirement, `#### R<n>.<m>: <name>`: a test the build session writes first. */
+export interface Scenario {
+  /** `R1.1` */
+  readonly id: string;
+  readonly name: string;
+  /** 1-based line of its heading in the file. */
+  readonly line: number;
+  /** Its lines below the heading, up to the next heading. */
+  readonly body: readonly string[];
+}
+
+/** A requirement of `## Requirements`, `### R<n>: <name>` (ADR-011 §2.2). */
+export interface Requirement {
+  /** `R1` */
+  readonly id: string;
+  readonly name: string;
+  readonly line: number;
+  /** Its text below the heading, up to its first scenario. */
+  readonly text: readonly string[];
+  readonly scenarios: readonly Scenario[];
+}
+
+const REQUIREMENT_HEADING = /^ {0,3}###(?!#)[ \t]+R([0-9]+):[ \t]*(.*?)[ \t]*$/;
+const SCENARIO_HEADING = /^ {0,3}####(?!#)[ \t]+R([0-9]+)\.([0-9]+):[ \t]*(.*?)[ \t]*$/;
+const OTHER_HEADING = /^ {0,3}#{3,6}[ \t]/;
+const WHEN = /^ {0,3}[-*+][ \t]+(?:\*\*)?WHEN\b/;
+const THEN = /^ {0,3}[-*+][ \t]+(?:\*\*)?THEN\b/;
+
+/**
+ * The requirements of `## Requirements` with their scenarios, and what is wrong with them:
+ * numbered R1..Rn in order, each with a name and its text, its scenarios R<n>.1.. with a name and
+ * a WHEN and a THEN line; names unique; at least one scenario in the FR, since the build session
+ * writes the tests first. Headings inside code fences do not count.
+ */
+export function parseRequirements(section: Section, source: string): { requirements: Requirement[]; problems: string[] } {
+  const problems: string[] = [];
+  const at = (line: number) => `${source}:${line}`;
+  const requirements: { id: string; n: number; name: string; line: number; text: string[]; scenarios: { id: string; m: number; name: string; line: number; body: string[] }[] }[] = [];
+  let fence: { char: string; length: number } | undefined;
+  section.raw.forEach((text, index) => {
+    const line = section.line + 1 + index;
+    const current = requirements.at(-1);
+    const scenario = current?.scenarios.at(-1);
+    const into = (l: string) => (scenario ? scenario.body.push(l) : current?.text.push(l));
+    if (fence) {
+      const closer = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(text)?.[1];
+      if (closer && closer[0] === fence.char && closer.length >= fence.length) fence = undefined;
+      into(text);
+      return;
+    }
+    const opener = /^ {0,3}(`{3,}|~{3,})/.exec(text)?.[1];
+    if (opener) {
+      fence = { char: opener[0] ?? '`', length: opener.length };
+      into(text);
+      return;
+    }
+    const r = REQUIREMENT_HEADING.exec(text);
+    if (r) {
+      const n = Number(r[1]);
+      if (n !== requirements.length + 1) problems.push(`${at(line)}: requirement R${n} where R${requirements.length + 1} comes next; requirements are numbered R1..Rn in order`);
+      requirements.push({ id: `R${n}`, n, name: r[2] ?? '', line, text: [], scenarios: [] });
+      return;
+    }
+    const s = SCENARIO_HEADING.exec(text);
+    if (s) {
+      const n = Number(s[1]);
+      const m = Number(s[2]);
+      if (!current) {
+        problems.push(`${at(line)}: scenario R${n}.${m} comes before any requirement`);
+        return;
+      }
+      const expected = `${current.id}.${current.scenarios.length + 1}`;
+      if (n !== current.n || m !== current.scenarios.length + 1) problems.push(`${at(line)}: scenario R${n}.${m} where ${expected} comes next; the scenarios of ${current.id} are numbered ${current.id}.1.. in order`);
+      current.scenarios.push({ id: `R${n}.${m}`, m, name: s[3] ?? '', line, body: [] });
+      return;
+    }
+    if (OTHER_HEADING.test(text)) {
+      problems.push(`${at(line)}: '${text.trim()}' in ## ${SECTION.requirements}: a requirement is '### R<n>: <name>', a scenario '#### R<n>.<m>: <name>'`);
+      return;
+    }
+    into(text);
+  });
+
+  const seen = new Map<string, string>();
+  for (const r of requirements) {
+    if (r.name === '') problems.push(`${at(r.line)}: requirement ${r.id} has no name ('### ${r.id}: <name>')`);
+    const key = r.name.toLowerCase();
+    const before = seen.get(key);
+    if (r.name !== '' && before) problems.push(`${at(r.line)}: requirement ${r.id} has the name of ${before}; names are unique`);
+    else seen.set(key, r.id);
+    if (r.text.every((l) => l.trim() === '')) problems.push(`${at(r.line)}: requirement ${r.id} has no text below its heading`);
+    for (const sc of r.scenarios) {
+      if (sc.name === '') problems.push(`${at(sc.line)}: scenario ${sc.id} has no name ('#### ${sc.id}: <name>')`);
+      if (!sc.body.some((l) => WHEN.test(l)) || !sc.body.some((l) => THEN.test(l))) {
+        problems.push(`${at(sc.line)}: scenario ${sc.id} needs a WHEN line and a THEN line ('- **WHEN** …', '- **THEN** …')`);
+      }
+    }
+  }
+  if (requirements.length === 0) {
+    problems.push(`${at(section.line)}: ## ${SECTION.requirements} has no requirement ('### R1: <name>')`);
+  } else if (requirements.every((r) => r.scenarios.length === 0)) {
+    problems.push(`${at(section.line)}: ## ${SECTION.requirements} has no scenario ('#### R1.1: <name>'); the build session writes the tests first`);
+  }
+  return {
+    requirements: requirements.map((r) => ({
+      id: r.id,
+      name: r.name,
+      line: r.line,
+      text: r.text,
+      scenarios: r.scenarios.map((sc) => ({ id: sc.id, name: sc.name, line: sc.line, body: sc.body })),
+    })),
+    problems,
+  };
 }
 
 /** Numbers of the top-level numbered list (`1. …`) of a section. */
@@ -197,6 +329,8 @@ function testNumbers(section: Section): number[] {
 }
 
 function checkNumbering(sections: readonly Section[], source: string, problems: string[]): void {
+  const requirements = sections.find((s) => s.title === SECTION.requirements);
+  if (requirements) problems.push(...parseRequirements(requirements, source).problems);
   const acceptance = sections.find((s) => s.title === SECTION.acceptance);
   if (acceptance) {
     const numbers = listNumbers(acceptance);
@@ -464,18 +598,29 @@ export function afterMergeChecklist(fr: Fr): string | undefined {
 }
 
 
-/** The acceptance requirements with their first line, for the PR description. */
-export function acceptanceItems(fr: Fr): { readonly n: number; readonly text: string }[] {
+/** The requirements of an FR in the form of ADR-011 §2.2; empty for one in the earlier form. */
+export function requirementsOf(fr: Fr): Requirement[] {
+  const section = fr.sections.find((s) => s.title === SECTION.requirements);
+  return section ? parseRequirements(section, fr.path).requirements : [];
+}
+
+/**
+ * What the review gives evidence for, with a line each for the PR description: the requirements
+ * `R1`..`Rn`, or in the earlier form the acceptance requirements `1`..`N`.
+ */
+export function evidenceItems(fr: Fr): { readonly id: string; readonly text: string }[] {
+  if (fr.sections.some((s) => s.title === SECTION.requirements)) return requirementsOf(fr).map((r) => ({ id: r.id, text: r.name }));
   const section = fr.sections.find((s) => s.title === SECTION.acceptance);
   if (!section) return [];
   return section.lines.flatMap((line) => {
     const m = /^([0-9]+)[.)][ \t]+(.*)$/.exec(line);
-    return m ? [{ n: Number(m[1]), text: (m[2] ?? '').trim() }] : [];
+    return m ? [{ id: m[1] ?? '', text: (m[2] ?? '').trim() }] : [];
   });
 }
 
-/** How many test requirements `Tn` the FR has. */
-export function testCount(fr: Fr): number {
+/** The tests the build session writes first: the scenarios `R1.1`.., or `T1`..`Tn` in the earlier form. */
+export function testIds(fr: Fr): string[] {
+  if (fr.sections.some((s) => s.title === SECTION.requirements)) return requirementsOf(fr).flatMap((r) => r.scenarios.map((s) => s.id));
   const section = fr.sections.find((s) => s.title === SECTION.tests);
-  return section ? new Set(testNumbers(section)).size : 0;
+  return section ? [...new Set(testNumbers(section))].sort((a, b) => a - b).map((n) => `T${n}`) : [];
 }
