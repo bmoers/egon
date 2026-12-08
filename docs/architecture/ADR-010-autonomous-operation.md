@@ -1,6 +1,6 @@
 # ADR-010: Autonomous operation
 
-**Status:** Accepted (Boris, 2026-12-03); §2.10 added (Boris, 2026-12-07)\
+**Status:** Accepted (Boris, 2026-12-03); §2.10 added (Boris, 2026-12-07); §2.11 added (Boris, 2026-12-08)\
 **Date:** 2026-12-02\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -325,8 +325,7 @@ how it went, a failure too.
   Homebrew's prefix. No root and no sudo rule: Homebrew runs as its owner, as `install` already
   lets it (2.7). `install` sets the job up with the first project, `list` shows it and its last
   night, and `absent` of the last project removes it. A Mac set up before needs
-  `egon host install --yes` once: the daemon follows a pin without root (2.6), and `list` says
-  so.
+  `egon host install --yes` once: the daemon follows a pin without root (2.6); 2.11 says when.
 - **Its script is root's:** `/var/egon/_tools/egon-tools.mjs`, mode 0755, copied from the release
   that installed it and numbered like the shortcut (`// egon-tools 1`); `install` puts its own in
   place of a lower number, never of a higher one. It runs on Homebrew's `node` and imports
@@ -360,6 +359,30 @@ how it went, a failure too.
 - Not chosen: updating only between FRs (the job cannot read the projects' run state, and the
   update needs no pause); taking a new major of `node` by itself.
 
+### 2.11 What `install` sets up has a level
+
+Boris (2026-12-08): the daemon follows a pin without root (2.6), so what `egon host install`
+sets up as root stays as an older release made it: the sudo rule, the LaunchDaemons, the
+project's shortcut and the job of the tools. The person must hear when a release needs
+`install --yes` once more, not find it out.
+
+- **A release says its level** in `templates/host-level`, a number. `install` writes it into the
+  marker of both LaunchDaemons (`egon host install, level 2`), which every user may read; a plist
+  from before levels counts as 1, a missing one as 0. A project's level is the lower of its own
+  LaunchDaemon and the job of the tools.
+- **A test keeps it honest:** `test/host-level.test.ts` holds a fingerprint of what install writes
+  as root (the sudo rule, both plists, the shortcut, the job's script) and fails until the level
+  goes up when any of it changes. What it does not cover (users, folders and their modes) raises
+  the level by hand.
+- **Who says it,** each without sudo, with `egon host install --yes` in the project's checkout as
+  the way, which keeps everything else:
+  - `egon update`, after it installed a release, when this Mac runs the repository autonomously
+    below that release's level: a step of its own under "Your turn", as it names other clones;
+  - the daemon, against its own release: once over its channels, and at every start of the run;
+  - every `egon host` command but `install`, for the whole Mac, naming the projects behind first.
+- The first `install --yes` after a new level writes the project's LaunchDaemon again, and with
+  it stops and starts the daemon, as for any plist that changed.
+
 ## 3. Consequences
 
 - The residual gap H1 closes for these projects: a session runs as a user without the owner's
@@ -377,4 +400,6 @@ how it went, a failure too.
   of the marketplace.
 - The binaries of an autonomous Mac stay current without a person (2.10); a person decides a new
   major of `node` and hears of every update and every failure.
+- A release that changes what `install` sets up as root raises the level (2.11); the person is
+  told to run `egon host install --yes` once, by `egon update`, the daemon and `egon host`.
 - ADR-002 §2.5 keeps its table; this ADR is how its line "autonomous" is built.

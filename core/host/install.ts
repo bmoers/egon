@@ -15,6 +15,7 @@ import { parseProfile, PROFILE_PATH } from '../profile.ts';
 import { readAtRef, type Repo } from '../repo.ts';
 import { installedVersion, readPin, type Pin } from '../steps/update.ts';
 import { yourTurn } from '../text.ts';
+import { levelMarker, releaseHostLevel } from './level.ts';
 import { toolsInstallItems } from './tools.ts';
 import type { RunResult } from '../wrap/proc.ts';
 import {
@@ -116,12 +117,15 @@ function xml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-/** The LaunchDaemon (§2.6): egon run as the core user, kept alive, at most one start in five minutes. */
-export function plistText(p: Project, path: string): string {
+/**
+ * The LaunchDaemon (§2.6): egon run as the core user, kept alive, at most one start in five
+ * minutes. Its marker carries the level of what install sets up (§2.11), for every user to read.
+ */
+export function plistText(p: Project, path: string, level: number): string {
   const s = (v: string) => `<string>${xml(v)}</string>`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- egon:${xml(p.repoName)} (egon host install; egon host absent removes it) -->
+<!-- egon:${xml(p.repoName)} (${levelMarker(level)}; egon host absent removes it) -->
 <plist version="1.0">
 <dict>
   <key>Label</key>${s(p.label)}
@@ -519,7 +523,7 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
   }
 
   // The LaunchDaemon (§2.6), written now and loaded only after the core's doctor passed.
-  const daemon = plistText(p, sys.path);
+  const daemon = plistText(p, sys.path, releaseHostLevel(ctx.config.pluginRoot));
   if (existsSync(p.plist) && readFileSync(p.plist, 'utf8') === daemon) items.push({ what: `${p.plist}`, state: 'keep' });
   else {
     items.push({

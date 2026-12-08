@@ -125,6 +125,9 @@ ADR-006):
 - **Commits:** Conventional Commits, `type(scope): subject`, lower-case subject, no period. The
   type decides the release: `feat` and `fix` release, `docs`, `test`, `ci`, `chore` do not.
 - Every bug fixed in the core gets a test.
+- What `egon host install` writes as root has a level, `templates/host-level` (ADR-010 §2.11).
+  When `test/host-level.test.ts` fails, raise it by one and record the new fingerprint; a Mac set
+  up before is then told to run `egon host install --yes` once.
 
 ## Facts about Claude Code this design rests on (re-verify when it matters)
 

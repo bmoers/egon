@@ -56,6 +56,14 @@ export interface ToolsNews {
   readonly major?: { readonly tool: 'node'; readonly version: string; readonly running: string };
   /** A new claude that failed egon's check. */
   readonly check?: { readonly version: string };
+  /** This Mac is set up below the level this egon needs (§2.11). */
+  readonly host?: HostBehind;
+}
+
+/** A Mac set up by `egon host install` below the level the release running needs (§2.11). */
+export interface HostBehind {
+  readonly level: number;
+  readonly need: number;
 }
 
 const VERSION = /^[0-9]{1,5}(\.[0-9]{1,6}){0,3}(_[0-9]{1,4})?$/;
@@ -119,6 +127,8 @@ export interface ToolsSeen {
   readonly claude?: { readonly version: string; readonly ok: boolean; readonly at: string; readonly line: string };
   /** The node the run last ended for, so that it never ends for the same one twice. */
   readonly restartFor?: string;
+  /** The level the run last told this Mac to be behind, as `1<2`. */
+  readonly host?: string;
 }
 
 const seenPath = (repo: Repo) => join(repo.stateDir, 'tools.json');
@@ -176,11 +186,11 @@ export function toolsLine(m: Messages, news: ToolsNews, status: ToolsStatus, lay
  * `egon host` command and every start of the run says it first, so it is not lost (Boris,
  * 2026-12-07).
  */
-export function toolsAttention(m: Messages, status: ToolsStatus | undefined, layout: ToolsLayout): string[] {
-  if (!status) return [];
-  const node = status.major.node;
+export function toolsAttention(m: Messages, status: ToolsStatus | undefined, layout: ToolsLayout, behind?: HostBehind): string[] {
+  const node = status?.major.node;
   return [
-    ...(node ? [m.toolsMajor('node', node.version, node.running, status.owner)] : []),
-    ...(status.failed.length > 0 ? [m.toolsFailedAt(status.at.slice(0, 16).replace('T', ' '), failedList(status.failed), layout.log)] : []),
+    ...(behind ? [m.hostBehind(behind.level, behind.need)] : []),
+    ...(status && node ? [m.toolsMajor('node', node.version, node.running, status.owner)] : []),
+    ...(status && status.failed.length > 0 ? [m.toolsFailedAt(status.at.slice(0, 16).replace('T', ' '), failedList(status.failed), layout.log)] : []),
   ];
 }

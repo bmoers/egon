@@ -16,6 +16,7 @@ import { originRepoName } from '../github/client.ts';
 import { absentPlan } from '../host/absent.ts';
 import { applyInstall, coreDoctor, inCheckout, installAgain, installPlan, markedProject, SECRET_FILES, SECRET_NAMES, type InstallItem, type SecretName } from '../host/install.ts';
 import { defaultSystem, loaded, markedAccounts, project, sh, stopped, EGON_HOST, writeSafely, type HostSystem, type Project } from '../host/system.ts';
+import { behindOn, macBehindLine, macLevels, releaseHostLevel } from '../host/level.ts';
 import { toolsListLine } from '../host/tools.ts';
 import { MESSAGES } from '../i18n.ts';
 import { locateRepo } from '../repo.ts';
@@ -95,6 +96,9 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
       // What waits for a person about the Mac's tools comes first, at every egon host command, so
       // it is not lost (ADR-010 §2.10). The reports are readable without sudo.
       const tools = toolsLayout(ctx.config.hostRoot);
+      // A Mac set up below this release's level (§2.11); install itself is the way, so it says nothing.
+      const behind = action === 'install' ? undefined : behindOn(macLevels(sys.launchDaemons), releaseHostLevel(ctx.config.pluginRoot));
+      if (behind) ctx.out.print(`attention: ${macBehindLine(behind)}`);
       for (const l of toolsAttention(MESSAGES.en, readToolsStatus(tools.status), tools)) ctx.out.print(`attention: ${l}`);
       const rest = args.slice(1);
       const flag = (name: string): string | undefined => {

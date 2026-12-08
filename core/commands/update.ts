@@ -6,10 +6,35 @@ import type { Command } from '../cli.ts';
 import { EXIT } from '../errors.ts';
 import { GitHub, originRepoName } from '../github/client.ts';
 import { connect, usesApp } from '../github/identity.ts';
+import { markedProject } from '../host/install.ts';
+import { projectLevel, releaseHostLevel } from '../host/level.ts';
+import { daemonLabel, defaultSystem, markedAccounts } from '../host/system.ts';
 import { loadLocal } from '../local.ts';
-import { fetchOrigin, loadBaseProfile, locateRepo } from '../repo.ts';
+import { fetchOrigin, loadBaseProfile, locateRepo, type Repo } from '../repo.ts';
 import { withLock } from '../runstate.ts';
 import { update as updateStep } from '../steps/update.ts';
+import type { Ctx } from '../context.ts';
+
+/**
+ * This repository's autonomous project on this Mac, when egon host install set it up below the
+ * level of the release at `root` (ADR-010 §2.11). Read without sudo: the markers of the accounts,
+ * and the LaunchDaemons, which every user may read.
+ */
+async function hostBehind(ctx: Ctx, repo: Repo, root: string): Promise<{ project: string; level: number; need: number } | undefined> {
+  const sys = defaultSystem();
+  let marked;
+  try {
+    marked = await markedAccounts(sys);
+  } catch {
+    // No directory service to ask (not a Mac): no autonomous project either.
+    return undefined;
+  }
+  const name = markedProject(marked, Object.values(await originRepoName(ctx, repo)).join('/'));
+  if (name === undefined) return undefined;
+  const level = projectLevel(sys.launchDaemons, daemonLabel(name));
+  const need = releaseHostLevel(root);
+  return level < need ? { project: name, level, need } : undefined;
+}
 
 export const update: Command = {
   name: 'update',
@@ -27,7 +52,7 @@ export const update: Command = {
       const local = loadLocal(repo).settings;
       const appMissing = usesApp(profile, local.operation) && local.app === undefined;
       const gh = appMissing ? new GitHub(ctx, await originRepoName(ctx, repo), async () => undefined) : await connect(ctx, repo, profile);
-      for (const line of await updateStep(ctx, repo, profile, gh, { appMissing })) ctx.out.print(line);
+      for (const line of await updateStep(ctx, repo, profile, gh, { appMissing, hostBehind: (root) => hostBehind(ctx, repo, root) })) ctx.out.print(line);
       return EXIT.ok;
     });
   },

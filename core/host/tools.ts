@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import type { Ctx } from '../context.ts';
 import { readToolsStatus, TOOLS_AT, TOOLS_LABEL, toolsLayout, type ToolsLayout } from '../tools.ts';
 import type { InstallItem } from './install.ts';
+import { levelMarker, releaseHostLevel } from './level.ts';
 import { EGON_HOST, onPath, sh, shRun, writeSafely, type HostSystem } from './system.ts';
 
 /** The marker in the plist: absent removes only a plist that carries it. */
@@ -27,12 +28,12 @@ function xml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-/** The job: the script on Homebrew's node, as Homebrew's owner, every night (§2.10). */
-export function toolsPlistText(layout: ToolsLayout, owner: string, node: string, path: string): string {
+/** The job: the script on Homebrew's node, as Homebrew's owner, every night (§2.10); its marker carries the level (§2.11). */
+export function toolsPlistText(layout: ToolsLayout, owner: string, node: string, path: string, level: number): string {
   const s = (v: string) => `<string>${xml(v)}</string>`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- ${MARK} (egon host install; egon host absent of the last project removes it) -->
+<!-- ${MARK} (${levelMarker(level)}; egon host absent of the last project removes it) -->
 <plist version="1.0">
 <dict>
   <key>Label</key>${s(TOOLS_LABEL)}
@@ -83,7 +84,7 @@ export async function toolsInstallItems(ctx: Ctx, sys: HostSystem, folder: (path
 
   // Homebrew's node lies next to brew; install gets it first where it is missing.
   const plist = toolsPlistPath(sys);
-  const text = toolsPlistText(layout, owner, join(dirname(brew), 'node'), sys.path);
+  const text = toolsPlistText(layout, owner, join(dirname(brew), 'node'), sys.path, releaseHostLevel(ctx.config.pluginRoot));
   const same = existsSync(plist) && readFileSync(plist, 'utf8') === text;
   const loaded = await jobLoaded(sys);
   const job = `${plist}: every night at ${AT}, brew as ${owner} updates claude, git, and node within its major`;

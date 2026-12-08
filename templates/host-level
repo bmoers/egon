@@ -1,0 +1,4 @@
+# The level of what `egon host install` sets up as root (ADR-010 §2.11): the sudo rule, the
+# LaunchDaemons, the project's shortcut and the job of the tools. Raise it whenever install
+# writes something new or different there; test/host-level.test.ts fails until it is raised.
+2

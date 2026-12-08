@@ -177,6 +177,11 @@ export interface UpdateOptions {
    * the pin PR is the app's (ADR-006 §2.6; second Mac, 2026-12-05).
    */
   readonly appMissing?: boolean;
+  /**
+   * This Mac runs the repository autonomously and is set up below the level of the release at
+   * `releaseRoot` (ADR-010 §2.11). The command reads it from the Mac; tests replace it.
+   */
+  readonly hostBehind?: (releaseRoot: string) => Promise<{ readonly project: string; readonly level: number; readonly need: number } | undefined>;
 }
 
 /**
@@ -274,6 +279,14 @@ export async function update(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub,
   const shortcut = findShortcut(ctx.config.env['PATH'] ?? '');
   const renewed = at !== undefined && shortcut !== undefined ? renewShortcut(shortcut, shimTemplate(at)) : undefined;
   if (renewed) lines.push(`Renewed the shortcut ${shortcut} (egon-shim ${renewed.from} → ${renewed.to}).`);
+  // What egon host install sets up as root, behind the release installed here (§2.11).
+  const behind = at !== undefined ? await options.hostBehind?.(at) : undefined;
+  if (behind) {
+    next.push({
+      say: `This Mac runs ${behind.project} autonomously, set up at level ${behind.level}; egon v${installedVersion(configDir, repo.main) ?? '?'} needs level ${behind.need}. Bring it up to date; it keeps everything else, and sudo may ask for your password:`,
+      copy: ['egon host install --yes'],
+    });
+  }
   // What is left is the person's, last: on GitHub, or in their own terminal.
   return [...lines, ...(next.length > 0 ? yourTurn({ ...(merge ? {} : { where: 'In your own terminal:' }), steps: next }) : [])];
 }

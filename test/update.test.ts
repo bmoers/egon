@@ -8,7 +8,7 @@ import { errorText, Failure } from '../core/errors.ts';
 import { GitHub } from '../core/github/client.ts';
 import { parseProfile } from '../core/profile.ts';
 import { locateRepo } from '../core/repo.ts';
-import { installedVersion, installPinned, newestTag, raisePin, readPin, runningRelease, update } from '../core/steps/update.ts';
+import { installedVersion, installPinned, newestTag, raisePin, readPin, runningRelease, update, type UpdateOptions } from '../core/steps/update.ts';
 import { yourTurn } from '../core/text.ts';
 import type { Runner } from '../core/wrap/proc.ts';
 import { result, tempDir, testCtx } from './helpers/ctx.ts';
@@ -105,7 +105,7 @@ async function world(t: TestContext) {
   const r = await locateRepo(ctx);
   const gh = new GitHub(ctx, { owner: 'o', name: 'r' }, async () => undefined);
   const profile = parseProfile(profileText(''));
-  const run = (options: { appMissing?: boolean } = {}) => update(ctx, r, profile, gh, { tagsUrl: () => tagsUrl, configDir, ...options });
+  const run = (options: Pick<UpdateOptions, 'appMissing' | 'hostBehind'> = {}) => update(ctx, r, profile, gh, { tagsUrl: () => tagsUrl, configDir, ...options });
   return { repo, fake, calls, r, run, configDir, top, others, ctx, release: (tag: string) => addRelease(repo, tag) };
 }
 
@@ -134,6 +134,24 @@ test('egon update renews an older shortcut with the one of the release installed
   writeFileSync(shortcut, newer);
   assert.ok(!(await w.run()).some((l) => l.startsWith('Renewed')));
   assert.equal(readFileSync(shortcut, 'utf8'), newer);
+});
+
+test('egon update names egon host install --yes where this Mac runs the repository autonomously below the level of the release installed here (ADR-010 §2.11)', async (t) => {
+  const w = await world(t);
+  const cache = tempDir(t);
+  writeFileSync(join(w.configDir, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'egon@egon': [{ scope: 'project', projectPath: w.top, installPath: cache, version: '0.1.5' }] } }));
+  const asked: string[] = [];
+  const lines = await w.run({
+    hostBehind: async (root) => {
+      asked.push(root);
+      return { project: 'o-r', level: 1, need: 2 };
+    },
+  });
+  assert.deepEqual(asked, [cache], 'against the release installed here');
+  // In the block "Your turn", after merging the pin PR; the block wraps its lines.
+  const text = lines.join('\n').replace(/\s+/g, ' ');
+  assert.match(text, /2 This Mac runs o-r autonomously, set up at level 1; egon v0\.1\.5 needs level 2\. Bring it up to date; it keeps everything else, and sudo may ask for your password: egon host install --yes/);
+  assert.doesNotMatch((await w.run({ hostBehind: async () => undefined })).join('\n'), /egon host install/, 'not behind: nothing to say');
 });
 
 test('egon update: where the clone stands, what it did, and the one step left (FR 0013)', async (t) => {
