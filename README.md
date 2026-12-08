@@ -1,26 +1,105 @@
 # egon
 
-[egon.works](https://egon.works)
+**An autonomous loop for Claude Code. Write the feature request; egon ships the pull request.**
 
-A Claude Code plugin that takes feature requests as files from a repository, builds them, tests
-them itself, has them reviewed independently and merges them through the rules of `main`. It
-stops only on a stop condition.
+[egon.works](https://egon.works) · [Get started](#get-started) ·
+[How the loop works](#how-the-loop-works) · [Documentation](#documentation)
 
-Status: v0.21.0, attended, on your own Mac. What this version does and does not do is in
-[What's next](docs/whats-next.md).
+Coding agents are good enough to build and test on their own. What they need is a clear task and
+some structure around it. egon is that structure: a Claude Code plugin that takes feature
+requests (FRs) as files from your repository, builds them test-first, has a fresh session review
+them, and merges them through the rules of your `main`. It stops only on a stop condition, and
+then tells you why and what it needs to go on.
 
-## Requirements
+Status: v0.21.0, attended on your own Mac or autonomous on a dedicated one. What this version
+does and does not do is in [What's next](docs/whats-next.md).
 
-- **macOS.** egon keeps its tokens in the Keychain and notifies through macOS.
-- **Node 22.18 or later.** The core is TypeScript that Node runs directly: no build step, no
-  `npm install`.
+## From idea to merged PR
+
+Today you think a change through with Claude, then sit and watch it build. The watching is the
+part a loop can take over. You stay where the decisions are: what gets built, and how you will
+know it is done.
+
+1. **Discuss.** `/egon:new` grills you on your idea, one question at a time. It reads the
+   project's goal, its architecture decisions and earlier FRs first, so nothing gets planned in a
+   vacuum.
+2. **Specify.** Out comes a standard FR in `draft/`: goal, scope, acceptance and test
+   requirements, stop conditions, and the model and effort to build it with.
+3. **Release.** `/egon:ready` opens a pull request that moves the FR to `ready/`. Merge it, and
+   egon picks it up: `ready/` is your steering wheel.
+4. **Build and review.** egon builds it test-first with exactly that model and effort, has a
+   fresh session review it, then opens the pull request and merges it if your rules allow.
+5. **Ask.** Anything still unclear, egon asks you on Telegram, on its local page or in a
+   notification, then picks up where it left off.
+
+## How the loop works
+
+**Agents judge. Code decides.** The core is a plain TypeScript loop with no model in it. It runs
+the steps, the checks and the merge. Claude sessions handle what needs judgment: which FR is
+next, what code to write, whether a review finding holds up.
+
+- **The core** picks up FRs from `ready/`, reserves a branch, starts the sessions, runs its own
+  checks, pushes, opens the pull request, waits for CI and merges through the merge gate. Push,
+  pull request and merge are its commands, never a session's.
+- **Pick:** when more than one FR is ready, a session picks one and says why. The core accepts a
+  pick only from its own list.
+- **Build:** writes the FR's tests first and commits them on their own, then the code, in a
+  working copy of its own. It never pushes.
+- **Review:** a fresh session that never saw the build. It gets the FR, the diff and the check
+  results, runs `/code-review` and `/security-review`, and weighs every finding against the FR.
+
+Sessions run as `claude -p` with deny rules for `gh`, `git push`, `git tag` and `git remote`,
+isolated from your own Claude Code setup, in an environment without a way to GitHub or a cloud
+([ADR-002](docs/architecture/ADR-002-local-orchestration.md)).
+
+## Built to stop the classic failures
+
+When a stop condition hits, egon stops the FR and tells you why and what it needs to go on,
+instead of letting the agent push on. The conditions live in code and in GitHub, not in a
+prompt: you can talk a session out of an instruction, not out of a stop condition.
+
+| When                          | The failure          | What egon does                                                                                                                             |
+| ----------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Unclear requirements          | Guessing             | The session asks you. If the answer does not settle it, or does not come in time, egon stops the FR.                                       |
+| A requirement needs to change | Moving the goalposts | egon stops: only you change the FR. The reviewer sees every edit to the tests after they were written.                                     |
+| Changes outside the scope     | Wandering off        | Each FR lists the files it may touch and the dependencies it may add. Anything beyond, or a change to the agent's configuration, stops it. |
+| Fix rounds used up            | Fixing forever       | Review findings go back to the builder, two rounds by default. Then egon stops and hands you the findings.                                 |
+| Security issues in the code   | Grading its own work | A fresh session reviews with `/code-review` and `/security-review`. A leaked secret, or an issue it cannot fix, stops the FR.              |
+| `main` goes red after a merge | Breaking `main`      | Only the core merges, through your branch protection, never with `--admin`. A red `main` halts the queue until it is fixed.                |
+
+All eleven are in [ADR-005](docs/architecture/ADR-005-stop-conditions.md).
+
+## Two ways to run
+
+Same loop, same rules. Try it attended, then give it a dedicated Mac once you trust it.
+
+- **Attended, on your Mac while you work.** `egon run` in a terminal works through the queue and
+  keeps watching for more, asking you on its local page, in a notification or on Telegram.
+- **Autonomous, on a dedicated Mac.** `egon host install` sets the project up under two hidden
+  users, with a LaunchDaemon that starts at boot. It asks you on Telegram, has no access to your
+  home or your keys, and follows a new egon release once you pin it.
+
+## Real runs
+
+Single, dated runs from egon's sandbox repository: what happened, not a benchmark.
+
+| Run                         | What happened                                                                                                              |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| About 2 minutes, 2 Dec 2026 | One FR from reservation to merged and cleaned up: build 18 s and $0.08, review 19 s and $0.14, on Sonnet.                  |
+| $3.79, 1 Dec 2026           | Five FRs with Opus building and reviewing: four merged, one stopped on its scope before it wrote a file.                   |
+| $0.63, 4 Dec 2026           | The first autonomous run: two FRs merged by the GitHub App, one question answered on Telegram, about seven minutes in all. |
+
+## Get started
+
+You need:
+
+- **macOS.** egon keeps its secrets in the Keychain and notifies through macOS.
 - **Claude Code** with a subscription, and a token from `claude setup-token` in the Keychain
   (`egon secret claude-token` stores it). No session starts without it.
-- **The GitHub CLI** `gh`, logged in.
+- **Node 22.18 or later** and the **GitHub CLI** `gh`, logged in. The core is TypeScript that
+  Node runs directly: no build step, no `npm install`.
 - **A repository on GitHub** with a base branch. For `merge: auto`, the base must be protected
   and have at least one required check.
-
-## Installation
 
 On a new Mac, in a terminal of your own:
 
@@ -28,25 +107,24 @@ On a new Mac, in a terminal of your own:
 curl -fsSL https://raw.githubusercontent.com/bmoers/egon/main/install.sh | sh
 ```
 
-[`install.sh`](install.sh) installs node, gh and Claude Code from Homebrew where they are
-missing (and Homebrew itself, through its own installer), logs gh in to GitHub, and ends with
-the steps left to you, with the release to install: the one your repository pins, or the
-newest. It changes no settings and no repository.
-
-Over SSH, the login keychain stays locked, and nothing may ask to unlock it; egon keeps your
-secrets there (the GitHub App's key, the Claude token, the bot token).
-`security unlock-keychain` unlocks it, asking for your login password, but only for the SSH
-login it runs in. `install.sh` sees it and puts the command into its block before `claude`, so
-that Claude Code starts with it open; `egon doctor` names it too, and `egon secret` says so
-before it asks for a token.
+[`install.sh`](install.sh) installs node, gh and Claude Code from Homebrew where they are missing
+(and Homebrew itself, through its own installer), logs gh in to GitHub, and ends with the steps
+left to you, with the release to install: the one your repository pins, or the newest. It
+changes no settings and no repository. Then, in Claude Code in your repository, `/egon:setup`
+checks the machine and the repository and sets up the rest, one yes at a time; `egon doctor`
+checks both again whenever you like. Your first FR: `/egon:new`.
 
 Whenever a step is yours (a command in your own terminal, a click on GitHub, a message in
 Telegram), egon sets it apart, last in its output, in a block "Your turn": where, the numbered
 steps, each command alone on its line to be copied as it is, and what comes after.
 `/egon:setup` writes its blocks in the same form in Claude Code.
 
+## Reference
+
+### Install in a repository
+
 Each project pins egon to a release tag, so every clone runs the same version. This repository
-is its own marketplace, `egon`.
+is its own marketplace, `egon`. `/egon:setup` walks you through it; by hand:
 
 1. **Pin.** In the project's `.claude/settings.json` (if the file exists, add the two keys):
 
@@ -76,11 +154,16 @@ is its own marketplace, `egon`.
 
    The first command writes the same declaration into `.claude/settings.json` again and may
    re-sort its keys; do not commit a change that only re-sorts them. Then run `/reload-plugins`
-   or start a new session. `/egon:setup` sets up the repository and the machine; `egon doctor`
-   checks both.
+   or start a new session.
 
 **Never in the user scope.** A plugin enabled in your user settings overrides every pin;
 `egon doctor` reports it as an error.
+
+**Over SSH** the login keychain stays locked, and nothing may ask to unlock it; egon keeps your
+secrets there (the GitHub App's key, the Claude token, the bot token). `security unlock-keychain`
+unlocks it, asking for your login password, but only for the SSH login it runs in. `install.sh`
+puts the command into its steps before `claude`, `egon doctor` names it, and `egon secret` says
+so before it asks for a token.
 
 ### A new release
 
@@ -90,24 +173,21 @@ In a terminal of your own, at the root of the repository:
 egon update
 ```
 
-It shows where the clone stands (`egon here`, `pinned on main`, `newest release`), does the
-next step, and names what is left in its block "Your turn":
+It shows where the clone stands (`egon here`, `pinned on main`, `newest release`), does the next
+step, and names what is left in its block "Your turn":
 
 1. A release newer than the pin: it opens a pull request that raises `ref` in
    `.claude/settings.json` and changes nothing else. `.claude/` belongs to a code owner: you
    merge it, egon never does.
 2. After the merge, `egon update` again, in each clone: it installs the pinned version. Until
    then `egon run` refuses there and says so. The daemon of an autonomous project needs nothing:
-   it sees the new pin at its next look, installs exactly that release and starts again with
-   it.
+   it sees the new pin at its next look, installs exactly that release and starts again with it.
 
-After installing, the checkout follows `main` where that is safe, and an open pin PR for an
-older release is closed as superseded.
-
-The shortcut `egon` in `~/.local/bin` serves every project on the machine. Where the release
-installed brings a newer one, `egon update` puts it in place (`Renewed the shortcut …`). Each
-copy carries a number (`# egon-shim 2`), so a project that pins an older release never turns
-it back.
+After installing, the checkout follows `main` where that is safe, and an open pin PR for an older
+release is closed as superseded. Where the release brings a newer shortcut `egon`, `egon update`
+puts it in place; each copy carries a number (`# egon-shim 3`), so a project that pins an older
+release never turns it back. When this Mac runs the repository autonomously and the release needs
+`egon host install --yes` once more, `egon update` says so too.
 
 From a version without `egon update` (before v0.1.8), raise `ref` through a pull request
 yourself, then in each clone, with the new tag:
@@ -118,50 +198,39 @@ claude plugin update egon@egon --scope project
 ```
 
 `claude plugin marketplace update egon` is not enough: it fetches the tag the machine registered
-first, not the raised one. `marketplace add` with the new tag points the registration at it, and
-`plugin update` installs it. The registration is per machine: other clones on the same machine
-need the update too. Claude Code installs only a changed `version` from
-`.claude-plugin/plugin.json`, so every tag carries a new version. `egon doctor` reports an
-error while the running version does not match the pin.
+first. The registration is per machine, so other clones on the same machine need the update too.
+`egon doctor` reports an error while the running version does not match the pin.
 
-## Write an FR
+### Write an FR
 
-In Claude Code, `/egon:new` writes a feature request with you: it questions your idea in
-rounds, looks up in the repository what it can, and writes the FR to `docs/features/draft/`
-with the next free ID (`egon id`). `/egon:ready <id>` then opens the pull request that moves it
-to `ready/`, checked as it will lie there; you merge it, and a run takes the FR. `draft/` and
-`ready/` keep a `.gitkeep`, so you can also put an FR there by hand. The draft in your checkout
-stays while that pull request is open; once it's merged, `egon run`, the next `egon ready` or
-`egon doctor --fix` removes it, as long as it's unchanged since `egon ready` read it. A changed
-draft stays, and `egon doctor` names it.
+In Claude Code, `/egon:new` writes a feature request with you. It questions your idea in rounds,
+one question at a time with its recommendation, looks up in the repository what it can, and
+writes the FR to `docs/features/draft/` with the next free ID (`egon id`). Before its first
+question it reads where the project is going (the document your `CLAUDE.md` names for it, else
+`docs/mission-vision.md`), the architecture decisions and every FR, `done/` included, and says
+when an idea goes against a decision or undoes what an FR built. The FR's `## Context` names
+these files for the build session; the FR's requirements stay the measure. Without a goal
+document, `/egon:setup` offers to write `docs/mission-vision.md` with you.
 
-An FR is no silo. Before its first question, `/egon:new` reads where the project is going (the
-document your `CLAUDE.md` names for it, else `docs/mission-vision.md`), the architecture
-decisions (named there, else `docs/architecture/`) and every FR, `done/` included (in full those
-near the idea); it says when an idea goes against an ADR or undoes what an FR built. The FR's
-`## Context` names these files, and the build session reads them too, for the whole picture; the
-FR's requirements stay the measure. Without a goal document, `/egon:setup` offers to write
-`docs/mission-vision.md` with you, and gives the line for your `CLAUDE.md`.
+`/egon:ready <id>` then opens the pull request that moves the FR to `ready/`, checked as it will
+lie there; you merge it, and a run takes the FR. `draft/` and `ready/` keep a `.gitkeep`, so you
+can also put an FR there by hand. Once that pull request is merged, `egon run`, the next
+`egon ready` or `egon doctor --fix` removes the draft from your checkout, as long as it is
+unchanged; a changed draft stays, and `egon doctor` names it.
 
-### Models and effort
-
-Three kinds of session run with the model and effort that `sessions` in `.claude/egon.md` sets:
+**Models and effort.** `sessions` in `.claude/egon.md` sets them for the three kinds of session:
 `pick` chooses the next FR, `build` builds it, `review` reviews it. An FR chooses its own build:
-`/egon:new` asks for the model and then the effort, recommends what the FR needs, and writes
+`/egon:new` recommends a model and an effort for it and writes
 `build: { model: opus, effort: high }` into its frontmatter. egon builds the FR with exactly
 these or not at all; an FR without `build` is built with `sessions.build`. `pick` and `review`
-never come from an FR.
+never come from an FR. `sessions.build_allowed` limits the choice where a project wants that
+(absent or empty: no limit); FRs egon writes itself choose within
+`sessions.build_allowed_by_agent`. An FR asking for more than its limit is not taken, and
+`egon validate`, `egon ready` and `egon run` say so. `egon doctor` shows which role and which FR
+runs with what, and where that comes from. The level of `/code-review` follows the size of the
+change (`review.code_review: auto`).
 
-`sessions.build_allowed` is a limit a project may set, for example a team whose code owners
-guard the profile while anyone can bring an FR to `ready/`: a list with values limits the
-choice; without one (absent, empty or `[]`), an FR chooses freely. FRs egon writes itself
-choose within `sessions.build_allowed_by_agent`, by default the same limit. An FR asking for
-more than its limit is not taken: `egon validate` and `egon ready` say so, and `egon run`
-names it. `egon doctor`
-shows which role and which FR in `ready/` runs with what, and where that comes from. The level
-of `/code-review` in the review follows the size of the change (`review.code_review: auto`).
-
-## Run
+### Run
 
 In a terminal of your own, at the root of the repository, not inside Claude Code:
 
@@ -169,57 +238,61 @@ In a terminal of your own, at the root of the repository, not inside Claude Code
 egon run
 ```
 
-`egon` is a small shortcut that `/egon:setup` puts into `~/.local/bin`: it finds the version the
-repository pins, in every repository and after every release (without it: `/egon:run` shows the
-full path). The run works through the FRs in `ready/` one by one; when nothing is left, or an FR
-waits for an approval or a merge, it waits and looks at GitHub again every two minutes. It ends
-when the queue halts, when an FR fails, or with Ctrl-C; `egon run --once` or `watch: false` in
-`.claude/egon.local.md` ends it instead of waiting.
+`egon` is a small shortcut that `/egon:setup` puts into `~/.local/bin`: it starts the version the
+repository pins (without it, `/egon:run` shows the full path). The run works through the FRs in
+`ready/` one by one; when nothing is left, or an FR waits for an approval or a merge, it watches
+and looks at GitHub again every two minutes. It ends when the queue halts, when an FR fails, or
+with Ctrl-C; `egon run --once` or `watch: false` in `.claude/egon.local.md` ends it instead of
+watching.
 
-While it runs, its local page shows every FR with a link to its file, the session that works on
-it with model, effort and its last action, and any question; it reloads by itself. In another
+While it runs, its local page shows every FR with a link to its file, the session at work with
+its model, effort and last action, and any open question; it reloads by itself. In another
 terminal, `egon watch` follows a session step by step, and `egon status` shows where egon stands.
+`egon doctor --fix` repairs what needs no decision, and `egon cleanup` lists what finished FRs
+left behind.
 
-## Run on its own (autonomous)
+### Run on its own (autonomous)
 
-On a Mac that runs egon for a project without a person at the keyboard (ADR-010), in your own
-checkout, with the GitHub App and Telegram set up attended first. `/egon:setup` guides through it
-when you choose the autonomous way, and `egon doctor --autonomous` names, without sudo, what
-`install` would refuse:
+On a Mac that runs egon for a project without a person at the keyboard
+([ADR-010](docs/architecture/ADR-010-autonomous-operation.md)), in your own checkout, with the
+GitHub App and Telegram set up attended first. `/egon:setup` guides through it when you choose
+the autonomous way, and `egon doctor --autonomous` names, without sudo, what `install` would
+refuse:
 
 ```sh
 egon host install
 ```
 
-The shortcut `egon` runs `egon host install`, `absent`, `stop`, `start`, `do` and `secret` through sudo itself,
-with Homebrew's `node` first, the one the daemon runs; sudo asks for your password. It lists what
-it would make: two hidden users for the project, `/var/egon/<project>/`, a sudo rule and a
-LaunchDaemon, and, where needed, `chmod o-rx` on your home and `node` and `claude` from Homebrew.
-`--yes` makes it, then names the commands for your terminal: one per secret, which puts it into
-its file through stdin (`egon host secret <name>`), and a second `install --yes`, which loads the
-daemon once `egon doctor` passes as the project's user. `egon host list` shows the projects,
-`egon host do status` (or `watch`, `resume`, `update`) runs a command as the project's user, and
-`egon host stop` stops a project's daemon and keeps it stopped, also after a restart of the Mac;
-`egon host start` starts it again once `egon doctor` passes as its core user. Both act on one
-project (the checkout's, or the one named), so several can run on one Mac and the others run
-on. `egon host absent` takes a project away again.
+It lists what it would make: two hidden users for the project, `/var/egon/<project>/`, a sudo
+rule and a LaunchDaemon, and, where needed, `chmod o-rx` on your home and `node`, `git` and
+`claude` from Homebrew. `--yes` makes it, then names the commands for your terminal: one per
+secret, which puts it into its file through stdin (`egon host secret <name>`), and a second
+`install --yes`, which loads the daemon once `egon doctor` passes as the project's user. The
+shortcut `egon` runs every `egon host` command through sudo itself, with Homebrew's `node`
+first, the one the daemon runs; sudo asks for your password.
 
-With the first project, `install` also sets up one job for the whole Mac that keeps egon's tools
-current: every night at 03:30, as the owner of Homebrew (never as root), it updates Claude Code
-(the cask `claude-code`, Claude Code's stable channel), `git`, and `node` within its major. A new
+- `egon host list` shows the projects; `egon host do status` (or `watch`, `resume`, `update`)
+  runs a command as the project's user.
+- `egon host stop` stops a project's daemon and keeps it stopped, also after a restart of the
+  Mac; `egon host start` starts it again once `egon doctor` passes as its core user. Both act
+  on one project, so several can run on one Mac.
+- `egon host absent` takes a project away again.
+
+**The tools stay current.** With the first project, `install` also sets up one job for the whole
+Mac: every night at 03:30, as the owner of Homebrew (never as root), it updates Claude Code (the
+cask `claude-code`, Claude Code's stable channel), `git`, and `node` within its major. A new
 major of `node` waits for you, because a project may not accept it yet. Each project's daemon
 tells you over Telegram what was updated and what failed; a waiting major and a failed night
 come first at every `egon host` command, and `egon host list` shows the last night. A new Claude
-Code passes one real session before egon goes on with it. `egon host absent` of the Mac's last
-project takes the job away too.
+Code passes one real session before egon goes on with it.
 
-The daemon follows a raised pin by itself, without root. A release that changes what
-`egon host install` sets up as root (the sudo rule, the LaunchDaemons, the shortcut, the job of the
-tools) raises its level; `egon update`, the daemon over Telegram and every `egon host` command
-then tell you to run `egon host install --yes` once in the project's checkout. It keeps
-everything else.
+**egon follows its pin.** The daemon installs a raised pin by itself, without root. A release
+that changes what `egon host install` sets up as root (the sudo rule, the LaunchDaemons, the
+shortcut, the job of the tools) raises its level; `egon update`, the daemon over Telegram and
+every `egon host` command then tell you to run `egon host install --yes` once in the project's
+checkout. It keeps everything else.
 
-## For projects: approvals by code owners
+### Approvals by code owners
 
 When an FR changes a path under CODEOWNERS, its pull request waits for a code owner's approval
 (Waiting for Approval). `main` requires a code owner review for that and dismisses earlier
@@ -230,8 +303,9 @@ says so.
 
 ## Documentation
 
-[Mission and vision](docs/mission-vision.md), [decisions](docs/architecture/README.md),
-[what's next](docs/whats-next.md), [design system](docs/design/README.md).
+- [egon.works](https://egon.works/docs): the guides, from installation to the security model.
+- [Mission and vision](docs/mission-vision.md), [decisions](docs/architecture/README.md),
+  [what's next](docs/whats-next.md), [design system](docs/design/README.md).
 
 ## License
 
