@@ -256,7 +256,7 @@ export function renderIndex(specs: ReadonlyMap<string, string>): string {
   const lines = [
     '# Specs',
     '',
-    'What the system does today, one spec per capability. egon writes this list whenever an FR',
+    'What the system does today, one spec per capability. egon writes this list whenever it',
     'changes a spec; change the specs, never this list.',
   ];
   const flat = entries.filter((e) => !e.capability.includes('/'));

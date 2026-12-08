@@ -256,6 +256,10 @@ test('specs: doctor says how many, and names one the core cannot read (ADR-011)'
   assert.equal(none?.level, 'ok');
   assert.match(none?.detail ?? '', /^none in docs\/specs\/ yet/);
   const good = '# Jobs\n\n## Purpose\n\nP.\n\n## Requirements\n';
+  const started = '# Mail\n\nStarted by FR 0004: describes what FRs added since; /egon:specs completes what was there before.\n\n## Purpose\n\nP.\n\n## Requirements\n';
+  const counted = await run(await setup(t, { files: { 'docs/specs/jobs/spec.md': good, 'docs/specs/mail/spec.md': started } }));
+  assert.equal(counted?.level, 'ok');
+  assert.equal(counted?.detail, '2 in docs/specs/, each readable; 1 not complete yet (a line "Started by FR …"): /egon:specs completes them');
   const broken = await run(await setup(t, { files: { 'docs/specs/jobs/spec.md': good, 'docs/specs/mail/spec.md': '# Mail\n\n## Requirements\n' } }));
   assert.equal(broken?.level, 'warn');
   assert.match(broken?.detail ?? '', /the core cannot read docs\/specs\/mail\/spec\.md:3: '## Requirements' comes after '## Purpose'/);

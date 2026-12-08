@@ -6,6 +6,7 @@ import { loadConfig } from '../core/config.ts';
 import { checkFr, readFr, testIds, withoutSection } from '../core/fr.ts';
 import { parseLocal, withTopLevel } from '../core/local.ts';
 import { parseProfile, PROFILE_KEYS } from '../core/profile.ts';
+import { parseSpec } from '../core/specs.ts';
 import { splitFrontmatter } from '../core/frontmatter.ts';
 import { isMap, parseYaml, type YamlValue } from '../core/yaml.ts';
 
@@ -35,6 +36,13 @@ test('the FR template is an FR in draft/ once it has an ID; in ready/ only its r
   const without = readFr('docs/features/ready/0001-x.md', Buffer.from(withoutSection(ready.fr, 'Review record')), 'docs/features');
   assert.ok(without.fr);
   assert.deepEqual([...without.problems, ...checkFr(without.fr, profile)], []);
+});
+
+test('the spec template reads as the core reads a spec (ADR-011)', () => {
+  const read = parseSpec(readFileSync(join(root, 'templates', 'spec.md'), 'utf8'), 'templates/spec.md');
+  assert.deepEqual(read.problems, []);
+  assert.deepEqual(read.doc?.requirements.map((r) => r.name), ['Name of the requirement']);
+  assert.equal(read.doc?.startedBy, undefined);
 });
 
 test('the local template reads as it is; egon secret claude-token puts the token lines back in their place', () => {

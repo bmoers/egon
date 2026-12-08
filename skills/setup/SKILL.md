@@ -307,10 +307,17 @@ Ask first how egon is to run for this repository on this Mac:
    `Where this project is going: docs/mission-vision.md. Read it before planning a change.`,
    and, when the project keeps its architecture decisions elsewhere than `docs/architecture/`,
    a line that names their folder.
-5. Run doctor again until it reports no error. Then offer
+5. **The specs,** once per repository, with `paths.specs` on: when the project has code and no
+   specs yet, or specs that are not complete (doctor's line `specs` counts them), offer
+   `/egon:specs` (`AskUserQuestion`; a no is fine, and then it is only named among what is left,
+   not asked again). It writes the specs of what the system does today with the person, one
+   capability or area at a time, each a pull request a person merges (ADR-011 §2.6); recommend
+   it most where the project has requirements written before egon. On a yes, say to start it in
+   a fresh conversation with the strongest model, since it runs long; do not start it here.
+6. Run doctor again until it reports no error. Then offer
    `${CLAUDE_PLUGIN_ROOT}/bin/egon notify-test` (with Telegram it sends a real message), and, at a cost of a few tokens,
    `${CLAUDE_PLUGIN_ROOT}/bin/egon doctor --live`. For the autonomous way, continue below.
-6. End by naming what is left (warnings the person chose to keep) and how to start:
+7. End by naming what is left (warnings the person chose to keep) and how to start:
    `/egon:run` shows it.
 
 ## The autonomous way

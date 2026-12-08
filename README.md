@@ -243,6 +243,13 @@ commit that finalizes the FR, word for word from its requirements and without a 
 `egon validate` checks the lines against the specs on `main`. `paths.specs: openspec/specs`
 keeps OpenSpec's specs as the project's own; `paths.specs: off` turns them off.
 
+For what a project did before egon, `/egon:specs` writes the specs with you, one capability or
+area at a time: from the requirements you wrote earlier, the docs, the code and its tests. It
+writes only what the code does today and asks you where the sources disagree.
+`egon specs <capability or area>` then opens a pull request with them and the index, which you
+merge. `/egon:setup` offers it. `/egon:new` and the build session read the specs before the FRs
+that built them.
+
 ### Run
 
 In a terminal of your own, at the root of the repository, not inside Claude Code:

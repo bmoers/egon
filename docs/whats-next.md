@@ -127,8 +127,12 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   base and what `depends_on` adds first. `finalize` writes the specs and the index from the
   base, word for word, without a model, in its commit; the scope check leaves them to it, a
   catch-up whose conflict is only in them needs no session, and doctor names a spec the core
-  cannot read. `/egon:specs`, which writes the specs of a project that has none with a person,
-  comes next.
+  cannot read. `/egon:specs` writes the specs of what is there with a person, one capability or
+  area at a time, from the project's earlier requirements, docs, code and tests; it asks where
+  the sources disagree and writes only what the code does. `egon specs <capability or area>`
+  opens its pull request, checked and with the index; a person merges it, and `/egon:setup`
+  offers it. `/egon:new` and the build session read a complete spec before the FRs in `done/`
+  that built it (§2.9).
 - **Updating egon:** `egon update` shows where a clone stands, installs the pinned version in it
   and, for a newer release, opens the pull request that raises the pin; a code owner merges it
   (ADR-006 2.6). An installed release that the base does not pin refuses to run (FR 0013).
@@ -229,7 +233,7 @@ approve or reject on the page: egon never approves.
 | 007 | Design in egon                                 | design system in `docs/design/`, Figma only in conversation, `design` replaces `build`                                      | Proposed, from phase 4 |
 | 008 | Questions and channels                         | the core as the messenger, `--resume` with the answer; adapters `local`, `telegram`, `command`                              | Accepted               |
 | 010 | Autonomous operation                           | two hidden users per project, the agent in clones of its own, secrets as files, one LaunchDaemon per project                | Accepted               |
-| 011 | Specs: what the system does today              | `docs/specs/` per capability; FR requirements with scenarios; the core updates the spec in `finalize`                       | Accepted, in steps     |
+| 011 | Specs: what the system does today              | `docs/specs/` per capability; FR requirements with scenarios; the core updates the spec in `finalize`                       | Accepted               |
 
 ---
 

@@ -15,6 +15,7 @@ import { telegramCommand } from './commands/telegram.ts';
 import { resume } from './commands/resume.ts';
 import { update } from './commands/update.ts';
 import { id, ready } from './commands/ready.ts';
+import { specs } from './commands/specs.ts';
 import { run } from './commands/run.ts';
 import { scope } from './commands/scope.ts';
 import { secret } from './commands/secret.ts';
@@ -51,6 +52,7 @@ export const commands: readonly Command[] = [
   update,
   id,
   ready,
+  specs,
   doctor,
   cleanup,
   hostCommand(),
@@ -90,7 +92,7 @@ export function pluginVersion(ctx: Ctx): string {
  */
 const HELP_GROUPS: readonly { readonly title: string; readonly names: readonly string[] }[] = [
   { title: 'Every day', names: ['run', 'status', 'watch', 'next', 'id', 'ready', 'validate'] },
-  { title: 'Set up and keep up', names: ['doctor', 'update', 'cleanup', 'resume', 'notify-test', 'secret', 'telegram', 'app-key'] },
+  { title: 'Set up and keep up', names: ['doctor', 'specs', 'update', 'cleanup', 'resume', 'notify-test', 'secret', 'telegram', 'app-key'] },
   { title: 'Autonomous on this Mac (the shortcut calls sudo)', names: ['host'] },
   { title: 'For the core and its sessions, not for people', names: ['reserve', 'block', 'finish', 'brief', 'exec', 'scope', 'weakening', 'verify', 'finalize', 'merge-gate', 'merge'] },
 ];
