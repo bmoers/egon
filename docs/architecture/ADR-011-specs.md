@@ -1,7 +1,8 @@
 # ADR-011: Specs: what the system does today
 
 **Status:** Accepted (Boris, 2026-12-08); built in steps: §2.2 without the line `Spec:`, §2.3,
-§2.4 and §2.7 first\
+§2.4 and §2.7 first; then §2.1, the line `Spec:`, §2.5 and §2.8, with `new`, the index and the
+rule for naming a capability (Boris, 2026-12-08)\
 **Date:** 2026-12-08\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -44,6 +45,20 @@
   `areas` (ADR-003 §2.3) the first level is the area, `<specs>/<area>/<capability>/spec.md`.
 - Layout and format are OpenSpec's, so a project that keeps OpenSpec's specs sets
   `paths.specs: openspec/specs` (2.8).
+- The folder of the specs keeps an empty `.gitkeep`, and with `areas` each area's folder in it,
+  as the folders for FRs do (ADR-003 §2.1; Boris, 2026-12-08): it is there before the first FR
+  writes a spec. `/egon:setup` creates them; `egon doctor` names one that is missing.
+- **Naming a capability** (Boris, 2026-12-08, after OpenSpec's guidance): for a lasting
+  behaviour of the system (`user-auth`), not for the work of one FR (`add-login-endpoint`); a
+  boundary that can take related requirements as the system grows, never a catch-all; specs
+  that belong together group in a folder by domain (`identity/user-auth`), as the project
+  already does. Before a new capability, `/egon:new` names the closest existing ones from the
+  index and takes one where it fits: the specs must not fragment, since people read them.
+- **The index** `<specs>/README.md` lists every capability with the first paragraph of its
+  purpose, those in a folder under its name, and marks a spec that is not complete yet. The
+  core writes it in `finalize` whenever an FR changes a spec, from the specs themselves; a
+  person changes the specs, never the index. It is where a person starts reading, and where
+  `/egon:new` looks before it names a capability.
 - A spec says what the system does, for someone who does not read the code: no file names, no
   functions, no how. The how is in the code and the ADRs.
 - Headings and keywords stay English, because the core reads them (`## Purpose`,
@@ -92,13 +107,18 @@ The API refuses more than 100 requests per minute from one client.
   and the review refer to these numbers.
 - The line `Spec:` names the capability, as its path below `paths.specs`, and what the FR does
   to the requirement:
-  - `added`: the capability gains it; it has none of that name yet.
+  - `new`: the capability has no spec and no behaviour yet; the core starts its spec,
+    complete. Every requirement of a new capability in the FR says `new`.
+  - `added`: the capability gains it; it has none of that name yet. A capability without a
+    spec whose behaviour exists already takes `added`, and its spec starts with the line of
+    2.6.
   - `changed`: it replaces the requirement of that name, scenarios included.
   - `removed`: it deletes the requirement of that name; the text says why, and scenarios, if
     any, show that the behaviour is gone.
   - `none` instead of a capability: a requirement that is no behaviour of the system (the
     wording of a page, a CI job, a document); it lands in no spec.
-  - With `paths.specs: off` there is no `Spec:` line.
+  - With `paths.specs: off` there is no `Spec:` line; while it is on, every requirement of
+    an FR still to be built has one. With `areas`, a capability's first segment is an area.
 - **Every scenario is a test** the build session writes first, in the commit of type `test`
   (ADR-004 §2.4); scenarios take the place of T1..Tn. A requirement whose result no command can
   test has no scenarios and says in its text how the review decides it.
@@ -107,7 +127,9 @@ The API refuses more than 100 requests per minute from one client.
 - `egon validate` checks the numbers, the `Spec:` line and the names, and for FRs in `draft/`
   and `ready/` checks them against the specs on `origin/<base>` together with what the FRs in
   `depends_on` add, as it does `touches` (ADR-003): `added` only for a name the capability does
-  not have, `changed` and `removed` only for one it has.
+  not have, `changed` and `removed` only for one it has, `new` only for a capability without
+  a spec. It refuses a `touches` entry that covers a spec the FR's lines `Spec:` name: the core
+  writes that one.
 
 ### 2.3 `## Approach`
 
@@ -134,22 +156,33 @@ it there. It binds no one.
   moves the FR to `done/` (ADR-004 §2.4): `added` appends the requirement with its scenarios,
   `changed` replaces it, `removed` deletes it. The text is taken as it stands in the FR, without
   the numbers and the `Spec:` line; nothing is reworded, so a test can check it. A capability
-  without a spec gets a new file whose purpose is the FR's goal; a person may refine it.
+  without a spec gets a new file whose purpose is the FR's goal; a person may refine it. A spec
+  that loses its last requirement is removed. Then the index (2.1).
+- Always from the specs of the base, never from the branch: a second `finalize`, after a fix
+  round or a catch-up, writes the same specs and applies nothing twice. It computes them before
+  it changes anything, so a requirement that no longer fits stops the FR (condition 2) with
+  the worktree as it was.
 - No model takes part in it, so there is no setting for a model or an effort. What a spec
   says is decided where its requirements are written, in `/egon:new` with a person, and the
   build and review sessions hold them against the code.
 - The review runs on that commit and sees code, tests and the spec's change together.
 - The build session changes a spec only where `touches` names it, for example in an FR that
-  corrects a spec's wording; otherwise that is stop condition 6. The core's own change in
-  `finalize` is not the session's.
+  corrects a spec's wording; another spec is outside `touches` (stop condition 6). The specs
+  the FR's lines `Spec:` name and the index are the core's: the scope check allows them, and
+  whatever a session wrote there, `finalize` writes them anew, so its change is gone.
 - `docs/specs/` is not under CODEOWNERS by default (Boris, 2026-12-08): every FR's pull
   request changes a spec, so a code owner there would make every FR wait for a person,
   `merge: auto` included. A project that wants a person to look at every change of a spec adds
   the path to its CODEOWNERS, and egon waits for the approval as for any guarded path
   (ADR-006). egon has no setting of its own for it.
 - When the FR catches up with a base whose specs changed (ADR-004 §2.7), the core applies the
-  requirements again on the new base instead of resolving a conflict in the spec. If the
+  requirements again on the new base instead of resolving a conflict in the spec. A conflict
+  only in the specs it writes it settles itself, with the base's side, and needs no session;
+  in a conflict round with other files, the session takes the base's side of them. If the
   requirement a `changed` or `removed` names is gone by then, the FR stops with condition 2.
+  A clean review carries over a catch-up that changed only FR files and specs.
+- `egon doctor` names a spec on the base the core cannot read; an FR that names it stops in
+  `finalize` until a person corrects it.
 
 ### 2.6 Specs for a project that has none
 

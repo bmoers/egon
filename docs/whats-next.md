@@ -119,8 +119,16 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   the review gives evidence by these IDs, and the PR description shows each requirement with
   where the tests of its scenarios are. An optional `## Approach` binds the build and the
   review; the build session's summary goes into the PR as "How it was built". FRs in the earlier
-  form (`## Acceptance requirements`, `## Test requirements`) stay valid. The specs that these
-  requirements land in come next (ADR-011 §2.1, §2.5).
+  form (`## Acceptance requirements`, `## Test requirements`) stay valid.
+- **Specs** (ADR-011, Boris, 2026-12-08): `<paths.specs>/<capability>/spec.md` (default
+  `docs/specs`, or `off`) says what the system does today, in OpenSpec's format, with an index
+  `README.md` for people. Each requirement's line `Spec:` says what it does to them (`new`,
+  `added`, `changed`, `removed`, `none`); `egon validate` checks it against the specs on the
+  base and what `depends_on` adds first. `finalize` writes the specs and the index from the
+  base, word for word, without a model, in its commit; the scope check leaves them to it, a
+  catch-up whose conflict is only in them needs no session, and doctor names a spec the core
+  cannot read. `/egon:specs`, which writes the specs of a project that has none with a person,
+  comes next.
 - **Updating egon:** `egon update` shows where a clone stands, installs the pinned version in it
   and, for a newer release, opens the pull request that raises the pin; a code owner merges it
   (ADR-006 2.6). An installed release that the base does not pin refuses to run (FR 0013).

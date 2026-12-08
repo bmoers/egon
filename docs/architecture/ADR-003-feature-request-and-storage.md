@@ -27,6 +27,7 @@ first client project
 | `docs/architecture/`      | ADRs: status, context, decision, consequences                                                              |
 | `docs/design/`            | design system rules (DS), sources, confirmation status                                                     |
 | `docs/features/<status>/` | FRs, status per ADR-001: `draft`, `ready`, `done`, `blocked`; in a monorepo one level per area below (2.3) |
+| `docs/specs/`             | `<capability>/spec.md`: what the system does today (ADR-011); `README.md`: their index; or `off`           |
 | `docs/builds/`            | evidence from the build, `<id>.md` per FR; **default `off`**                                               |
 | `docs/reviews/`           | findings from review and UAT, `<id>.md` per FR; **default `off`**                                          |
 
@@ -56,6 +57,7 @@ core reads it once at the start of `run` (ADR-004 2.3).
 base: main
 paths:
   features: docs/features      # e.g. fr
+  specs: docs/specs            # what the system does today (ADR-011), or off
   builds: off                  # or a path
   reviews: off                 # or a path
 areas: []                      # monorepo: the areas of the FRs, e.g. [web, api, shared] (2.3)
@@ -218,7 +220,9 @@ Sections, in this order, headings verbatim:
    test has no scenarios and says how the review decides it; the FR has at least one scenario
    (ADR-011 §2.2). An FR of the earlier form has instead `## Acceptance requirements`, numbered
    1..N, and `## Test requirements`, `T1`..`Tn` with input and expected result; it stays valid
-   (ADR-011 §2.7), never both forms in one FR.
+   (ADR-011 §2.7), never both forms in one FR. With `paths.specs` on, each requirement's first
+   line is `Spec: <capability>, <new|added|changed|removed>` or `Spec: none`: what it does to
+   the specs, which the core writes from it in `finalize` (ADR-011 §2.5).
 7. `## Affected contracts` (optional)
 8. `## Stop conditions`: in addition to the general ones (ADR-005).
 9. `## Owner checklist`: what a human must do by hand before or after the merge. The PR

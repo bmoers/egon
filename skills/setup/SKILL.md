@@ -163,6 +163,9 @@ Ask first how egon is to run for this repository on this Mac:
      - `merge`: `auto` only when `egon doctor` reports no problem with `base protection`,
        else `manual`.
      - `language`: the language of the repository's documentation and commit messages.
+     - `paths.specs`: `docs/specs`, where the core keeps the specs of what the system does
+       today (ADR-011); `openspec/specs` where the project keeps OpenSpec's specs; `off` only
+       when the person wants no specs.
      - Settings Phase 1 does not build yet (`test_env` other than `none`, `paths.builds`,
        `paths.reviews`, the commands `up`, `down`, `env_url`, `uat`): say so, and keep the
        default.
@@ -197,7 +200,9 @@ Ask first how egon is to run for this repository on this Mac:
      would vanish from every checkout once egon moved its last FR, and nobody could put an FR
      into it. After a yes, create the empty `.gitkeep` files doctor names (`draft/` and
      `ready/`, and their area folders) in the working tree, for the same pull request as the
-     profile or one of their own. A new area gets its two as well.
+     profile or one of their own. A new area gets its two as well. Likewise when doctor reports
+     `specs` with a missing `.gitkeep`: the folder of the specs (`paths.specs`) and, with
+     `areas`, each area's folder in it, so the specs have their place before the first FR.
    - **CODEOWNERS:** when doctor reports `codeowners`, propose the lines for the agent
      configuration in `.github/CODEOWNERS` of the working tree, with the owner the person
      names, for the same pull request as the profile:

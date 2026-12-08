@@ -74,7 +74,8 @@ function evidenceLines(fr: Fr, review: ReviewDone): string[] {
 function builtLines(state: FrState): string[] {
   const built = state.built ?? [];
   if (built.length === 0) return [];
-  return ['## How it was built', '', ...built.flatMap((b) => [b.round === 0 ? '**Build**' : `**Fix round ${b.round}**`, '', b.summary.trim(), ''])];
+  // Quoted like the answers: a session's text never opens a fence or a section of the description.
+  return ['## How it was built', '', ...built.flatMap((b) => [b.round === 0 ? '**Build**' : `**Fix round ${b.round}**`, '', quote(b.summary), ''])];
 }
 
 /** The PR description: why this FR, each requirement with its evidence, how it was built, Q&A. */
@@ -84,7 +85,7 @@ export function prBody(fr: Fr, state: FrState, review: ReviewDone): string {
     '',
     '## Why this FR',
     '',
-    state.pick?.reason ?? 'It was the only FR that could be taken.',
+    state.pick ? quote(state.pick.reason) : 'It was the only FR that could be taken.',
     '',
     ...evidenceLines(fr, review),
     ...builtLines(state),

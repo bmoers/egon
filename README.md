@@ -29,7 +29,8 @@ know it is done.
 3. **Release.** `/egon:ready` opens a pull request that moves the FR to `ready/`. Merge it, and
    egon picks it up: `ready/` is your steering wheel.
 4. **Build and review.** egon builds it test-first with exactly that model and effort, has a
-   fresh session review it, then opens the pull request and merges it if your rules allow.
+   fresh session review it, then opens the pull request and merges it if your rules allow. The
+   FR's requirements land in the project's specs of what the system does today.
 5. **Ask.** Anything still unclear, egon asks you on Telegram, on its local page or in a
    notification, then picks up where it left off.
 
@@ -230,6 +231,17 @@ never come from an FR. `sessions.build_allowed` limits the choice where a projec
 `egon validate`, `egon ready` and `egon run` say so. `egon doctor` shows which role and which FR
 runs with what, and where that comes from. The level of `/code-review` follows the size of the
 change (`review.code_review: auto`).
+
+### Specs
+
+`docs/specs/` holds what the system does today, one spec per capability
+(`docs/specs/identity/user-auth/spec.md`), and an index of them, `docs/specs/README.md`
+([ADR-011](docs/architecture/ADR-011-specs.md)). Each requirement of an FR says in its first
+line what it does to them: `Spec: <capability>, new`, `added`, `changed` or `removed`, or
+`Spec: none` for what is no behaviour of the system. egon writes the specs and the index in the
+commit that finalizes the FR, word for word from its requirements and without a model, and
+`egon validate` checks the lines against the specs on `main`. `paths.specs: openspec/specs`
+keeps OpenSpec's specs as the project's own; `paths.specs: off` turns them off.
 
 ### Run
 

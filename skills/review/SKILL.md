@@ -41,26 +41,31 @@ with a denied part is denied whole; the other parts are not forbidden.
    `Tn` of `## Test requirements` in the earlier form); name where.
 3. **Approach:** where the FR has `## Approach`, the change keeps to it. A deviation is a
    finding with level `fix`; an approach that cannot work is stop 2.
-4. **Weakening:** run `${CLAUDE_PLUGIN_ROOT}/bin/egon weakening $ARGUMENTS`. Judge every
+4. **Specs:** where the FR's requirements have lines `Spec:`, the core wrote the specs they
+   name and the index into the commit under review, word for word from the FR (ADR-011). Do
+   not judge their wording. Judge whether each spec still says what the code does: a
+   requirement of it the change breaks is a finding with level `fix`. A capability the FR
+   starts (`new`) that overlaps an existing one is a finding with level `note`, naming both.
+5. **Weakening:** run `${CLAUDE_PLUGIN_ROOT}/bin/egon weakening $ARGUMENTS`. Judge every
    hit: justified (say why) or not.
-5. **Dependencies:** nothing new beyond `new_dependencies`.
-6. **Code review:** run `/code-review <level> <target>` with the level and the target exactly
+6. **Dependencies:** nothing new beyond `new_dependencies`.
+7. **Code review:** run `/code-review <level> <target>` with the level and the target exactly
    as the brief names them: the target is the range, never the branch, so the review sees
    exactly this FR's change. Always name the level. Never add `--fix`, `--comment` or
    `--max-findings`, and never use another level.
-7. **Security review:** run `/security-review` on the same range, whatever the size of the
+8. **Security review:** run `/security-review` on the same range, whatever the size of the
    change, unless the brief says it is skipped because the change is documentation only. Then
    look through the diff yourself for a secret (stop 8) and for active content: raw HTML,
    scripts, embeds or links that load something from elsewhere.
-8. **Triage against the FR.** Before a finding counts, check it against the FR. When the FR
+9. **Triage against the FR.** Before a finding counts, check it against the FR. When the FR
    asks for exactly that (a fixture, a negative test, a synthetic key), it is not a finding:
    put it under `triaged` with the place in the FR and why. Whatever the FR does not ask for
    explicitly stays a finding. A real secret always stays: report stop 8.
-9. **Conflicts with the base:** when the brief has `## Conflict with origin/<base> resolved`,
+10. **Conflicts with the base:** when the brief has `## Conflict with origin/<base> resolved`,
    read the base commits it names (`git show <sha>`) and check that their intent is kept in
    the files that had conflicts. A change of the base the resolution dropped or undid is a
    finding with level `fix`.
-10. **Level** every remaining finding:
+11. **Level** every remaining finding:
     - `fix` when it can be fixed within the FR and is more than form: a bug, missing evidence
       or a missing test, a rule of the project broken in substance. A fix round follows.
     - `polish` when it is form only, even where a rule of the project asks for it: whitespace,
@@ -91,7 +96,7 @@ for a follow-up instead of a full review. You run neither `/code-review` nor
 4. **Weakening:** run `${CLAUDE_PLUGIN_ROOT}/bin/egon weakening $ARGUMENTS` and judge every
    hit; the last review's judgment of a hit whose line did not change may be taken over.
 5. **Dependencies:** nothing new beyond `new_dependencies`.
-6. **Triage and level** as in a full review (8 and 10). Take over the last review's `note`
+6. **Triage and level** as in a full review (9 and 11). Take over the last review's `note`
    and `polish` findings and its triage that still hold, so the pull request shows them.
 
 The core has already checked scope, commit messages and `verify`; repeat none of it, but

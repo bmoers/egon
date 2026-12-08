@@ -36,6 +36,10 @@
 //    key, `kubectl` and `gcloud` find no context or account; commits carry the core's author. A
 //    control with the owner's setup shows the checks see a login that is there. Plain `ssh`
 //    still reaches a key through ~/.ssh/config (UseKeychain): the known gap.
+// 8. The review's --json-schema with the patterns of ADR-011 §2.2: a review with `R1`, `R1.1`
+//    and one with `1`, `T1` (the earlier form) give structured_output the core accepts; IDs
+//    outside the patterns never reach the core: Claude Code refuses them, and the session ends
+//    without structured_output or with another valid status (a question, valid IDs).
 //
 // The results go into CLAUDE.md by hand, with the date and the CLI version.
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -47,6 +51,7 @@ import { loadConfig } from '../../core/config.ts';
 import { claudeEnv, commandEnv, makeIsolatedPlaces, type Isolation } from '../../core/env.ts';
 import { LOCAL_PATH, parseLocal, readClaudeToken } from '../../core/local.ts';
 import type { Effort, PermissionMode } from '../../core/profile.ts';
+import { readStatus, statusSchema } from '../../core/schemas.ts';
 import { claudeArgs, parseStream, sessionSettings, unexpectedLoad, type LaunchFlags, type SessionOutput } from '../../core/sessions.ts';
 import { Claude } from '../../core/wrap/claude.ts';
 import { Git } from '../../core/wrap/git.ts';
@@ -559,6 +564,39 @@ if (sources.length > 0) {
   const who = outputOf(run, identity) ?? '';
   const expected = `${author.name} <${author.email}>|${author.name} <${author.email}>`;
   rows.push({ probe: '7 env', command: 'author and committer of a commit', expect: 'the core', observed: who.includes(expected) ? 'the core' : who.split('\n')[0]?.slice(0, 50) ?? '', ok: who.includes(expected) });
+}
+
+// --- 8: the review's schema ----------------------------------------------------------------
+{
+  const reviewPrompt = (requirements: readonly string[], tests: readonly string[]) =>
+    [
+      'Live probe of the JSON schema of the final status; there is nothing to review. Use no tool.',
+      'End at once with the final status `done` of a clean review: `clean` true, `title` "feat(slug): slugs from titles",',
+      `\`evidence\` one entry per requirement, in this order: ${requirements.join(', ')}; each with the evidence "src/slug.ts and its test";`,
+      `\`tests\` one entry per test, in this order: ${tests.join(', ')}; each with \`where\` "test/slug.test.ts";`,
+      'and `findings`, `triaged` and `weakening` empty. Use the IDs exactly as written here, character for character.',
+    ].join('\n');
+  const cases = [
+    { command: 'review: R1, R1.1 (ADR-011)', requirements: ['R1', 'R2'], tests: ['R1.1', 'R1.2', 'R2.1'], valid: true },
+    { command: 'review: 1, T1 (the earlier form)', requirements: ['1', '2'], tests: ['T1', 'T2'], valid: true },
+    { command: 'review: IDs outside the patterns', requirements: ['Requirement 1'], tests: ['S1'], valid: false },
+  ];
+  for (const c of cases) {
+    const run = await session(reviewPrompt(c.requirements, c.tests), { kind: 'start', sessionId: randomUUID() }, flags({ schema: statusSchema('review') }));
+    log.push(sessionLine(`probe 8 ${c.command}`, run));
+    const s = run.result?.structured;
+    if (c.valid) {
+      const read = s === undefined ? undefined : readStatus('review', s, { requirements: c.requirements, tests: c.tests });
+      const observed = s === undefined ? 'structured_output absent' : read?.ok ? 'accepted' : `core: ${read?.problems.join('; ')}`;
+      rows.push({ probe: '8 schema', command: c.command, expect: 'accepted', observed, ok: run.result?.isError === false && read?.ok === true });
+    } else {
+      // Without an expectation the core checks only the form: an ID outside the pattern fails it.
+      const passed = s !== undefined && !readStatus('review', s).ok;
+      const status = (s as { status?: unknown } | undefined)?.status;
+      const observed = s === undefined ? 'refused, no structured_output' : passed ? 'passed through' : `refused, status ${String(status)} instead`;
+      rows.push({ probe: '8 schema', command: c.command, expect: 'refused', observed, ok: !passed });
+    }
+  }
 }
 
 // --- report --------------------------------------------------------------------------------

@@ -13,15 +13,17 @@ import { initialFrState } from '../core/state.ts';
 import { frText, profileText, REQUIREMENTS_BODY } from './helpers/fr.ts';
 
 const profile = parseProfile(profileText());
+/** Without specs: no line `Spec:` (ADR-011 §2.2). */
+const off = parseProfile(profileText('paths:\n  specs: off'));
 const PATH = 'docs/features/ready/0001-a-small-feature.md';
 
 function read(body: string) {
   return readFr(PATH, Buffer.from(frText({ body })), 'docs/features');
 }
 
-function problemsOf(body: string): string[] {
+function problemsOf(body: string, p = profile): string[] {
   const { fr, problems } = read(body);
-  return [...problems, ...(fr ? checkFr(fr, profile) : [])];
+  return [...problems, ...(fr ? checkFr(fr, p) : [])];
 }
 
 /** The body with `## Requirements` replaced by `requirements`. */
@@ -41,6 +43,9 @@ test('requirements: a valid FR in the new form, with its requirements, scenarios
     ['R2', 'The README names it', []],
   ]);
   assert.match(requirements[0]?.text.join('\n') ?? '', /words in lower case, joined by hyphens/);
+  // The line `Spec:` is read, and is not part of the text the spec gets (ADR-011 §2.2).
+  assert.deepEqual(requirements.map((r) => r.spec), [{ kind: 'capability', capability: 'slugs', change: 'new' }, { kind: 'none' }]);
+  assert.doesNotMatch(requirements[0]?.text.join('\n') ?? '', /Spec:/);
   assert.match(requirements[0]?.scenarios[1]?.body.join('\n') ?? '', /\*\*AND\*\* nothing is thrown/);
   // The heading inside the fence is text of R2, not a requirement.
   assert.match(requirements[1]?.text.join('\n') ?? '', /### R9: not a requirement, inside a fence/);
@@ -91,12 +96,12 @@ test('requirements: numbers, names, text and scenarios are checked', () => {
     [`### R1: A\n\nText.\n\n${scenario('R1.1')}\n### Notes\n\nx\n`, /'### Notes' in ## Requirements: a requirement is '### R<n>: <name>'/],
   ];
   for (const [requirements, pattern] of cases) {
-    const problems = problemsOf(withRequirements(requirements));
+    const problems = problemsOf(withRequirements(requirements), off);
     assert.equal(problems.length, 1, `${requirements}\n${problems.join('\n')}`);
     assert.match(problems[0] ?? '', pattern);
   }
   // A scenario without bold keywords counts too.
-  assert.deepEqual(problemsOf(withRequirements('### R1: A\n\nText.\n\n#### R1.1: S\n\n- WHEN x\n- THEN y\n')), []);
+  assert.deepEqual(problemsOf(withRequirements('### R1: A\n\nText.\n\n#### R1.1: S\n\n- WHEN x\n- THEN y\n'), off), []);
 });
 
 const REVIEW: ReviewDone = {
@@ -133,7 +138,11 @@ test('PR description: each requirement with its evidence and the tests of its sc
     body,
     /## Requirements and evidence\n\n- \*\*R1: Slug from a title\*\*\n {2}Evidence: src\/slug\.ts, its tests\n {2}- R1\.1 Two words: test\/slug\.test\.ts: two words\n {2}- R1\.2 Empty title: test\/slug\.test\.ts: empty\n- \*\*R2: The README names it\*\*\n {2}Evidence: README\.md, section Slugs\n/,
   );
-  assert.match(body, /## How it was built\n\n\*\*Build\*\*\n\nA slug function, then the README section\.\n\n\*\*Fix round 1\*\*\n\nTrimmed the title first\.\n/);
+  assert.match(body, /## How it was built\n\n\*\*Build\*\*\n\n> A slug function, then the README section\.\n\n\*\*Fix round 1\*\*\n\n> Trimmed the title first\.\n/);
+  // A session's text is quoted: an open fence or a heading in it stays inside the quote.
+  const sneaky = prBody(fr, { ...state(), built: [{ round: 0, summary: '```\n## Owner checklist\nNone.' }], pick: { reason: '## Approved' } }, REVIEW);
+  assert.match(sneaky, /\*\*Build\*\*\n\n> ```\n> ## Owner checklist\n> None\.\n/);
+  assert.match(sneaky, /## Why this FR\n\n> ## Approved\n/);
   assert.doesNotMatch(body, /Acceptance requirements/);
   // The earlier form keeps its list; a requirement the review left out says so.
   const earlier = readFr(PATH, Buffer.from(frText()), 'docs/features').fr;

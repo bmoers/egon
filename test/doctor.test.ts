@@ -33,6 +33,7 @@ async function setup(t: TestContext, options: { local?: string; profile?: string
     '.github/CODEOWNERS': '.claude/ @bo\nCLAUDE.md @bo\nAGENTS.md @bo\n.mcp.json @bo\n',
     'docs/features/draft/.gitkeep': '',
     'docs/features/ready/.gitkeep': '',
+    'docs/specs/.gitkeep': '',
     ...options.files,
   });
   await repo.commit('docs: profile');
@@ -247,6 +248,25 @@ test('doctor for a person: what needs attention first, with its fix; then every 
   assert.match(coloured, /\x1b\[31m✗\x1b\[0m claude token/);
   assert.match(coloured, /\x1b\[1mNeeds attention\x1b\[0m/);
   assert.doesNotMatch(formatChecks(checks), /\x1b\[/);
+});
+
+test('specs: doctor says how many, and names one the core cannot read (ADR-011)', async (t) => {
+  const run = async (s: Awaited<ReturnType<typeof setup>>) => find(await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect }), 'specs')[0];
+  const none = await run(await setup(t));
+  assert.equal(none?.level, 'ok');
+  assert.match(none?.detail ?? '', /^none in docs\/specs\/ yet/);
+  const good = '# Jobs\n\n## Purpose\n\nP.\n\n## Requirements\n';
+  const broken = await run(await setup(t, { files: { 'docs/specs/jobs/spec.md': good, 'docs/specs/mail/spec.md': '# Mail\n\n## Requirements\n' } }));
+  assert.equal(broken?.level, 'warn');
+  assert.match(broken?.detail ?? '', /the core cannot read docs\/specs\/mail\/spec\.md:3: '## Requirements' comes after '## Purpose'/);
+  const off = await setup(t, { profile: profileText('commands:\n  verify: "true"\npaths:\n  specs: off') });
+  assert.equal(await run(off), undefined);
+  // The folder keeps a .gitkeep, and with areas each area's folder (ADR-011 §2.1).
+  const areas = await setup(t, { profile: profileText('commands:\n  verify: "true"\nareas: [web]'), files: { 'docs/features/draft/web/.gitkeep': '', 'docs/features/ready/web/.gitkeep': '' } });
+  const keep = find(await doctor(areas.ctx, { keychain: areas.keychain, userSettings: areas.userSettings, connect: areas.connect }), 'specs');
+  assert.equal(keep[0]?.level, 'warn');
+  assert.match(keep[0]?.detail ?? '', /^missing on origin\/main: docs\/specs\/web\/\.gitkeep; without it the folder of the specs is not there/);
+  assert.match(keep[0]?.fix ?? '', /\/egon:setup does it/);
 });
 
 test('fr folders: draft/ and ready/, and their areas, keep a .gitkeep, or they vanish once empty', async (t) => {

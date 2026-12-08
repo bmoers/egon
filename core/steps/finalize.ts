@@ -11,6 +11,7 @@ import { donePath, scopeViolations } from '../checks/scope.ts';
 import { appendEvent } from '../runstate.ts';
 import { activeSeconds, readFrState, updateFrState, type FrState, type QuestionRecord } from '../state.ts';
 import { appendSection, moveFile, quote, stageExact } from './files.ts';
+import { specsAfter, writeSpecs } from './specs.ts';
 
 export interface Metrics {
   /** Since the start, without pauses (Failed, a question, an approval; state.ts). */
@@ -92,6 +93,11 @@ export async function finalize(ctx: Ctx, frc: FrContext): Promise<FinalizeResult
   }
   if ((await uncommitted(ctx, worktree)).length > 0) throw new Refused('the worktree has uncommitted changes');
 
+  // The specs after the FR, from the base: a requirement that does not fit stops here, before
+  // anything changes (ADR-011 §2.5).
+  const base = await mergeBase(ctx, worktree, frc.baseRef);
+  const specs = await specsAfter(ctx, worktree, base, frc.profile, frc.fr);
+
   const ready = frc.fr.path;
   const done = donePath(frc.fr, frc.profile);
   const inHead = async (path: string) => ctx.git.ok(['cat-file', '-e', `HEAD:${path}`], { cwd: worktree });
@@ -105,6 +111,8 @@ export async function finalize(ctx: Ctx, frc: FrContext): Promise<FinalizeResult
   const now = ctx.now();
   const content = withNotes(frc.fr.bytes, implementationNotes(metricsOf(state, now), state.questions));
   await stageExact(ctx, worktree, done, content);
+  // The specs follow the FR in the same commit.
+  await writeSpecs(ctx, worktree, specs);
 
   const staged = !(await ctx.git.ok(['diff', '--cached', '--quiet'], { cwd: worktree }));
   let result: FinalizeResult = { sha, committed: false };
@@ -115,7 +123,6 @@ export async function finalize(ctx: Ctx, frc: FrContext): Promise<FinalizeResult
   }
 
   // The commit the core just made must pass its own scope check; anything else is a bug.
-  const base = await mergeBase(ctx, worktree, frc.baseRef);
   const changes = await changedPaths(ctx, worktree, base, 'HEAD');
   const doneBytes = await ctx.git.bytes(['show', `HEAD:${done}`], { cwd: worktree });
   const violations = scopeViolations(changes, frc.fr, frc.profile, doneBytes).filter(

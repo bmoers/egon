@@ -62,7 +62,7 @@ export const validate: Command = {
       const name = local.split('/').pop() ?? '';
       for (const path of files.keys()) if (path.split('/').pop() === name) files.delete(path);
       files.set(local, bytes);
-      const set = buildFrSet(files, profile, await loadTree(ctx, repo, ref));
+      const set = buildFrSet(files, profile, await loadTree(ctx, repo, ref, profile.paths.specs));
       const own = set.problems.get(local);
       return report(ctx, new Map(own ? [[local, own]] : []), 1, json);
     }

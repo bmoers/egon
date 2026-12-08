@@ -87,6 +87,8 @@ A plain function; no new module.
 
 ### R1: Slug from a title
 
+Spec: slugs, new
+
 The slug of a title is its words in lower case, joined by hyphens.
 
 #### R1.1: Two words
@@ -101,6 +103,8 @@ The slug of a title is its words in lower case, joined by hyphens.
 - **AND** nothing is thrown
 
 ### R2: The README names it
+
+Spec: none
 
 The README says how a slug is made. The review decides it from the README.
 
