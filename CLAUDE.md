@@ -179,7 +179,7 @@ Sessions, checked live on 2026-12-01 with Claude Code 2.1.333 by `test/live/prob
 against the sandbox (Haiku, auto mode with Sonnet, the token, otherwise `bypassPermissions`,
 so the deny rules are the only barrier; every session with the core's flags, controls leave
 some out on purpose; re-run after every Claude Code update that matters; re-run after the
-rename to egon, 2026-12-01: 63/63. A control in the owner's full setup can end without
+rename to egon, 2026-12-01: 63/63; with probe 8, 2026-12-08, Claude Code 2.1.337: 66/66. A control in the owner's full setup can end without
 `structured_output` under Haiku: that is a flake of the control, run the probes again):
 
 - `claude -p "/<plugin>:<skill> 0001"` with `--plugin-dir` runs a skill that has
@@ -237,6 +237,17 @@ rename to egon, 2026-12-01: 63/63. A control in the owner's full setup can end w
   keeps public pulls working (checked 2026-12-01). **Plain `ssh` still authenticates** where
   `~/.ssh/config` has `UseKeychain yes`: macOS ssh takes the passphrase from the Keychain
   without an agent. Commits carry `GIT_AUTHOR_*` and `GIT_COMMITTER_*` from the core.
+
+The review's schema (ADR-011 §2.2), checked live on 2026-12-08 with Claude Code 2.1.337 by probe
+8 and a one-off probe, both with the core's flags (Haiku, the token):
+
+- `pattern` with `R?` and a group `(?:…|…)` is accepted: a review with `R1`, `R1.1` and one with
+  `1`, `T1` end with `structured_output`, and the core accepts both.
+- Claude Code checks the pattern itself: the final status is a call of the tool
+  `StructuredOutput`, which refuses an ID outside it. Asked for `Requirement 1` and `S1`, one
+  session gave up and ended with `is_error: false`, `subtype: success` and no
+  `structured_output` (Failed for the core); another gave the status `question` and asked which
+  ID to use. No ID outside the pattern reached the core.
 
 First live run in the sandbox, 2026-12-01, Claude Code 2.1.333, Sonnet, `bmoers/egon-sandbox`
 (FRs 0001, 0002, 0004; `test/live` is the probe, this was `egon run` itself):
