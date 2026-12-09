@@ -32,7 +32,8 @@ know it is done.
    fresh session review it, then opens the pull request and merges it if your rules allow. The
    FR's requirements land in the project's specs of what the system does today.
 5. **Ask.** Anything still unclear, egon asks you on Telegram, on its local page or in a
-   notification, then picks up where it left off.
+   notification, then picks up where it left off. On Telegram that can be a group: several
+   people talk the question over, and the first of them to answer by button decides.
 
 ## How the loop works
 

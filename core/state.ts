@@ -96,6 +96,8 @@ export interface QuestionRecord {
   readonly answer?: {
     readonly text: string;
     readonly sender: string;
+    /** Who answered, by the name in the settings (a Telegram group's people). */
+    readonly by?: string;
     readonly channel: string;
     readonly at: string;
   };

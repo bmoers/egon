@@ -286,6 +286,32 @@ Ask first how egon is to run for this repository on this Mac:
      Answers count only from this user in a private chat. What the bot sends leaves the
      machine: notices name only the FR and the PR; questions carry their text, options and
      context.
+
+     **Several people instead** (ADR-008 §2.2): ask whether more than one person should answer.
+     If so, everything goes to a group of theirs instead of the private chat. A block "Your
+     turn" in Telegram:
+     - Make a private group (never a public one: everyone in it reads the questions).
+     - If the bot was kept out of groups before: `/setjoingroups`, the bot, "Enable". Telegram
+       cannot add it otherwise, and says nothing about it (live, 2026-12-09).
+     - Add the bot to it as a member, never as an administrator, and leave its privacy mode on.
+     - Each person who may answer sends `/start@<the bot's username>` there once.
+     - Only then `/setjoingroups`, "Disable": the bot stays in the group.
+
+     `egon telegram link` then names the group with its chat ID, and each person with name and
+     user ID. Ask the person to confirm who may answer, and the short name for each, which goes
+     into the PR. Then write, after a yes:
+     ```
+     channels:
+       telegram:
+         chat_id: "<the group's chat ID>"
+         people:
+           <name>: "<the confirmed ID>"
+         bot: <the bot's username>
+     ```
+     In the group, an answer is a button: an option, or "Own answer…" for one in a person's own
+     words. Exactly one counts. People can talk a question over there, and the bot does not read
+     along. `/open` shows the open question again. doctor checks that the bot reads no talk,
+     that the group is not public, and how many members read against how many may answer.
 3. These steps are the person's own, in their own terminal, because they need a login or a
    hidden prompt (in Claude Code, `!` is not interactive, and a hidden prompt there stores an
    empty value). Give each as a block "Your turn" in their own terminal, in this checkout,

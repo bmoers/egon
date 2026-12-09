@@ -38,7 +38,7 @@ import type { FrState, Status } from './state.ts';
 import { isWorktree, strayFiles } from './worktree.ts';
 import { parseSpec, purposeWritten } from './specs.ts';
 import { loadFrSet, loadTree, type FrSet } from './store.ts';
-import { botApi, telegramAccount, type BotApi } from './telegram.ts';
+import { botApi, migratedLine, telegramAccount, TelegramError, type BotApi, type TgChat } from './telegram.ts';
 import { wrap, yourTurn } from './text.ts';
 import { Keychain } from './wrap/keychain.ts';
 import { run as defaultRun, type Runner } from './wrap/proc.ts';
@@ -978,7 +978,7 @@ export function sessionChecks(p: Profile, set: FrSet): Check[] {
 async function telegramChecks(ctx: Ctx, repo: Repo, settings: TelegramSettings, operation: LocalSettings['operation'], options: DoctorOptions, add: (c: Check) => void): Promise<void> {
   const name = options.repoName ?? (await originRepoName(ctx, repo));
   const account = telegramAccount(name);
-  if (settings.userId === undefined) {
+  if (settings.userId === undefined && settings.chatId === undefined) {
     add({ area: 'telegram', level: 'error', detail: "channels.telegram has no user_id: nobody's answers would count", fix: `egon telegram link, then user_id in ${LOCAL_PATH}` });
     return;
   }
@@ -998,14 +998,17 @@ async function telegramChecks(ctx: Ctx, repo: Repo, settings: TelegramSettings, 
   }
   const me = await api.getMe();
   const wrong = settings.bot !== undefined && settings.bot !== me.username;
+  const who = settings.chatId !== undefined ? `answers only from ${Object.keys(settings.people ?? {}).join(', ')}, in the group ${settings.chatId}` : `answers only from user ${settings.userId}, in a private chat`;
   add({
     area: 'telegram',
     level: wrong ? 'error' : 'ok',
-    detail: wrong ? `the token belongs to @${me.username}, not to @${settings.bot}` : `bot @${me.username} (token ${describeSecret(settings.token)}, not shown); answers only from user ${settings.userId}, in a private chat`,
+    detail: wrong ? `the token belongs to @${me.username}, not to @${settings.bot}` : `bot @${me.username} (token ${describeSecret(settings.token)}, not shown); ${who}`,
     ...(wrong ? { fix: `one bot per repository and machine: egon secret telegram-token with the token of @${settings.bot} for ${account}, or correct bot in ${LOCAL_PATH}` } : {}),
   });
-  // egon takes nothing from groups; a bot nobody can add to one is one place less (Boris, 2026-12-05).
-  if (!wrong && me.can_join_groups === true) {
+  if (settings.chatId !== undefined) {
+    if (!wrong) await groupChecks(api, me, settings.chatId, Object.keys(settings.people ?? {}).length, add);
+  } else if (!wrong && me.can_join_groups === true) {
+    // egon takes nothing from groups; a bot nobody can add to one is one place less (Boris, 2026-12-05).
     add({ area: 'telegram', level: 'warn', detail: `@${me.username} can be added to groups; egon takes nothing from them, so no one needs to`, fix: `in Telegram, @BotFather: /setjoingroups, choose @${me.username}, then Disable` });
   }
   const hook = await api.getWebhookInfo();
@@ -1026,6 +1029,56 @@ async function telegramChecks(ctx: Ctx, repo: Repo, settings: TelegramSettings, 
       });
     }
   }
+}
+
+/**
+ * A Telegram group (ADR-008 §2.2): the bot never reads the people's talk (privacy mode on, no
+ * administrator), the group is not public, and how many read against how many may answer.
+ */
+async function groupChecks(
+  api: BotApi,
+  me: { readonly id: number; readonly username?: string; readonly can_join_groups?: boolean; readonly can_read_all_group_messages?: boolean },
+  chatId: string,
+  answering: number,
+  add: (c: Check) => void,
+): Promise<void> {
+  const bot = `@${me.username ?? 'the bot'}`;
+  if (me.can_read_all_group_messages === true) {
+    add({ area: 'telegram', level: 'error', detail: `${bot} has privacy mode off: it would get everything said in the group`, fix: `in Telegram, @BotFather: /setprivacy, choose ${bot}, then Enable; then remove the bot from the group and add it again` });
+  }
+  let chat: TgChat;
+  try {
+    chat = await api.getChat(chatId);
+  } catch (error) {
+    const moved = error instanceof TelegramError ? error.migrateTo : undefined;
+    add(
+      moved
+        ? { area: 'telegram', level: 'error', detail: migratedLine(moved), fix: `chat_id: "${moved}" under channels.telegram in ${LOCAL_PATH}` }
+        : { area: 'telegram', level: 'error', detail: `the group ${chatId} cannot be read: ${(error as Error).message}`, fix: `add ${bot} to the group; egon telegram link then shows its chat ID` },
+    );
+    return;
+  }
+  const title = `"${chat.title ?? chatId}"`;
+  if (chat.type !== 'group' && chat.type !== 'supergroup') {
+    add({ area: 'telegram', level: 'error', detail: `chat_id ${chatId} is a ${chat.type}, not a group`, fix: `the chat ID of the group, as egon telegram link shows it, or user_id for a private chat, in ${LOCAL_PATH}` });
+    return;
+  }
+  if (chat.username) {
+    add({ area: 'telegram', level: 'error', detail: `the group ${title} is public (@${chat.username}): anyone could read egon's questions there`, fix: "make it private in the group's settings (Group type: Private)" });
+  }
+  const member = await api.getChatMember(chatId, me.id).catch(() => undefined);
+  if (member === undefined || member.status === 'left' || member.status === 'kicked') {
+    add({ area: 'telegram', level: 'error', detail: `${bot} is not in the group ${title}`, fix: `add ${bot} to the group, as a member, not an administrator` });
+  } else if (member.status === 'administrator' || member.status === 'creator') {
+    add({ area: 'telegram', level: 'error', detail: `${bot} is an administrator of the group ${title}: it would get everything said there`, fix: "take its administrator rights away in the group's settings; a member is enough" });
+  }
+  const count = await api.getChatMemberCount(chatId).catch(() => undefined);
+  add({
+    area: 'telegram',
+    level: 'ok',
+    detail: `group ${title}${count === undefined ? '' : ` with ${count} members, the bot among them`}; ${answering} may answer, and everyone in it reads the questions`,
+    ...(me.can_join_groups === true ? { hint: `@BotFather: /setjoingroups, choose ${bot}, then Disable, keeps others from adding it to their groups` } : {}),
+  });
 }
 
 /** What `terminal-notifier -diagnose` (3.1) says about the permission macOS gave it. */

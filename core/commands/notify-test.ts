@@ -62,7 +62,7 @@ export const notifyTest: Command = {
       const telegram = await openTelegram(ctx, repo, settings.telegram, m, new Keychain(ctx.config.env));
       try {
         await telegram.test();
-        ctx.out.print(`telegram: a test message went to user ${settings.telegram.userId}`);
+        ctx.out.print(`telegram: a test message went to ${settings.telegram.chatId !== undefined ? `the group ${settings.telegram.chatId}` : `user ${settings.telegram.userId}`}`);
       } catch (error) {
         // 403: the person blocked the bot (live, 01.12.2026), or never started a chat with it.
         const forbidden = error instanceof TelegramError && error.status === 403;

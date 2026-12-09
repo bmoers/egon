@@ -245,10 +245,10 @@ question over in the same chat before one of them answers.
 - **A group that becomes a supergroup gets a new chat ID.** Telegram then refuses messages to
   the old one, with `migrate_to_chat_id`. The core changes no settings: the run and `doctor`
   name the new ID and the line to change.
-- **Not checked live yet:**
-  - that a button press reaches a bot in privacy mode;
-  - `force_reply` with `selective` for a person named in the text;
-  - that `/setjoingroups` leaves the bot in a group it is in already.
+- **Checked live on 2026-12-09** (sandbox, one person): a button press reaches a bot in
+  privacy mode, and `/setjoingroups` leaves the bot in a group it is in already. A bot kept out
+  of groups cannot be added to one: the setup allows it first. **Not checked live yet:**
+  `force_reply` with `selective` with a second person in the group.
 
 ### 2.3 Events and notices
 

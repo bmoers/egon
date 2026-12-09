@@ -64,7 +64,7 @@ export function implementationNotes(metrics: Metrics, questions: readonly Questi
   for (const q of questions) {
     lines.push('', `Question (${q.stage}, ${q.askedAt}):`, '', quote(q.text));
     if (q.answer) {
-      lines.push('', `Answer (${q.answer.channel}, ${q.answer.at}):`, '', quote(q.answer.text));
+      lines.push('', `Answer (${q.answer.channel}${q.answer.by ? `, ${q.answer.by}` : ''}, ${q.answer.at}):`, '', quote(q.answer.text));
     } else {
       lines.push('', 'Answer: none');
     }

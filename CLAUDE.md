@@ -359,6 +359,29 @@ Fourth live run, 2026-12-01, the channel `telegram` (one bot for the sandbox), F
   `/setjoingroups` toggles it (the default is not stated). Privacy mode is on by default.
   Updates wait on Telegram's server at most 24 hours.
 
+`telegram` in a group (ADR-008 §2.2), live in the sandbox, 2026-12-09, egon's working tree on
+the branch of the feature, Sonnet, the bot of the sandbox in privacy mode (FR 0008, a default
+left open on purpose):
+
+- **A bot kept out of groups cannot be added to one.** With `/setjoingroups` on Disable (as the
+  private setup advises), adding it in Telegram for iOS ended without a message, the group had
+  only the person, and the bot got no update at all: `telegram link` found nothing, and
+  `getUpdates` and `pending_update_count` were empty. `getMe` said `can_join_groups: false`.
+  After "Enable" the add worked, and `telegram link` named the group (its chat ID `-5…`, a
+  basic group, not `-100…`) and the person who sent `/start@<bot>` there.
+- **Back on Disable, the bot stays:** doctor found it a member (`getChatMember`), and
+  `notify-test` reached the group.
+- The build session asked with the options `10 | 20 | 25 | 50`. The person's messages in the
+  group about the question never reached the bot. "Own answer…" is a button, and its press
+  arrived: **a button press reaches a bot in privacy mode.** The prompt came as a reply to the
+  question, the name as a `text_mention`, and the reply field opened for the person; their
+  reply `20` counted, "Antwort von boris übernommen" went as a reply to the question, and its
+  buttons went. `egon run` merged sandbox #73 as the app; the PR and the FR's notes say
+  `Answer (telegram, boris)`. 0.27 USD in all, the answer two minutes after the question.
+- Not run live: `/open`, a press on a button of an answered question, a second person (the
+  short message to someone not in `people`, the reply field of someone else), a group that
+  becomes a supergroup.
+
 Fifth live run, 2026-12-01, the target models as full IDs (pick `claude-sonnet-5-5`/medium,
 build and review `claude-opus-5-5`/high; `modelUsage` reports exactly these IDs), FRs 0001 to
 0005 and a conflict:

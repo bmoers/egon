@@ -163,9 +163,10 @@ export function secretCommand(deps: SecretDeps = { keychainOf: (env) => new Keyc
         const account = telegramAccount(await originRepoName(ctx, repo));
         await store(keychain, TELEGRAM_TOKEN_SERVICE, account, value);
         ctx.out.print(`Stored the token of the bot @${bot} for ${account} in the Keychain (${TELEGRAM_TOKEN_SERVICE}).`);
-        // egon takes nothing from groups: keep the bot out of them while the person is in BotFather anyway.
-        if (groups) steps.push({ say: `In @BotFather, keep the bot out of groups: send /setjoingroups, choose @${bot}, then Disable.` });
-        if (local.telegram?.userId === undefined) {
+        // Without a group, egon takes nothing from groups: keep the bot out of them while the person
+        // is in BotFather anyway. A group (chat_id) needs the bot added first (ADR-008 §2.2).
+        if (groups && local.telegram?.chatId === undefined) steps.push({ say: `In @BotFather, keep the bot out of groups: send /setjoingroups, choose @${bot}, then Disable.` });
+        if (local.telegram?.userId === undefined && local.telegram?.chatId === undefined) {
           steps.push({ say: `Open https://t.me/${bot} and send /start to the bot.` }, { say: 'Then see who sent it, to confirm your user ID:', copy: ['egon telegram link'] });
         }
         where = steps.some((step) => step.copy) ? 'In Telegram, then in this terminal:' : 'In Telegram:';
