@@ -57,6 +57,7 @@ const KEY_TREE: KeyTree = {
     ...Object.fromEntries(ROLES.map((role) => [role, leaves(['model', 'effort'])])),
     build_allowed: leaves(['model', 'effort']),
     build_allowed_by_agent: leaves(['model', 'effort']),
+    compact_window: null,
   },
   limits: leaves(['fix_rounds', 'session_minutes', 'command_minutes', 'ci_minutes', 'post_merge_minutes', 'answer_hours']),
   review: leaves(['code_review', 'low_max', 'medium_max']),
@@ -134,6 +135,8 @@ export interface Profile {
     readonly buildAllowed: BuildLimit;
     /** The same for an FR egon writes (ADR-009): its own lists, each by default build_allowed's. */
     readonly buildAllowedByAgent: BuildLimit;
+    /** How full a session's context gets before Claude Code compacts it, in tokens; `auto`: Claude Code's own default. */
+    readonly compactWindow: CompactWindow;
   };
   readonly limits: Limits;
   readonly review: ReviewSettings;
@@ -157,6 +160,27 @@ export const DEFAULT_SESSIONS: Readonly<Record<Role, RoleSettings>> = {
   build: { model: 'opus', effort: 'high' },
   review: { model: 'opus', effort: 'high' },
 };
+
+/** A token count, or `auto` for the default Claude Code tunes per model. */
+export type CompactWindow = number | 'auto';
+
+/**
+ * The whole window of today's models: a session never compacts on its way. Claude Code's own
+ * default changed without notice in 2.1.334, from about 1M to about 400k for Sonnet and Opus,
+ * for `claude -p` too; a summary loses what failed and what the review has seen (Boris,
+ * 2026-12-09). Claude Code caps it at the model's window.
+ */
+export const DEFAULT_COMPACT_WINDOW = 1_000_000;
+/** Claude Code raises anything smaller to this, with a warning. */
+const MIN_COMPACT_WINDOW = 100_000;
+const COMPACT_WINDOW = /^([1-9][0-9]{0,8})([kKmM]?)$/;
+
+/** A window as the profile writes it: 1M, 400k, 150000. */
+export function formatCompactWindow(window: CompactWindow): string {
+  if (window === 'auto') return 'auto';
+  if (window % 1_000_000 === 0) return `${window / 1_000_000}M`;
+  return window % 1_000 === 0 ? `${window / 1_000}k` : String(window);
+}
 
 const DEFAULT_LIMITS: Limits = {
   fixRounds: 2,
@@ -338,6 +362,15 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
   };
   const buildAllowed = limitOf('build_allowed');
   const byAgent = limitOf('build_allowed_by_agent');
+  const compactWindow = ((value: YamlValue | undefined): CompactWindow => {
+    if (value === undefined || value === '') return DEFAULT_COMPACT_WINDOW;
+    if (value === 'auto') return 'auto';
+    const m = typeof value === 'string' ? COMPACT_WINDOW.exec(value) : null;
+    const tokens = m ? Number(m[1]) * (/k/i.test(m[2] ?? '') ? 1_000 : /m/i.test(m[2] ?? '') ? 1_000_000 : 1) : 0;
+    if (tokens >= MIN_COMPACT_WINDOW) return tokens;
+    f.problem('sessions.compact_window', 'must be auto or a number of tokens of at least 100k, such as 400k or 1M');
+    return DEFAULT_COMPACT_WINDOW;
+  })(rawSessions['compact_window']);
 
   const rawLimits = f.map(top['limits'], 'limits', keysUnder('limits'));
   const limits: Limits = {
@@ -376,6 +409,7 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
       review: roleSettings('review'),
       buildAllowed,
       buildAllowedByAgent: { ...(buildAllowed.model || byAgent.model ? { model: byAgent.model ?? buildAllowed.model } : {}), ...(buildAllowed.effort || byAgent.effort ? { effort: byAgent.effort ?? buildAllowed.effort } : {}) },
+      compactWindow,
     },
     limits,
     review,

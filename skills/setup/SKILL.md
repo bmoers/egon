@@ -166,6 +166,10 @@ Ask first how egon is to run for this repository on this Mac:
      - `paths.specs`: `docs/specs`, where the core keeps the specs of what the system does
        today (ADR-011); `openspec/specs` where the project keeps OpenSpec's specs; `off` only
        when the person wants no specs.
+     - `sessions.compact_window`: `1M`, so a session is not compacted on its way; a summary
+       loses what failed and what the review has seen. `400k` costs less in a long session,
+       at that price. `auto` follows Claude Code's own default, which changed without notice
+       in 2.1.334.
      - Settings Phase 1 does not build yet (`test_env` other than `none`, `paths.builds`,
        `paths.reviews`, the commands `up`, `down`, `env_url`, `uat`): say so, and keep the
        default.

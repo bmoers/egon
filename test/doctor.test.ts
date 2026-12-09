@@ -113,6 +113,7 @@ test('sessions: which role and which FR in ready/ runs with what, and why; a ref
     { area: 'sessions', level: 'ok', detail: 'FR 0001 builds with sonnet, effort low (its frontmatter)' },
     { area: 'sessions', level: 'ok', detail: "FR 0002 builds with opus, effort high (the profile's default; no build: in its frontmatter)" },
     { area: 'sessions', level: 'ok', detail: "FR 0003 builds with opus, effort max (its frontmatter, the model the profile's default)" },
+    { area: 'sessions', level: 'ok', detail: "every session compacts its context at 1M tokens at most, or at its model's window (sessions.compact_window)" },
   ]);
 
   // A limit: what it leaves out is not taken, and doctor says so with the way out.
@@ -130,9 +131,14 @@ test('sessions: which role and which FR in ready/ runs with what, and why; a ref
       detail: 'FR 0003 asks for build: sonnet, effort max, which sessions.build_allowed does not allow: egon does not take it',
       fix: 'allow it in sessions.build_allowed of .claude/egon.md (a pull request), or change build: in the FR',
     },
+    { area: 'sessions', level: 'ok', detail: "every session compacts its context at 1M tokens at most, or at its model's window (sessions.compact_window)" },
   ]);
   assert.match(formatChecks(checks), /\n {2}hint: the default and the limits are sessions\.build/);
   assert.match(formatChecks(checks), /\n {2}FR 0001 +sonnet +low +its frontmatter\n/);
+  assert.match(formatChecks(checks), /✓ sessions +every session compacts its context at 1M tokens/);
+  // auto: Claude Code's own default, and that it moved.
+  const auto = parseProfile(profileText('sessions:\n  compact_window: auto'));
+  assert.match(sessionChecks(auto, buildFrSet(new Map(), auto)).at(-1)?.detail ?? '', /Claude Code's own default says \(sessions\.compact_window: auto\); that default changed without notice in Claude Code 2\.1\.334$/);
   // egon's own FRs within a narrower limit of their own.
   const team = parseProfile(profileText('sessions:\n  build_allowed_by_agent:\n    model: [sonnet]'));
   assert.match(sessionChecks(team, buildFrSet(new Map(), team))[1]?.detail ?? '', /an FR may choose any model and effort with build: in its frontmatter; one egon writes, model sonnet and effort any$/);

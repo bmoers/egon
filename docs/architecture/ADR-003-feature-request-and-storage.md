@@ -3,7 +3,8 @@
 **Status:** Accepted\
 **Date:** 2026-11-30\
 **Updated:** 2026-12-01, after the concept review;
-2026-12-01, decisions for the start of phase 1 (`docs/whats-next.md`)\
+2026-12-01, decisions for the start of phase 1 (`docs/whats-next.md`);
+2026-12-09, `sessions.compact_window` (Boris)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -89,6 +90,7 @@ sessions:                      # model and effort per role; the core passes both
   build_allowed_by_agent:      # the same for FRs egon writes; empty: build_allowed's
     model:                     # e.g. [sonnet]
     effort:                    # e.g. [medium]
+  compact_window: 1M           # context of a session before Claude Code compacts it: 1M, 400k, auto
 review:                        # level of /code-review (ADR-004 2.6)
   code_review: auto            # auto | low | medium | high
   low_max: 50                  # with auto: low up to here
@@ -123,6 +125,15 @@ limits:
   `build` is built with `sessions.build`. `/egon:new` asks for model and effort, separately,
   proposing what fits the FR, and writes `build`. `pick` and `review` never come from the FR.
   `egon doctor` shows which role and which FR in `ready/` runs with what, and why.
+- `sessions.compact_window` (Boris, 2026-12-09): how full a session's context gets before
+  Claude Code compacts it, for every session, as `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, which wins
+  over every other way to set it. A number of tokens of at least 100k (`400k`, `1M`,
+  `250000`), or `auto` for Claude Code's own default, which the core then does not set. The
+  default is `1M`: Claude Code 2.1.334 lowered its own from about 1M to about 400k for Sonnet
+  and Opus without notice, for `claude -p` too, and a summary loses what failed and what the
+  review has seen. A session that grows that large is a problem of its own; it ends at
+  `limits.session_minutes`, not in a loop after a summary. Claude Code caps the value at the
+  model's window.
 - `env_pass` names variables that profile commands and sessions get from the machine's env in
   addition to the base variables (ADR-002 2.5). `validate` refuses names that bring back a
   credential or override a value of the core (tokens, `SSH_AUTH_SOCK`, `GIT_CONFIG_*`,

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import type { Config } from './config.ts';
 import type { Ctx } from './context.ts';
 import { step, UsageError } from './errors.ts';
+import type { CompactWindow } from './profile.ts';
 import type { Repo } from './repo.ts';
 import { stateModes, type StateModes } from './state.ts';
 
@@ -87,7 +88,7 @@ function fixedValues(iso: Isolation): Record<string, string> {
   };
 }
 
-const CLAUDE_VALUES = ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS'];
+const CLAUDE_VALUES = ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'];
 
 /**
  * Names `env_pass` may not list: the core's own values, the Claude values, and variables that
@@ -131,11 +132,15 @@ export function claudeEnv(
   config: Config,
   envPass: readonly string[],
   iso: Isolation,
-  claude: { readonly token: string; readonly configDir: string },
+  claude: { readonly token: string; readonly configDir: string; readonly compactWindow: CompactWindow },
   extra: Readonly<Record<string, string>>,
 ): Record<string, string> {
   return {
     ...commandEnv(config, envPass, iso, extra),
+    // sessions.compact_window; it wins over every other way to set it, the project's
+    // .claude/settings.json included. `auto` leaves it to Claude Code, which changed it without
+    // notice in 2.1.334 (profile.ts).
+    ...(claude.compactWindow === 'auto' ? {} : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(claude.compactWindow) }),
     CLAUDE_CODE_OAUTH_TOKEN: claude.token,
     // Claude Code's own directory for the project's sessions (ADR-002 §2.5).
     CLAUDE_CONFIG_DIR: claude.configDir,

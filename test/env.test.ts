@@ -96,16 +96,21 @@ test("the person's ignore file is the one git setting carried over, into command
   assert.equal(commandEnv(machine, [], iso, {})['GIT_CONFIG_COUNT'], undefined);
 });
 
-test('sessions: the same, plus token, own config dir, no auto memory and no background tasks', () => {
-  assert.deepEqual(claudeEnv(machine, [], iso, { token: 'tok', configDir: '/repo/.egon/claude' }, { EGON_SESSION: 'build' }), {
+test('sessions: the same, plus token, own config dir, the compact window, no auto memory and no background tasks', () => {
+  assert.deepEqual(claudeEnv(machine, [], iso, { token: 'tok', configDir: '/repo/.egon/claude', compactWindow: 1_000_000 }, { EGON_SESSION: 'build' }), {
     ...BASE,
     EGON_SESSION: 'build',
     ...FIXED,
+    CLAUDE_CODE_AUTO_COMPACT_WINDOW: '1000000',
     CLAUDE_CODE_OAUTH_TOKEN: 'tok',
     CLAUDE_CONFIG_DIR: '/repo/.egon/claude',
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
     CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
   });
+  // auto leaves it to Claude Code; the machine's own value never comes along.
+  const env = claudeEnv({ ...machine, env: { ...machine.env, CLAUDE_CODE_AUTO_COMPACT_WINDOW: '200k' } }, [], iso, { token: 'tok', configDir: '/c', compactWindow: 'auto' }, {});
+  assert.equal(env['CLAUDE_CODE_AUTO_COMPACT_WINDOW'], undefined);
+  assert.equal(claudeEnv(machine, [], iso, { token: 'tok', configDir: '/c', compactWindow: 400_000 }, {})['CLAUDE_CODE_AUTO_COMPACT_WINDOW'], '400000');
 });
 
 test('env_pass: names only, never a credential or a value of the core', () => {

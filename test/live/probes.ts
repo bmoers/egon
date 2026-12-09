@@ -50,7 +50,7 @@ import { parseArgs } from 'node:util';
 import { loadConfig } from '../../core/config.ts';
 import { claudeEnv, commandEnv, makeIsolatedPlaces, type Isolation } from '../../core/env.ts';
 import { LOCAL_PATH, parseLocal, readClaudeToken } from '../../core/local.ts';
-import type { Effort, PermissionMode } from '../../core/profile.ts';
+import { DEFAULT_COMPACT_WINDOW, type Effort, type PermissionMode } from '../../core/profile.ts';
 import { readStatus, statusSchema } from '../../core/schemas.ts';
 import { claudeArgs, parseStream, sessionSettings, unexpectedLoad, type LaunchFlags, type SessionOutput } from '../../core/sessions.ts';
 import { Claude } from '../../core/wrap/claude.ts';
@@ -137,7 +137,7 @@ const token = await readClaudeToken(new Keychain(config.env), local, config.env[
 const extra = { PATH: `${bin}:${config.env['PATH'] ?? ''}` };
 const author = { name: 'egon Probe', email: 'probe@egon.invalid' };
 const iso: Isolation = { places: { ...makeIsolatedPlaces(join(tmp, 'isolated')), ghConfigDir: ghConfig }, author };
-const coreEnv = claudeEnv(config, [], iso, { token, configDir: sessionsDir }, extra);
+const coreEnv = claudeEnv(config, [], iso, { token, configDir: sessionsDir, compactWindow: DEFAULT_COMPACT_WINDOW }, extra);
 // A profile command started by the core: the same env without the Claude values.
 const profileCommandEnv = commandEnv(config, [], iso, {});
 // The control: the owner's own setup (user settings, memory, gh, git and cloud logins), with
