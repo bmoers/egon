@@ -183,6 +183,12 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   owner's Mac (2026-12-04, FRs 0001 and 0003, the question answered over Telegram) and on a
   Mac mini set up from `install.sh` over SSH (2026-12-06, FR 0002). There the daemon also
   followed a merged pin PR to v0.17.1 by itself and started again with it.
+- Specs (ADR-011): FR 0006 (2026-12-08, v0.24.0) wrote two specs and the index in its merge
+  commit, and `/egon:specs` with `egon specs` opened the pull request of a spec; both new specs
+  took the FR's goal as their purpose. Since v0.25.0 the FR gives each its own in
+  `## New specs`: FR 0007 (2026-12-09) wrote two specs with their own purpose and one with
+  OpenSpec's placeholder, which the index and doctor name. `/egon:specs` on a placeholder has
+  not run live yet.
 
 ### Not yet
 
