@@ -188,9 +188,12 @@ it there. It binds no one.
 ### 2.6 Specs for a project that has none
 
 - In a project without specs, a capability's spec starts with the first FR that names it and
-  holds only what FRs added since. The core says so below the title of a spec it starts ("Started by
-  FR 0042: describes what FRs added since; /egon:specs completes what was there before") until
-  a person confirms the spec complete and removes the line.
+  holds only what FRs added since. The core says so in a quote below the title of a spec it
+  starts, `> Started by FR 0042. Run /egon:specs to complete this spec with what was there
+  before.`, until a person confirms the spec complete and removes the line. A quote, because
+  it calls on the reader and is no statement about the system (Boris, 2026-12-08, after the
+  first live run: the plain line of v0.23.0 read as if it described `/egon:specs`); the core
+  still reads that plain line.
 - **`/egon:specs`**, which `/egon:setup` offers, writes the specs with a person, attended, like
   `/egon:new`:
   - It proposes the capabilities from the project's structure and documents, and works

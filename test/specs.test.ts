@@ -63,7 +63,11 @@ test('a spec reads: title, a line "Started by", purpose, requirements, and what 
   assert.deepEqual(doc?.requirements.map((r) => r.name), ['Login', 'Logout']);
   assert.deepEqual(doc?.tail, ['## Notes', '', 'Kept as it is.']);
   const started = AUTH.replace('# User auth\n', `# User auth\n\n${startedByLine('0042')}\n`);
-  assert.match(parseSpec(started, 'x').doc?.startedBy ?? '', /^Started by FR 0042: /);
+  assert.equal(parseSpec(started, 'x').doc?.startedBy, '> Started by FR 0042. Run /egon:specs to complete this spec with what was there before.');
+  // The plain line of v0.23.0 and v0.24.0 still counts (Boris, 2026-12-08).
+  const earlier = AUTH.replace('# User auth\n', '# User auth\n\nStarted by FR 0042: describes what FRs added since; /egon:specs completes what was there before.\n');
+  assert.match(parseSpec(earlier, 'x').doc?.startedBy ?? '', /^Started by FR 0042: /);
+  assert.match(renderIndex(new Map([['identity/user-auth', earlier]])), /Not complete yet \(started by FR 0042\)\./);
   const bad = (text: string) => parseSpec(text, 's.md').problems.join('\n');
   assert.match(bad('No title\n'), /starts with its title/);
   assert.match(bad('# T\n\n## Requirements\n'), /'## Requirements' comes after '## Purpose'/);
@@ -87,7 +91,7 @@ test('the FR applies to the specs: new, added, changed, removed; a spec without 
   // A new capability: complete from its first FR; its purpose is the FR's goal.
   assert.equal(files.get('docs/specs/rate-limiting/spec.md'), '# Rate limiting\n\n## Purpose\n\nDo the thing.\n\n## Requirements\n\n### Requirement: Limit\n\nText of Limit.\n\n#### Scenario: Case\n\n- **WHEN** x\n- **THEN** y\n');
   // Added to a capability without a spec: it had behaviour before, so the spec says it is not whole.
-  assert.match(files.get('docs/specs/jobs/spec.md') ?? '', /^# Jobs\n\nStarted by FR 0001: describes what FRs added since; \/egon:specs completes what was there before\.\n\n## Purpose\n/);
+  assert.match(files.get('docs/specs/jobs/spec.md') ?? '', /^# Jobs\n\n> Started by FR 0001\. Run \/egon:specs to complete this spec with what was there before\.\n\n## Purpose\n/);
   const gone = applyEdits(new Map([['identity/user-auth', AUTH]]), specEdits(requirementsOf(readFr(fr([req(1, 'Login', 'identity/user-auth, removed', false), req(2, 'Logout', 'identity/user-auth, removed')].join('\n')).path, Buffer.from(fr([req(1, 'Login', 'identity/user-auth, removed', false), req(2, 'Logout', 'identity/user-auth, removed')].join('\n')).text), 'docs/features').fr!)), { id: '0001', goal: [] }, (c) => `docs/specs/${c}/spec.md`);
   assert.deepEqual([...gone.files], [['docs/specs/identity/user-auth/spec.md', null]]);
 });
@@ -122,7 +126,7 @@ test('the index lists every capability with its purpose, folders under their nam
       '## identity',
       '',
       '- [roles](identity/roles/spec.md): Its purpose is not written yet.',
-      '- [user-auth](identity/user-auth/spec.md): Who may use the system, and how they prove it. Not complete yet: Started by FR 0042.',
+      '- [user-auth](identity/user-auth/spec.md): Who may use the system, and how they prove it. Not complete yet (started by FR 0042).',
       '',
     ].join('\n'),
   );
