@@ -1,6 +1,7 @@
 # ADR-008: Questions and channels
 
-**Status:** Accepted\
+**Status:** Accepted; changed on 2026-12-09 (Boris): `telegram` in a group of several people
+(§2.2)\
 **Date:** 2026-12-01\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -182,6 +183,73 @@ Implementation of `telegram` (Boris, 2026-12-01):
   name and ID for confirmation, without confirming updates. `egon notify-test` sends
   a real message.
 
+**`telegram` in a group** (Boris, 2026-12-09): several people answer, and they can talk a
+question over in the same chat before one of them answers.
+
+- **Settings:** `channels.telegram.chat_id` names the group, and `people` names who may answer,
+  each by a name of the person's choice and their user ID. Without `chat_id`, the channel stays
+  the private chat with `user_id`, as above.
+
+  ```yaml
+  channels:
+    telegram:
+      bot: example_egon_bot
+      chat_id: "-1001234567890"
+      people:
+        boris: "123456789"
+        anna: "987654321"
+  ```
+
+- **Everything goes to the group only:** questions, notices, and what was taken. Nothing goes
+  to a private chat as well.
+- **The bot does not read along.** The bot keeps Telegram's privacy mode and is never an
+  administrator of the group. In a group, Telegram then delivers only commands addressed to the
+  bot, replies to its own messages, and button presses (Bot API FAQ, "What messages will my bot
+  get?"). The people's talk stays theirs; egon never reads it, and it never reaches a session.
+  `doctor` checks this with `getMe` (`can_read_all_group_messages` false) and
+  `getChatMember` (the bot is no administrator).
+- **An answer is a button, never a reply.** In a group, people reply to the question while
+  they talk it over, so a reply no longer counts as an answer.
+  - The question has one button per option, plus a button for an answer in their own words.
+  - That button sends a prompt to the person who pressed it: it names them, and Telegram opens
+    a reply to the prompt for them alone (`force_reply` with `selective`). Their reply to that
+    prompt is the answer. A reply to it from anyone else counts for nothing.
+- **Exactly one answer counts,** the first valid one, as everywhere (§2.1). It comes from one of
+  `people`, in this group, by a button of the open question or a reply to its prompt.
+  - After it, the bot says in the group what it took and from whom, by the name in `people`,
+    and takes the buttons off every copy of the question.
+  - A later press or reply gets "already answered by <name>". The PR description and
+    `## Implementation notes` name who answered.
+- **Whoever is not in `people`:** a button press gets a short message only that person sees
+  (`answerCallbackQuery`): "Only registered people can answer." A reply to a prompt counts for
+  nothing. A message on behalf of the group (an anonymous administrator, `sender_chat` set)
+  never counts.
+- **`/open`** shows each open question again at the end of the chat, with its buttons; after a
+  long talk, the question has scrolled away. Anyone in the group may ask, since everyone there
+  sees the questions anyway. The bot registers the command for the group (`setMyCommands`), so
+  Telegram offers it as `/open@<bot>`. The core reads the chat while it waits for an answer, so
+  `/open` gets its answer then; an older `/open` is skipped, and with nothing open there is
+  nothing to show.
+- **Who sees what:** every member of the group sees questions and notices: the FR's text,
+  options and context, shortened, and PR links (as above, never a diff, a log or command
+  output). Who may answer and who may read are two circles. The group is the person's to keep
+  small.
+  - `doctor` refuses a public group (`getChat` with a `username`).
+  - It names how many members the group has against how many may answer
+    (`getChatMemberCount`).
+- **Setup:** add the bot to the group and send `/start@<bot>` there, each person who may answer
+  once. `egon telegram link` then shows the group with its chat ID, and each person with their
+  name and user ID, for the settings. Afterwards, `/setjoingroups` in BotFather keeps others
+  from adding the bot to their groups; doctor's warning about `can_join_groups` then applies
+  only without `chat_id`.
+- **A group that becomes a supergroup gets a new chat ID.** Telegram then refuses messages to
+  the old one, with `migrate_to_chat_id`. The core changes no settings: the run and `doctor`
+  name the new ID and the line to change.
+- **Not checked live yet:**
+  - that a button press reaches a bot in privacy mode;
+  - `force_reply` with `selective` for a person named in the text;
+  - that `/setjoingroups` leaves the bot in a group it is in already.
+
 ### 2.3 Events and notices
 
 | Event              | When                                                                                                          |
@@ -225,4 +293,5 @@ project that needs another messenger.
   (ADR-001); it writes nothing back except answers.
 - Telegram needs a bot of its own per repository and machine (one poller per token): the
   token in the Keychain, the human's user ID in `.claude/egon.local.md`; `/egon:setup`
-  guides through it.
+  guides through it. In a group, the group's chat ID and the user IDs of everyone who may
+  answer; everyone in the group reads the questions.

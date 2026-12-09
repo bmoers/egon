@@ -201,6 +201,9 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   The paths `builds` and `reviews` are `off` only.
 - No FRs written by egon itself (ADR-009 is not written), no design session (ADR-007 is
   proposed), no parallel builds, no adapter for the `command` channel.
+- `telegram` in a group of several people is decided (ADR-008 §2.2, Boris, 2026-12-09) and not
+  built yet: everything goes to the group, the bot does not read the people's talk, answers
+  only by button, `/open` shows what is open.
 - **The residual gap (H1):** in attended operation a session runs as the owner's macOS user. The
   deny rules and the rebuilt environment close the direct ways to GitHub and the clouds, but
   `git -C <dir> push`, `bash -c '…'` and plain `ssh` with `UseKeychain` get through, and a
