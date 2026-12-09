@@ -249,6 +249,24 @@ The review's schema (ADR-011 §2.2), checked live on 2026-12-08 with Claude Code
   `structured_output` (Failed for the core); another gave the status `question` and asked which
   ID to use. No ID outside the pattern reached the core.
 
+Auto-compact, checked on 2026-12-09 with Claude Code 2.1.340 (docs: env-vars, model-config,
+statusline; a one-off probe with the core's env, the token and an own config dir; `claude -p
+"/context"` prints the window as `Tokens: <used> / <window>` and needs no model call):
+
+- `CLAUDE_CODE_AUTO_COMPACT_WINDOW` sets how full the context gets before Claude Code compacts
+  it: a number of tokens, `k` and `M` suffixes since 2.1.304, at least 100k (`50k` gives a
+  warning and 100k), capped at the model's window. It wins over `--autocompact`, the per-model
+  value `/autocompact` saves under `modelSettings`, and `autoCompactWindow` in settings.
+- Since 2.1.334 Claude Code's own default (`auto`) is about 400k on most 1M models, for
+  `claude -p` too, without notice. With the core's setup: Sonnet and Opus `/ 400k`, Haiku
+  `/ 1m`; with the variable at `1M`, all three `/ 1m`. Without a login, in an empty config dir,
+  all three showed `/ 1m`: the default comes with the login.
+- The core sets `sessions.compact_window` (default `1M`) for every session. The 76 session logs
+  of the sandbox and egon.works until then peaked at 195k context per call (an Opus build),
+  median 46k: none came near 400k.
+- Since 2.1.336 a status line's `used_percentage` is a share of the auto-compact window, not of
+  the model's.
+
 Specs, first live run in the sandbox, 2026-12-08, v0.24.0, Sonnet (FR 0006: R1
 `Spec: slugs, added`, R2 `Spec: text/word-count, new`, an approach):
 

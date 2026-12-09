@@ -230,7 +230,9 @@ never come from an FR. `sessions.build_allowed` limits the choice where a projec
 `sessions.build_allowed_by_agent`. An FR asking for more than its limit is not taken, and
 `egon validate`, `egon ready` and `egon run` say so. `egon doctor` shows which role and which FR
 runs with what, and where that comes from. The level of `/code-review` follows the size of the
-change (`review.code_review: auto`).
+change (`review.code_review: auto`). `sessions.compact_window` (default `1M`) sets how full a
+session's context gets before Claude Code compacts it; since Claude Code 2.1.334 its own default
+is about 400k for Sonnet and Opus.
 
 ### Specs
 

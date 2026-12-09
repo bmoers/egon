@@ -30,7 +30,7 @@ export async function liveSession(ctx: Ctx, r: Repo, profile: Profile, local: Lo
   if (operationOf(r) === 'autonomous') shareRunState(r);
   const settingsFile = join(stateDirOf(r, r.stateDir), 'doctor-settings.json');
   writeFileSync(settingsFile, JSON.stringify(sessionSettings(join(realpathSync(dirname(configDir)), basename(configDir)), ctx.config.pluginRoot)), { mode: stateModes(r).file });
-  const env = agentEnv(agent, claudeEnv(ctx.config, profile.envPass, await isolation(ctx, r), { token, configDir }, { EGON_SESSION: 'doctor' }));
+  const env = agentEnv(agent, claudeEnv(ctx.config, profile.envPass, await isolation(ctx, r), { token, configDir, compactWindow: profile.sessions.compactWindow }, { EGON_SESSION: 'doctor' }));
   const schema = { type: 'object', properties: { status: { enum: ['done'] } }, required: ['status'], additionalProperties: false };
   const args = claudeArgs('Reply with the final status done. Use no tool.', { kind: 'start', sessionId: randomUUID() }, {
     pluginDirs: [ctx.config.pluginRoot],

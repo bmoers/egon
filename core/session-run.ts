@@ -160,7 +160,7 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
 
   const env = agentEnv(
     agent,
-    claudeEnv(ctx.config, profile.envPass, await isolation(ctx, repo), { token: start.token, configDir }, {
+    claudeEnv(ctx.config, profile.envPass, await isolation(ctx, repo), { token: start.token, configDir, compactWindow: profile.sessions.compactWindow }, {
       EGON_SESSION: kind,
       ...(id ? { EGON_FR: id } : {}),
       // The session's own commands read the core's run state and work in this clone.

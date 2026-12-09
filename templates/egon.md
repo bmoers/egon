@@ -37,6 +37,7 @@ sessions:                      # model and effort per role; egon doctor shows wh
   build_allowed_by_agent:      # the same for FRs egon writes; empty: build_allowed's
     model:                     # e.g. [sonnet]
     effort:                    # e.g. [medium]
+  compact_window: 1M           # context of a session before it is compacted: 1M, 400k, auto
 review:                        # level of /code-review (ADR-004 2.6)
   code_review: auto            # auto | low | medium | high
   low_max: 50                  # auto: up to this many changed lines low

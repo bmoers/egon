@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { UsageError } from '../core/errors.ts';
-import { DEFAULT_SESSIONS, parseProfile } from '../core/profile.ts';
+import { DEFAULT_SESSIONS, formatCompactWindow, parseProfile } from '../core/profile.ts';
 import { profileText } from './helpers/fr.ts';
 
 function fails(frontmatter: string, pattern: RegExp): void {
@@ -99,6 +99,22 @@ test('model names cannot be read as flags; efforts are a fixed list', () => {
   fails('sessions:\n  build_allowed: { effort: [huge] }', /'huge' is not one of/);
   const full = parseProfile(profileText('sessions:\n  build:\n    model: claude-opus-5-5[1m]'));
   assert.equal(full.sessions.build.model, 'claude-opus-5-5[1m]');
+});
+
+test('sessions.compact_window: 1M unless set, a token count of at least 100k, or auto', () => {
+  assert.equal(parseProfile(profileText('')).sessions.compactWindow, 1_000_000);
+  const window = (value: string) => parseProfile(profileText(`sessions:\n  compact_window: ${value}`)).sessions.compactWindow;
+  assert.equal(window('400k'), 400_000);
+  assert.equal(window('1M'), 1_000_000);
+  assert.equal(window('1m'), 1_000_000);
+  assert.equal(window('250000'), 250_000);
+  assert.equal(window('auto'), 'auto');
+  assert.equal(formatCompactWindow(400_000), '400k');
+  assert.equal(formatCompactWindow(1_000_000), '1M');
+  assert.equal(formatCompactWindow(150_500), '150500');
+  for (const bad of ['50k', '99999', '0', '1.5M', '400 k', '"-1M"', '[1M]']) {
+    fails(`sessions:\n  compact_window: ${bad}`, /sessions\.compact_window must be auto or a number of tokens of at least 100k/);
+  }
 });
 
 test('limits are positive whole numbers', () => {

@@ -28,7 +28,7 @@ import { APP_KEY_SERVICE, CLAUDE_TOKEN_SERVICE, loadLocal, operationOf, readClau
 import { findOnPath, LSREGISTER, resolveNotifier } from './local-channel.ts';
 import { keeperPaths, specFilePath, specKeeperPaths } from './fr.ts';
 import { liveSession } from './live-session.ts';
-import { PROFILE_PATH, type BuildLimit, type Profile } from './profile.ts';
+import { formatCompactWindow, PROFILE_PATH, type BuildLimit, type Profile } from './profile.ts';
 import { fetchOrigin, loadBaseProfile, readAtRef, locateRepo, type Repo } from './repo.ts';
 import { movedDraftState, settleMovedDrafts } from './drafts.ts';
 import { describeSecret } from './secret.ts';
@@ -961,6 +961,15 @@ export function sessionChecks(p: Profile, set: FrSet): Check[] {
     detail: `review: ${review.model}, effort ${review.effort}, never chosen by an FR; /code-review ${level}`,
     row: { name: 'review', model: review.model, effort: review.effort, note: `never chosen by an FR; /code-review ${level}` },
     ...(weaker ? { hint: `${strongest.id} builds with ${strongest.model}, the review runs ${review.model}: a review that sees less than the build may miss what it did; sessions.review in ${PROFILE_PATH}` } : {}),
+  });
+  const window = p.sessions.compactWindow;
+  checks.push({
+    area: 'sessions',
+    level: 'ok',
+    detail:
+      window === 'auto'
+        ? "every session compacts its context where Claude Code's own default says (sessions.compact_window: auto); that default changed without notice in Claude Code 2.1.334"
+        : `every session compacts its context at ${formatCompactWindow(window)} tokens at most, or at its model's window (sessions.compact_window)`,
   });
   return checks;
 }
