@@ -268,6 +268,21 @@ Specs, first live run in the sandbox, 2026-12-08, v0.24.0, Sonnet (FR 0006: R1
   the index anew. After the merge (squash), `egon doctor` named the copy in the checkout,
   `egon doctor --fix` put back the committed version, and `git pull` went through.
 
+A new spec's purpose, live in the sandbox, 2026-12-09, v0.25.0, Sonnet (FR 0007: three
+capabilities `new`, two of them with a purpose in `## New specs`):
+
+- `egon run` merged sandbox #71 as the app, without a fix round. `text/reading-time` and
+  `names/initials` carried each its own purpose word for word, in the spec and in the index;
+  `text/blank` got `TBD - created by FR 0007. Update Purpose after merge.`, the index line "Its
+  purpose is not written yet." and doctor "1 without a purpose yet". The FR's goal is no
+  spec's purpose. Build 36 s and 0.16 USD, review 41 s and 0.26 USD.
+- `egon validate` refused a copy of the FR that listed `slugs` in `## New specs`, with both
+  messages: no line `Spec:` that starts it, and a spec on `origin/main` already.
+- `egon specs text/word-count` (sandbox #68) replaced the goal FR 0006 had left as its purpose.
+  After the merge, `git pull` refused while the copy was in the checkout; `egon doctor --fix`
+  put back the committed version, as on 2026-12-08.
+- Not run live: `/egon:specs` on a spec whose purpose is the placeholder.
+
 First live run in the sandbox, 2026-12-01, Claude Code 2.1.333, Sonnet, `bmoers/egon-sandbox`
 (FRs 0001, 0002, 0004; `test/live` is the probe, this was `egon run` itself):
 
