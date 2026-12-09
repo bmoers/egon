@@ -36,7 +36,7 @@ import { readHalt, readLock } from './runstate.ts';
 import { findShortcut, shimNumber, shimTemplate } from './shortcut.ts';
 import type { FrState, Status } from './state.ts';
 import { isWorktree, strayFiles } from './worktree.ts';
-import { parseSpec } from './specs.ts';
+import { parseSpec, purposeWritten } from './specs.ts';
 import { loadFrSet, loadTree, type FrSet } from './store.ts';
 import { botApi, telegramAccount, type BotApi } from './telegram.ts';
 import { wrap, yourTurn } from './text.ts';
@@ -214,6 +214,8 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
       const broken = read.flatMap((x) => x.problems);
       // Specs an FR started for a capability that had behaviour before (ADR-011 §2.6).
       const open = read.filter((x) => x.doc?.startedBy !== undefined).length;
+      // Specs whose purpose is still the placeholder, as OpenSpec flags it (ADR-011 §2.5).
+      const unwritten = read.filter((x) => x.doc !== undefined && !purposeWritten(x.doc.purpose)).length;
       const missing = specKeeperPaths(p).filter((path) => !tree.files.has(path));
       if (missing.length > 0) {
         add({
@@ -232,7 +234,9 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
               detail:
                 all.length === 0
                   ? `none in ${specs}/ yet: an FR's requirements start them, /egon:specs writes them for what is there`
-                  : `${all.length} in ${specs}/, each readable${open === 0 ? '' : `; ${open} not complete yet (a line "Started by FR …"): /egon:specs completes them`}`,
+                  : `${all.length} in ${specs}/, each readable${open === 0 ? '' : `; ${open} not complete yet (a line "Started by FR …"): /egon:specs completes them`}${
+                      unwritten === 0 ? '' : `; ${unwritten} without a purpose yet: /egon:specs writes it`
+                    }`,
             },
       );
     });

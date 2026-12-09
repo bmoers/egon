@@ -1,6 +1,6 @@
 // All FRs of the repository at one ref, with every problem found, per file and across files.
 import type { Ctx } from './context.ts';
-import { checkFr, readFr, requirementsOf, STATUSES, type Fr } from './fr.ts';
+import { checkFr, newSpecsOf, readFr, requirementsOf, STATUSES, type Fr } from './fr.ts';
 import type { Profile } from './profile.ts';
 import { readBlobs, type Repo } from './repo.ts';
 import { capabilityOf, parseSpec, specEdits } from './specs.ts';
@@ -121,6 +121,12 @@ function specsAgainstTree(fr: Fr, byId: ReadonlyMap<string, readonly Fr[]>, spec
       problems.push(`${where(id, line)}: '${e.capability}' has no requirement '${name}' on ${ref}, nor from depends_on; ${e.change} names one it has`);
     }
     apply(e);
+  }
+  // A purpose in `## New specs` is for a spec the FR starts; one that exists keeps its own.
+  for (const s of newSpecsOf(fr)) {
+    if (before.has(s.capability)) {
+      problems.push(`${fr.path}:${s.line}: '${s.capability}' has a spec on ${ref} already, or gets one from depends_on; its purpose is that spec's, so leave it out of ## New specs`);
+    }
   }
   return problems;
 }

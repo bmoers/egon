@@ -2,7 +2,9 @@
 
 **Status:** Accepted (Boris, 2026-12-08); built in three steps: §2.2 without the line `Spec:`,
 §2.3, §2.4 and §2.7 first; then §2.1, the line `Spec:`, §2.5 and §2.8, with `new`, the index and
-the rule for naming a capability; then §2.6 and §2.9, with `egon specs` (Boris, 2026-12-08)\
+the rule for naming a capability; then §2.6 and §2.9, with `egon specs` (Boris, 2026-12-08).
+Changed on 2026-12-09 (Boris): a new spec's purpose comes from the FR's `## New specs` (§2.2),
+or is OpenSpec's placeholder, never the FR's goal (§2.5)\
 **Date:** 2026-12-08\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -55,7 +57,8 @@ the rule for naming a capability; then §2.6 and §2.9, with `egon specs` (Boris
   already does. Before a new capability, `/egon:new` names the closest existing ones from the
   index and takes one where it fits: the specs must not fragment, since people read them.
 - **The index** `<specs>/README.md` lists every capability with the first paragraph of its
-  purpose, those in a folder under its name, and marks a spec that is not complete yet. The
+  purpose (a purpose still the placeholder of 2.5 as not written yet), those in a folder under
+  its name, and marks a spec that is not complete yet. The
   core writes it in `finalize` whenever an FR changes a spec, and with `egon specs` (2.6), from
   the specs themselves; a
   person changes the specs, never the index. It is where a person starts reading, and where
@@ -120,6 +123,22 @@ The API refuses more than 100 requests per minute from one client.
     wording of a page, a CI job, a document); it lands in no spec.
   - With `paths.specs: off` there is no `Spec:` line; while it is on, every requirement of
     an FR still to be built has one. With `areas`, a capability's first segment is an area.
+- **`## New specs`**, optional, before `## Requirements`: the purpose of each spec the FR
+  starts, a capability it names `new`, or `added` where there is no spec yet (Boris,
+  2026-12-09). The core writes it into the spec word for word (2.5):
+
+  ```markdown
+  ## New specs
+
+  ### text/word-count
+
+  Counting the words of a text, for anyone who shows or limits how long a text is.
+  ```
+
+  A purpose is about the capability, not about the FR's change: the FR's goal is the change's,
+  and one FR can start several specs. It is prose, without headings. OpenSpec does the same
+  since its change #1431: a delta spec that introduces a capability may open with a
+  `## Purpose`, which `openspec archive` takes instead of its placeholder.
 - **Every scenario is a test** the build session writes first, in the commit of type `test`
   (ADR-004 §2.4); scenarios take the place of T1..Tn. A requirement whose result no command can
   test has no scenarios and says in its text how the review decides it.
@@ -130,7 +149,9 @@ The API refuses more than 100 requests per minute from one client.
   `depends_on` add, as it does `touches` (ADR-003): `added` only for a name the capability does
   not have, `changed` and `removed` only for one it has, `new` only for a capability without
   a spec. It refuses a `touches` entry that covers a spec the FR's lines `Spec:` name: the core
-  writes that one.
+  writes that one. A capability in `## New specs` needs a line `Spec:` that says `new` or
+  `added` for it, and no spec on the base or from `depends_on`: a spec that exists keeps its
+  purpose. A spec the FR starts without one is no problem: the core writes the placeholder.
 
 ### 2.3 `## Approach`
 
@@ -157,8 +178,15 @@ it there. It binds no one.
   moves the FR to `done/` (ADR-004 §2.4): `added` appends the requirement with its scenarios,
   `changed` replaces it, `removed` deletes it. The text is taken as it stands in the FR, without
   the numbers and the `Spec:` line; nothing is reworded, so a test can check it. A capability
-  without a spec gets a new file whose purpose is the FR's goal; a person may refine it. A spec
-  that loses its last requirement is removed. Then the index (2.1).
+  without a spec gets a new file whose purpose is the one the FR gives in `## New specs`, or
+  else OpenSpec's placeholder with the FR in place of the change:
+  `TBD - created by FR 0042. Update Purpose after merge.` A spec that exists keeps its purpose,
+  whatever the FR gives. A spec that loses its last requirement is removed. Then the index
+  (2.1).
+- **Not the FR's goal** (Boris, 2026-12-09): at first, a new spec's purpose was the FR's goal. In the first live run in the sandbox (2026-12-08), one FR started two specs, and both,
+  and the index, carried one sentence about both. A purpose that opens with `TBD` or `TODO` is
+  not written yet, as OpenSpec reads it (`openspec validate` warns about it): the index says so,
+  `egon doctor` counts such specs, and `/egon:specs` writes the purpose with the person.
 - Always from the specs of the base, never from the branch: a second `finalize`, after a fix
   round or a catch-up, writes the same specs and applies nothing twice. It computes them before
   it changes anything, so a requirement that no longer fits stops the FR (condition 2) with

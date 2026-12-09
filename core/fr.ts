@@ -46,6 +46,7 @@ export const SECTION = {
   scope: 'Scope',
   outOfScope: 'Out of scope',
   approach: 'Approach',
+  newSpecs: 'New specs',
   requirements: 'Requirements',
   acceptance: 'Acceptance requirements',
   tests: 'Test requirements',
@@ -356,6 +357,68 @@ export function parseRequirements(section: Section, source: string): { requireme
   };
 }
 
+/** A spec the FR starts, in `## New specs` (ADR-011 §2.2): `### <capability>` and its purpose. */
+export interface NewSpec {
+  readonly capability: string;
+  readonly line: number;
+  /** The purpose of the spec, as the core writes it: the lines below the heading. */
+  readonly purpose: readonly string[];
+}
+
+const NEW_SPEC_HEADING = /^ {0,3}###(?!#)[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
+const ANY_HEADING = /^ {0,3}#{1,6}[ \t]/;
+
+/**
+ * The specs of `## New specs`, and what is wrong with the section: one `### <capability>` per
+ * spec, each once, with its purpose below, prose without headings, since the core writes it into
+ * the spec word for word. Headings inside code fences do not count.
+ */
+export function parseNewSpecs(section: Section, source: string): { specs: NewSpec[]; problems: string[] } {
+  const problems: string[] = [];
+  const at = (line: number) => `${source}:${line}`;
+  const specs: { capability: string; line: number; purpose: string[] }[] = [];
+  let fence: { char: string; length: number } | undefined;
+  let stray: number | undefined;
+  section.raw.forEach((text, index) => {
+    const line = section.line + 1 + index;
+    const current = specs.at(-1);
+    const into = (l: string) => {
+      if (current) current.purpose.push(l);
+      else if (l.trim() !== '') stray ??= line;
+    };
+    if (fence) {
+      const closer = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(text)?.[1];
+      if (closer && closer[0] === fence.char && closer.length >= fence.length) fence = undefined;
+      into(text);
+      return;
+    }
+    const opener = /^ {0,3}(`{3,}|~{3,})/.exec(text)?.[1];
+    if (opener) {
+      fence = { char: opener[0] ?? '`', length: opener.length };
+      into(text);
+      return;
+    }
+    const heading = NEW_SPEC_HEADING.exec(text);
+    if (heading) {
+      const capability = heading[1] ?? '';
+      if (!CAPABILITY.test(capability)) problems.push(`${at(line)}: '### ${capability}' in ## ${SECTION.newSpecs} is not a capability: kebab-case segments separated by / (e.g. identity/user-auth)`);
+      else if (specs.some((s) => s.capability === capability)) problems.push(`${at(line)}: '${capability}' is in ## ${SECTION.newSpecs} twice`);
+      specs.push({ capability, line, purpose: [] });
+      return;
+    }
+    if (ANY_HEADING.test(text)) {
+      problems.push(`${at(line)}: '${text.trim()}' in ## ${SECTION.newSpecs}: a spec is '### <capability>', and its purpose below it has no headings`);
+      return;
+    }
+    into(text);
+  });
+  if (stray !== undefined) problems.push(`${at(stray)}: text before the first '### <capability>' in ## ${SECTION.newSpecs}; each purpose stands below the capability it is for`);
+  for (const s of specs) {
+    if (s.purpose.every((l) => l.trim() === '')) problems.push(`${at(s.line)}: '${s.capability}' has no purpose below its heading in ## ${SECTION.newSpecs}`);
+  }
+  return { specs: specs.map((s) => ({ capability: s.capability, line: s.line, purpose: s.purpose })), problems };
+}
+
 /** Numbers of the top-level numbered list (`1. …`) of a section. */
 function listNumbers(section: Section): number[] {
   return section.lines.flatMap((line) => {
@@ -375,6 +438,8 @@ function testNumbers(section: Section): number[] {
 function checkNumbering(sections: readonly Section[], source: string, problems: string[]): void {
   const requirements = sections.find((s) => s.title === SECTION.requirements);
   if (requirements) problems.push(...parseRequirements(requirements, source).problems);
+  const newSpecs = sections.find((s) => s.title === SECTION.newSpecs);
+  if (newSpecs) problems.push(...parseNewSpecs(newSpecs, source).problems);
   const acceptance = sections.find((s) => s.title === SECTION.acceptance);
   if (acceptance) {
     const numbers = listNumbers(acceptance);
@@ -600,11 +665,17 @@ export function specFilePath(specs: string, capability: string): string {
  */
 function specLineProblems(fr: Fr, profile: Profile): string[] {
   const requirements = requirementsOf(fr);
-  if (requirements.length === 0) return [];
+  if (requirements.length === 0) {
+    // With `## Requirements` but none readable in it, its own problem says so.
+    const section = fr.sections.find((s) => s.title === SECTION.newSpecs);
+    return section && !fr.sections.some((s) => s.title === SECTION.requirements) ? [`${fr.path}:${section.line}: section '## ${SECTION.newSpecs}' belongs to an FR with '## ${SECTION.requirements}' and their lines 'Spec:'`] : [];
+  }
   const problems: string[] = [];
   const specs = profile.paths.specs;
   if (specs === 'off') {
     for (const r of requirements.filter((r) => r.spec)) problems.push(`${fr.path}:${r.line}: ${r.id} has a line 'Spec:', but paths.specs is off in the profile`);
+    const section = fr.sections.find((s) => s.title === SECTION.newSpecs);
+    if (section) problems.push(`${fr.path}:${section.line}: section '## ${SECTION.newSpecs}', but paths.specs is off in the profile`);
     return problems;
   }
   const kinds = new Map<string, Set<SpecChange>>();
@@ -627,6 +698,14 @@ function specLineProblems(fr: Fr, profile: Profile): string[] {
   for (const [capability, changes] of kinds) {
     if (changes.has('new') && changes.size > 1) {
       problems.push(`${fr.path}: capability '${capability}' is new and ${[...changes].filter((c) => c !== 'new').join(', ')} at once; every requirement of a new capability says 'new'`);
+    }
+  }
+  // A purpose is for a spec the FR starts: a capability it names `new`, or `added` where there is
+  // no spec yet, which the check against the base decides (ADR-011 §2.2).
+  for (const s of newSpecsOf(fr)) {
+    const changes = kinds.get(s.capability);
+    if (!changes || !(changes.has('new') || changes.has('added'))) {
+      problems.push(`${fr.path}:${s.line}: '${s.capability}' is in ## ${SECTION.newSpecs}, but no requirement says 'Spec: ${s.capability}, new' or 'added'; a purpose is for a spec the FR starts`);
     }
   }
   return [...new Set(problems)];
@@ -688,6 +767,12 @@ export function afterMergeChecklist(fr: Fr): string | undefined {
   return rest === '' ? undefined : rest;
 }
 
+
+/** The specs an FR starts with their purposes, `## New specs` (ADR-011 §2.2); empty without. */
+export function newSpecsOf(fr: Fr): NewSpec[] {
+  const section = fr.sections.find((s) => s.title === SECTION.newSpecs);
+  return section ? parseNewSpecs(section, fr.path).specs : [];
+}
 
 /** The requirements of an FR in the form of ADR-011 §2.2; empty for one in the earlier form. */
 export function requirementsOf(fr: Fr): Requirement[] {

@@ -6,9 +6,9 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { verifyFr } from '../core/checks/verify.ts';
-import { checkFr, readFr, requirementsOf } from '../core/fr.ts';
+import { checkFr, newSpecsOf, readFr, requirementsOf } from '../core/fr.ts';
 import { parseProfile } from '../core/profile.ts';
-import { applyEdits, parseSpec, renderIndex, specEdits, startedByLine } from '../core/specs.ts';
+import { applyEdits, parseSpec, renderIndex, specEdits, startedByLine, trimBlank } from '../core/specs.ts';
 import { finalize } from '../core/steps/finalize.ts';
 import { SpecsNotApplied } from '../core/steps/specs.ts';
 import { buildFrSet } from '../core/store.ts';
@@ -44,10 +44,11 @@ Kept as it is.
 
 const profile = parseProfile(profileText());
 
-/** An FR whose ## Requirements is `requirements`. */
-function fr(requirements: string, options: { id?: string; status?: string; dependsOn?: string; touches?: string } = {}) {
+/** An FR whose ## Requirements is `requirements`, with `newSpecs` as its ## New specs. */
+function fr(requirements: string, options: { id?: string; status?: string; dependsOn?: string; touches?: string; newSpecs?: string } = {}) {
   const id = options.id ?? '0001';
-  const body = REQUIREMENTS_BODY.replace(/## Requirements\n[\s\S]*?(?=## Stop conditions)/, `## Requirements\n\n${requirements}\n`);
+  const newSpecs = options.newSpecs === undefined ? '' : `## New specs\n\n${options.newSpecs}\n\n`;
+  const body = REQUIREMENTS_BODY.replace(/## Requirements\n[\s\S]*?(?=## Stop conditions)/, `${newSpecs}## Requirements\n\n${requirements}\n`);
   const text = frText({ id, body, ...(options.dependsOn ? { dependsOn: options.dependsOn } : {}), ...(options.touches ? { touches: options.touches } : {}) });
   return { path: `docs/features/${options.status ?? 'ready'}/${id}-a-small-feature.md`, text };
 }
@@ -82,17 +83,23 @@ test('the FR applies to the specs: new, added, changed, removed; a spec without 
   assert.deepEqual(read.problems, []);
   const edits = specEdits(requirementsOf(read.fr!));
   const bases = new Map([['identity/user-auth', AUTH], ['rate-limiting', undefined], ['jobs', undefined]]);
-  const { files, problems } = applyEdits(bases, edits, { id: '0001', goal: ['Do the thing.'] }, (c) => `docs/specs/${c}/spec.md`);
+  const purposes = new Map([['rate-limiting', ['', 'Clients cannot flood the API.', '']], ['identity/user-auth', ['Ignored: the spec has its own.']]]);
+  const { files, problems } = applyEdits(bases, edits, { id: '0001', purposes }, (c) => `docs/specs/${c}/spec.md`);
   assert.deepEqual(problems, []);
+  // A spec that exists keeps its purpose, whatever the FR gives.
   assert.equal(
     files.get('docs/specs/identity/user-auth/spec.md'),
     '# User auth\n\n## Purpose\n\nWho may use the system, and how they prove it.\n\n## Requirements\n\n### Requirement: Login\n\nText of Login.\n\n#### Scenario: Case\n\n- **WHEN** x\n- **THEN** y\n\n## Notes\n\nKept as it is.\n',
   );
-  // A new capability: complete from its first FR; its purpose is the FR's goal.
-  assert.equal(files.get('docs/specs/rate-limiting/spec.md'), '# Rate limiting\n\n## Purpose\n\nDo the thing.\n\n## Requirements\n\n### Requirement: Limit\n\nText of Limit.\n\n#### Scenario: Case\n\n- **WHEN** x\n- **THEN** y\n');
-  // Added to a capability without a spec: it had behaviour before, so the spec says it is not whole.
-  assert.match(files.get('docs/specs/jobs/spec.md') ?? '', /^# Jobs\n\n> Started by FR 0001\. Run \/egon:specs to complete this spec with what was there before\.\n\n## Purpose\n/);
-  const gone = applyEdits(new Map([['identity/user-auth', AUTH]]), specEdits(requirementsOf(readFr(fr([req(1, 'Login', 'identity/user-auth, removed', false), req(2, 'Logout', 'identity/user-auth, removed')].join('\n')).path, Buffer.from(fr([req(1, 'Login', 'identity/user-auth, removed', false), req(2, 'Logout', 'identity/user-auth, removed')].join('\n')).text), 'docs/features').fr!)), { id: '0001', goal: [] }, (c) => `docs/specs/${c}/spec.md`);
+  // A new capability: complete from its first FR; its purpose from the FR's ## New specs.
+  assert.equal(files.get('docs/specs/rate-limiting/spec.md'), '# Rate limiting\n\n## Purpose\n\nClients cannot flood the API.\n\n## Requirements\n\n### Requirement: Limit\n\nText of Limit.\n\n#### Scenario: Case\n\n- **WHEN** x\n- **THEN** y\n');
+  // Added to a capability without a spec: it had behaviour before, so the spec says it is not whole;
+  // without a purpose from the FR, OpenSpec's placeholder.
+  assert.match(
+    files.get('docs/specs/jobs/spec.md') ?? '',
+    /^# Jobs\n\n> Started by FR 0001\. Run \/egon:specs to complete this spec with what was there before\.\n\n## Purpose\n\nTBD - created by FR 0001\. Update Purpose after merge\.\n\n## Requirements\n/,
+  );
+  const gone = applyEdits(new Map([['identity/user-auth', AUTH]]), specEdits(requirementsOf(readFr(fr([req(1, 'Login', 'identity/user-auth, removed', false), req(2, 'Logout', 'identity/user-auth, removed')].join('\n')).path, Buffer.from(fr([req(1, 'Login', 'identity/user-auth, removed', false), req(2, 'Logout', 'identity/user-auth, removed')].join('\n')).text), 'docs/features').fr!)), { id: '0001', purposes: new Map() }, (c) => `docs/specs/${c}/spec.md`);
   assert.deepEqual([...gone.files], [['docs/specs/identity/user-auth/spec.md', null]]);
 });
 
@@ -100,7 +107,7 @@ test('what does not fit the specs comes back as problems, and nothing is applied
   const problems = (requirements: string, bases: Map<string, string | undefined>) => {
     const f = fr(requirements);
     const edits = specEdits(requirementsOf(readFr(f.path, Buffer.from(f.text), 'docs/features').fr!));
-    const r = applyEdits(bases, edits, { id: '0001', goal: [] }, (c) => `docs/specs/${c}/spec.md`);
+    const r = applyEdits(bases, edits, { id: '0001', purposes: new Map() }, (c) => `docs/specs/${c}/spec.md`);
     assert.equal(r.files.size, 0);
     return r.problems.join('\n');
   };
@@ -112,7 +119,16 @@ test('what does not fit the specs comes back as problems, and nothing is applied
 
 test('the index lists every capability with its purpose, folders under their name, open specs marked', () => {
   const started = AUTH.replace('# User auth\n', `# User auth\n\n${startedByLine('0042')}\n`);
-  const index = renderIndex(new Map([['rate-limiting', '# Rate limiting\n\n## Purpose\n\nClients cannot\nflood the API.\n\nMore.\n\n## Requirements\n'], ['identity/user-auth', started], ['identity/roles', '# Roles\n\n## Purpose\n\n## Requirements\n']]));
+  const index = renderIndex(
+    new Map([
+      ['rate-limiting', '# Rate limiting\n\n## Purpose\n\nClients cannot\nflood the API.\n\nMore.\n\n## Requirements\n'],
+      ['identity/user-auth', started],
+      ['identity/roles', '# Roles\n\n## Purpose\n\n## Requirements\n'],
+      // The placeholder, and a TODO someone left, count as no purpose, as OpenSpec reads them.
+      ['identity/groups', '# Groups\n\n## Purpose\n\nTBD - created by FR 0007. Update Purpose after merge.\n\n## Requirements\n'],
+      ['queue', '# Queue\n\n## Purpose\n\nTODO\n\n## Requirements\n'],
+    ]),
+  );
   assert.equal(
     index,
     [
@@ -121,10 +137,12 @@ test('the index lists every capability with its purpose, folders under their nam
       'What the system does today, one spec per capability. egon writes this list whenever it',
       'changes a spec; change the specs, never this list.',
       '',
+      '- [queue](queue/spec.md): Its purpose is not written yet.',
       '- [rate-limiting](rate-limiting/spec.md): Clients cannot flood the API.',
       '',
       '## identity',
       '',
+      '- [groups](identity/groups/spec.md): Its purpose is not written yet.',
       '- [roles](identity/roles/spec.md): Its purpose is not written yet.',
       '- [user-auth](identity/user-auth/spec.md): Who may use the system, and how they prove it. Not complete yet (started by FR 0042).',
       '',
@@ -154,6 +172,39 @@ test('the line Spec: against the profile: needed while specs are on, refused whi
   assert.deepEqual(checkFr(readFr(done.path, Buffer.from(done.text), 'docs/features').fr!, profile), []);
 });
 
+test('## New specs: one purpose per spec the FR starts, prose below its capability', () => {
+  const problems = (requirements: string, newSpecs: string, p = profile) => {
+    const f = fr(requirements, { newSpecs });
+    const read = readFr(f.path, Buffer.from(f.text), 'docs/features');
+    return [...read.problems, ...(read.fr ? checkFr(read.fr, p) : [])].join('\n');
+  };
+  const both = `${req(1, 'Limit', 'rate-limiting, new')}\n${req(2, 'Purge', 'jobs, added')}`;
+  const purposes = '### rate-limiting\n\nClients cannot flood the API.\n\n```text\n## not a heading in a fence\n```\n\n### jobs\n\nWork the system does on its own.';
+  assert.equal(problems(both, purposes), '');
+  const f = fr(both, { newSpecs: purposes });
+  const read = readFr(f.path, Buffer.from(f.text), 'docs/features').fr!;
+  assert.deepEqual(newSpecsOf(read).map((s) => [s.capability, trimBlank(s.purpose).join('\n')]), [
+    ['rate-limiting', 'Clients cannot flood the API.\n\n```text\n## not a heading in a fence\n```'],
+    ['jobs', 'Work the system does on its own.'],
+  ]);
+  // The format.
+  assert.match(problems(both, '### Rate limiting\n\nP.'), /'### Rate limiting' in ## New specs is not a capability/);
+  assert.equal(problems(both, '### jobs ###\n\nP.'), '');
+  // A typo in the requirements is named once, as such, not as a misplaced ## New specs.
+  assert.doesNotMatch(problems('### R 1: A\n\nSpec: jobs, added\n\nText.', '### jobs\n\nP.'), /belongs to an FR with '## Requirements'/);
+  assert.match(problems(both, '### jobs\n\nP.\n\n### jobs\n\nQ.'), /'jobs' is in ## New specs twice/);
+  assert.match(problems(both, '### jobs\n\n### rate-limiting\n\nP.'), /'jobs' has no purpose below its heading/);
+  assert.match(problems(both, 'A word first.\n\n### jobs\n\nP.'), /text before the first '### <capability>' in ## New specs/);
+  assert.match(problems(both, '### jobs\n\nP.\n\n#### More\n\nQ.'), /'#### More' in ## New specs: a spec is '### <capability>', and its purpose below it has no headings/);
+  // A purpose is for a spec the FR starts: new, or added; never one it only changes.
+  assert.match(problems(both, '### slugs\n\nP.'), /'slugs' is in ## New specs, but no requirement says 'Spec: slugs, new' or 'added'/);
+  assert.match(problems(req(1, 'Login', 'identity/user-auth, changed'), '### identity/user-auth\n\nP.'), /no requirement says 'Spec: identity\/user-auth, new' or 'added'/);
+  assert.match(problems(both, '### jobs\n\nP.', parseProfile(profileText('paths:\n  specs: off'))), /section '## New specs', but paths\.specs is off/);
+  // Its place: after ## Approach, before ## Requirements.
+  const late = fr(both).text.replace('## Stop conditions', '## New specs\n\n### jobs\n\nP.\n\n## Stop conditions');
+  assert.match(readFr(f.path, Buffer.from(late), 'docs/features').problems.join('\n'), /section '## New specs' is out of order/);
+});
+
 test('validate: the lines Spec: against the specs on the base, after what depends_on does first', () => {
   const tree = { ref: 'origin/main', files: new Set<string>(), dirs: new Set<string>(), specs: new Map([['identity/user-auth', AUTH]]) };
   const set = (...frs: { path: string; text: string }[]) => buildFrSet(new Map(frs.map((f) => [f.path, Buffer.from(f.text)])), profile, tree).problems;
@@ -168,12 +219,22 @@ test('validate: the lines Spec: against the specs on the base, after what depend
   assert.deepEqual([...set(dep, later).values()].flat(), []);
   const twice = fr(req(1, 'Signup', 'identity/user-auth, added'), { id: '0003', dependsOn: '["0002"]' });
   assert.match([...set(dep, twice).values()].flat().join('\n'), /has the requirement 'Signup' already/);
+  // A purpose in ## New specs only for a spec the FR starts: not one on the base, nor one a dependency starts.
+  const purpose = (requirements: string, newSpecs: string, options: { id?: string; dependsOn?: string } = {}) => fr(requirements, { newSpecs, ...options });
+  assert.deepEqual([...set(purpose(req(1, 'Purge', 'jobs, added'), '### jobs\n\nP.')).values()].flat(), []);
+  assert.match(
+    [...set(purpose(req(1, 'Signup', 'identity/user-auth, added'), '### identity/user-auth\n\nP.')).values()].flat().join('\n'),
+    /'identity\/user-auth' has a spec on origin\/main already, or gets one from depends_on; its purpose is that spec's, so leave it out of ## New specs/,
+  );
+  const starts = fr(req(1, 'Purge', 'jobs, new'), { id: '0002' });
+  const after = purpose(req(1, 'Weekly', 'jobs, added'), '### jobs\n\nP.', { id: '0003', dependsOn: '["0002"]' });
+  assert.match([...set(starts, after).values()].flat().join('\n'), /'jobs' has a spec on origin\/main already, or gets one from depends_on/);
 });
 
 const SPEC_PROFILE = profileText('commands:\n  verify: test -f src/a.ts');
 
-async function builtWith(t: Parameters<typeof makeFrWorktree>[0], requirements: string, files: Record<string, string> = {}) {
-  const f = fr(requirements);
+async function builtWith(t: Parameters<typeof makeFrWorktree>[0], requirements: string, files: Record<string, string> = {}, newSpecs?: string) {
+  const f = fr(requirements, newSpecs === undefined ? {} : { newSpecs });
   const w = await makeFrWorktree(t, { state: true, profile: SPEC_PROFILE, fr: f.text, files });
   w.write({ 'src/a.test.ts': 'x\n' });
   await w.commit('test: add tests');
@@ -184,7 +245,12 @@ async function builtWith(t: Parameters<typeof makeFrWorktree>[0], requirements: 
 }
 
 test('finalize writes the specs and their index in its commit, and the scope check accepts them', async (t) => {
-  const w = await builtWith(t, [req(1, 'Login', 'identity/user-auth, changed'), req(2, 'Limit', 'rate-limiting, new'), req(3, 'Docs', 'none')].join('\n'), { 'docs/specs/identity/user-auth/spec.md': AUTH });
+  const w = await builtWith(
+    t,
+    [req(1, 'Login', 'identity/user-auth, changed'), req(2, 'Limit', 'rate-limiting, new'), req(3, 'Docs', 'none')].join('\n'),
+    { 'docs/specs/identity/user-auth/spec.md': AUTH },
+    '### rate-limiting\n\nClients cannot flood the API.',
+  );
   const r = await finalize(w.ctx, await w.open());
   assert.equal(r.committed, true);
   const files = await w.repo.git.out(['show', '--name-status', '--no-renames', '--format=%s', 'HEAD'], { cwd: w.worktree });
@@ -201,7 +267,9 @@ test('finalize writes the specs and their index in its commit, and the scope che
     ].join('\n'),
   );
   assert.match(readFileSync(join(w.worktree, 'docs/specs/identity/user-auth/spec.md'), 'utf8'), /### Requirement: Login\n\nText of Login\.\n/);
-  assert.match(readFileSync(join(w.worktree, 'docs/specs/README.md'), 'utf8'), /- \[rate-limiting\]\(rate-limiting\/spec\.md\): Do the thing\./);
+  // The purpose from the FR's ## New specs, word for word, in the spec and the index; never the goal.
+  assert.match(readFileSync(join(w.worktree, 'docs/specs/rate-limiting/spec.md'), 'utf8'), /^# Rate limiting\n\n## Purpose\n\nClients cannot flood the API\.\n\n## Requirements\n/);
+  assert.match(readFileSync(join(w.worktree, 'docs/specs/README.md'), 'utf8'), /- \[rate-limiting\]\(rate-limiting\/spec\.md\): Clients cannot flood the API\./);
   assert.deepEqual((await verifyFr(w.ctx, await w.open())).findings, []);
   // Again after a fix round: from the base, so the same specs, nothing applied twice.
   const before = readFileSync(join(w.worktree, 'docs/specs/identity/user-auth/spec.md'), 'utf8');
@@ -315,7 +383,7 @@ test('the review fixes: an unreadable base spec is named, paths.specs never in t
   const loose = '# Jobs\n\n## Purpose\n\nP.\n\n\n## Requirements\n\n### Requirement: Nightly\n\nA job runs every night.\n\n\n### Requirement: Weekly\n\nA job runs every week.\n';
   const add = fr(req(1, 'Monthly', 'jobs, added'));
   const edits = specEdits(requirementsOf(readFr(add.path, Buffer.from(add.text), 'docs/features').fr!));
-  const out = applyEdits(new Map([['jobs', loose]]), edits, { id: '0001', goal: [] }, (c) => `docs/specs/${c}/spec.md`).files.get('docs/specs/jobs/spec.md') ?? '';
+  const out = applyEdits(new Map([['jobs', loose]]), edits, { id: '0001', purposes: new Map() }, (c) => `docs/specs/${c}/spec.md`).files.get('docs/specs/jobs/spec.md') ?? '';
   assert.ok(out.startsWith(loose), out);
   assert.match(out, /every week\.\n\n### Requirement: Monthly\n/);
 });
