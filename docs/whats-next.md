@@ -124,7 +124,9 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   `docs/specs`, or `off`) says what the system does today, in OpenSpec's format, with an index
   `README.md` for people. Each requirement's line `Spec:` says what it does to them (`new`,
   `added`, `changed`, `removed`, `none`); `egon validate` checks it against the specs on the
-  base and what `depends_on` adds first. `finalize` writes the specs and the index from the
+  base and what `depends_on` adds first. A spec the FR starts takes its purpose from the FR's
+  `## New specs`, else OpenSpec's placeholder `TBD - created by FR …`, which the index, doctor
+  and `/egon:specs` name (Boris, 2026-12-09). `finalize` writes the specs and the index from the
   base, word for word, without a model, in its commit; the scope check leaves them to it, a
   catch-up whose conflict is only in them needs no session, and doctor names a spec the core
   cannot read. `/egon:specs` writes the specs of what is there with a person, one capability or

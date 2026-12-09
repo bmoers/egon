@@ -3,7 +3,7 @@
 // exactly. Always from the base, so a catch-up or a second finalize gives the same files.
 import type { Ctx } from '../context.ts';
 import { Refused } from '../errors.ts';
-import { requirementsOf, sectionText, SECTION, specFilePath, type Fr } from '../fr.ts';
+import { newSpecsOf, requirementsOf, specFilePath, type Fr } from '../fr.ts';
 import type { Profile } from '../profile.ts';
 import { applyEdits, capabilityOf, INDEX_FILE, renderIndex, specEdits } from '../specs.ts';
 import { stageExact } from './files.ts';
@@ -45,8 +45,8 @@ export async function specsAfter(ctx: Ctx, worktree: string, base: string, profi
     if (text !== undefined) all.set(capabilityOf(specs, path) ?? '', text);
   }
   const bases = new Map(edits.map((e) => [e.capability, all.get(e.capability)]));
-  const goal = (sectionText(fr, SECTION.goal) ?? '').split('\n');
-  const result = applyEdits(bases, edits, { id: fr.id, goal }, (c) => specFilePath(specs, c));
+  const purposes = new Map(newSpecsOf(fr).map((s) => [s.capability, s.purpose]));
+  const result = applyEdits(bases, edits, { id: fr.id, purposes }, (c) => specFilePath(specs, c));
   if (result.problems.length > 0) throw new SpecsNotApplied(result.problems);
   for (const [path, text] of result.files) {
     const capability = capabilityOf(specs, path) ?? '';

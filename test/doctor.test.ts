@@ -260,6 +260,11 @@ test('specs: doctor says how many, and names one the core cannot read (ADR-011)'
   const counted = await run(await setup(t, { files: { 'docs/specs/jobs/spec.md': good, 'docs/specs/mail/spec.md': started } }));
   assert.equal(counted?.level, 'ok');
   assert.equal(counted?.detail, '2 in docs/specs/, each readable; 1 not complete yet (a line "Started by FR …"): /egon:specs completes them');
+  // A purpose still the placeholder, as OpenSpec flags it.
+  const tbd = '# Queue\n\n## Purpose\n\nTBD - created by FR 0005. Update Purpose after merge.\n\n## Requirements\n';
+  const unwritten = await run(await setup(t, { files: { 'docs/specs/jobs/spec.md': good, 'docs/specs/queue/spec.md': tbd } }));
+  assert.equal(unwritten?.level, 'ok');
+  assert.equal(unwritten?.detail, '2 in docs/specs/, each readable; 1 without a purpose yet: /egon:specs writes it');
   const broken = await run(await setup(t, { files: { 'docs/specs/jobs/spec.md': good, 'docs/specs/mail/spec.md': '# Mail\n\n## Requirements\n' } }));
   assert.equal(broken?.level, 'warn');
   assert.match(broken?.detail ?? '', /the core cannot read docs\/specs\/mail\/spec\.md:3: '## Requirements' comes after '## Purpose'/);

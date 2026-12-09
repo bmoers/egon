@@ -44,6 +44,9 @@ Spec: none
 <The line above says what this requirement does to the specs of what the system does today:
 'Spec: <capability>, new' for a capability that has no spec yet, 'added', 'changed' or 'removed'
 for a requirement of one that has, or 'Spec: none' for what is no behaviour of the system.
+A spec the FR starts ('new', or 'added' where there is none yet) gets its purpose from a
+section '## New specs' before '## Requirements': '### <capability>', and below it what the capability
+is for and for whom, about the capability and not about this change.
 A statement about the result that someone who was not in the conversation can decide true or
 false from the FR and the result alone. A requirement no command can test has no scenarios and
 says here how the review decides it.>

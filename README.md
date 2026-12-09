@@ -238,9 +238,11 @@ change (`review.code_review: auto`).
 (`docs/specs/identity/user-auth/spec.md`), and an index of them, `docs/specs/README.md`
 ([ADR-011](docs/architecture/ADR-011-specs.md)). Each requirement of an FR says in its first
 line what it does to them: `Spec: <capability>, new`, `added`, `changed` or `removed`, or
-`Spec: none` for what is no behaviour of the system. egon writes the specs and the index in the
-commit that finalizes the FR, word for word from its requirements and without a model, and
-`egon validate` checks the lines against the specs on `main`. `paths.specs: openspec/specs`
+`Spec: none` for what is no behaviour of the system. A spec the FR starts gets its purpose from
+the FR's `## New specs`, or else OpenSpec's placeholder `TBD - …` until someone writes it. egon
+writes the specs and the index in the commit that finalizes the FR, word for word from its
+requirements and without a model, and `egon validate` checks the lines against the specs on
+`main`. `paths.specs: openspec/specs`
 keeps OpenSpec's specs as the project's own; `paths.specs: off` turns them off.
 
 For what a project did before egon, `/egon:specs` writes the specs with you, one capability or

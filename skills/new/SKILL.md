@@ -80,7 +80,15 @@ know".
    system grows, never a catch-all, in kebab-case, in a folder where the specs group by domain
    (`identity/user-auth`; with `areas`, the area first). Before a new one, name the closest
    existing capabilities from the index and take one of them where it fits; a near duplicate
-   is the failure. Then affected contracts, if any. That the pull request maps every
+   is the failure.
+
+   For each spec the FR starts (a capability it names `new`, or `added` where there is no spec
+   yet), its purpose in `## New specs`, before `## Requirements`: `### <capability>`, and below
+   it what the capability is for and for whom, in a few sentences, about the capability and not
+   about this FR's change, for someone who does not read the code. The core writes it into the
+   spec word for word, and its first paragraph goes into the index; without one, the spec gets
+   OpenSpec's placeholder `TBD - …` until someone writes it. A spec that exists keeps its own
+   purpose: never list one here. Then affected contracts, if any. That the pull request maps every
    requirement to its evidence is egon's rule: it is no requirement of the FR.
 4. **The frame:** `touches` (checked against the repository), `depends_on`,
    `new_dependencies`; stop conditions beyond the general ones, where the build session must ask

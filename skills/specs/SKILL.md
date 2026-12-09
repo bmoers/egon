@@ -40,7 +40,8 @@ If `$ARGUMENTS` names a capability or an area, start with it.
 ## The capabilities
 
 Propose the capabilities the system has, as a list: each a name and one line of what it covers,
-and whether it has a spec already (complete, or started by an FR). Name them as `/egon:new`
+and whether it has a spec already (complete, started by an FR, or with its purpose still
+`TBD - …`). Name them as `/egon:new`
 does: for a lasting behaviour of the system (`user-auth`), not for a piece of work; a boundary
 that can take related requirements as the system grows, never a catch-all; in kebab-case, in a
 folder by domain where the project has one (`identity/user-auth`; with `areas`, the area first).
@@ -66,7 +67,9 @@ earlier requirements gets many small pull requests, not one large one.
 4. **Write** `<paths.specs>/<capability>/spec.md` from the template, the text in the profile's
    `language`:
    - `## Purpose`: what the capability is for and for whom. Its first paragraph goes into the
-     index.
+     index. A purpose that is still OpenSpec's placeholder (`TBD - created by FR …`, or any that
+     opens with `TBD` or `TODO`) counts as not written: write it with the person. This is the
+     one change to a spec that is otherwise complete.
    - One `### Requirement: <name>` per behaviour: a statement someone who does not read the code
      can decide true or false. No file names, no functions, no how. A name is unique in the
      spec; an FR's line `Spec:` names the requirement by it.

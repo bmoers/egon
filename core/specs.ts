@@ -13,7 +13,7 @@ export interface SpecDoc {
   readonly title: string;
   /**
    * The line "Started by FR …" of a spec that does not describe its capability whole yet: a quote
-   * below the title, `> Started by FR 0042. Run /egon:specs …`; before v0.25.0 a plain line.
+   * below the title, `> Started by FR 0042. Run /egon:specs …`; before v0.24.1 a plain line.
    */
   readonly startedBy?: string;
   /** The text of `## Purpose`. */
@@ -162,6 +162,23 @@ export function startedByLine(id: string): string {
   return `> Started by FR ${id}. Run /egon:specs to complete this spec with what was there before.`;
 }
 
+/**
+ * The purpose of a spec the core starts without one from the FR (ADR-011 §2.5): OpenSpec's
+ * placeholder, with the FR in place of the change, so that `openspec validate` flags it as well.
+ */
+export function purposePlaceholder(id: string): string {
+  return `TBD - created by FR ${id}. Update Purpose after merge.`;
+}
+
+/** A purpose nobody wrote yet: it opens with `TBD` or `TODO`, as OpenSpec reads it. */
+const PLACEHOLDER = /^(?:TBD|TODO)\b/;
+
+/** Whether a spec's purpose is written: not empty, and not the placeholder. */
+export function purposeWritten(purpose: readonly string[]): boolean {
+  const first = trimBlank(purpose)[0]?.trim();
+  return first !== undefined && !PLACEHOLDER.test(first);
+}
+
 /** A requirement of the FR with the capability its line `Spec:` names. */
 export interface SpecEdit {
   readonly capability: string;
@@ -176,14 +193,16 @@ export function specEdits(requirements: readonly Requirement[]): SpecEdit[] {
 
 /**
  * The specs after the FR (ADR-011 §2.5): `added` appends a requirement, `changed` replaces the
- * one of its name, `removed` deletes it, `new` starts the capability's spec. A spec that loses its
- * last requirement goes (null). `bases` holds each named capability's spec on the base, or
- * undefined where it has none. What cannot be applied comes back as problems, nothing applied.
+ * one of its name, `removed` deletes it, `new` starts the capability's spec. A spec the core
+ * starts takes its purpose from the FR's `## New specs`, or the placeholder; a spec that exists
+ * keeps its own. A spec that loses its last requirement goes (null). `bases` holds each named
+ * capability's spec on the base, or undefined where it has none. What cannot be applied comes
+ * back as problems, nothing applied.
  */
 export function applyEdits(
   bases: ReadonlyMap<string, string | undefined>,
   edits: readonly SpecEdit[],
-  fr: { readonly id: string; readonly goal: readonly string[] },
+  fr: { readonly id: string; readonly purposes: ReadonlyMap<string, readonly string[]> },
   path: (capability: string) => string,
 ): { files: Map<string, string | null>; problems: string[] } {
   const problems: string[] = [];
@@ -200,10 +219,12 @@ export function applyEdits(
         continue;
       }
       const fresh = mine.every((e) => e.change === 'new');
+      const given = trimBlank(fr.purposes.get(capability) ?? []);
+      const purpose = given.length > 0 ? given : [purposePlaceholder(fr.id)];
       doc = {
         title: capabilityTitle(capability),
-        purpose: trimBlank(fr.goal),
-        head: [`# ${capabilityTitle(capability)}`, '', ...(fresh ? [] : [startedByLine(fr.id), '']), '## Purpose', '', ...trimBlank(fr.goal), '', '## Requirements'],
+        purpose,
+        head: [`# ${capabilityTitle(capability)}`, '', ...(fresh ? [] : [startedByLine(fr.id), '']), '## Purpose', '', ...purpose, '', '## Requirements'],
         requirements: [],
         tail: [],
       };
@@ -255,7 +276,8 @@ export function renderIndex(specs: ReadonlyMap<string, string>): string {
   const entries = [...specs.entries()]
     .map(([capability, text]) => {
       const doc = parseSpec(text, capability).doc;
-      const paragraph = trimBlank(doc?.purpose ?? []).join('\n').split(/\n[ \t]*\n/)[0]?.replace(/\s+/g, ' ').trim() ?? '';
+      const written = purposeWritten(doc?.purpose ?? []);
+      const paragraph = written ? (trimBlank(doc?.purpose ?? []).join('\n').split(/\n[ \t]*\n/)[0]?.replace(/\s+/g, ' ').trim() ?? '') : '';
       const started = doc?.startedBy ? STARTED_BY.exec(doc.startedBy)?.[1] : undefined;
       const open = started ? ` Not complete yet (started by FR ${started}).` : '';
       return { capability, line: `${paragraph || 'Its purpose is not written yet.'}${open}` };

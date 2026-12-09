@@ -258,7 +258,9 @@ Specs, first live run in the sandbox, 2026-12-08, v0.24.0, Sonnet (FR 0006: R1
   the approach. Build 22 s and 0.14 USD, review 36 s and 0.25 USD.
 - **A new spec's purpose is the FR's goal** (§2.5): with two capabilities in one FR, both specs
   and their index lines carried the goal of both. The review saw it and took it as the core's
-  output. Open.
+  output. Since then (Boris, 2026-12-09) the FR gives each new spec's purpose in
+  `## New specs`, else the core writes OpenSpec's placeholder `TBD - created by FR …`, as
+  OpenSpec does since its change #1431 (read in its source on 2026-12-09).
 - The plain line "Started by FR …" read as if it described `/egon:specs`; since v0.24.1 a
   quote below the title calls on the reader (Boris).
 - `/egon:specs` followed by hand for `slugs`, then `egon specs slugs`: sandbox #67, one
