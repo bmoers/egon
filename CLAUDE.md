@@ -364,8 +364,8 @@ the branch of the feature, Sonnet, the bot of the sandbox in privacy mode (FR 00
 left open on purpose):
 
 - **A bot kept out of groups cannot be added to one.** With `/setjoingroups` on Disable (as the
-  private setup advises), adding it in Telegram for iOS ended without a message, the group had
-  only the person, and the bot got no update at all: `telegram link` found nothing, and
+  private setup advised then), adding it in Telegram for iOS ended without a message, the group
+  had only the person, and the bot got no update at all: `telegram link` found nothing, and
   `getUpdates` and `pending_update_count` were empty. `getMe` said `can_join_groups: false`.
   After "Enable" the add worked, and `telegram link` named the group (its chat ID `-5…`, a
   basic group, not `-100…`) and the person who sent `/start@<bot>` there.

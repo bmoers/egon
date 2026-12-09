@@ -30,6 +30,8 @@ class FakeBot {
   readonly sent: { method: string; body: Record<string, unknown> }[] = [];
   readonly offsets: number[] = [];
   fail: 'network' | number | undefined;
+  /** What getMe says in `can_join_groups`; left out when undefined. */
+  joinGroups: boolean | undefined;
   /** Methods that answer 400, as Telegram does for a callback query that is too old. */
   readonly refuse = new Set<string>();
   #nextMessage = 100;
@@ -53,7 +55,7 @@ class FakeBot {
     }
     this.sent.push({ method, body });
     if (method === 'sendMessage') return answer(200, { ok: true, result: { message_id: this.#nextMessage++, chat: { id: Number(USER), type: 'private' } } });
-    if (method === 'getMe') return answer(200, { ok: true, result: { id: 1, is_bot: true, username: 'sandbox_bot' } });
+    if (method === 'getMe') return answer(200, { ok: true, result: { id: 1, is_bot: true, username: 'sandbox_bot', ...(this.joinGroups === undefined ? {} : { can_join_groups: this.joinGroups }) } });
     if (method === 'getWebhookInfo') return answer(200, { ok: true, result: { url: '' } });
     return answer(200, { ok: true, result: true });
   };
@@ -544,16 +546,29 @@ test('telegram link before anyone sent /start: the block "Your turn" says what t
   await s.ctx.git.out(['remote', 'set-url', 'origin', 'https://github.com/o/r.git'], { cwd: s.r.main });
   s.bot.updates = [];
   const keychain = new Keychain({}, fakeRunner(async () => result(`${TOKEN}\n`)).runner);
+  const together = 'add @sandbox_bot to a private group of yours as a member, not an administrator, and each person who may answer sends /start@sandbox_bot there once.';
+  const turn = (group: string) =>
+    yourTurn({
+      where: 'In Telegram, then in this terminal:',
+      steps: [
+        { say: 'Alone: open https://t.me/sandbox_bot and send /start to the bot.' },
+        { say: group },
+        { say: 'Then see who sent it, to confirm the IDs:', copy: ['egon telegram link'] },
+      ],
+    }).join('\n');
+  s.bot.joinGroups = true;
   assert.equal(await telegramCommand(() => keychain).run(s.ctx, ['link']), EXIT.refused);
-  const turn = yourTurn({
-    where: 'In Telegram, then in this terminal:',
-    steps: [
-      { say: 'Open https://t.me/sandbox_bot and send /start to the bot.' },
-      { say: 'For a group instead: add @sandbox_bot to it, and each person who may answer sends /start@sandbox_bot there once.' },
-      { say: 'Then see who sent it, to confirm the IDs:', copy: ['egon telegram link'] },
-    ],
-  });
-  assert.ok(s.ctx.captured.stdout.join('\n').endsWith(turn.join('\n')), s.ctx.captured.stdout.join('\n'));
+  assert.ok(s.ctx.captured.stdout.join('\n').endsWith(turn(`Several people: ${together}`)), s.ctx.captured.stdout.join('\n'));
+
+  // A bot kept out of groups was never added to one, and Telegram said nothing (live,
+  // 2026-12-09): the group way allows it first.
+  s.ctx.captured.stdout.length = 0;
+  s.bot.joinGroups = false;
+  assert.equal(await telegramCommand(() => keychain).run(s.ctx, ['link']), EXIT.refused);
+  assert.ok(
+    s.ctx.captured.stdout.join('\n').endsWith(turn(`Several people: in @BotFather, allow groups first (send /setjoingroups, choose @sandbox_bot, then Enable); then ${together}`)),
+    s.ctx.captured.stdout.join('\n'),
+  );
 });
 
 test('telegram link for a group: the group the bot was added to, who sent /start@<bot>, never a bot or the group itself; a supergroup under its new ID', async (t) => {

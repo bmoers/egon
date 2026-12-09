@@ -14,7 +14,7 @@ import { originRepoName } from '../github/client.ts';
 import { loadLocal, LOCAL_PATH, TELEGRAM_TOKEN_SERVICE } from '../local.ts';
 import { locateRepo } from '../repo.ts';
 import { KEYCHAIN } from '../secret.ts';
-import { botApi, telegramAccount, type TgChat, type TgUser } from '../telegram.ts';
+import { botApi, setupSteps, telegramAccount, type TgChat, type TgUser } from '../telegram.ts';
 import { yourTurn } from '../text.ts';
 import { Keychain } from '../wrap/keychain.ts';
 
@@ -77,14 +77,12 @@ export function telegramCommand(keychainOf: (env: Readonly<Record<string, string
       }
       ctx.out.print(`bot @${me.username} of ${account} (token ${token.kind === 'file' ? `in ${token.path}` : `in the Keychain as ${TELEGRAM_TOKEN_SERVICE}`}, not shown)`);
       if (people.size === 0 && groups.size === 0) {
+        // A bot kept out of groups was never added to one: the group way says to allow it first.
+        const ways = setupSteps(me.username ?? '', me.can_join_groups);
         ctx.out.print(
           ['nobody has sent /start yet.', ...yourTurn({
             where: 'In Telegram, then in this terminal:',
-            steps: [
-              { say: `Open https://t.me/${me.username ?? ''} and send /start to the bot.` },
-              { say: `For a group instead: add @${me.username ?? ''} to it, and each person who may answer sends /start@${me.username ?? ''} there once.` },
-              { say: 'Then see who sent it, to confirm the IDs:', copy: ['egon telegram link'] },
-            ],
+            steps: [{ say: ways.alone }, { say: ways.together }, { say: 'Then see who sent it, to confirm the IDs:', copy: ['egon telegram link'] }],
           })].join('\n'),
         );
         return EXIT.refused;

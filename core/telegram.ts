@@ -43,6 +43,16 @@ export function telegramAccount(repo: RepoName): string {
   return `${repo.owner}/${repo.name}`;
 }
 
+/** The two ways to set the bot up, for `egon secret` and `egon telegram link` alike (ADR-008 §2.2). */
+export function setupSteps(bot: string, canJoinGroups: boolean | undefined): { alone: string; together: string } {
+  // A bot kept out of groups cannot be added to one, and Telegram says nothing (live, 2026-12-09).
+  const allow = canJoinGroups === false ? `in @BotFather, allow groups first (send /setjoingroups, choose @${bot}, then Enable); then ` : '';
+  return {
+    alone: `Alone: open https://t.me/${bot} and send /start to the bot.`,
+    together: `Several people: ${allow}add @${bot} to a private group of yours as a member, not an administrator, and each person who may answer sends /start@${bot} there once.`,
+  };
+}
+
 export async function readBotToken(keychain: Keychain, account: string, source: SecretSource): Promise<string> {
   const token = await readSecret(source, keychain, TELEGRAM_TOKEN_SERVICE, account);
   if (token === undefined || token.trim() === '') {
