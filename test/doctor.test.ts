@@ -433,6 +433,45 @@ test('telegram: the bot of the token, no webhook; a wrong bot and a webhook are 
   assert.ok(!JSON.stringify(bad).includes('sk-ant'));
 });
 
+test('telegram in a group (ADR-008 §2.2): the bot reads no talk, the group is not public, readers against answerers; a supergroup names its new ID', async (t) => {
+  const world = { privacyOff: false, admin: false, public: false, moved: false, members: 6 };
+  const http: Fetch = async (url, init) => {
+    const method = url.split('/').pop();
+    const body = JSON.parse(init.body ?? '{}') as Record<string, unknown>;
+    const ok = (result: unknown) => ({ status: 200, text: async () => JSON.stringify({ ok: true, result }) });
+    if (method === 'getChat' && world.moved) {
+      return { status: 400, text: async () => JSON.stringify({ ok: false, error_code: 400, description: 'Bad Request: group chat was upgraded to a supergroup chat', parameters: { migrate_to_chat_id: -100999 } }) };
+    }
+    if (method === 'getMe') return ok({ id: 1, is_bot: true, username: 'sandbox_bot', can_join_groups: true, can_read_all_group_messages: world.privacyOff });
+    if (method === 'getChat') return ok({ id: body['chat_id'], type: 'supergroup', title: 'egon team', ...(world.public ? { username: 'egonteam' } : {}) });
+    if (method === 'getChatMember') return ok({ status: world.admin ? 'administrator' : 'member' });
+    if (method === 'getChatMemberCount') return ok(world.members);
+    return ok({ url: '' });
+  };
+  const local = LOCAL_OK.replace('channels:\n', 'channels:\n  telegram:\n    chat_id: "-1005"\n    people:\n      bo: "4242"\n      anna: "77"\n    bot: sandbox_bot\n');
+  const s = await setup(t, { local, http });
+  const opts = { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect, repoName: { owner: 'o', name: 'r' } };
+  const fine = find(await doctor(s.ctx, opts), 'telegram');
+  assert.deepEqual(fine.map((c) => c.level), ['ok', 'ok'], 'no warning for can_join_groups with a group');
+  assert.match(fine[0]?.detail ?? '', /answers only from bo, anna, in the group -1005/);
+  assert.equal(fine[1]?.detail, 'group "egon team" with 6 members, the bot among them; 2 may answer, and everyone in it reads the questions');
+  assert.match(fine[1]?.hint ?? '', /\/setjoingroups/);
+
+  Object.assign(world, { privacyOff: true, admin: true, public: true });
+  const open = find(await doctor(s.ctx, opts), 'telegram').filter((c) => c.level === 'error');
+  assert.deepEqual(open.map((c) => c.detail), [
+    '@sandbox_bot has privacy mode off: it would get everything said in the group',
+    'the group "egon team" is public (@egonteam): anyone could read egon\'s questions there',
+    '@sandbox_bot is an administrator of the group "egon team": it would get everything said there',
+  ]);
+
+  Object.assign(world, { privacyOff: false, admin: false, public: false, moved: true });
+  const moved = find(await doctor(s.ctx, opts), 'telegram').filter((c) => c.level === 'error');
+  assert.deepEqual(moved.map((c) => [c.detail, c.fix]), [
+    ['the group is a supergroup now, with the chat ID -100999: set channels.telegram.chat_id to "-100999" in .claude/egon.local.md', 'chat_id: "-100999" under channels.telegram in .claude/egon.local.md'],
+  ]);
+});
+
 test('telegram: an autonomous project of the same repository polls the bot too: a warning', async (t) => {
   const http: Fetch = async (url) => {
     const method = url.split('/').pop();

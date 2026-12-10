@@ -4,8 +4,8 @@
 // says what it got (how many characters, never the value), checks the token before it stores it
 // (its form; a bot token also with Telegram's getMe), stores it through `security -i` on stdin,
 // never as an argument, and reads it back. The Claude token it notes in .claude/egon.local.md
-// itself; it ends with what is left, such as /start in Telegram. A person runs it in their own
-// terminal; the setup skill only names it, and no model sees the token.
+// itself; it ends with what is left, such as /start in Telegram, alone or in a group. A person
+// runs it in their own terminal; the setup skill only names it, and no model sees the token.
 // `security add-generic-password -w`, which it replaces, asks twice, shows nothing and says
 // nothing when it worked.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -16,7 +16,7 @@ import { EXIT, Refused, runIt, step, UsageError } from '../errors.ts';
 import { originRepoName } from '../github/client.ts';
 import { CLAUDE_TOKEN_SERVICE, loadLocal, LOCAL_PATH, parseLocal, TELEGRAM_TOKEN_SERVICE, withTopLevel, type LocalSettings } from '../local.ts';
 import { locateRepo, type Repo } from '../repo.ts';
-import { BotApi, telegramAccount } from '../telegram.ts';
+import { BotApi, setupSteps, telegramAccount } from '../telegram.ts';
 import { shellWord, yourTurn, type TurnStep } from '../text.ts';
 import { Keychain } from '../wrap/keychain.ts';
 
@@ -151,11 +151,11 @@ export function secretCommand(deps: SecretDeps = { keychainOf: (env) => new Keyc
           });
         }
         let bot: string;
-        let groups: boolean;
+        let groups: boolean | undefined;
         try {
           const me = await new BotApi(ctx.http, value).getMe();
           bot = me.username ?? '';
-          groups = me.can_join_groups === true;
+          groups = me.can_join_groups;
         } catch (error) {
           // The HTTP wrapper has blacked the token out of its message.
           throw new Refused(`Telegram did not confirm this token (${(error as Error).message}); nothing stored`);
@@ -163,10 +163,15 @@ export function secretCommand(deps: SecretDeps = { keychainOf: (env) => new Keyc
         const account = telegramAccount(await originRepoName(ctx, repo));
         await store(keychain, TELEGRAM_TOKEN_SERVICE, account, value);
         ctx.out.print(`Stored the token of the bot @${bot} for ${account} in the Keychain (${TELEGRAM_TOKEN_SERVICE}).`);
-        // egon takes nothing from groups: keep the bot out of them while the person is in BotFather anyway.
-        if (groups) steps.push({ say: `In @BotFather, keep the bot out of groups: send /setjoingroups, choose @${bot}, then Disable.` });
-        if (local.telegram?.userId === undefined) {
-          steps.push({ say: `Open https://t.me/${bot} and send /start to the bot.` }, { say: 'Then see who sent it, to confirm your user ID:', copy: ['egon telegram link'] });
+        if (local.telegram?.userId === undefined && local.telegram?.chatId === undefined) {
+          // Not set up yet: both ways, and nothing about keeping the bot out of groups. That comes
+          // last, once it is where it belongs: a bot kept out cannot be added to a group (ADR-008
+          // §2.2; live, 2026-12-09).
+          const ways = setupSteps(bot, groups);
+          steps.push({ say: ways.alone }, { say: ways.together }, { say: 'Then see who sent it, to confirm the IDs:', copy: ['egon telegram link'] });
+        } else if (groups === true && local.telegram.chatId === undefined) {
+          // A private chat: egon takes nothing from groups, so keep the bot out of them.
+          steps.push({ say: `In @BotFather, keep the bot out of groups: send /setjoingroups, choose @${bot}, then Disable.` });
         }
         where = steps.some((step) => step.copy) ? 'In Telegram, then in this terminal:' : 'In Telegram:';
       }

@@ -91,7 +91,10 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   the same session with the answer. Channels `local` (a page on 127.0.0.1 on the design system,
   with desktop notifications; a notifier that fails is reported, and `auto` falls back from
   terminal-notifier to osascript) and `telegram` (one bot per repository and machine, answers only
-  from the registered user).
+  from the registered user). Or a group instead (ADR-008 §2.2, Boris, 2026-12-09): everything
+  goes there, several people may answer, by button, and talk a question over first; the bot
+  does not read along, exactly one answer counts, the PR names who gave it, and `/open` shows
+  the open question again.
 - **Metrics** per session from `modelUsage` (tokens, list price, duration), in the FR's
   implementation notes and in the PR. An FR's duration, on the page and in the notes, leaves out
   its pauses (`Failed`, a question, an approval or a merge by hand, blocked). The page shows the
@@ -201,9 +204,10 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   The paths `builds` and `reviews` are `off` only.
 - No FRs written by egon itself (ADR-009 is not written), no design session (ADR-007 is
   proposed), no parallel builds, no adapter for the `command` channel.
-- `telegram` in a group of several people is decided (ADR-008 §2.2, Boris, 2026-12-09) and not
-  built yet: everything goes to the group, the bot does not read the people's talk, answers
-  only by button, `/open` shows what is open.
+- `telegram` in a group (ADR-008 §2.2) ran live with one person (sandbox #73, 2026-12-09): a
+  button press reaches a bot in privacy mode, and an own answer through the prompt counts. Not
+  run live: `/open`, a second person (the short message to someone not registered, whether the
+  prompt opens the reply for the person named alone), a group that becomes a supergroup.
 - **The residual gap (H1):** in attended operation a session runs as the owner's macOS user. The
   deny rules and the rebuilt environment close the direct ways to GitHub and the clouds, but
   `git -C <dir> push`, `bash -c '…'` and plain `ssh` with `UseKeychain` get through, and a

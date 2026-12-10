@@ -99,7 +99,10 @@ export function coreLocal(p: Project, mine: LocalSettings): string {
     `notify_repeat: ${mine.notifyRepeat}`,
     'channels:',
     '  telegram:',
-    `    user_id: "${mine.telegram?.userId ?? ''}"`,
+    // The person's private chat, or their group with who may answer there (ADR-008 §2.2).
+    ...(mine.telegram?.chatId !== undefined
+      ? [`    chat_id: "${mine.telegram.chatId}"`, '    people:', ...Object.entries(mine.telegram.people ?? {}).map(([name, id]) => `      ${name}: "${id}"`)]
+      : [`    user_id: "${mine.telegram?.userId ?? ''}"`]),
     ...(mine.telegram?.bot ? [`    bot: ${mine.telegram.bot}`] : []),
     `    token: file:${join(p.secrets, SECRET_FILES['telegram-token'])}`,
     '---',
@@ -297,7 +300,7 @@ export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Prom
   // What the core's settings are made from: the person's, set up attended first.
   const mine = loadLocal(repo).settings;
   if (!mine.app) need('app_id and app_key', 'autonomous operation acts as the GitHub App (ADR-006)', 'set it up attended first; /egon:setup guides through it');
-  if (!mine.telegram?.userId) need('channels.telegram', 'autonomous operation needs Telegram (ADR-010 §2.6)', 'egon telegram link, then user_id in .claude/egon.local.md');
+  if (!mine.telegram?.userId && !mine.telegram?.chatId) need('channels.telegram', 'autonomous operation needs Telegram (ADR-010 §2.6)', 'egon telegram link, then user_id in .claude/egon.local.md');
   if (!mine.claudeToken) need('claude_token', 'no long-lived token in .claude/egon.local.md', 'claude setup-token, then egon secret claude-token, in your own terminal; it notes the token in .claude/egon.local.md');
   const base = await baseOf(ctx, repo);
   const settings = await readAtRef(ctx, repo, `origin/${base}`, SETTINGS);

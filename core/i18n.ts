@@ -113,6 +113,21 @@ export interface Messages {
     /** Once the core has taken the answer: what it took, and that the FR continues. */
     readonly accepted: (answer: string, fr: string) => string;
     readonly test: string;
+    // A group (ADR-008 §2.2, 2026-12-09): answers by button only, from the people named.
+    readonly howToAnswerGroup: (deadline: string, withOptions: boolean) => string;
+    /** The button for an answer in the person's own words. */
+    readonly ownAnswer: string;
+    /** Shown to the person who pressed it, for a moment. */
+    readonly writeBelow: string;
+    /** The prompt; it starts with the name, which mentions the person. The ID closes it. */
+    readonly prompt: (name: string, fr: string, id: string) => string;
+    readonly placeholder: string;
+    /** Shown only to someone not in people who pressed a button. */
+    readonly onlyRegistered: string;
+    readonly acceptedFrom: (name: string, answer: string, fr: string) => string;
+    readonly alreadyAnsweredBy: (name: string) => string;
+    /** The description of /open in Telegram's command menu. */
+    readonly openCommand: string;
   };
   readonly answerInChannelBefore: (deadline: string) => string;
   // Desktop notifications: only an FR ID and what happened, never text from a session.
@@ -540,6 +555,15 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
       taken: 'Answer received.',
       accepted: (a, fr) => `Answer taken: ${a}. FR ${fr} continues.`,
       test: 'egon: test message. This channel works.',
+      howToAnswerGroup: (d, withOptions) => `${withOptions ? 'Tap an option, or "Own answer…"' : 'Tap "Own answer…"'} to answer. Only one answer counts. Deadline: ${d}`,
+      ownAnswer: 'Own answer…',
+      writeBelow: 'Reply to the message that comes now.',
+      prompt: (name, fr, id) => `${name}, your answer to the question about FR ${fr}: reply to this message. (${id})`,
+      placeholder: 'Your answer',
+      onlyRegistered: 'Only registered people can answer.',
+      acceptedFrom: (name, a, fr) => `Answer from ${name} taken: ${a}. FR ${fr} continues.`,
+      alreadyAnsweredBy: (name) => `This question is answered already, by ${name}.`,
+      openCommand: 'Show the open questions again',
     },
     answerInChannelBefore: (d) => `answer in a channel before ${d}`,
     questionOpen: (id) => `question on FR ${id} is open`,
@@ -658,6 +682,15 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
       taken: 'Antwort erhalten.',
       accepted: (a, fr) => `Antwort übernommen: ${a}. FR ${fr} geht weiter.`,
       test: 'egon: Testnachricht. Dieser Kanal funktioniert.',
+      howToAnswerGroup: (d, withOptions) => `Zum Antworten ${withOptions ? 'eine Option oder „Eigene Antwort…“' : '„Eigene Antwort…“'} antippen. Nur eine Antwort zählt. Frist: ${d}`,
+      ownAnswer: 'Eigene Antwort…',
+      writeBelow: 'Antworte auf die Nachricht, die jetzt kommt.',
+      prompt: (name, fr, id) => `${name}, deine Antwort auf die Frage zu FR ${fr}: antworte auf diese Nachricht. (${id})`,
+      placeholder: 'Deine Antwort',
+      onlyRegistered: 'Nur registrierte Personen können antworten.',
+      acceptedFrom: (name, a, fr) => `Antwort von ${name} übernommen: ${a}. FR ${fr} geht weiter.`,
+      alreadyAnsweredBy: (name) => `Diese Frage ist schon beantwortet, von ${name}.`,
+      openCommand: 'Zeigt die offenen Fragen nochmals',
     },
     answerInChannelBefore: (d) => `in einem Kanal antworten bis ${d}`,
     questionOpen: (id) => `Frage zu FR ${id} offen`,

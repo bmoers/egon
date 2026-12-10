@@ -265,16 +265,25 @@ Ask first how egon is to run for this repository on this Mac:
    - **Telegram,** when the person wants questions and notices on the phone (ADR-008), and
      always for the autonomous way: one bot per repository and machine, because Telegram lets
      only one process poll a bot. An autonomous project takes the bot of this checkout; while
-     its daemon runs, nobody runs `egon run` in this checkout (doctor warns). A block "Your
-     turn" in Telegram: make the bot with @BotFather, `/newbot`, a name and a username
-     ending in `bot` (no name of a confidential project: bot names are public); BotFather
-     answers with the token. Then keep it out of groups, which egon takes nothing from:
-     `/setjoingroups`, the bot, "Disable" (doctor warns otherwise; `egon secret` names it
-     too). The bot's real guard is the person's Telegram account: their user ID is what
-     counts, so two-step verification there is worth it. Then the person stores it in their own
-     terminal with `egon secret telegram-token` (step 3): it checks the token with Telegram,
-     names the bot and ends with its own block, which says to send the bot `/start`. Then run
-     `${CLAUDE_PLUGIN_ROOT}/bin/egon telegram link`: it names the bot and who sent
+     its daemon runs, nobody runs `egon run` in this checkout (doctor warns). What the bot sends
+     leaves the machine: notices name only the FR and the PR; questions carry their text,
+     options and context.
+
+     **First ask who answers** (`AskUserQuestion`), before the bot is made: only the person, in
+     a private chat with the bot, or several people, in a private group of theirs (ADR-008
+     §2.2). In a group everyone in it reads the questions; several people may answer, by
+     button, and talk a question over first, and exactly one answer counts.
+
+     **The bot,** either way. A block "Your turn" in Telegram: make the bot with @BotFather,
+     `/newbot`, a name and a username ending in `bot` (no name of a confidential project: bot
+     names are public); BotFather answers with the token. The bot's real guard is the Telegram
+     accounts of those who may answer: their user IDs are what counts, so two-step verification
+     there is worth it. Then the person stores the token in their own terminal with
+     `egon secret telegram-token` (step 3): it checks the token with Telegram, names the bot and
+     ends with its own block, which names both ways.
+
+     **Alone.** The person sends the bot `/start` (`https://t.me/<the bot's username>`). Then
+     run `${CLAUDE_PLUGIN_ROOT}/bin/egon telegram link`: it names the bot and who sent
      `/start`, with name and user ID. Show both and ask the person to confirm that the name
      is theirs; only then write, after a yes, into `.claude/egon.local.md`:
      ```
@@ -283,9 +292,40 @@ Ask first how egon is to run for this repository on this Mac:
          user_id: "<the confirmed ID>"
          bot: <the bot's username>
      ```
-     Answers count only from this user in a private chat. What the bot sends leaves the
-     machine: notices name only the FR and the PR; questions carry their text, options and
-     context.
+     Answers count only from this user in a private chat.
+
+     **Several people.** A block "Your turn" in Telegram:
+     - Make a private group (never a public one: everyone in it reads the questions).
+     - If the bot is kept out of groups (`egon secret` and `egon telegram link` say so):
+       `/setjoingroups`, the bot, "Enable". Telegram cannot add it otherwise, and says nothing
+       about it (live, 2026-12-09).
+     - Add the bot to it as a member, never as an administrator, and leave its privacy mode on.
+     - Each person who may answer sends `/start@<the bot's username>` there once.
+
+     `egon telegram link` then names the group with its chat ID, and each person with name and
+     user ID. Ask the person to confirm who may answer, and the short name for each, which goes
+     into the PR. Then write, after a yes (without `user_id`, which is not allowed next to
+     `chat_id`):
+     ```
+     channels:
+       telegram:
+         chat_id: "<the group's chat ID>"
+         people:
+           <name>: "<the confirmed ID>"
+         bot: <the bot's username>
+     ```
+     In the group, an answer is a button: an option, or "Own answer…" for one in a person's own
+     words. Exactly one counts. People can talk a question over there, and the bot does not read
+     along. `/open` shows the open question again. doctor checks that the bot reads no talk,
+     that the group is not public, and how many members read against how many may answer.
+
+     **Last, either way,** once the settings are written: keep the bot out of other groups,
+     which egon takes nothing from, with `/setjoingroups`, the bot, "Disable" (doctor names it).
+     Only now: a bot kept out of groups cannot be added to one, and a bot in a group stays
+     there (live, 2026-12-09).
+
+     **From the private chat to a group** later, only when the person asks: follow "Several
+     people" with the same bot, and replace `user_id` by `chat_id` and `people`.
 3. These steps are the person's own, in their own terminal, because they need a login or a
    hidden prompt (in Claude Code, `!` is not interactive, and a hidden prompt there stores an
    empty value). Give each as a block "Your turn" in their own terminal, in this checkout,

@@ -14,6 +14,9 @@ channels:
   local: {}                    # the page on 127.0.0.1; notify: auto | terminal-notifier | terminal | osascript | off
   # telegram:                  # one bot per repository and machine; token in the Keychain
   #   user_id: "123456789"     # the one person whose answers count: egon telegram link
+  #   chat_id: "-100123…"      # a group instead (ADR-008): everything goes there
+  #   people:                  # with chat_id: who may answer, name: user ID
+  #     boris: "123456789"
   #   bot: my_repo_bot
   #   token: file:/var/egon/…  # instead of the Keychain (ADR-010)
 ---

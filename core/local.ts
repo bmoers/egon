@@ -54,10 +54,19 @@ export interface TelegramSettings {
    * until `egon telegram link` has named it; run and doctor refuse the channel without it.
    */
   readonly userId?: string;
+  /**
+   * A group instead of the private chat (ADR-008 §2.2, 2026-12-09): everything goes there, and
+   * answers count from `people` alone.
+   */
+  readonly chatId?: string;
+  /** Who may answer in the group: a name of the person's choice to their user ID. */
+  readonly people?: Readonly<Record<string, string>>;
   /** The bot's username, as getMe gives it; doctor checks that the token belongs to it. */
   readonly bot?: string;
   readonly token: SecretSource;
 }
+
+const TELEGRAM_USER_ID = /^[1-9][0-9]{0,19}$/;
 
 /** Keychain service of the Telegram bot token; the account is `<owner>/<repo>`. */
 export const TELEGRAM_TOKEN_SERVICE = 'egon-telegram-token';
@@ -138,12 +147,34 @@ export function parseLocal(text: string, source: string = LOCAL_PATH): LocalSett
   }
   let telegram: TelegramSettings | undefined;
   if (channels['telegram'] !== undefined) {
-    const raw = channels['telegram'] === '' ? {} : f.map(channels['telegram'], 'channels.telegram', ['user_id', 'bot', 'token']);
+    const raw = channels['telegram'] === '' ? {} : f.map(channels['telegram'], 'channels.telegram', ['user_id', 'chat_id', 'people', 'bot', 'token']);
     const userId = raw['user_id'] === undefined ? undefined : f.string(raw['user_id'], 'channels.telegram.user_id', '');
-    if (userId !== undefined && !/^[1-9][0-9]{0,19}$/.test(userId)) f.problem('channels.telegram.user_id', 'must be the numeric Telegram user ID, as a string ("123456789"); egon telegram link shows it');
+    if (userId !== undefined && !TELEGRAM_USER_ID.test(userId)) f.problem('channels.telegram.user_id', 'must be the numeric Telegram user ID, as a string ("123456789"); egon telegram link shows it');
+    // A group: its chat ID is negative; everyone who may answer is in people, by name.
+    const chatId = raw['chat_id'] === undefined ? undefined : f.string(raw['chat_id'], 'channels.telegram.chat_id', '');
+    if (chatId !== undefined && !/^-[1-9][0-9]{0,19}$/.test(chatId)) f.problem('channels.telegram.chat_id', 'must be the numeric chat ID of a group, as a string ("-1001234567890"); egon telegram link shows it');
+    const rawPeople = raw['people'];
+    const people = rawPeople === undefined || rawPeople === '' ? undefined : f.map(rawPeople, 'channels.telegram.people', rawPeople !== null && typeof rawPeople === 'object' && !Array.isArray(rawPeople) ? Object.keys(rawPeople) : []);
+    const peopleIds: Record<string, string> = {};
+    for (const [name, value] of Object.entries(people ?? {})) {
+      const key = `channels.telegram.people.${name}`;
+      if (!/^[A-Za-z][A-Za-z0-9._-]{0,31}$/.test(name)) f.problem(key, 'must be a short name: letters, digits, . _ -');
+      const id = f.string(value, key, '');
+      if (!TELEGRAM_USER_ID.test(id)) f.problem(key, 'must be the numeric Telegram user ID, as a string ("123456789"); egon telegram link shows it');
+      else if (Object.values(peopleIds).includes(id)) f.problem(key, `has the user ID of ${Object.keys(peopleIds).find((n) => peopleIds[n] === id)} already`);
+      peopleIds[name] = id;
+    }
+    if (chatId !== undefined && Object.keys(peopleIds).length === 0) f.problem('channels.telegram.people', 'must name who may answer in the group, each by name and user ID; egon telegram link shows them');
+    if (chatId === undefined && people !== undefined) f.problem('channels.telegram.people', 'is for a group: set chat_id too, or user_id for the private chat');
+    if (chatId !== undefined && userId !== undefined) f.problem('channels.telegram.user_id', 'is for the private chat; in a group, everyone who may answer is in people');
     const bot = raw['bot'] === undefined ? undefined : f.string(raw['bot'], 'channels.telegram.bot', '').replace(/^@/, '');
     const token = raw['token'] === undefined ? KEYCHAIN : secret(raw['token'], 'channels.telegram.token');
-    telegram = { ...(userId === undefined ? {} : { userId }), ...(bot ? { bot } : {}), token };
+    telegram = {
+      ...(userId === undefined ? {} : { userId }),
+      ...(chatId === undefined ? {} : { chatId, people: peopleIds }),
+      ...(bot ? { bot } : {}),
+      token,
+    };
   }
   if (f.problems.length > 0) throw new UsageError(f.problems.join('\n'));
   return {

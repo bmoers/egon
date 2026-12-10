@@ -93,7 +93,7 @@ export function prBody(fr: Fr, state: FrState, review: ReviewDone): string {
   const answered = state.questions.filter((q) => q.answer);
   if (answered.length > 0) {
     lines.push('## Questions and answers', '');
-    for (const q of answered) lines.push(quote(q.text), '', `Answer (${q.answer?.channel}):`, '', quote(q.answer?.text ?? ''), '');
+    for (const q of answered) lines.push(quote(q.text), '', `Answer (${q.answer?.channel}${q.answer?.by ? `, ${q.answer.by}` : ''}):`, '', quote(q.answer?.text ?? ''), '');
   }
   // Seen before the merge, not only after it: some steps must come first (ADR-003 §2.3 no. 9).
   const checklist = ownerChecklist(fr);

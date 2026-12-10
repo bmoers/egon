@@ -144,15 +144,25 @@ test('secret: what is no token is refused before anything is stored', async (t) 
   );
 });
 
-test('secret telegram-token: checked with Telegram first, stored for this repository, then /start', async (t) => {
+/** The block after a new bot token: both ways, alone or in a group (ADR-008 §2.2). */
+const BOTH_WAYS = (together: string) =>
+  yourTurn({
+    where: 'In Telegram, then in this terminal:',
+    steps: [
+      { say: 'Alone: open https://t.me/sandbox_bot and send /start to the bot.' },
+      { say: together },
+      { say: 'Then see who sent it, to confirm the IDs:', copy: ['egon telegram link'] },
+    ],
+  });
+const TOGETHER = 'add @sandbox_bot to a private group of yours as a member, not an administrator, and each person who may answer sends /start@sandbox_bot there once.';
+
+test('secret telegram-token: checked with Telegram first, stored for this repository, then /start, alone or in a group', async (t) => {
   const w = await world(t);
   assert.equal(await w.run(['telegram-token'], BOT), EXIT.ok);
   assert.deepEqual(w.asked, ['prompt Paste the bot token from @BotFather and press Enter (nothing shows while you paste): ', 'http https://api.telegram.org/bot<token>/getMe']);
   assert.equal(w.kc.items.get('egon-telegram-token o/r'), BOT);
-  const turn = yourTurn({
-    where: 'In Telegram, then in this terminal:',
-    steps: [{ say: 'Open https://t.me/sandbox_bot and send /start to the bot.' }, { say: 'Then see who sent it, to confirm your user ID:', copy: ['egon telegram link'] }],
-  });
+  // The bot is kept out of groups: the group way allows it first (live, 2026-12-09).
+  const turn = BOTH_WAYS(`Several people: in @BotFather, allow groups first (send /setjoingroups, choose @sandbox_bot, then Enable); then ${TOGETHER}`);
   assert.equal(w.out(), [`Got ${BOT.length} characters (not shown).`, 'Stored the token of the bot @sandbox_bot for o/r in the Keychain (egon-telegram-token).', ...turn].join('\n'));
   assert.ok(!w.out().includes(BOT));
 
@@ -174,26 +184,28 @@ test('secret: claude_token and telegram_token, as the settings spell them, are t
   assert.equal(w.kc.items.get('egon-claude-token bo'), CLAUDE);
 });
 
-test('secret telegram-token: a bot that may join groups is kept out of them first, in BotFather', async (t) => {
+test('secret telegram-token: a bot that may join groups is kept out of them last, once it is where it belongs', async (t) => {
+  // Not set up yet: both ways, and no Disable, which would keep the bot out of the person's own
+  // group (live, 2026-12-09).
   const w = await world(t);
   w.tg.groups = true;
   await w.run(['telegram-token'], BOT);
-  const groups = { say: 'In @BotFather, keep the bot out of groups: send /setjoingroups, choose @sandbox_bot, then Disable.' };
-  assert.ok(
-    w.out().endsWith(
-      yourTurn({
-        where: 'In Telegram, then in this terminal:',
-        steps: [groups, { say: 'Open https://t.me/sandbox_bot and send /start to the bot.' }, { say: 'Then see who sent it, to confirm your user ID:', copy: ['egon telegram link'] }],
-      }).join('\n'),
-    ),
-    w.out(),
-  );
+  assert.ok(w.out().endsWith(BOTH_WAYS(`Several people: ${TOGETHER}`).join('\n')), w.out());
+  assert.doesNotMatch(w.out(), /Disable/);
 
   // With user_id known, only that is left, in Telegram.
+  const groups = { say: 'In @BotFather, keep the bot out of groups: send /setjoingroups, choose @sandbox_bot, then Disable.' };
   const linked = await world(t, '---\noperation: attended\nchannels:\n  telegram:\n    user_id: "4242"\n---\n');
   linked.tg.groups = true;
   await linked.run(['telegram-token'], BOT);
   assert.ok(linked.out().endsWith(yourTurn({ where: 'In Telegram:', steps: [groups] }).join('\n')), linked.out());
+
+  // With a group, nothing: doctor names the Disable, and the bot stays in the group.
+  const group = await world(t, '---\noperation: attended\nchannels:\n  telegram:\n    chat_id: "-5"\n    people:\n      bo: "4242"\n---\n');
+  group.tg.groups = true;
+  await group.run(['telegram-token'], BOT);
+  assert.doesNotMatch(group.out(), /Your turn/);
+  assert.ok(group.out().endsWith(DONE), group.out());
 });
 
 test('secret telegram-token: with user_id known, nothing is left to do', async (t) => {

@@ -7,11 +7,15 @@ import { MESSAGES } from '../core/i18n.ts';
 import { parseLocal } from '../core/local.ts';
 import { locateRepo } from '../core/repo.ts';
 import { KEYCHAIN } from '../core/secret.ts';
-import { BotApi, openTelegram, TelegramChannel, type TgUpdate } from '../core/telegram.ts';
+import { initialFrState, readFrState, writeFrState } from '../core/state.ts';
+import { BotApi, openTelegram, TelegramChannel, TelegramError, type TgUpdate } from '../core/telegram.ts';
 import { Http, type Fetch } from '../core/wrap/http.ts';
 import { fakeRunner, result, testCtx } from './helpers/ctx.ts';
 import { telegramCommand } from '../core/commands/telegram.ts';
+import type { Ctx } from '../core/context.ts';
 import { EXIT, UsageError } from '../core/errors.ts';
+import { coreLocal } from '../core/host/install.ts';
+import { project, type HostSystem } from '../core/host/system.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
 import { makeRepo } from './helpers/repo.ts';
 import { secretFile, secretsDir } from './helpers/secret.ts';
@@ -26,6 +30,8 @@ class FakeBot {
   readonly sent: { method: string; body: Record<string, unknown> }[] = [];
   readonly offsets: number[] = [];
   fail: 'network' | number | undefined;
+  /** What getMe says in `can_join_groups`; left out when undefined. */
+  joinGroups: boolean | undefined;
   /** Methods that answer 400, as Telegram does for a callback query that is too old. */
   readonly refuse = new Set<string>();
   #nextMessage = 100;
@@ -49,7 +55,7 @@ class FakeBot {
     }
     this.sent.push({ method, body });
     if (method === 'sendMessage') return answer(200, { ok: true, result: { message_id: this.#nextMessage++, chat: { id: Number(USER), type: 'private' } } });
-    if (method === 'getMe') return answer(200, { ok: true, result: { id: 1, is_bot: true, username: 'sandbox_bot' } });
+    if (method === 'getMe') return answer(200, { ok: true, result: { id: 1, is_bot: true, username: 'sandbox_bot', ...(this.joinGroups === undefined ? {} : { can_join_groups: this.joinGroups }) } });
     if (method === 'getWebhookInfo') return answer(200, { ok: true, result: { url: '' } });
     return answer(200, { ok: true, result: true });
   };
@@ -92,9 +98,32 @@ async function setup(t: TestContext) {
         clock.t += ms;
       },
     });
+  // A group (ADR-008 §2.2): two people may answer there.
+  const groupChannel = () =>
+    new TelegramChannel(ctx, r, {
+      api: new BotApi(ctx.http, TOKEN),
+      group: { chatId: GROUP, people: { bo: USER, anna: ANNA } },
+      bot: 'sandbox_bot',
+      m: MESSAGES.de,
+      sleep: async (ms) => {
+        clock.t += ms;
+      },
+    });
   const events = () => readFileSync(join(r.stateDir, 'events.jsonl'), 'utf8');
-  return { bot, ctx, r, clock, channel, events };
+  return { bot, ctx, r, clock, channel, groupChannel, events };
 }
+
+const GROUP = '-1005';
+const ANNA = '77';
+const team = { id: Number(GROUP), type: 'supergroup', title: 'egon team' };
+const anna = { id: Number(ANNA), first_name: 'Anna' };
+/** A prompt for an own answer as Telegram gives it back in reply_to_message. */
+const promptOf = (qid: string, name: string, userId: number, from = { id: 1, is_bot: true, username: 'sandbox_bot' }) => ({
+  message_id: 101,
+  from,
+  text: MESSAGES.de.tg.prompt(name, '0003', qid),
+  entities: [{ type: 'text_mention', offset: 0, length: name.length, user: { id: userId } }],
+});
 
 test('the token never leaves the HTTP wrapper: not in a network error, not in a refusal', async () => {
   const http = new Http(async (url) => {
@@ -327,6 +356,165 @@ test('local settings: channels.telegram needs the numeric user ID as a string; t
   assert.throws(() => parseLocal('---\nchannels:\n  telegram:\n    user_id: "me"\n---\n'), /channels\.telegram\.user_id must be the numeric Telegram user ID/);
 });
 
+test('local settings for a group: chat_id and people by name; each ID once; not with user_id; people needs chat_id', () => {
+  const ok = parseLocal('---\nchannels:\n  telegram:\n    chat_id: "-1005"\n    people:\n      bo: "4242"\n      anna: "77"\n---\n');
+  assert.deepEqual(ok.telegram, { chatId: '-1005', people: { bo: '4242', anna: '77' }, token: { kind: 'keychain' } });
+  const fails = (body: string, pattern: RegExp) => assert.throws(() => parseLocal(`---\nchannels:\n  telegram:\n${body}---\n`), pattern);
+  fails('    chat_id: "1005"\n    people:\n      bo: "4242"\n', /chat_id must be the numeric chat ID of a group/);
+  fails('    chat_id: "-1005"\n', /people must name who may answer in the group/);
+  fails('    chat_id: "-1005"\n    people:\n      bo: "4242"\n      bob: "4242"\n', /people\.bob has the user ID of bo already/);
+  fails('    chat_id: "-1005"\n    people:\n      bo: "me"\n', /people\.bo must be the numeric Telegram user ID/);
+  fails('    chat_id: "-1005"\n    people:\n      "b o": "4242"\n', /must be a short name/);
+  fails('    user_id: "4242"\n    chat_id: "-1005"\n    people:\n      bo: "4242"\n', /user_id is for the private chat/);
+  fails('    user_id: "4242"\n    people:\n      bo: "4242"\n', /people is for a group/);
+});
+
+test("an autonomous project takes the person's group: chat_id and people in the core's settings, no user_id", () => {
+  const p = project({ config: { hostRoot: '/var/egon' } } as Ctx, { launchDaemons: '/Library/LaunchDaemons', sudoersDir: '/etc/sudoers.d' } as HostSystem, 'o-r', 'o/r');
+  const mine = parseLocal('---\nclaude_token: keychain\nclaude_token_created: 2026-12-01\napp_id: "123"\napp_key: keychain\nchannels:\n  telegram:\n    chat_id: "-1005"\n    people:\n      bo: "4242"\n      anna: "77"\n    bot: sandbox_bot\n---\n');
+  const core = parseLocal(coreLocal(p, mine));
+  assert.deepEqual(core.telegram, { chatId: '-1005', people: { bo: '4242', anna: '77' }, bot: 'sandbox_bot', token: { kind: 'file', path: '/var/egon/o-r/secrets/telegram-token' } });
+});
+
+test('a group: everything goes there; a button per option and one for an own answer, also without options', async (t) => {
+  const s = await setup(t);
+  const channel = s.groupChannel();
+  assert.equal(await channel.ask(QUESTION), '100');
+  const first = s.bot.sent[0]?.body ?? {};
+  assert.equal(first['chat_id'], GROUP);
+  assert.match(String(first['text']), /Zum Antworten eine Option oder „Eigene Antwort…“ antippen\. Nur eine Antwort zählt\. Frist: 2026-12-02T09:00:00Z$/);
+  assert.deepEqual(first['reply_markup'], {
+    inline_keyboard: [[{ text: '1. characters', callback_data: 'q:a1b2c3d4:0' }], [{ text: '2. bytes', callback_data: 'q:a1b2c3d4:1' }], [{ text: 'Eigene Antwort…', callback_data: 't:a1b2c3d4' }]],
+  });
+  await channel.ask({ ...QUESTION, options: [] });
+  assert.deepEqual(s.bot.sent[1]?.body['reply_markup'], { inline_keyboard: [[{ text: 'Eigene Antwort…', callback_data: 't:a1b2c3d4' }]] });
+  await channel.notify({ event: 'merged', fr: '0003', line: 'merged', next: '' });
+  assert.equal(s.bot.sent[2]?.body['chat_id'], GROUP);
+  await channel.registerCommands();
+  assert.deepEqual(s.bot.sent[3], { method: 'setMyCommands', body: { commands: [{ command: 'open', description: MESSAGES.de.tg.openCommand }], scope: { type: 'chat', chat_id: GROUP } } });
+});
+
+test('a group: only people answer, by button; anyone else gets a short message; talk, a reply to the question and the group itself never count', async (t) => {
+  const s = await setup(t);
+  const q = { ...QUESTION, refs: { telegram: '100' } };
+  s.bot.updates = [
+    { update_id: 1, callback_query: { id: 'c1', from: stranger, data: 'q:a1b2c3d4:1', message: { message_id: 100, chat: team } } },
+    { update_id: 2, callback_query: { id: 'c2', from: anna, data: 'q:a1b2c3d4:1', message: { message_id: 100, chat: { id: -9, type: 'group' } } } },
+    { update_id: 3, message: { message_id: 5, from: anna, chat: team, text: 'bytes, I think', reply_to_message: { message_id: 100 } } },
+    { update_id: 4, message: { message_id: 6, from: { id: 1087968824, first_name: 'Group' }, sender_chat: { id: Number(GROUP) }, chat: team, text: 'bytes', reply_to_message: promptOf('a1b2c3d4', 'Group', 1087968824) } },
+    { update_id: 5, message: { message_id: 7, from: me, chat: team, text: 'what do you all think?' } },
+    { update_id: 6, message: { message_id: 8, from: me, chat: team, text: '/start@sandbox_bot' } },
+  ];
+  const channel = s.groupChannel();
+  assert.equal(await channel.poll(q), undefined);
+  assert.deepEqual(s.bot.sent, [{ method: 'answerCallbackQuery', body: { callback_query_id: 'c1', text: 'Nur registrierte Personen können antworten.' } }], 'only the stranger hears back, and only they see it');
+  assert.equal(channel.offset, 7, 'all of it is confirmed');
+
+  s.bot.updates.push({ update_id: 7, callback_query: { id: 'c3', from: anna, data: 'q:a1b2c3d4:1', message: { message_id: 100, chat: team } } });
+  assert.deepEqual(await channel.poll(q), { text: 'bytes', sender: ANNA, by: 'anna', at: '2026-12-01T09:00:00.000Z' });
+  assert.deepEqual(s.bot.sent.at(-1), { method: 'answerCallbackQuery', body: { callback_query_id: 'c3', text: 'Antwort erhalten.' } });
+});
+
+test('a group: own answer sends a prompt naming the person; only their reply to it answers this question', async (t) => {
+  const s = await setup(t);
+  const q = { ...QUESTION, refs: { telegram: '100' } };
+  s.bot.updates = [{ update_id: 1, callback_query: { id: 'c1', from: anna, data: 't:a1b2c3d4', message: { message_id: 100, chat: team } } }];
+  const channel = s.groupChannel();
+  assert.equal(await channel.poll(q), undefined);
+  assert.deepEqual(s.bot.sent, [
+    { method: 'answerCallbackQuery', body: { callback_query_id: 'c1', text: MESSAGES.de.tg.writeBelow } },
+    {
+      method: 'sendMessage',
+      body: {
+        chat_id: GROUP,
+        text: 'anna, deine Antwort auf die Frage zu FR 0003: antworte auf diese Nachricht. (a1b2c3d4)',
+        entities: [{ type: 'text_mention', offset: 0, length: 4, user: { id: 77 } }],
+        reply_markup: { force_reply: true, selective: true, input_field_placeholder: 'Deine Antwort' },
+        reply_parameters: { message_id: 100, allow_sending_without_reply: true },
+      },
+    },
+  ]);
+  s.bot.updates.push(
+    // Bo replies to Anna's prompt; a prompt of another question; another bot's look-alike.
+    { update_id: 2, message: { message_id: 9, from: me, chat: team, text: 'bytes', reply_to_message: promptOf('a1b2c3d4', 'anna', 77) } },
+    { update_id: 3, message: { message_id: 10, from: anna, chat: team, text: 'bytes', reply_to_message: promptOf('ffffffff', 'anna', 77) } },
+    { update_id: 4, message: { message_id: 11, from: anna, chat: team, text: 'bytes', reply_to_message: promptOf('a1b2c3d4', 'anna', 77, { id: 8, is_bot: true, username: 'other_bot' }) } },
+  );
+  assert.equal(await channel.poll(q), undefined);
+  assert.equal(s.bot.sent.length, 2, 'nothing said to any of them');
+  s.bot.updates.push({ update_id: 5, message: { message_id: 12, from: anna, chat: team, text: ' count bytes, not characters ', reply_to_message: promptOf('a1b2c3d4', 'anna', 77) } });
+  assert.deepEqual(await channel.poll(q), { text: 'count bytes, not characters', sender: ANNA, by: 'anna', at: '2026-12-01T09:00:00.000Z' });
+});
+
+test('a group: /open sends the question again; the answer is said with the name, the buttons go from every copy, a later press names who answered', async (t) => {
+  const s = await setup(t);
+  const q = { ...QUESTION, refs: { telegram: '90' } };
+  const at = (minutesAgo: number) => Math.floor(s.clock.t / 1000) - minutesAgo * 60;
+  s.bot.updates = [
+    { update_id: 1, message: { message_id: 20, date: at(1), from: stranger, chat: team, text: '/open' } },
+    { update_id: 2, message: { message_id: 21, date: at(30), from: me, chat: team, text: '/open@sandbox_bot' } },
+    { update_id: 3, message: { message_id: 22, date: at(0), from: me, chat: team, text: '/open@other_bot' } },
+    { update_id: 4, message: { message_id: 23, date: at(0), from: me, chat: team, text: '/open@Sandbox_Bot' } },
+  ];
+  const channel = s.groupChannel();
+  assert.equal(await channel.poll(q), undefined);
+  const copies = s.bot.sent.filter((x) => x.method === 'sendMessage');
+  assert.equal(copies.length, 2, 'the fresh ones only, for anyone in the group, for this bot');
+  assert.match(String(copies[0]?.body['text']), /^Frage zu FR 0003 \(build\)/);
+
+  s.bot.updates.push({ update_id: 5, callback_query: { id: 'c1', from: me, data: 'q:a1b2c3d4:0', message: { message_id: 101, chat: team } } });
+  assert.equal((await channel.poll(q))?.by, 'bo');
+  await channel.accepted(q);
+  // The question was 90; /open's copies came as 100 and 101.
+  const after = s.bot.sent.slice(s.bot.sent.findIndex((x) => x.body['callback_query_id'] === 'c1') + 1);
+  assert.deepEqual(
+    after.map((x) => [x.method, x.method === 'sendMessage' ? x.body['text'] : x.body['message_id']]),
+    [
+      ['sendMessage', 'Antwort von bo übernommen: characters. FR 0003 geht weiter.'],
+      ['editMessageReplyMarkup', 90],
+      ['editMessageReplyMarkup', 100],
+      ['editMessageReplyMarkup', 101],
+    ],
+  );
+
+  // Anna presses a button of the answered question.
+  s.bot.updates.push({ update_id: 6, callback_query: { id: 'c2', from: anna, data: 'q:a1b2c3d4:1', message: { message_id: 100, chat: team } } });
+  assert.equal(await channel.poll({ ...q, id: 'bbbbbbbb' }), undefined);
+  assert.deepEqual(s.bot.sent.at(-1), { method: 'answerCallbackQuery', body: { callback_query_id: 'c2', text: 'Diese Frage ist schon beantwortet, von bo.' } });
+});
+
+test('a group that became a supergroup: said once on the machine with the new ID; a refusal names it too', async (t) => {
+  const s = await setup(t);
+  s.bot.updates = [
+    { update_id: 1, message: { message_id: 1, from: me, chat: team, migrate_to_chat_id: -100999 } },
+    { update_id: 2, message: { message_id: 2, from: me, chat: team, migrate_to_chat_id: -100999 } },
+  ];
+  await s.groupChannel().poll({ ...QUESTION, refs: { telegram: '100' } });
+  const said = s.ctx.captured.stdout.filter((l) => /supergroup/.test(l));
+  assert.deepEqual(said, ['telegram: the group is a supergroup now, with the chat ID -100999: set channels.telegram.chat_id to "-100999" in .claude/egon.local.md']);
+  const refused = new TelegramError('sendMessage', 400, 'Bad Request: group chat was upgraded to a supergroup chat', '-100999');
+  assert.match(refused.message, /upgraded to a supergroup chat; the group is a supergroup now, with the chat ID -100999/);
+});
+
+test('awaitAnswer: who answered goes into the run state, the event and the other channels', async (t) => {
+  const s = await setup(t);
+  const channel: Channel = {
+    name: 'telegram',
+    async notify() {},
+    async ask() {},
+    async poll(): Promise<ChannelAnswer | undefined> {
+      return { text: 'bytes', sender: ANNA, by: 'anna', at: 'now' };
+    },
+    async answered() {},
+  };
+  const asked = { session: 's', stage: 'build' as const, askedAt: '2026-12-01T09:00:00Z', text: 'q', context: '', options: [] };
+  writeFrState(s.r, { ...initialFrState({ id: '0003', base: 'main', baseSha: 'b', worktree: '/w', startedAt: '2026-12-01T08:00:00Z' }), questions: [asked] });
+  await awaitAnswer(s.ctx, s.r, [channel, new ConsoleChannel(s.ctx, MESSAGES.en)], { fr: '0003', session: 's', stage: 'build', askedAt: '2026-12-01T09:00:00Z', text: 'q', context: '', options: [] }, 24, { sleep: async () => {}, pollSeconds: 1, repeatMinutes: 60 });
+  assert.deepEqual(readFrState(s.r, '0003')?.questions[0]?.answer, { text: 'bytes', sender: ANNA, by: 'anna', channel: 'telegram', at: 'now' });
+  assert.match(s.events(), /"answered".*telegram, anna 77/);
+  assert.match(s.ctx.captured.stdout.join('\n'), /^\[answered\] FR 0003: bytes \(telegram, anna\)$/m);
+});
+
 test('telegram link: names who sent /start in a private chat, with the user ID, and confirms nothing', async (t) => {
   const s = await setup(t);
   await s.ctx.git.out(['remote', 'set-url', 'origin', 'https://github.com/o/r.git'], { cwd: s.r.main });
@@ -344,8 +532,10 @@ test('telegram link: names who sent /start in a private chat, with the user ID, 
   const out = s.ctx.captured.stdout.join('\n');
   assert.match(out, /bot @sandbox_bot of o\/r/);
   assert.match(out, /\/start from Bo M \(@bo\), user ID 4242/);
-  assert.doesNotMatch(out, /Eve/);
+  assert.doesNotMatch(out, /\/start from Eve/, 'a /start in a group is not the private chat');
+  assert.match(out, /group "\(no title\)", chat ID -5\n {2}\/start@sandbox_bot from Eve, user ID 999/);
   assert.match(out, /user_id: "4242"\n {4}bot: sandbox_bot/);
+  assert.match(out, /or, for the group, in \.claude\/egon\.local\.md:\nchannels:\n {2}telegram:\n {4}chat_id: "-5"\n {4}people:\n {6}eve: "999"\n {4}bot: sandbox_bot/);
   assert.ok(!out.includes(TOKEN));
   assert.deepEqual(s.bot.offsets, [0], 'read without confirming');
   assert.deepEqual(reads[0], ['find-generic-password', '-a', 'o/r', '-s', 'egon-telegram-token', '-w']);
@@ -356,12 +546,54 @@ test('telegram link before anyone sent /start: the block "Your turn" says what t
   await s.ctx.git.out(['remote', 'set-url', 'origin', 'https://github.com/o/r.git'], { cwd: s.r.main });
   s.bot.updates = [];
   const keychain = new Keychain({}, fakeRunner(async () => result(`${TOKEN}\n`)).runner);
+  const together = 'add @sandbox_bot to a private group of yours as a member, not an administrator, and each person who may answer sends /start@sandbox_bot there once.';
+  const turn = (group: string) =>
+    yourTurn({
+      where: 'In Telegram, then in this terminal:',
+      steps: [
+        { say: 'Alone: open https://t.me/sandbox_bot and send /start to the bot.' },
+        { say: group },
+        { say: 'Then see who sent it, to confirm the IDs:', copy: ['egon telegram link'] },
+      ],
+    }).join('\n');
+  s.bot.joinGroups = true;
   assert.equal(await telegramCommand(() => keychain).run(s.ctx, ['link']), EXIT.refused);
-  const turn = yourTurn({
-    where: 'In Telegram, then in this terminal:',
-    steps: [{ say: 'Open https://t.me/sandbox_bot and send /start to the bot.' }, { say: 'Then see who sent it, to confirm your user ID:', copy: ['egon telegram link'] }],
-  });
-  assert.ok(s.ctx.captured.stdout.join('\n').endsWith(turn.join('\n')), s.ctx.captured.stdout.join('\n'));
+  assert.ok(s.ctx.captured.stdout.join('\n').endsWith(turn(`Several people: ${together}`)), s.ctx.captured.stdout.join('\n'));
+
+  // A bot kept out of groups was never added to one, and Telegram said nothing (live,
+  // 2026-12-09): the group way allows it first.
+  s.ctx.captured.stdout.length = 0;
+  s.bot.joinGroups = false;
+  assert.equal(await telegramCommand(() => keychain).run(s.ctx, ['link']), EXIT.refused);
+  assert.ok(
+    s.ctx.captured.stdout.join('\n').endsWith(turn(`Several people: in @BotFather, allow groups first (send /setjoingroups, choose @sandbox_bot, then Enable); then ${together}`)),
+    s.ctx.captured.stdout.join('\n'),
+  );
+});
+
+test('telegram link for a group: the group the bot was added to, who sent /start@<bot>, never a bot or the group itself; a supergroup under its new ID', async (t) => {
+  const s = await setup(t);
+  await s.ctx.git.out(['remote', 'set-url', 'origin', 'https://github.com/o/r.git'], { cwd: s.r.main });
+  const old = { id: -5, type: 'group', title: 'egon team' };
+  const team = { id: -1005, type: 'supergroup', title: 'egon team' };
+  s.bot.updates = [
+    { update_id: 1, message: { message_id: 1, from: me, chat: old, new_chat_members: [{ id: 1, is_bot: true, username: 'sandbox_bot' }] } },
+    { update_id: 2, message: { message_id: 2, from: { id: 4242, first_name: 'Bo', username: 'bo' }, chat: old, text: '/start@sandbox_bot' } },
+    { update_id: 3, message: { message_id: 3, from: me, chat: old, migrate_to_chat_id: -1005 } },
+    { update_id: 4, message: { message_id: 4, from: { id: 77, first_name: 'Anna Lena' }, chat: team, text: '/start@sandbox_bot' } },
+    { update_id: 5, message: { message_id: 5, from: { id: 1087968824, first_name: 'Group' }, sender_chat: { id: -1005 }, chat: team, text: '/start@sandbox_bot' } },
+    { update_id: 6, message: { message_id: 6, from: { id: 8, is_bot: true, username: 'other_bot' }, chat: team, text: '/start@sandbox_bot' } },
+    { update_id: 7, message: { message_id: 7, from: stranger, chat: team, text: '/start@other_bot' } },
+  ];
+  const keychain = new Keychain({}, fakeRunner(async () => result(`${TOKEN}\n`)).runner);
+  assert.equal(await telegramCommand(() => keychain).run(s.ctx, ['link']), EXIT.ok);
+  const out = s.ctx.captured.stdout.join('\n');
+  assert.match(out, /group "egon team", chat ID -1005\n {2}\/start@sandbox_bot from Anna Lena, user ID 77\n {2}\/start@sandbox_bot from Bo \(@bo\), user ID 4242\n/);
+  assert.doesNotMatch(out, /chat ID -5\b/, 'the old ID is gone');
+  assert.doesNotMatch(out, /Group|other_bot|Eve/);
+  assert.match(out, /after the people confirm the names, in \.claude\/egon\.local\.md:\nchannels:\n {2}telegram:\n {4}chat_id: "-1005"\n {4}people:\n {6}annalena: "77"\n {6}bo: "4242"\n {4}bot: sandbox_bot/);
+  assert.doesNotMatch(out, /user_id:/);
+  assert.deepEqual(s.bot.offsets, [0], 'read without confirming');
 });
 
 test('telegram link with the token in a file: read there before user_id is known; the lines to copy name it', async (t) => {

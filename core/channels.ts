@@ -51,6 +51,8 @@ export interface ChannelAnswer {
   readonly text: string;
   /** The registered sender ID the answer came from; others never count. */
   readonly sender: string;
+  /** Who answered, by the name the settings give them (a Telegram group's people). */
+  readonly by?: string;
   readonly at: string;
 }
 
@@ -205,12 +207,13 @@ export async function awaitAnswer(
     const first = polled.find((p) => p.answer !== undefined);
     if (first?.answer) {
       const { channel, answer } = first;
-      setQuestion(repo, question, (r) => ({ ...r, answer: { text: answer.text, sender: answer.sender, channel: channel.name, at: answer.at } }));
-      appendEvent(repo, ctx.now(), { event: 'answered', fr: question.fr, detail: `${channel.name}, ${answer.sender}` });
+      setQuestion(repo, question, (r) => ({ ...r, answer: { text: answer.text, sender: answer.sender, ...(answer.by ? { by: answer.by } : {}), channel: channel.name, at: answer.at } }));
+      appendEvent(repo, ctx.now(), { event: 'answered', fr: question.fr, detail: `${channel.name}, ${answer.by ? `${answer.by} ` : ''}${answer.sender}` });
       // Only now, with the answer in the run state, may a channel let it go (telegram: offset);
       // a second answer in the same round is let go too, the question is closed.
       for (const p of polled) if (p.answer) await p.channel.accepted?.(q, p.channel === channel);
-      for (const other of channels) if (other !== channel) await other.answered(q, channel.name, answer.text).catch(() => undefined);
+      const by = answer.by ? `${channel.name}, ${answer.by}` : channel.name;
+      for (const other of channels) if (other !== channel) await other.answered(q, by, answer.text).catch(() => undefined);
       return { answered: true, answer, channel: channel.name };
     }
     const now = ctx.now().getTime();
