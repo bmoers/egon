@@ -1,6 +1,6 @@
 {
   "name": "egon",
-  "version": "0.26.0",
+  "version": "0.27.0",
   "private": true,
   "description": "Claude Code plugin: builds feature requests from a repository, tests, reviews and merges them",
   "type": "module",
