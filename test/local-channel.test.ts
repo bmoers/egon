@@ -184,13 +184,17 @@ test('notifications auto: terminal-notifier when installed, with fixed arguments
   assert.ok(noToken(c.calls, c.token));
 });
 
-test('notifications auto: OSC 9 in ghostty, iTerm and WezTerm, else osascript; off rings the bell only', async (t) => {
+test('notifications auto: OSC 9 in ghostty, iTerm and WezTerm, else osascript; off rings the bell only; a start with its title', async (t) => {
   const empty = tempDir(t);
   const osc = await channel(t, { notify: 'auto' }, { PATH: empty, TERM_PROGRAM: 'ghostty' });
   assert.equal(osc.local.notifier, 'OSC 9 (ghostty)');
   await osc.local.ask(QUESTION);
   assert.deepEqual(osc.ctx.captured.raw, ['\u0007', '\u001b]9;question on FR 0003 is open\u0007']);
   assert.equal(osc.calls.length, 0);
+
+  // The start of an FR, with its title (Boris, 2026-12-10).
+  await osc.local.notify({ event: 'started', fr: '0013', title: 'The pages describe the specs', line: 'work begins: The pages describe the specs', next: 'follow it with egon watch 0013' });
+  assert.deepEqual(osc.ctx.captured.raw.slice(2), ['\u0007', '\u001b]9;FR 0013 started: The pages describe the specs\u0007']);
 
   const plain = await channel(t, { notify: 'auto' }, { PATH: empty, TERM_PROGRAM: 'Apple_Terminal' });
   assert.equal(plain.local.notifier, 'osascript');

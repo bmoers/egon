@@ -16,6 +16,7 @@ import { changedPaths, head, mergeBase } from './checks/range.ts';
 import { donePath } from './checks/scope.ts';
 import { verifyFr } from './checks/verify.ts';
 import type { Ctx } from './context.ts';
+import { frFileUrl } from './dashboard.ts';
 import { errorText, Failure } from './errors.ts';
 import { execProfileCommand, tail } from './exec.ts';
 import { evidenceItems, ownerChecklist, SECTION, testIds, type Fr } from './fr.ts';
@@ -37,6 +38,7 @@ import { SpecsNotApplied } from './steps/specs.ts';
 import { appendEvent, clearLastFailure, clearWatch, readHalt, readLastFailure, readLock, setLastFailure, setWatch, type LastFailure } from './runstate.ts';
 import type { BuildDone, ReviewDone, StopReport } from './schemas.ts';
 import { runSession, settingsLocalPath, type RunStart, type SessionOutcome } from './session-run.ts';
+import { oneLine } from './text.ts';
 import { readFrState, shareRunState, updateFrState, type FrState, type NextRound, type PendingConflict, type SessionKind, type SessionRecord } from './state.ts';
 import { block, finishBlock, readBlockState } from './steps/block.ts';
 import { finalize } from './steps/finalize.ts';
@@ -329,7 +331,7 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     // merge): the run is past an earlier unexpected end, which egon status no longer shows
     // (second Mac, 2026-12-06: FR 0002 merged, and status still named the end before it). Info
     // and failed say nothing of that; watching clears it as well.
-    if (n.event !== 'failed' && n.event !== 'info' && n.event !== 'tools') clearLastFailure(repo);
+    if (n.event !== 'failed' && n.event !== 'info' && n.event !== 'tools' && n.event !== 'started') clearLastFailure(repo);
     if (!quiet.repeated(n)) await notifyAll(ctx, repo, deps.channels, n);
   };
   const m = deps.m;
@@ -513,6 +515,12 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     // The pick sessions belong to the FR they chose: their tokens and cost count there.
     updateFrState(repo, picked.id, (s) => ({ ...s, ...(picked.reason ? { pick: { reason: picked.reason } } : {}), sessions: [...picked.sessions, ...s.sessions] }));
     appendEvent(repo, ctx.now(), { event: 'started', fr: picked.id });
+    // Say that work on it begins, once, when the branch on GitHub is this run's: else the first
+    // sign of an FR was its pull request (Boris, 2026-12-10).
+    const started = readFrState(repo, picked.id);
+    const title = oneLine(started?.title ?? '');
+    const frLink = started ? frFileUrl(`https://github.com/${run.gh.repo.owner}/${run.gh.repo.name}`, started) : undefined;
+    await notify({ event: 'started', fr: picked.id, line: m.started(title), next: m.startedNext(picked.id), ...(title ? { title } : {}), ...(frLink ? { link: frLink } : {}) });
     delete at.fr;
   }
 }

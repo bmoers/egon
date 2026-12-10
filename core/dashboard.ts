@@ -130,6 +130,7 @@ const BADGES: Readonly<Record<PageStatus, { readonly tone: string; readonly icon
 /** Tone and icon per notice (NoticeItem); `loud` only for the two that wait for a person. */
 const NOTICES: Readonly<Record<NoticeEvent, { readonly tone: string; readonly icon: string; readonly loud?: true }>> = {
   question: { tone: 'waiting-input', icon: 'waiting-input', loud: true },
+  started: { tone: 'running', icon: 'running' },
   waiting_approval: { tone: 'waiting-approval', icon: 'waiting-approval', loud: true },
   failed: { tone: 'failed', icon: 'failed' },
   merged: { tone: 'complete', icon: 'merged' },

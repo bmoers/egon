@@ -6,6 +6,15 @@
 // line to be copied as it is, and says what comes after. A command prints it last. Like all of
 // egon's output, it is English.
 
+/**
+ * `text` as one line for a notice: control characters and runs of white space become one space
+ * (a terminal's escape sequence never reaches a notifier), at most `max` characters.
+ */
+export function oneLine(text: string, max = 120): string {
+  const line = text.replace(/[\u0000-\u001f\u007f-\u009f\s]+/g, ' ').trim();
+  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
+}
+
 /** The width of the block, and of the text in it; what is to be copied is never wrapped. */
 export const TURN_WIDTH = 72;
 

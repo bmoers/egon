@@ -1,4 +1,5 @@
 // The one place that reads process.env. Everything else gets a Config.
+import { hostname } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,6 +22,11 @@ export interface Config {
   readonly base: string;
   /** Where autonomous projects live, one folder each (ADR-010 §2.1); tests use their own. */
   readonly hostRoot: string;
+  /**
+   * This Mac's name, as a notice that leaves it names it: which machine holds the details, with
+   * several Macs (Boris, 2026-12-10). The host name without `.local`.
+   */
+  readonly machine: string;
   /** Snapshot of the environment, the base for every child process. */
   readonly env: Readonly<Record<string, string>>;
 }
@@ -28,6 +34,7 @@ export interface Config {
 export function loadConfig(
   env: NodeJS.ProcessEnv = process.env,
   cwd: string = process.cwd(),
+  host: string = hostname(),
 ): Config {
   const clean: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) {
@@ -42,6 +49,7 @@ export function loadConfig(
     work: clean['EGON_WORK'] ?? '',
     base: clean['EGON_BASE'] ?? '',
     hostRoot: '/var/egon',
+    machine: host.replace(/\.local$/i, ''),
     env: clean,
   };
 }

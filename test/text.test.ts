@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { shellWord, TURN_WIDTH, wrap, yourTurn } from '../core/text.ts';
+import { oneLine, shellWord, TURN_WIDTH, wrap, yourTurn } from '../core/text.ts';
 
 const TOP = `── Your turn ${'─'.repeat(TURN_WIDTH - 13)}`;
 const BOTTOM = '─'.repeat(TURN_WIDTH);
@@ -103,4 +103,13 @@ test('shellWord: a plain path as it is; anything else in single quotes', () => {
   assert.equal(shellWord('/Users/me/Apps/egon-sandbox'), '/Users/me/Apps/egon-sandbox');
   assert.equal(shellWord('/Users/me/My Projects/a'), "'/Users/me/My Projects/a'");
   assert.equal(shellWord("/tmp/it's"), "'/tmp/it'\\''s'");
+});
+
+test('oneLine: control characters and white space become one space; long text ends in an ellipsis', () => {
+  assert.equal(oneLine('  The pages\n\tdescribe  specs  '), 'The pages describe specs');
+  // An escape sequence never reaches a terminal's notification (OSC 9).
+  assert.equal(oneLine('a\u001b]9;b\u0007c\u009bd'), 'a ]9;b c d');
+  assert.equal(oneLine('x'.repeat(130)), `${'x'.repeat(119)}…`);
+  assert.equal(oneLine('abc def', 5), 'abc…');
+  assert.equal(oneLine(''), '');
 });

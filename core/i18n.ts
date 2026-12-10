@@ -95,16 +95,26 @@ export interface Messages {
   /** While a PR waits for a person, before the merge. */
   readonly checklistBeforeMerge: string;
   readonly stillOpen: (text: string) => string;
-  /** Telegram (ADR-008): what leaves the machine is catalog text, FR and PR link only. */
+  /** The run took an FR (started): the line on the terminal and the page, and how to follow it. */
+  readonly started: (title: string) => string;
+  readonly startedNext: (id: string) => string;
+  /** The same as a desktop notification. */
+  readonly startedEvent: (id: string, title: string) => string;
+  /**
+   * Telegram (ADR-008): what leaves the machine is catalog text, FR and PR link only; the FR's
+   * title and the Mac's name for `started` and where the details lie (Boris, 2026-12-10).
+   */
   readonly tg: {
-    /** `status`: the command that shows the details on the machine. */
-    readonly notice: (event: NoticeEvent, fr?: string, status?: string) => string | undefined;
+    /** `status`: the command that shows the details on the machine; `machine`: its name. */
+    readonly notice: (event: NoticeEvent, fr?: string, status?: string, machine?: string) => string | undefined;
+    /** The run on `machine` took an FR. */
+    readonly started: (fr: string, title: string, machine: string) => string;
     /** A reminder: the same failure since then (UTC). */
     readonly sameSince: (since: string) => string;
     /** egon installed the pinned release itself (updated). */
     readonly updated: (release: string) => string;
     /** The tools of an autonomous Mac: tool names and versions only (ADR-010 §2.10). */
-    readonly tools: (news: ToolsNews) => string | undefined;
+    readonly tools: (news: ToolsNews, machine?: string) => string | undefined;
     readonly question: (fr: string, stage: string) => string;
     readonly howToAnswer: (deadline: string, withOptions: boolean) => string;
     readonly loose: string;
@@ -289,7 +299,7 @@ const PAGE_EN: PageMessages = {
   stepDone: ' (done)',
   stepCurrent: ' (current)',
   stepFailed: ' (failed)',
-  kind: { question: 'Question', waiting_approval: 'Needs approval', failed: 'Failed', merged: 'Merged', halted: 'Halted', stopped: 'Stopped', report: 'Report', info: 'Info', updated: 'Updated', tools: 'Tools' },
+  kind: { question: 'Question', started: 'Started', waiting_approval: 'Needs approval', failed: 'Failed', merged: 'Merged', halted: 'Halted', stopped: 'Stopped', report: 'Report', info: 'Info', updated: 'Updated', tools: 'Tools' },
   openQuestions: 'Open questions',
   openCount: (n) => `${n} open, soonest deadline first`,
   inProgress: 'In progress',
@@ -382,7 +392,7 @@ const PAGE_DE: PageMessages = {
   stepDone: ' (erledigt)',
   stepCurrent: ' (aktuell)',
   stepFailed: ' (fehlgeschlagen)',
-  kind: { question: 'Frage', waiting_approval: 'Braucht Freigabe', failed: 'Fehlgeschlagen', merged: 'Gemergt', halted: 'Angehalten', stopped: 'Gestoppt', report: 'Bericht', info: 'Info', updated: 'Aktualisiert', tools: 'Werkzeuge' },
+  kind: { question: 'Frage', started: 'Gestartet', waiting_approval: 'Braucht Freigabe', failed: 'Fehlgeschlagen', merged: 'Gemergt', halted: 'Angehalten', stopped: 'Gestoppt', report: 'Bericht', info: 'Info', updated: 'Aktualisiert', tools: 'Werkzeuge' },
   openQuestions: 'Offene Fragen',
   openCount: (n) => `${n} offen, früheste Frist zuerst`,
   inProgress: 'In Arbeit',
@@ -454,6 +464,7 @@ const PAGE_DE: PageMessages = {
 };
 
 const EVENTS_DE: Record<string, string> = {
+  started: 'gestartet',
   stopped: 'gestoppt',
   failed: 'fehlgeschlagen',
   halted: 'Warteschlange angehalten',
@@ -528,10 +539,13 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     afterMergeBelow: 'the steps below from the owner checklist are for after the merge, for a person',
     checklistBeforeMerge: 'the owner checklist below is for a person: what it names for before the merge comes first',
     stillOpen: (t) => `still open: ${t}`,
+    started: (title) => (title ? `work begins: ${title}` : 'work begins'),
+    startedNext: (id) => `follow it with egon watch ${id}`,
+    startedEvent: (id, title) => `FR ${id} started${title ? `: ${title}` : ''}`,
     tg: {
       sameSince: (since) => `The same since ${since.slice(0, 16).replace('T', ' ')} UTC.`,
       updated: (release) => `egon follows the pin and runs ${release} from now on.`,
-      tools: (news) => {
+      tools: (news, machine = 'the machine') => {
         const parts = [
           ...(news.updated.length > 0 ? [`egon's tools on this Mac were updated: ${updatedOf(news)}.`] : []),
           ...(news.failed.length > 0 ? [`The nightly update of egon's tools failed: ${failedOf(news)}.`] : []),
@@ -541,25 +555,26 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
         ];
         if (parts.length === 0) return undefined;
         const look = news.failed.length > 0 || news.major || news.check || news.host;
-        return [...parts, ...(look ? ['Details on the machine: egon host list.'] : [])].join(' ');
+        return [...parts, ...(look ? [`Details on ${machine}: egon host list.`] : [])].join(' ');
       },
-      notice: (event, fr, status = 'egon status') => {
+      started: (fr, title, machine) => `egon is working on FR ${fr} on ${machine}${title ? `: ${title}` : '.'}`,
+      notice: (event, fr, status = 'egon status', machine = 'the machine') => {
         const of = fr ? `FR ${fr}` : 'the run';
         switch (event) {
           case 'question':
             return `The question about ${of} is still open.`;
           case 'stopped':
-            return `${of} stopped. Details on the machine: ${status}.`;
+            return `${of} stopped. Details on ${machine}: ${status}.`;
           case 'waiting_approval':
             return `${of} waits for an approval.`;
           case 'failed':
-            return `${of} is Failed. Details on the machine: ${status}.`;
+            return `${of} is Failed. Details on ${machine}: ${status}.`;
           case 'merged':
             return `${of} is merged.`;
           case 'halted':
-            return `The queue is halted. Details on the machine: ${status}.`;
+            return `The queue is halted. Details on ${machine}: ${status}.`;
           case 'report':
-            return 'A report is ready on the machine.';
+            return `A report is ready on ${machine}.`;
           default:
             return undefined;
         }
@@ -655,10 +670,13 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     afterMergeBelow: 'die Schritte unten aus der Owner-Checkliste sind für nach dem Merge, für einen Menschen',
     checklistBeforeMerge: 'die Owner-Checkliste unten ist für einen Menschen: was sie vor dem Merge nennt, kommt zuerst',
     stillOpen: (t) => `noch offen: ${t}`,
+    started: (title) => (title ? `Arbeit beginnt: ${title}` : 'Arbeit beginnt'),
+    startedNext: (id) => `verfolgen mit egon watch ${id}`,
+    startedEvent: (id, title) => `FR ${id} gestartet${title ? `: ${title}` : ''}`,
     tg: {
       sameSince: (since) => `Gleich seit ${since.slice(0, 16).replace('T', ' ')} UTC.`,
       updated: (release) => `egon folgt dem Pin und läuft ab jetzt mit ${release}.`,
-      tools: (news) => {
+      tools: (news, machine = 'dem Rechner') => {
         const parts = [
           ...(news.updated.length > 0 ? [`egons Werkzeuge auf diesem Mac sind aktualisiert: ${updatedOf(news)}.`] : []),
           ...(news.failed.length > 0 ? [`Das nächtliche Update von egons Werkzeugen schlug fehl: ${failedOf(news)}.`] : []),
@@ -668,25 +686,26 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
         ];
         if (parts.length === 0) return undefined;
         const look = news.failed.length > 0 || news.major || news.check || news.host;
-        return [...parts, ...(look ? ['Details auf dem Rechner: egon host list.'] : [])].join(' ');
+        return [...parts, ...(look ? [`Details auf ${machine}: egon host list.`] : [])].join(' ');
       },
-      notice: (event, fr, status = 'egon status') => {
+      started: (fr, title, machine) => `egon arbeitet auf ${machine} an FR ${fr}${title ? `: ${title}` : '.'}`,
+      notice: (event, fr, status = 'egon status', machine = 'dem Rechner') => {
         const of = fr ? `FR ${fr}` : 'Der Lauf';
         switch (event) {
           case 'question':
             return `Die Frage zu ${fr ? `FR ${fr}` : 'einem FR'} ist noch offen.`;
           case 'stopped':
-            return `${of} ist gestoppt. Details auf dem Rechner: ${status}.`;
+            return `${of} ist gestoppt. Details auf ${machine}: ${status}.`;
           case 'waiting_approval':
             return `${of} wartet auf eine Freigabe.`;
           case 'failed':
-            return `${of} ist Failed. Details auf dem Rechner: ${status}.`;
+            return `${of} ist Failed. Details auf ${machine}: ${status}.`;
           case 'merged':
             return `${of} ist gemergt.`;
           case 'halted':
-            return `Die Warteschlange ist angehalten. Details auf dem Rechner: ${status}.`;
+            return `Die Warteschlange ist angehalten. Details auf ${machine}: ${status}.`;
           case 'report':
-            return 'Ein Bericht liegt auf dem Rechner bereit.';
+            return `Ein Bericht liegt auf ${machine} bereit.`;
           default:
             return undefined;
         }
