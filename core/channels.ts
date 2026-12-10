@@ -10,7 +10,7 @@ import { readFrState, updateFrState, type QuestionRecord, type Stage } from './s
 import type { ToolsNews } from './tools.ts';
 
 /** ADR-008 §2.3. */
-export type NoticeEvent = 'question' | 'stopped' | 'waiting_approval' | 'failed' | 'merged' | 'halted' | 'report' | 'info' | 'updated' | 'tools';
+export type NoticeEvent = 'question' | 'started' | 'stopped' | 'waiting_approval' | 'failed' | 'merged' | 'halted' | 'report' | 'info' | 'updated' | 'tools';
 
 export interface Notice {
   readonly event: NoticeEvent;
@@ -23,8 +23,13 @@ export interface Notice {
   readonly path?: string;
   /** More text, e.g. the owner checklist or the output of `report`. */
   readonly detail?: string;
-  /** The PR, when there is one; a channel that leaves the machine sends only this and the FR. */
+  /**
+   * The PR, when there is one; a channel that leaves the machine sends only this and the FR. For
+   * `started`, the FR's file on GitHub.
+   */
   readonly link?: string;
+  /** The FR's title (started): one line from its front matter, may leave the machine (Boris, 2026-12-10). */
+  readonly title?: string;
   /** A reminder of the same failure: since when it lasts (a time, nothing more, may leave the machine). */
   readonly since?: string;
   /** The release egon installed itself (updated): a tag, may leave the machine. */

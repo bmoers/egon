@@ -292,12 +292,16 @@ export class TelegramChannel implements Channel {
 
   async notify(n: Notice): Promise<void> {
     // Autonomous the details lie in the core user's run state, which only egon host do reaches.
+    // The Mac's name: with several, the person knows where the details lie (Boris, 2026-12-10).
+    const machine = this.#ctx.config.machine;
     const line =
       n.event === 'updated' && n.release
         ? this.#m.tg.updated(n.release)
-        : n.event === 'tools'
-          ? n.tools && this.#m.tg.tools(n.tools)
-          : this.#m.tg.notice(n.event, n.fr, operationOf(this.#repo) === 'autonomous' ? this.#m.hostStatus : undefined);
+        : n.event === 'started' && n.fr
+          ? this.#m.tg.started(n.fr, n.title ?? '', machine)
+          : n.event === 'tools'
+            ? n.tools && this.#m.tg.tools(n.tools, machine)
+            : this.#m.tg.notice(n.event, n.fr, operationOf(this.#repo) === 'autonomous' ? this.#m.hostStatus : undefined, machine);
     if (line === undefined) return;
     const text = n.since ? `${line} ${this.#m.tg.sameSince(n.since)}` : line;
     await this.#api.sendMessage(this.#chat, n.link ? `${text}\n${n.link}` : text);

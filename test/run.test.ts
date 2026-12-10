@@ -29,11 +29,20 @@ test('normal path: build, checks, finalize, review, PR, CI, merge, finish; then 
   const onMain = await w.fake.git.out(['ls-tree', '-r', '--name-only', 'main'], { cwd: w.repo.origin });
   assert.match(onMain, /docs\/features\/done\/0001-a-small-feature\.md/);
   assert.match(onMain, /src\/a\.ts/);
-  assert.deepEqual(w.channel.events(), ['merged', 'info']);
+  assert.deepEqual(w.channel.events(), ['started', 'merged', 'info']);
+  // The start is told once, when the branch is this run's: with the FR's title and its file on
+  // GitHub at the commit it started from (Boris, 2026-12-10).
+  const started = w.channel.notices[0];
+  assert.equal(started?.event, 'started');
+  assert.equal(started?.fr, '0001');
+  assert.equal(started?.title, 'A small feature');
+  assert.equal(started?.line, 'work begins: A small feature');
+  assert.equal(started?.next, 'follow it with egon watch 0001');
+  assert.match(started?.link ?? '', /^https:\/\/github\.com\/o\/r\/blob\/[0-9a-f]{40}\/docs\/features\/ready\/0001-a-small-feature\.md$/);
   const reviewBrief = readFileSync(join(w.r.stateDir, 'fr', '0001', 'briefs', 'review-0.md'), 'utf8');
   assert.match(reviewBrief, /- Level of \/code-review: low \(2 changed line\(s\) without docs\/features\/ and the lockfiles\)/);
   // The FR's owner checklist says "None.": nothing for a person to do; the run goes on.
-  assert.equal(w.channel.notices[0]?.next, 'the run continues with the queue');
+  assert.equal(w.channel.notices.find((n) => n.event === 'merged')?.next, 'the run continues with the queue');
   assert.equal(w.channel.notices[0]?.detail, undefined);
 });
 
@@ -120,7 +129,7 @@ test('a stop from the build session blocks the FR', async (t) => {
   const w = await makeWorld(t);
   w.script = async () => ({ status: 'stop', stop: { condition: '4', evidence: 'needs left-pad', needed: 'Name it in new_dependencies.' } });
   assert.equal((await w.run()).end, 'idle');
-  assert.deepEqual(w.channel.events(), ['stopped', 'info']);
+  assert.deepEqual(w.channel.events(), ['started', 'stopped', 'info']);
   assert.equal(w.fake.prs[0]?.state, 'MERGED');
   assert.equal(readFrState(w.r, '0001'), undefined, 'the run state is moved aside');
 });
@@ -735,7 +744,7 @@ test('an FR egon refuses is named once while it takes the others, not only when 
   assert.equal(readFrState(w.r, '0001')?.status, 'complete');
   // First, before 0001 is taken; then, with nothing left, in the idle line as before.
   assert.deepEqual(w.channel.notices[0], { event: 'info', line: 'not taken: 0002 (design FRs follow ADR-007, which is not built before Phase 4)', next: 'fix the FR and merge the fix; egon validate shows why' });
-  assert.deepEqual(w.channel.events(), ['info', 'merged', 'info']);
+  assert.deepEqual(w.channel.events(), ['info', 'started', 'merged', 'info']);
   assert.match(w.channel.notices.at(-1)?.line ?? '', /^nothing to take; not taken: 0002/);
 });
 

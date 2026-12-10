@@ -326,7 +326,9 @@ export class LocalChannel implements Channel {
     this.#notices.unshift({ notice, at: this.#ctx.now().toISOString() });
     this.#events += 1;
     this.#notices.length = Math.min(this.#notices.length, MAX_NOTICES);
-    if (['stopped', 'failed', 'halted', 'waiting_approval', 'merged'].includes(notice.event)) {
+    if (notice.event === 'started' && notice.fr) {
+      await this.#signal(this.#notifyM.startedEvent(notice.fr, notice.title ?? ''));
+    } else if (['stopped', 'failed', 'halted', 'waiting_approval', 'merged'].includes(notice.event)) {
       await this.#signal(this.#notifyM.event(notice.event, notice.fr));
     }
   }
@@ -355,7 +357,10 @@ export class LocalChannel implements Channel {
     await this.#notifier?.send(this.#notifyM.testNotification);
   }
 
-  /** Text for a person, from the catalog and an FR ID only: the bell always, then the notifier. */
+  /**
+   * Text for a person, from the catalog, an FR ID and, for a start, the FR's title (one line, no
+   * control characters): the bell always, then the notifier. Never text from a session.
+   */
   async #signal(text: string): Promise<void> {
     this.#ctx.out.raw('\u0007');
     try {

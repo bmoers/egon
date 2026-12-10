@@ -91,7 +91,7 @@ export interface TestCtxOptions {
 
 export function testCtx(options: TestCtxOptions = {}): Ctx & { captured: Captured } {
   const env = options.env ?? { PATH: process.env['PATH'] ?? '' };
-  const base = loadConfig(env, options.cwd ?? process.cwd());
+  const base = loadConfig(env, options.cwd ?? process.cwd(), 'test-mac.local');
   const config: Config = { ...base, env: { ...base.env } };
   const captured: Captured = { stdout: [], stderr: [], raw: [] };
   const unexpected: Runner = async (command, args) => {

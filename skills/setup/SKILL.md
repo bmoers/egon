@@ -266,8 +266,8 @@ Ask first how egon is to run for this repository on this Mac:
      always for the autonomous way: one bot per repository and machine, because Telegram lets
      only one process poll a bot. An autonomous project takes the bot of this checkout; while
      its daemon runs, nobody runs `egon run` in this checkout (doctor warns). What the bot sends
-     leaves the machine: notices name only the FR and the PR; questions carry their text,
-     options and context.
+     leaves the machine: notices name the FR, the PR and the Mac, a start also the FR's title;
+     questions carry their text, options and context.
 
      **First ask who answers** (`AskUserQuestion`), before the bot is made: only the person, in
      a private chat with the bot, or several people, in a private group of theirs (ADR-008

@@ -168,9 +168,10 @@ Implementation of `telegram` (Boris, 2026-12-01):
   message before. The terminal, and with it an autonomous project's `run.log`, prints
   `[answered] FR <id>: <answer> (<channel>)`.
 - **What goes out leaves the machine:** notices only from the catalog, with FR ID and
-  PR link; error and stop details stay local (`egon status`). Questions with text,
-  options and context, shortened. Never a diff, logs or command output. No `parse_mode`:
-  plain text.
+  PR link, and the Mac's name; for `started` also the FR's title (one line, no control
+  characters, at most 120 characters) and its file on GitHub (2.3). Error and stop details stay
+  local (`egon status`). Questions with text, options and context, shortened. Never a diff, logs
+  or command output. No `parse_mode`: plain text.
 - **Long polling** through `core/wrap/http.ts`, only `api.telegram.org`, 25 seconds per request.
   Network errors with a pause of 5 seconds, doubled up to 5 minutes, without ending the run.
   If a channel has long polling, the core polls all channels at once, without a pause of its
@@ -255,6 +256,7 @@ question over in the same chat before one of them answers.
 | Event              | When                                                                                                          |
 | ------------------ | ------------------------------------------------------------------------------------------------------------- |
 | `question`         | a session asks (through `ask`, not `notify`)                                                                  |
+| `started`          | the run reserved an FR and begins on it, once per FR; with its title and its file on GitHub                   |
 | `stopped`          | stop condition carried out                                                                                    |
 | `waiting_approval` | a code owner's review, `merge: manual`, `main` without protection; with `## Owner checklist`, if there is one |
 | `failed`           | `Failed` per ADR-005 2.3                                                                                      |
@@ -265,6 +267,14 @@ question over in the same chat before one of them answers.
 Every notice carries FR, event, repository, one line on how to go on (answer in the channel,
 link to the PR, `egon resume`), and the path to the report or the blocking reason. As long as
 the state lasts, the core repeats the notice every `notify_repeat` minutes.
+
+**`started` and the Mac's name** (Boris, 2026-12-10): until then, the first sign of an FR was its
+pull request, after the build and the review. Now the run says when it has reserved an FR: on
+Telegram with the FR's title, the Mac's name and the FR's file on GitHub, on the desktop with the
+title, on the page and the terminal with `egon watch <id>`. Once per FR, never repeated, not for
+a fix round or a later run that goes on with it. A notice that points to details on the machine
+names the Mac (`Details on Mac-mini: egon host do status`): with several Macs, the person knows
+where to look. The name is the host name without `.local`.
 
 **In autonomous mode, at least one channel is required:** `egon doctor` fails without one,
 `egon run` does not start.
