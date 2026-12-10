@@ -21,6 +21,9 @@ import { makeRepo } from './helpers/repo.ts';
 import { secretFile, secretsDir } from './helpers/secret.ts';
 import { yourTurn } from '../core/text.ts';
 
+// The deadline in a question is in this machine's time zone: the same one wherever the tests run.
+process.env['TZ'] = 'Europe/Zurich';
+
 const TOKEN = '123456789:AAAbbbCCCdddEEEfffGGGhhhIIIjjjKKKlll';
 const USER = '4242';
 
@@ -150,10 +153,23 @@ test('ask: catalog header, text, context and options, a button per option with t
   const first = s.bot.sent[0]?.body ?? {};
   assert.equal(first['chat_id'], USER);
   assert.match(String(first['text']), /^Frage zu FR 0003 \(build\)\n\nShould truncate/);
-  assert.match(String(first['text']), /Tippe eine Option an oder antworte auf diese Nachricht\. Frist: 2026-12-02T09:00:00Z$/);
+  assert.match(String(first['text']), /Tippe eine Option an oder antworte auf diese Nachricht\. Frist: Mi 2\.12\. 10:00 MEZ$/);
   assert.deepEqual(first['reply_markup'], { inline_keyboard: [[{ text: '1. characters', callback_data: 'q:a1b2c3d4:0' }], [{ text: '2. bytes', callback_data: 'q:a1b2c3d4:1' }]] });
   await s.channel().ask({ ...QUESTION, options: [] });
   assert.deepEqual(s.bot.sent[1]?.body['reply_markup'], { force_reply: true });
+});
+
+test('a deadline reads as weekday, date and time with the zone, in both languages and every place; an unreadable one stays as it is', () => {
+  const at = '2026-12-02T09:00:00Z';
+  assert.equal(MESSAGES.de.answerBefore(at), 'Antwort bis Mi 2.12. 10:00 MEZ');
+  assert.equal(MESSAGES.en.answerBefore(at), 'answer before Wed 2 Dec, 10:00 CET');
+  assert.equal(MESSAGES.de.answerInChannelBefore(at), 'in einem Kanal antworten bis Mi 2.12. 10:00 MEZ');
+  assert.equal(MESSAGES.en.answerInChannelBefore(at), 'answer in a channel before Wed 2 Dec, 10:00 CET');
+  assert.match(MESSAGES.en.tg.howToAnswer(at, true), /Deadline: Wed 2 Dec, 10:00 CET$/);
+  assert.match(MESSAGES.en.tg.howToAnswerGroup(at, false), /Deadline: Wed 2 Dec, 10:00 CET$/);
+  // Summer time has its own name.
+  assert.equal(MESSAGES.de.answerBefore('2026-07-01T09:00:00Z'), 'Antwort bis Mi 1.7. 11:00 MESZ');
+  assert.equal(MESSAGES.de.answerBefore('not a time'), 'Antwort bis not a time');
 });
 
 test('only the registered user in a private chat counts, for buttons and replies; others get no answer', async (t) => {
@@ -382,7 +398,7 @@ test('a group: everything goes there; a button per option and one for an own ans
   assert.equal(await channel.ask(QUESTION), '100');
   const first = s.bot.sent[0]?.body ?? {};
   assert.equal(first['chat_id'], GROUP);
-  assert.match(String(first['text']), /Zum Antworten eine Option oder „Eigene Antwort…“ antippen\. Nur eine Antwort zählt\. Frist: 2026-12-02T09:00:00Z$/);
+  assert.match(String(first['text']), /Zum Antworten eine Option oder „Eigene Antwort…“ antippen\. Nur eine Antwort zählt\. Frist: Mi 2\.12\. 10:00 MEZ$/);
   assert.deepEqual(first['reply_markup'], {
     inline_keyboard: [[{ text: '1. characters', callback_data: 'q:a1b2c3d4:0' }], [{ text: '2. bytes', callback_data: 'q:a1b2c3d4:1' }], [{ text: 'Eigene Antwort…', callback_data: 't:a1b2c3d4' }]],
   });
