@@ -15,7 +15,7 @@ import { fetchOrigin, readAtRef, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
 import { rememberMovedDraft, settleMovedDrafts } from '../drafts.ts';
 import { buildFrSet, listFrPaths, loadFrFiles, loadTree } from '../store.ts';
-import { propose } from './propose.ts';
+import { openPull, propose } from './propose.ts';
 
 const name = (path: string) => path.split('/').pop() ?? '';
 
@@ -96,7 +96,7 @@ export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, 
     '',
     'A person merges this pull request; egon never does. Once it is on the base, `egon run` takes the FR when its dependencies are done; a run that watches sees it within two minutes.',
   ].join('\n');
-  const proposed = await propose(ctx, repo, profile, gh, { branch: `docs/fr-${id}-ready`, changes, title: `docs(fr): ${id} to ready`, body });
+  const proposed = await propose(ctx, repo, profile, gh, { branch: await readyBranch(ctx, repo, gh, id), changes, title: `docs(fr): ${id} to ready`, body });
   // The draft stays until the merge: it is the only copy while the pull request is open, and the
   // person may change it. egon removes it once the base has it, while it is unchanged.
   const kept: string[] = [];
@@ -107,4 +107,24 @@ export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, 
   if (proposed.existed) return [...settled, `the PR for FR ${id} is open: ${proposed.url}; merge it, and egon run takes the FR`, ...kept];
   appendEvent(repo, ctx.now(), { event: 'ready-proposed', fr: id, detail: proposed.url });
   return [...settled, `opened ${proposed.url}: FR ${id} to ready; a person merges it, and egon run takes the FR`, ...kept];
+}
+
+/**
+ * The branch of the pull request that moves FR <id> to ready/: `docs/fr-<id>-ready`, or the next
+ * `-<n>` while an earlier one is still on origin, merged or closed. A blocked FR goes back the
+ * same way, and the push of its second one was refused (egon.works, 2026-12-10: GitHub kept the
+ * merged branch). egon never moves a branch it did not just make. One with an open pull request
+ * is taken, and propose names that pull request.
+ */
+async function readyBranch(ctx: Ctx, repo: Repo, gh: GitHub, id: string): Promise<string> {
+  const name = `docs/fr-${id}-ready`;
+  const out = await ctx.git.out(['ls-remote', '--heads', 'origin', `refs/heads/${name}`, `refs/heads/${name}-*`], { cwd: repo.main, timeoutMs: 60_000 });
+  const taken = new Set<string>();
+  for (const line of out.split('\n')) {
+    const branch = /\trefs\/heads\/(.+)$/.exec(line)?.[1];
+    if (branch === name || (branch && new RegExp(`^${name}-[0-9]+$`).test(branch))) taken.add(branch);
+  }
+  for (const branch of taken) if (await openPull(gh, branch)) return branch;
+  if (!taken.has(name)) return name;
+  for (let n = 2; ; n++) if (!taken.has(`${name}-${n}`)) return `${name}-${n}`;
 }

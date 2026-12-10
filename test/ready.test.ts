@@ -111,6 +111,20 @@ test('egon ready: a blocked FR edited where it lies goes back to ready/; its Blo
   assert.match(w.fake.prs[0]?.body ?? '', /Its Blocked section stays behind: in ready\/ the FR alone is the measure\. It leaves `docs\/features\/blocked\/0006-a-small-feature\.md` in the same pull request\./);
 });
 
+test('egon ready: the branch of an earlier ready PR still on origin is left as it is; the next name takes it, and again it names that PR (2026-12-10)', async (t) => {
+  const w = await withBlocked(t);
+  // The merged PR that once moved 0006 to ready/ left its branch, with a commit main does not have.
+  const old = await w.repo.git.out(['commit-tree', 'HEAD^{tree}', '-m', 'docs(fr): 0006 to ready'], { cwd: w.repo.work });
+  await w.repo.git.out(['push', '--quiet', 'origin', `${old}:refs/heads/docs/fr-0006-ready`], { cwd: w.repo.work });
+  const lines = (await ready(w.ctx, w.r, w.profile, w.gh, '0006')).join('\n');
+  assert.equal(w.fake.prs[0]?.head, 'docs/fr-0006-ready-2');
+  assert.match(lines, /opened https:\/\/github\.test\/o\/r\/pull\/1: FR 0006 to ready/);
+  assert.equal((await show(w, 'refs/heads/docs/fr-0006-ready-2', 'docs/features/ready/0006-a-small-feature.md')).stdout, frText({ id: '0006' }));
+  assert.equal((await w.fake.git.out(['rev-parse', 'refs/heads/docs/fr-0006-ready'], { cwd: w.repo.origin })), old, 'the old branch is untouched');
+  assert.match((await ready(w.ctx, w.r, w.profile, w.gh, '0006')).join('\n'), /the PR for FR 0006 is open: https:\/\/github\.test\/o\/r\/pull\/1/);
+  assert.equal(w.fake.prs.length, 1);
+});
+
 test('egon ready: an FR that would not pass in ready/ is refused with what is wrong; no PR', async (t) => {
   const w = await world(t);
   w.local('0004-a-small-feature.md', frText({ id: '0004' }).replace(/## Stop conditions[\s\S]*?## Owner checklist/, '## Owner checklist'));
