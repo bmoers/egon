@@ -137,4 +137,4 @@ get readjusted.
 - FRs from the agent (`origin: agent`): ADR-009, before phase 2.
 - Docker image for Linux or cloud hosts: later, its own ADR.
 - Second opinion in the review with another model: open (ADR-004).
-- Comparing the screens as images or with a pixel diff (ADR-007).
+- Whether the review looks at every viewport and theme of a screen, or a sample (ADR-007).

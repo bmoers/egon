@@ -202,8 +202,8 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   project has run autonomously yet.
 - `test_env` is `none` only; `local`, `remote`, `up`, `down`, `env_url` and `uat` are refused.
   The paths `builds` and `reviews` are `off` only.
-- No FRs written by egon itself (ADR-009 is not written), no design session (ADR-007 is
-  proposed), no parallel builds, no adapter for the `command` channel.
+- No FRs written by egon itself (ADR-009 is not written), no design (ADR-007 is accepted,
+  not built), no parallel builds, no adapter for the `command` channel.
 - `telegram` in a group (ADR-008 §2.2) ran live with one person (sandbox #73, 2026-12-09): a
   button press reaches a bot in privacy mode, and an own answer through the prompt counts. Not
   run live: `/open`, a second person (the short message to someone not registered, whether the
@@ -247,7 +247,7 @@ approve or reject on the page: egon never approves.
 | 004 | Autonomous testing and independent review      | commands instead of frameworks, review before the first push, triage against the FR, the core checks, the session judges    | Accepted               |
 | 005 | Stop conditions, status and cleanup            | eleven general stops; status instead of a stop; `finish`, `resume`                                                          | Accepted               |
 | 006 | Merge, release and permissions                 | merge gate with three kinds of PR, `merge: auto` only with a protected base; GitHub App with "Workflows"                    | Accepted               |
-| 007 | Design in egon                                 | design system in `docs/design/`, Figma only in conversation, `design` replaces `build`                                      | Proposed, from phase 4 |
+| 007 | Design in egon                                 | `/egon:design` with a person; the system and the screens as HTML, CSS, rendered images; `build` builds them                 | Accepted, from phase 4 |
 | 008 | Questions and channels                         | the core as the messenger, `--resume` with the answer; adapters `local`, `telegram`, `command`                              | Accepted               |
 | 010 | Autonomous operation                           | two hidden users per project, the agent in clones of its own, secrets as files, one LaunchDaemon per project                | Accepted               |
 | 011 | Specs: what the system does today              | `docs/specs/` per capability; FR requirements with scenarios; the core updates the spec in `finalize`                       | Accepted               |
@@ -426,7 +426,8 @@ clones of its own and the core fetches from them. People's homes must be closed 
 ### Phase 4: extensions
 
 - `test_env: local` and `remote`, `up`, `down`, `env_url`, `uat`.
-- A design session and a review against references (ADR-007).
+- Design (ADR-007): `/egon:design`, the design system and an FR's screens as HTML with rendered
+  images, `build` and `review` with them; after `test_env: local`.
 - Build in parallel, merge serially (ADR-002 §2.3).
 - A manifest flow for the GitHub App, if the checklist gets in the way.
 - A Docker image with its own ADR, when a Linux or cloud host comes up.
