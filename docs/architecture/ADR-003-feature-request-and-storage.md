@@ -26,7 +26,7 @@ first client project
 | Path                      | Content                                                                                                    |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `docs/architecture/`      | ADRs: status, context, decision, consequences                                                              |
-| `docs/design/`            | design system rules (DS), sources, confirmation status                                                     |
+| `docs/design/`            | `system/`: the design system; `screens/<id>/`: the screens of an FR (ADR-007); or `off`                    |
 | `docs/features/<status>/` | FRs, status per ADR-001: `draft`, `ready`, `done`, `blocked`; in a monorepo one level per area below (2.3) |
 | `docs/specs/`             | `<capability>/spec.md`: what the system does today (ADR-011); `README.md`: their index; or `off`           |
 | `docs/builds/`            | evidence from the build, `<id>.md` per FR; **default `off`**                                               |
@@ -195,7 +195,7 @@ Front matter (read with `yaml`, IDs as strings):
 | `depends_on`       | yes          | list of FR IDs, empty allowed                                                   |
 | `touches`          | yes          | paths in the syntax below                                                       |
 | `new_dependencies` | yes          | what is added (packages, binaries, Actions, secrets); empty = nothing           |
-| `design`           | with UI      | confirmed DS rules and screen references (ADR-007)                              |
+| `design`           | with UI      | `true`: the FR has screens in `<paths.design>/screens/<id>/` (ADR-007)          |
 | `contracts`        | no           | affected contracts or references                                                |
 | `build`            | no           | `model`, `effort` of the build session, within the limit of the FR's origin     |
 

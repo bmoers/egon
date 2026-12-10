@@ -63,7 +63,7 @@ The four roles from the earlier project's ADR:
 | Role     | Who                                                         | When                                         |
 | -------- | ----------------------------------------------------------- | -------------------------------------------- |
 | Planner  | the conversation of a human with Claude; in egon `pick`     | before `ready/`; `pick` when choosing the FR |
-| Designer | interactive in the conversation; session `design` (ADR-007) | Plan; from phase 4 instead of `build`        |
+| Designer | `/egon:design`, with a person (ADR-007)                     | Plan, before `ready/`                        |
 | Builder  | session `build`: tests first, then code                     | Build, and every fix round                   |
 | Reviewer | session `review`: fresh, without the builder's context      | Review, after every build                    |
 

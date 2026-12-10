@@ -12,7 +12,7 @@ project's repository.
 | [ADR-004](ADR-004-autonomous-testing-and-review.md) | Autonomous testing and independent review      | Accepted               |
 | [ADR-005](ADR-005-stop-conditions.md)               | Stop conditions, status and cleanup            | Accepted               |
 | [ADR-006](ADR-006-merge-release-permissions.md)     | Merge, release and permissions                 | Accepted               |
-| [ADR-007](ADR-007-design.md)                        | Design in egon                                 | Proposed, from phase 4 |
+| [ADR-007](ADR-007-design.md)                        | Design in egon                                 | Accepted, from phase 4 |
 | [ADR-008](ADR-008-questions-and-channels.md)        | Questions and channels                         | Accepted               |
 | [ADR-010](ADR-010-autonomous-operation.md)          | Autonomous operation                           | Accepted               |
 | [ADR-011](ADR-011-specs.md)                         | Specs: what the system does today              | Accepted               |
@@ -20,7 +20,7 @@ project's repository.
 ADR-001 and ADR-002 are adapted from the ADRs of an earlier project and fit them to the
 decisions of 2026-11-30: files instead of issues, a board only as a view, deploy means
 "in `main`", only Claude Code. On 2026-12-01 all ADRs were updated after the concept review
-and, except ADR-007, accepted.
+and, except ADR-007, accepted. ADR-007 was rewritten and accepted on 2026-12-10.
 
 New ADRs get the next free three-digit number, file name `ADR-NNN-short-title.md`, with
 status, scope, context, decision and consequences. A superseded ADR keeps its number and
