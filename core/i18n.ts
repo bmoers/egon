@@ -245,6 +245,22 @@ function durationParts(seconds: number, h: string, min: string, s: string): stri
   return hours > 0 ? `${hours} ${h} ${pad(minutes)} ${min}` : `${minutes} ${min} ${pad(total % 60)} ${s}`;
 }
 
+/**
+ * A deadline as a person reads it: weekday, date and time in this machine's time zone, with the
+ * zone's name, since a message in a chat is read later and elsewhere (`Do 10.12. 17:08 MEZ`,
+ * `Thu 10 Dec, 17:08 CET`). The run state keeps the ISO time; one that does not parse stays as it is.
+ */
+function deadlineAt(iso: string, locale: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return iso;
+  const german = locale.startsWith('de');
+  const parts = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: german ? 'numeric' : 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' }).formatToParts(at);
+  if (!german) return parts.map((p) => p.value).join('');
+  // German short, without the dot after the weekday and the commas Intl adds (Boris, 2026-12-10).
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? '';
+  return `${part('weekday').replace(/\.$/, '')} ${part('day')}.${part('month')}. ${part('hour')}:${part('minute')} ${part('timeZoneName')}`;
+}
+
 function inParts(minutes: number, h: string, min: string): string {
   const hours = Math.floor(minutes / 60);
   if (hours === 0) return `${minutes} ${min}`;
@@ -452,7 +468,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     see: 'see',
     context: 'context',
     options: 'options',
-    answerBefore: (d) => `answer before ${d}`,
+    answerBefore: (d) => `answer before ${deadlineAt(d, PAGE_EN.locale)}`,
     lockTakenOver: (h) => `took over the lock of a process that is gone: ${h}`,
     nothingToDo: 'nothing to do',
     pinMismatch: (b, p, r) => `${b} pins egon ${p}; this run is egon ${r}`,
@@ -549,13 +565,13 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
         }
       },
       question: (fr, stage) => `Question about FR ${fr} (${stage})`,
-      howToAnswer: (d, withOptions) => `${withOptions ? 'Tap an option, or reply' : 'Reply'} to this message with your answer. Deadline: ${d}`,
+      howToAnswer: (d, withOptions) => `${withOptions ? 'Tap an option, or reply' : 'Reply'} to this message with your answer. Deadline: ${deadlineAt(d, PAGE_EN.locale)}`,
       loose: 'Not taken as an answer: reply to the question message, or tap one of its options.',
       alreadyAnswered: 'This question is answered already or no longer open.',
       taken: 'Answer received.',
       accepted: (a, fr) => `Answer taken: ${a}. FR ${fr} continues.`,
       test: 'egon: test message. This channel works.',
-      howToAnswerGroup: (d, withOptions) => `${withOptions ? 'Tap an option, or "Own answer…"' : 'Tap "Own answer…"'} to answer. Only one answer counts. Deadline: ${d}`,
+      howToAnswerGroup: (d, withOptions) => `${withOptions ? 'Tap an option, or "Own answer…"' : 'Tap "Own answer…"'} to answer. Only one answer counts. Deadline: ${deadlineAt(d, PAGE_EN.locale)}`,
       ownAnswer: 'Own answer…',
       writeBelow: 'Reply to the message that comes now.',
       prompt: (name, fr, id) => `${name}, your answer to the question about FR ${fr}: reply to this message. (${id})`,
@@ -565,7 +581,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
       alreadyAnsweredBy: (name) => `This question is answered already, by ${name}.`,
       openCommand: 'Show the open questions again',
     },
-    answerInChannelBefore: (d) => `answer in a channel before ${d}`,
+    answerInChannelBefore: (d) => `answer in a channel before ${deadlineAt(d, PAGE_EN.locale)}`,
     questionOpen: (id) => `question on FR ${id} is open`,
     event: (e, id) => `${id ? `FR ${id}: ` : ''}${e.replace('_', ' ')}`,
     testNotification: 'test notification of egon',
@@ -579,7 +595,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     see: 'siehe',
     context: 'Kontext',
     options: 'Optionen',
-    answerBefore: (d) => `Antwort bis ${d}`,
+    answerBefore: (d) => `Antwort bis ${deadlineAt(d, PAGE_DE.locale)}`,
     lockTakenOver: (h) => `Lock eines beendeten Prozesses übernommen: ${h}`,
     nothingToDo: 'nichts zu tun',
     pinMismatch: (b, p, r) => `${b} pinnt egon ${p}; dieser Lauf ist egon ${r}`,
@@ -676,13 +692,13 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
         }
       },
       question: (fr, stage) => `Frage zu FR ${fr} (${stage})`,
-      howToAnswer: (d, withOptions) => `${withOptions ? 'Tippe eine Option an oder antworte' : 'Antworte'} auf diese Nachricht. Frist: ${d}`,
+      howToAnswer: (d, withOptions) => `${withOptions ? 'Tippe eine Option an oder antworte' : 'Antworte'} auf diese Nachricht. Frist: ${deadlineAt(d, PAGE_DE.locale)}`,
       loose: 'Nicht als Antwort übernommen: Antworte auf die Nachricht mit der Frage oder tippe eine ihrer Optionen an.',
       alreadyAnswered: 'Diese Frage ist schon beantwortet oder nicht mehr offen.',
       taken: 'Antwort erhalten.',
       accepted: (a, fr) => `Antwort übernommen: ${a}. FR ${fr} geht weiter.`,
       test: 'egon: Testnachricht. Dieser Kanal funktioniert.',
-      howToAnswerGroup: (d, withOptions) => `Zum Antworten ${withOptions ? 'eine Option oder „Eigene Antwort…“' : '„Eigene Antwort…“'} antippen. Nur eine Antwort zählt. Frist: ${d}`,
+      howToAnswerGroup: (d, withOptions) => `Zum Antworten ${withOptions ? 'eine Option oder „Eigene Antwort…“' : '„Eigene Antwort…“'} antippen. Nur eine Antwort zählt. Frist: ${deadlineAt(d, PAGE_DE.locale)}`,
       ownAnswer: 'Eigene Antwort…',
       writeBelow: 'Antworte auf die Nachricht, die jetzt kommt.',
       prompt: (name, fr, id) => `${name}, deine Antwort auf die Frage zu FR ${fr}: antworte auf diese Nachricht. (${id})`,
@@ -692,7 +708,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
       alreadyAnsweredBy: (name) => `Diese Frage ist schon beantwortet, von ${name}.`,
       openCommand: 'Zeigt die offenen Fragen nochmals',
     },
-    answerInChannelBefore: (d) => `in einem Kanal antworten bis ${d}`,
+    answerInChannelBefore: (d) => `in einem Kanal antworten bis ${deadlineAt(d, PAGE_DE.locale)}`,
     questionOpen: (id) => `Frage zu FR ${id} offen`,
     event: (e, id) => `${id ? `FR ${id}: ` : ''}${EVENTS_DE[e] ?? e}`,
     testNotification: 'Testmeldung von egon',
