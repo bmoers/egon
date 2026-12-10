@@ -12,7 +12,7 @@ const SHIM = join(loadConfig({}).pluginRoot, 'templates', 'egon-shim');
 
 test('the shortcut carries its number; one from before the numbers is 1, a file of someone else 0', () => {
   const template = readFileSync(SHIM, 'utf8');
-  assert.equal(shimNumber(template), 3);
+  assert.equal(shimNumber(template), 4);
   assert.equal(shimNumber(template.replace(/^# egon-shim \d+\n/m, '')), 1);
   assert.equal(shimNumber('#!/bin/sh\necho hi\n'), 0);
 });
@@ -73,5 +73,47 @@ test('the egon shortcut runs the version the repository pins, also from a worktr
 
   const outside = await run('sh', [SHIM, 'run'], { cwd: tempDir(t), env });
   assert.equal(outside.code, 2);
-  assert.match(outside.stderr, /not inside a git repository/);
+  assert.match(outside.stderr, /not inside a git repository \(egon host works anywhere\)/);
+});
+
+test('egon host works anywhere on the Mac: outside a repository, or in one without egon, with the newest egon installed here', async (t) => {
+  const repo = await makeRepo(t);
+  const plugin = (version: string) => {
+    const dir = tempDir(t);
+    mkdirSync(join(dir, 'bin'));
+    writeFileSync(join(dir, 'bin', 'egon'), `#!/bin/sh\necho "egon ${version}: $*"\n`);
+    chmodSync(join(dir, 'bin', 'egon'), 0o755);
+    return dir;
+  };
+  const older = plugin('0.9.10');
+  const newer = plugin('0.27.1');
+  const config = tempDir(t);
+  mkdirSync(join(config, 'plugins'));
+  const entries = [
+    { scope: 'project', installPath: older, version: '0.9.10', projectPath: realpathSync(repo.work) },
+    { scope: 'project', installPath: newer, version: '0.27.1', projectPath: '/Users/x/Apps/other' },
+    { scope: 'project', installPath: join(config, 'gone'), version: '9.9.9', projectPath: '/Users/x/Apps/gone' },
+  ];
+  writeFileSync(join(config, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'egon@egon': entries } }));
+  const env = { ...repo.env, CLAUDE_CONFIG_DIR: config };
+
+  // Outside a repository: the newest install that is still there, and it says so.
+  const home = tempDir(t);
+  const list = await run('sh', [SHIM, 'host', 'list'], { cwd: home, env });
+  assert.equal(list.code, 0, list.stderr);
+  assert.equal(list.stdout, 'egon 0.27.1: host list\n');
+  assert.match(list.stderr, new RegExp(`^egon: no repository here; egon host runs with the newest egon on this Mac \\(${newer}\\)\\n$`));
+  // In a repository with egon: its pin, as before, for host too.
+  assert.equal((await run('sh', [SHIM, 'host', 'list'], { cwd: repo.work, env })).stdout, 'egon 0.9.10: host list\n');
+  // In a repository without egon: host takes the newest, anything else is refused.
+  const other = await makeRepo(t);
+  const there = await run('sh', [SHIM, 'host', 'list'], { cwd: other.work, env });
+  assert.equal(there.stdout, 'egon 0.27.1: host list\n');
+  assert.match(there.stderr, /has no egon; egon host runs with the newest egon on this Mac/);
+  assert.equal((await run('sh', [SHIM, 'status'], { cwd: other.work, env })).code, 2);
+  // No egon at all on this Mac.
+  writeFileSync(join(config, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: {} }));
+  const nothing = await run('sh', [SHIM, 'host', 'list'], { cwd: home, env });
+  assert.equal(nothing.code, 2);
+  assert.match(nothing.stderr, /^egon: no egon is installed on this Mac/);
 });

@@ -388,7 +388,7 @@ test('shortcut: the current copy is fine; an older one, without sudo for egon ho
   writeFileSync(join(bin, 'egon'), template.replace(/^# egon-shim \d+\n/m, '').replace(/\nif \[ "\$1" = host \][\s\S]*?\nfi\n/, '\n'));
   const older = find(await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect }), 'shortcut');
   assert.deepEqual(older.map((c) => c.level), ['warn']);
-  assert.match(older[0]?.detail ?? '', /is an older copy of the shortcut \(egon-shim 1, this release's is 3\)$/);
+  assert.match(older[0]?.detail ?? '', /is an older copy of the shortcut \(egon-shim 1, this release's is 4\)$/);
   assert.match(older[0]?.fix ?? '', /^egon update renews it; or copy .*templates\/egon-shim to .*\/egon \(\/egon:setup does it after a yes\)$/);
 });
 

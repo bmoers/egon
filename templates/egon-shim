@@ -1,9 +1,13 @@
 #!/bin/sh
-# egon-shim 3
+# egon-shim 4
 # egon: runs the version of egon that the repository you are in pins. /egon:setup copies this
 # file to ~/.local/bin/egon after a yes. It looks the project's install up in Claude Code's
 # installed_plugins.json, so every project keeps its own pin and a new release changes nothing
 # here. Works from a worktree too: the main checkout is what Claude Code installed into.
+#
+# egon host works anywhere on the Mac (Boris, 2026-12-10): outside a repository, or in one
+# without egon, it runs with the newest egon installed here and says so. Its projects live in
+# /var/egon, not in the folder you are in.
 #
 # egon host install, absent, stop, start, do and secret change the system: they run as root,
 # through sudo, as this same file, with Homebrew's node first as the daemon has it. sudo keeps
@@ -14,15 +18,18 @@ if [ "$1" = host ] && [ "$(id -u)" != 0 ]; then
     install | absent | stop | start | do | secret) exec sudo PATH="/opt/homebrew/bin:$PATH" "$0" "$@" ;;
   esac
 fi
-common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || {
-  echo "egon: not inside a git repository" >&2
+top=
+if common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+  top=$(dirname "$common")
+elif [ "$1" != host ]; then
+  echo "egon: not inside a git repository (egon host works anywhere)" >&2
   exit 2
-}
-top=$(dirname "$common")
+fi
 plugins="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json"
+# The install for this repository; for egon host without one, the newest egon on this Mac.
 root=$(node -e '
 const fs = require("fs");
-const [file, top] = process.argv.slice(1);
+const [file, top, any] = process.argv.slice(1);
 let data;
 try {
   data = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -36,13 +43,32 @@ const real = (p) => {
     return p;
   }
 };
-const hit = (data.plugins?.["egon@egon"] ?? []).find((e) => e.scope === "project" && e.projectPath && real(e.projectPath) === real(top));
-if (!hit) process.exit(4);
-process.stdout.write(hit.installPath);
-' "$plugins" "$top")
+const all = (data.plugins?.["egon@egon"] ?? []).filter((e) => e.installPath && fs.existsSync(e.installPath));
+const hit = top === "" ? undefined : all.find((e) => e.scope === "project" && e.projectPath && real(e.projectPath) === real(top));
+if (hit) {
+  process.stdout.write(hit.installPath);
+  process.exit(0);
+}
+if (any !== "1") process.exit(4);
+const parts = (v) => String(v ?? "").split(".").map((n) => Number.parseInt(n, 10) || 0);
+const newer = (a, b) => {
+  const [x, y] = [parts(a.version), parts(b.version)];
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
+};
+const newest = all.reduce((best, e) => (best === undefined || newer(e, best) ? e : best), undefined);
+if (!newest) process.exit(5);
+process.stdout.write(newest.installPath);
+process.exit(6);
+' "$plugins" "$top" "$([ "$1" = host ] && echo 1)")
 case $? in
   0) exec "$root/bin/egon" "$@" ;;
+  6)
+    echo "egon: ${top:-no repository here}${top:+ has no egon}; egon host runs with the newest egon on this Mac ($root)" >&2
+    exec "$root/bin/egon" "$@"
+    ;;
   3) echo "egon: Claude Code has installed no plugins ($plugins)" >&2 ;;
+  5) echo "egon: no egon is installed on this Mac ($plugins)" >&2 ;;
   *) echo "egon: no egon is installed for $top; there, run: claude plugin install egon@egon --scope project" >&2 ;;
 esac
 exit 2

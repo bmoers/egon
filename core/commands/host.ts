@@ -54,13 +54,25 @@ function line(item: InstallItem, verb: string): string {
   return `${verb}: ${item.what}${item.why ? ` (${item.why})` : ''}`;
 }
 
-/** The project named, or the one this checkout's repository has on this Mac. */
+/**
+ * The project named; else the one this checkout's repository has on this Mac; outside a
+ * repository, the one project of this Mac, or the ones to name (Boris, 2026-12-10: the person did
+ * not know in which folder they had set it up).
+ */
 async function findProject(ctx: Ctx, sys: HostSystem, name: string | undefined): Promise<Project> {
   const marked = await markedAccounts(sys);
   if (name !== undefined) {
     const core = marked.find((m) => m.role === 'core' && m.name === `_egon_${name}`);
     if (!core) throw new UsageError(`no project ${name} of egon on this Mac`, runIt('See the projects:', `${EGON_HOST} list`));
     return project(ctx, sys, name, core.repoName);
+  }
+  if ((await ctx.git.run(['rev-parse', '--git-dir'], { cwd: ctx.config.cwd })).code !== 0) {
+    const cores = marked.filter((m) => m.role === 'core');
+    const only = cores.length === 1 ? cores[0] : undefined;
+    if (only) return project(ctx, sys, only.name.replace(/^_egon_/, ''), only.repoName);
+    if (cores.length === 0) throw new UsageError('no autonomous project of egon on this Mac', runIt('Set one up, in its checkout; it lists what it would make first:', `${EGON_HOST} install`));
+    const names = cores.map((m) => `${m.name.replace(/^_egon_/, '')} (${m.repoName})`).join(', ');
+    throw new UsageError(`${cores.length} autonomous projects on this Mac, and this folder is in none: name one of ${names}`, runIt('See them with their daemons:', `${EGON_HOST} list`));
   }
   const repo = await locateRepo(ctx);
   const repoName = Object.values(await originRepoName(ctx, repo)).join('/');

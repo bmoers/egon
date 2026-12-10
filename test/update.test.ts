@@ -125,7 +125,7 @@ test('egon update renews an older shortcut with the one of the release installed
   Object.assign(w.ctx.config.env, { PATH: `${bin}:${w.ctx.config.env['PATH'] ?? ''}` });
 
   const lines = await w.run();
-  assert.ok(lines.includes(`Renewed the shortcut ${shortcut} (egon-shim 1 → 3).`), lines.join('\n'));
+  assert.ok(lines.includes(`Renewed the shortcut ${shortcut} (egon-shim 1 → 4).`), lines.join('\n'));
   assert.equal(readFileSync(shortcut, 'utf8'), template);
   assert.equal(lstatSync(shortcut).mode & 0o777, 0o755);
 
