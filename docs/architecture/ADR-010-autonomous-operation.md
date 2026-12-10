@@ -112,6 +112,14 @@ From the first live attempt (2026-12-04, v0.10.0, the sandbox, a private reposit
   the core's doctor failed on `git ls-remote origin` ("could not read Username"), and so would
   `egon run`. The core's doctor asks gh for no login and leaves out the shortcut: the daemon
   and `egon host do` start the core by its full path.
+- **`egon host` in any folder** (Boris, 2026-12-10: on the second Mac, the person no longer knew
+  which checkout they had set up from, and `egon host do status` in their home said "not inside
+  a git repository"). Outside a repository, or in one without egon, the shortcut runs
+  `egon host` with the newest egon Claude Code has installed on the Mac, from
+  `installed_plugins.json`, and says which on stderr; in a repository with egon, its pin, as
+  before. `egon host do`, `stop`, `start`, `absent` and `secret` without a project name take the
+  Mac's one project outside a repository, and with several name them. The shortcut went to
+  `egon-shim 4`, and with it the level to 3.
 - egon runs as root with Homebrew's `node` first. sudo keeps the person's PATH: `host secret`
   without a prefix ran `node` through the person's mise shim, as root. The shortcut does it
   itself, `exec sudo PATH="/opt/homebrew/bin:$PATH" "$0" "$@"`, for `install`, `absent`, `do`
@@ -367,7 +375,7 @@ project's shortcut and the job of the tools. The person must hear when a release
 `install --yes` once more, not find it out.
 
 - **A release says its level** in `templates/host-level`, a number. `install` writes it into the
-  marker of both LaunchDaemons (`egon host install, level 2`), which every user may read; a plist
+  marker of both LaunchDaemons (`egon host install, level 3`), which every user may read; a plist
   from before levels counts as 1, a missing one as 0. A project's level is the lower of its own
   LaunchDaemon and the job of the tools.
 - **A test keeps it honest:** `test/host-level.test.ts` holds a fingerprint of what install writes

@@ -298,6 +298,9 @@ first, the one the daemon runs; sudo asks for your password.
 
 - `egon host list` shows the projects; `egon host do status` (or `watch`, `resume`, `update`)
   runs a command as the project's user.
+- `egon host` works in any folder of the Mac. Outside a repository, or in one without egon, the
+  shortcut runs it with the newest egon installed there and says so; `egon host do` takes the
+  Mac's one project, and with several it names them for `--project <name>`.
 - `egon host stop` stops a project's daemon and keeps it stopped, also after a restart of the
   Mac; `egon host start` starts it again once `egon doctor` passes as its core user. Both act
   on one project, so several can run on one Mac.

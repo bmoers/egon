@@ -171,8 +171,8 @@ async function world(t: TestContext, mine = MINE) {
   let stdin = Buffer.from('');
   let tty = false;
   const command = hostCommand({ system, stdin: () => stdin, stdinIsTTY: () => tty });
-  const host = async (...args: string[]) => {
-    const ctx = testCtx({ cwd: repo.work, env: { ...repo.env, SUDO_USER: 'bo' } });
+  const hostIn = async (cwd: string, ...args: string[]) => {
+    const ctx = testCtx({ cwd, env: { ...repo.env, SUDO_USER: 'bo' } });
     Object.assign(ctx.config, { hostRoot });
     let turn: ErrorTurn | undefined;
     const code = await command.run(ctx, args).catch(async (e: unknown) => {
@@ -184,12 +184,14 @@ async function world(t: TestContext, mine = MINE) {
     });
     return { code, out: ctx.captured.stdout.join('\n'), err: ctx.captured.stderr.join('\n'), raw: ctx.captured.raw.join(''), turn };
   };
+  const host = (...args: string[]) => hostIn(repo.work, ...args);
   const p = join(hostRoot, 'o-r');
   return {
     repo,
     mac,
     system,
     host,
+    hostIn,
     p,
     hostRoot,
     users,
@@ -685,10 +687,32 @@ test('do: a reading command as the core; a writing one stops the daemon and star
   const none = await w.host('do', '--project', 'nope', 'status');
   assert.equal(none.err, 'no project nope of egon on this Mac');
   assert.deepEqual(none.turn?.steps[0]?.copy, ['egon host list']);
+  // Outside a repository: the one project of this Mac (Boris, 2026-12-10).
+  const home = tempDir(t);
+  const anywhere = await w.hostIn(home, 'do', 'status');
+  assert.equal(anywhere.code, EXIT.ok, anywhere.err);
+  assert.match(anywhere.raw, /egon status as _egon_o-r/);
   w.setUid(501);
   const notRoot = await w.host('do', 'status');
   assert.match(notRoot.err, /^egon host do changes the system and runs only as root/);
   assert.equal(notRoot.turn?.steps[0]?.copy?.[0], 'sudo "$(command -v egon)" host do status');
+});
+
+test('outside a repository: no project, the one project, or several to name', async (t) => {
+  const w = await world(t);
+  const home = tempDir(t);
+  const none = await w.hostIn(home, 'do', 'status');
+  assert.equal(none.err, 'no autonomous project of egon on this Mac');
+  await w.host('install', '--yes');
+  assert.match((await w.hostIn(home, 'list')).out, /^o-r: o\/r; /m);
+  assert.equal((await w.hostIn(home, 'do', 'status')).code, EXIT.ok);
+  // A second project: a folder outside them names both, and --project picks one.
+  w.mac.users.set('_egon_x-y', new Map([['UniqueID', '460'], ['Comment', 'egon:x/y:core']]));
+  const two = await w.hostIn(home, 'do', 'status');
+  assert.equal(two.code, EXIT.usage);
+  assert.match(two.err, /^2 autonomous projects on this Mac, and this folder is in none: name one of o-r \(o\/r\), x-y \(x\/y\)$/);
+  assert.deepEqual(two.turn?.steps[0]?.copy, ['egon host list']);
+  assert.equal((await w.hostIn(home, 'do', '--project', 'o-r', 'status')).code, EXIT.ok);
 });
 
 test('absent: names the work first, removes only what carries the marker, with --yes', async (t) => {
@@ -802,13 +826,13 @@ test('the level (ADR-010 §2.11): install writes it into both LaunchDaemons; a M
   w.setUid(0);
   await w.host('install', '--yes');
   const project = join(w.system.launchDaemons, 'works.egon.o-r.plist');
-  for (const plist of [project, join(w.system.launchDaemons, 'works.egon.tools.plist')]) assert.match(readFileSync(plist, 'utf8'), /^<!-- egon:\S+ \(egon host install, level 2; /m, plist);
+  for (const plist of [project, join(w.system.launchDaemons, 'works.egon.tools.plist')]) assert.match(readFileSync(plist, 'utf8'), /^<!-- egon:\S+ \(egon host install, level 3; /m, plist);
   assert.doesNotMatch((await w.host('list')).out, /^attention:/m);
 
   // As a release before levels left it.
-  writeFileSync(project, readFileSync(project, 'utf8').replace('egon host install, level 2;', 'egon host install;'));
+  writeFileSync(project, readFileSync(project, 'utf8').replace('egon host install, level 3;', 'egon host install;'));
   w.setUid(501);
-  assert.match((await w.host('list')).out, /^attention: this Mac is set up at level 1, and this egon needs level 2: egon host install --yes, in your own terminal in the checkout of o-r; it keeps everything else\n/);
+  assert.match((await w.host('list')).out, /^attention: this Mac is set up at level 1, and this egon needs level 3: egon host install --yes, in your own terminal in the checkout of o-r; it keeps everything else\n/);
   w.setUid(0);
   const plan = await w.host('install');
   assert.doesNotMatch(plan.out, /^attention:/m, 'install is the way');
