@@ -7,7 +7,7 @@
 // core user, in its repository; a command that writes stops the daemon first, because the daemon
 // holds the run's lock, and starts it again after. `secret` puts a secret from stdin into its
 // file, so its value is never an argument.
-import { closeSync, constants, existsSync, fchmodSync, mkdirSync, openSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Command } from '../cli.ts';
 import { EgonError, EXIT, runIt, step, UsageError, type ExitCode } from '../errors.ts';
@@ -15,7 +15,7 @@ import { privateKey } from '../github/app.ts';
 import { originRepoName } from '../github/client.ts';
 import { absentPlan } from '../host/absent.ts';
 import { applyInstall, coreDoctor, inCheckout, installAgain, installPlan, markedProject, SECRET_FILES, SECRET_NAMES, type InstallItem, type SecretName } from '../host/install.ts';
-import { defaultSystem, loaded, markedAccounts, project, sh, stopped, EGON_HOST, writeSafely, type HostSystem, type Project } from '../host/system.ts';
+import { defaultSystem, loaded, markedAccounts, project, sh, stopped, EGON_HOST, writeSecretAs, type HostSystem, type Project } from '../host/system.ts';
 import { behindOn, macBehindLine, macLevels, releaseHostLevel } from '../host/level.ts';
 import { toolsListLine } from '../host/tools.ts';
 import { MESSAGES } from '../i18n.ts';
@@ -359,8 +359,8 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
             }
           }
           const path = join(p.secrets, SECRET_FILES[which]);
-          // secrets/ is the core user's: root writes there never through a link.
-          await writeSafely(sys, path, `${value}\n`, 0o600, `${p.coreUser}:${p.group}`);
+          // secrets/ is the core user's: the core user writes there, never root (ADR-010 §2.3).
+          await writeSecretAs(sys, { user: p.coreUser, sudo: ctx.config.bins.sudo }, p.secrets, SECRET_FILES[which], `${value}\n`);
           ctx.out.print(`stored ${path} (not shown), for ${p.coreUser} only`);
           return EXIT.ok;
         }
@@ -391,31 +391,10 @@ async function hostUatSecret(ctx: Ctx, sys: HostSystem, deps: HostDeps, projectN
   const bad = uatValueProblem(value);
   if (bad) throw new UsageError(`the value ${bad}; nothing stored`);
   const dir = uatSecretsDir(p.secrets);
-  const owner = `${p.coreUser}:${p.group}`;
-  let made = false;
-  try {
-    mkdirSync(dir, { mode: 0o700 });
-    made = true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-  }
-  // root changes the folder through a descriptor opened without following a link: a link the
-  // core user put in its place is refused, never followed (made before or by hand: its rights
-  // become the core's own, as readSecretFile wants them).
-  let fd: number;
-  try {
-    fd = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-  } catch {
-    throw new UsageError(`${dir} is not a folder; egon writes a secret only into a folder of its own`);
-  }
-  try {
-    fchmodSync(fd, 0o700);
-  } finally {
-    closeSync(fd);
-  }
-  await sh(sys, 'chown', ['-h', owner, dir]);
   const path = join(dir, secretName);
-  await writeSafely(sys, path, `${value}\n`, 0o600, owner);
-  ctx.out.print(`${made ? `made ${dir} (0700); ` : ''}stored ${path} (not shown), for ${p.coreUser} only; only the remote uat gets it`);
+  // As the core user, never root: secrets/ is the core user's (ADR-010 §2.3). It makes
+  // secrets/uat (0700) when it is missing, and refuses a link in its place.
+  await writeSecretAs(sys, { user: p.coreUser, sudo: ctx.config.bins.sudo }, dir, secretName, `${value}\n`, true);
+  ctx.out.print(`stored ${path} (not shown), for ${p.coreUser} only; only the remote uat gets it`);
   return EXIT.ok;
 }

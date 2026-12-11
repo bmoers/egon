@@ -15,7 +15,7 @@ import { parseLocal } from '../core/local.ts';
 import { yourTurn } from '../core/text.ts';
 import type { HostSystem } from '../core/host/system.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
-import type { RunOptions, RunResult } from '../core/wrap/proc.ts';
+import { run, type RunOptions, type RunResult } from '../core/wrap/proc.ts';
 import { fakeRunner, result, tempDir, testCtx } from './helpers/ctx.ts';
 import { profileText } from './helpers/fr.ts';
 import { makeRepo } from './helpers/repo.ts';
@@ -134,6 +134,8 @@ class FakeMac {
       writeFileSync(join(options.cwd ?? '', '.claude', 'settings.json'), '{"enabledPlugins":{}}\n');
       return result();
     }
+    // A secret written as the core user (writeSecretAs): its script runs, as the test's own user.
+    if (command === '/bin/sh' && options.asUser) return run(command, args, { ...(options.input === undefined ? {} : { input: options.input }), env: { PATH: '/usr/bin:/bin' } });
     if (command === 'visudo' && args[0] === '-c' && this.visudoAll) return this.visudoAll;
     // Homebrew's prefix belongs to the person, as on a Mac Homebrew was installed on (§2.10).
     if (command === 'stat' && args[0] === '-f' && args[1] === '%Su') return result(`${this.brewOwner}\n`);
@@ -515,7 +517,11 @@ test('the secrets from stdin, then install again: doctor as the core passes, the
   const token = join(w.p, 'secrets', 'claude-token');
   assert.equal(readFileSync(token, 'utf8'), 'sk-ant-oat01-secret\n');
   assert.equal(statSync(token).mode & 0o777, 0o600);
-  assert.ok(w.mac.ran('chown').some((c) => c.args.join(' ') === `-h _egon_o-r:_egon_o-r ${token}`));
+  // Written as the core user, never as root; the value only on stdin, never an argument.
+  const writes = w.mac.ran('/bin/sh');
+  assert.ok(writes.length >= 3 && writes.every((c) => c.options.asUser?.user === '_egon_o-r'), 'as the core user');
+  assert.ok(writes.every((c) => !c.args.join(' ').includes('sk-ant-oat01-secret') && !c.args.join(' ').includes('123:abc')), 'never an argument');
+  assert.ok(!w.mac.ran('chown').some((c) => c.args.join(' ').includes(token)), 'nothing chowned by root');
 
   // A link the core user placed is replaced, never written through.
   const outside = join(w.p, '..', 'outside.txt');
@@ -554,9 +560,8 @@ test('the secrets from stdin, then install again: doctor as the core passes, the
   const uatFile = join(w.p, 'secrets', 'uat', 'TEST_PASSWORD');
   assert.equal(readFileSync(uatFile, 'utf8'), 'a test password\n');
   assert.equal(statSync(uatFile).mode & 0o777, 0o600);
-  assert.equal(statSync(join(w.p, 'secrets', 'uat')).mode & 0o777, 0o700);
-  assert.ok(w.mac.ran('chown').some((c) => c.args.join(' ') === `-h _egon_o-r:_egon_o-r ${join(w.p, 'secrets', 'uat')}`), 'the folder made before is the core user\'s now');
-  assert.ok(w.mac.ran('chown').some((c) => c.args.join(' ') === `-h _egon_o-r:_egon_o-r ${uatFile}`));
+  assert.equal(statSync(join(w.p, 'secrets', 'uat')).mode & 0o777, 0o700, 'the folder made before has 0700 now');
+  assert.equal(w.mac.ran('/bin/sh').at(-1)?.options.asUser?.user, '_egon_o-r', 'written as the core user');
 
   w.mac.doctorCode = 1;
   const failed = await w.host('install', '--yes');

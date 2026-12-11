@@ -5,7 +5,7 @@ import { closeSync, existsSync, fchmodSync, openSync, readdirSync, renameSync, r
 import { basename, dirname, join } from 'node:path';
 import { hostLayout, type HostLayout } from '../agent.ts';
 import type { Ctx } from '../context.ts';
-import { Failure } from '../errors.ts';
+import { Failure, UsageError } from '../errors.ts';
 import { describeEnd, run as defaultRun, type RunResult, type Runner } from '../wrap/proc.ts';
 
 /** Where the system keeps what `install` writes; tests point them into a directory of their own. */
@@ -214,3 +214,36 @@ export async function writeSafely(sys: HostSystem, path: string, data: string | 
   renameSync(tmp, path);
   if (owner) await sh(sys, 'chown', ['-h', owner, path]);
 }
+
+/**
+ * Writes a secret as the user who owns its folder, never as root (ADR-010 §2.3): root writing
+ * into a folder another user owns could be sent elsewhere by a link that user puts in place
+ * between a check and the write; as that user, a link reaches only what the user may write
+ * anyway. The value comes on stdin, never as an argument; the folder and the name are no secret.
+ * `makeDir` makes the folder (0700) when it is missing; a link in its place is refused.
+ */
+export async function writeSecretAs(sys: HostSystem, asUser: { readonly user: string; readonly sudo: string }, dir: string, name: string, value: string, makeDir = false): Promise<void> {
+  const r = await sys.runner('/bin/sh', ['-c', WRITE_SECRET, 'egon-secret', dir, name, makeDir ? '1' : '0'], {
+    env: { PATH: '/usr/bin:/bin' },
+    input: value,
+    timeoutMs: 60_000,
+    asUser,
+  });
+  if (r.code === 3) throw new UsageError(`${dir} is not a folder; egon writes a secret only into a folder of its own`);
+  if (r.code !== 0) throw new Failure(`writing ${join(dir, name)} as ${asUser.user}: ${describeEnd(r)}: ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ')}`);
+}
+
+/** The fixed script of writeSecretAs: $1 the folder, $2 the name, $3 1 to make the folder. */
+const WRITE_SECRET = `set -eu
+umask 077
+dir=$1 name=$2
+if [ -L "$dir" ]; then exit 3; fi
+if [ ! -d "$dir" ]; then
+  if [ "$3" = 1 ]; then mkdir -m 700 "$dir"; else exit 3; fi
+fi
+chmod 700 "$dir"
+tmp="$dir/.$name.egon-tmp"
+rm -f "$tmp"
+cat > "$tmp"
+mv -f "$tmp" "$dir/$name"
+`;
