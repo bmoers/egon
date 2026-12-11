@@ -387,9 +387,9 @@ deployment's commit and of `inactive` ran first (CLAUDE.md, 2026-12-11).
   matched `https://www.example.com`; `egon host secret uat` changed the folder's mode with
   `chmod`, which follows a link (now through a descriptor opened with `O_NOFOLLOW`); and the
   forms of a value lacked JSON- and HTML-escaped ones, `encodeURI` and lower-case percent codes.
-  Left: between that check and the write, the core user could still swap the folder, the same
-  window `secrets/` has for every secret; Node has no `openat`, and the agent, not the core
-  user, is whom ADR-010 guards against.
+  Left then: between that check and the write, the core user could still swap the folder, the
+  same window `secrets/` had for every secret. Closed right after FR 0015 by `fix(host)`:
+  `egon host secret` writes every secret as the core user, never as root.
 - **Accepted, not changed:** attended, the secrets of uat are in the env of `uat`, a process of
   the person's own user, which other processes of that user can read (`ps eww`): the known gap of
   attended operation (ADR-002 §2.5).
