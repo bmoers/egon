@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { errorText, Failure } from '../core/errors.ts';
 import { GitHub } from '../core/github/client.ts';
 import { parseProfile } from '../core/profile.ts';
-import { locateRepo } from '../core/repo.ts';
+import { loadBaseProfile, locateRepo } from '../core/repo.ts';
 import { installedVersion, installPinned, newestTag, raisePin, readPin, runningRelease, update, type UpdateOptions } from '../core/steps/update.ts';
 import { yourTurn } from '../core/text.ts';
 import type { Runner } from '../core/wrap/proc.ts';
@@ -315,4 +315,19 @@ test('installPinned, the daemon following the pin: exactly the release the base 
   const before = w.calls.length;
   await assert.rejects(installPinned(w.ctx, w.r, profile, { configDir: w.configDir }), /the pin names '--evil', which is no GitHub repository owner\/name/);
   assert.equal(w.calls.length, before);
+});
+
+// 2026-12-11: egon update of an older release refused a profile with keys of a newer one.
+test('loadBaseProfile for the pin: an older release reads base and identity of a newer profile, and says what it could not', async (t) => {
+  const repo = await makeRepo(t);
+  repo.write({ '.claude/egon.md': profileText('identity: app\ndeploy_somewhere: [x]') });
+  await repo.commit('chore: a key of a newer release');
+  await repo.push();
+  const ctx = testCtx({ cwd: repo.work, env: repo.env });
+  const r = await locateRepo(ctx);
+  await assert.rejects(loadBaseProfile(ctx, r), /deploy_somewhere is not a known key/);
+  const forPin = await loadBaseProfile(ctx, r, { forPin: true });
+  assert.equal(forPin.profile.identity, 'app');
+  assert.equal(forPin.ref, 'origin/main');
+  assert.match(forPin.unread ?? '', /deploy_somewhere is not a known key/);
 });

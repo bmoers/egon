@@ -502,3 +502,29 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
   if (f.problems.length > 0) throw new UsageError(f.problems.join('\n'));
   return profile;
 }
+
+/**
+ * The profile as far as a release needs it to reach another one (egon update, the daemon that
+ * follows the pin): in full when this release reads it, else only `base` and `identity`, with
+ * the problems apart. A newer release may have written keys this one does not know, and the old
+ * one must still get to the new one (2026-12-11: three times in one day, on two Macs).
+ */
+export function parseProfileForPin(text: string, source: string = PROFILE_PATH): { readonly profile: Profile; readonly unread?: string } {
+  try {
+    return { profile: parseProfile(text, source) };
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    let base = 'main';
+    let identity = 'user';
+    try {
+      const raw = parseYaml(splitFrontmatter(text, source).frontmatter, source);
+      if (isMap(raw)) {
+        if (typeof raw['base'] === 'string' && BRANCH_NAME.test(raw['base'])) base = raw['base'];
+        if (raw['identity'] === 'app' || raw['identity'] === 'user') identity = raw['identity'];
+      }
+    } catch {
+      // Not even YAML: the defaults; the problems say why.
+    }
+    return { profile: parseProfile(`---\nbase: ${base}\nidentity: ${identity}\n---\n`, source), unread: error.message };
+  }
+}

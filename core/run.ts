@@ -17,7 +17,7 @@ import { donePath } from './checks/scope.ts';
 import { verifyFr } from './checks/verify.ts';
 import type { Ctx } from './context.ts';
 import { frFileUrl } from './dashboard.ts';
-import { errorText, Failure } from './errors.ts';
+import { errorText, Failure, UsageError } from './errors.ts';
 import { execProfileCommand, tail, type ExecResult } from './exec.ts';
 import { evidenceItems, ownerChecklist, SECTION, testIds, type Fr } from './fr.ts';
 import { openFr, readyFrAt, type FrContext } from './frctx.ts';
@@ -388,7 +388,9 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
   if (start.local.operation === 'autonomous') shareRunState(repo);
 
   await fetchOrigin(ctx, repo);
-  const { profile } = await loadBaseProfile(ctx, repo);
+  // As far as the pin needs it: a release that cannot read a newer profile must still follow the
+  // pin to the release that can (below); it refuses the profile only after that.
+  const { profile } = await loadBaseProfile(ctx, repo, { forPin: true });
   // Watching (ADR-002 §2.3): where the run would end with nothing to do now, it waits and looks
   // again; undefined means go on, a result means end.
   // Autonomous always watches: an end would only make launchd start it again.
@@ -404,19 +406,18 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
   let namedRefused = '';
   queue: for (;;) {
     await fetchOrigin(ctx, repo, await run.gh.gitEnv());
-    const { profile: base, ref } = await loadBaseProfile(ctx, repo);
-    // Drafts that egon ready moved and the base has now leave this checkout (attended only: an
-    // autonomous run's repository is the core's, where nobody writes drafts).
-    for (const line of await settleMovedDrafts(ctx, repo, base)) ctx.out.print(line);
+    // As far as the pin needs it first: a release that cannot read a newer profile still follows
+    // the pin to the release that can, and refuses the profile only when the pin is its own.
+    const { profile: forPin, unread } = await loadBaseProfile(ctx, repo, { forPin: true });
     // At the start and at every look while watching: a pin raised meanwhile ends the run.
-    const pinned = await pinRefusal(ctx, repo, base.base, deps);
+    const pinned = await pinRefusal(ctx, repo, forPin.base, deps);
     if (pinned && autonomous && deps.installPinned) {
       // The daemon follows the pin itself: a person merged the pin PR, and this installs exactly
       // that release, never a newer one. It ends then; launchd starts the new release.
       try {
         // Installed already, and still the old one runs: a restart would not change that, so it
         // is no update but a fault to say once, never an end every few minutes.
-        if ((await deps.installPinned(base)).length === 0) throw new Failure(m.pinnedButOld(pinned.running));
+        if ((await deps.installPinned(forPin)).length === 0) throw new Failure(m.pinnedButOld(pinned.running));
         const line = m.selfUpdated(pinned.pinned, pinned.running);
         await notify({ event: 'updated', line, next: m.restartsWithIt, release: pinned.pinned });
         return { end: 'updated', message: line };
@@ -434,6 +435,13 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
       if (ended) return ended;
       continue;
     }
+    // The pin is this release's: a profile it cannot read is a mistake on the base, as before.
+    if (unread) throw new UsageError(unread);
+    const base = forPin;
+    const ref = `origin/${base.base}`;
+    // Drafts that egon ready moved and the base has now leave this checkout (attended only: an
+    // autonomous run's repository is the core's, where nobody writes drafts).
+    for (const line of await settleMovedDrafts(ctx, repo, base)) ctx.out.print(line);
 
     // The Mac's tools (ADR-010 §2.10): the nightly job's report, and a new claude checked before
     // the run takes up an FR with it.

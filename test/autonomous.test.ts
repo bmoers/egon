@@ -4,7 +4,7 @@
 // after each; the core's own worktree and run state stay the core's.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ToolsDeps } from '../core/run.ts';
 import { setHalt } from '../core/runstate.ts';
@@ -152,6 +152,24 @@ test('autonomous: the daemon follows a raised pin itself, installs exactly it an
   const notice = w.channel.notices.at(-1);
   assert.deepEqual([notice?.event, notice?.release, notice?.next], ['updated', 'v0.1.10', 'the daemon starts again with it within a few minutes']);
   assert.equal(readFrState(w.r, '0001'), undefined, 'no FR started on the old code');
+  assert.deepEqual(w.sessions, []);
+});
+
+// 2026-12-11: a release that cannot read a newer profile ended every five minutes and never followed the pin.
+test('autonomous: the daemon follows a raised pin also when the profile holds keys only the newer release knows', async (t) => {
+  const { w } = await autonomousWorld(t);
+  const profile = readFileSync(join(w.repo.work, '.claude', 'egon.md'), 'utf8');
+  await w.pushToBase({ '.claude/settings.json': pinTo('v0.1.10'), '.claude/egon.md': profile.replace('---\n', '---\nfuture_key: 1\n') }, 'chore: pin egon v0.1.10');
+  const r = await w.run(undefined, { installedRelease: '0.1.5', once: false, installPinned: async () => ['Installed v0.1.10 here.'] });
+  assert.deepEqual(r, { end: 'updated', message: 'egon follows the pin: installed v0.1.10 (it ran v0.1.5)' });
+  assert.deepEqual(w.sessions, []);
+});
+
+test('a profile this release cannot read is still refused where the pin is its own', async (t) => {
+  const { w } = await autonomousWorld(t);
+  const profile = readFileSync(join(w.repo.work, '.claude', 'egon.md'), 'utf8');
+  await w.pushToBase({ '.claude/settings.json': pinTo('v0.1.5'), '.claude/egon.md': profile.replace('---\n', '---\nfuture_key: 1\n') }, 'chore: a key of a later release');
+  await assert.rejects(w.run(undefined, { installedRelease: '0.1.5' }), /future_key is not a known key/);
   assert.deepEqual(w.sessions, []);
 });
 
