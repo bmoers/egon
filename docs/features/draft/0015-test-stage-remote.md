@@ -44,11 +44,10 @@ deployments" and "… for deployment statuses"):
 - `auto_inactive` (default true in the REST API) sets earlier successful deployments of an
   environment to `inactive` when a later one succeeds.
 
-Open, and the first step of this FR, checked live in the sandbox with
-`templates/deploy-test.yml`: which commit the deployment of a workflow on `pull_request`
-carries, the PR's head or GitHub's merge commit; and whether a deployment of Actions gets
-`inactive` when another pull request deploys to the same environment. The results go into
-CLAUDE.md, and the core matches what they say.
+Checked live in the sandbox on 2026-12-11, before the build (CLAUDE.md): the deployment of a
+job on `pull_request` carries the PR's head commit and the head branch as `ref`; a new commit of
+the same pull request sets its earlier deployment `inactive`, another pull request's does not;
+the job needs no permission beyond `contents: read` for it.
 
 The app's permissions are in `core/github/app.ts` (`APP_PERMISSIONS`); `egon doctor` reports
 every permission the token lacks as an error (`core/doctor.ts`, `missingPermissions`). The run
@@ -61,7 +60,6 @@ itself: the requirements carry no `Spec:` line (ADR-011 §2.2).
 
 ## Scope
 
-- The live check of the deployment's commit and of `inactive`, recorded in CLAUDE.md.
 - The profile: `remote` in `test_env`, alone or after `local`; `deploy_environment` (default
   `test`); `deploy_url`; `uat_secrets`; `limits.deploy_minutes` (default 30).
 - The secrets of `uat`: `egon secret uat <NAME>`, `egon host secret uat <NAME>`, only the core
@@ -165,8 +163,8 @@ stores it, and autonomous it checks that the agent cannot read them.
 ### R3: The deployment of the commit
 
 After the push the CI's checks come first; red is a fix round as always. Once they are complete
-the core looks in `deploy_environment` for the newest deployment of the PR's commit, the commit
-as the live check found it, and waits within `limits.deploy_minutes` until its latest status is
+the core looks in `deploy_environment` for the newest deployment of the PR's head commit (live,
+2026-12-11), and waits within `limits.deploy_minutes` until its latest status is
 `success`. It checks that status's `environment_url` against `deploy_url`, waits until the URL
 answers with a status below 500 (`limits.command_minutes`), and runs `uat` with `EGON_ENV_URL`
 set to it and with the secrets of `uat`. After a fix round's push it waits for the deployment of
@@ -317,14 +315,11 @@ says that the accounts are stored twice, in GitHub's secrets and with `egon secr
 
 ## Stop conditions
 
-- The live check shows that GitHub's deployment carries neither the PR's head nor a commit the
-  core can map to it: stop and ask; ADR-004 §2.2 changes first.
-- The live check shows a behaviour of `inactive` that R4 does not cover: stop and name it; ADR-004
-  §2.2 changes first.
+- A deployment in the sandbox behaves other than CLAUDE.md records it (2026-12-11): stop and
+  name it; ADR-004 §2.2 changes first.
 
 ## Owner checklist
 
-- Before the merge: the live check done and recorded in CLAUDE.md.
 - Before the merge: the app's permission Deployments: read added and accepted for the sandbox.
 - Before the merge: a run in the sandbox with a deploy job on the skeleton and a test system,
   green and red once each, and once with a second pull request that deploys in between.

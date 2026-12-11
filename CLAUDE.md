@@ -818,6 +818,26 @@ in `node:22-alpine`, `up` `docker compose -p "$EGON_INSTANCE" up --build` with t
   and no lock; the run state had no fix round, no failed session and no `uatLocal`. A second run
   ran `down`, the cycle again, the review, and merged it (#80).
 
+GitHub's deployments of a job on `pull_request`, checked live in the sandbox on 2026-12-11 for
+FR 0015 (an environment `test` without protection rules, a job with
+`environment: { name: test, url: ${{ steps.deploy.outputs.url }} }`, `permissions: contents:
+read`, the URL `https://pr-<n>.test.example.invalid`; PRs #81 and #82, closed unmerged; read
+through `GET /repos/{owner}/{repo}/deployments?environment=test` and the statuses):
+
+- **The deployment carries the PR's head commit**, not GitHub's merge commit that the run is in
+  the context of; its `ref` is the head branch's name (`ci/deploy-test-probe`), not
+  `refs/pull/N/merge`; `task` is `deploy`. So the core finds it with `sha=<head>`.
+- Its statuses: `in_progress` with an empty `environment_url`, then `success` with the URL; both
+  carry the job's `log_url`. `contents: read` is enough: the deployment needs no permission of
+  the job's token.
+- A deployment of another PR, with another URL, leaves the earlier one `success`. A new commit
+  of the same PR sets the earlier deployment of that PR `inactive` once the new one succeeds.
+  Not checked: whether another PR's deployment with the same URL (one shared test system) sets
+  it `inactive`; ADR-004 §2.2 judges that case by the URL anyway.
+- The job logs (`gh run view --log`) could not be read from the Claude Code session that ran
+  the check (the log storage's URL was out of its reach), so `GITHUB_SHA` was not seen; the
+  docs name the merge commit.
+
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
 - **Headless runs** (`claude -p`) do not load plugins from project settings: use

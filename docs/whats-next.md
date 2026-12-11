@@ -442,9 +442,10 @@ clones of its own and the core fetches from them. People's homes must be closed 
   - FR 0016: Docker for the agent on one VM of egon per Mac without mounts (ADR-010 §2.12),
     pruned every night; first a proof of concept for a rootless daemon per project, with one
     daemon for all as the fallback.
-  - Checked live first, each in its FR: the commit of a deployment on `pull_request` and
-    `inactive` (0015); the VM (0016). Done on 2026-12-11 for 0014: the Bash time limit of a
-    session and Docker under egon's own `DOCKER_CONFIG`, as ADR-004 §2.2 assumed (CLAUDE.md).
+  - Checked live first, each in its FR: the VM (0016). Done on 2026-12-11, as ADR-004 §2.2
+    assumed (CLAUDE.md): for 0014 the Bash time limit of a session and Docker under egon's own
+    `DOCKER_CONFIG`; for 0015 the commit of a deployment on `pull_request` (the PR's head) and
+    `inactive`.
 - Design (ADR-007): `/egon:design`, the design system and an FR's screens as HTML with images
   rendered by `egon render` and held by a manifest (FR 0017), `build` and `review` with them,
   the build's images from `uat` (FR 0018); after the stage `local`.
