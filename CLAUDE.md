@@ -911,6 +911,34 @@ each, Colima beside it untouched:
   not on its LAN address; root reached a project's daemon (`docker system prune -f`), as the
   nightly job would. The VM used about 0.55 of 4 GiB.
 
+The way to each daemon, after a security review of FR 0016's build on 2026-12-11 found the way
+above open: `test/live/docker-proxy-probe.sh` on the Mac mini, as the person's user, beside their
+Colima (the same versions; third run all `ok`):
+
+- **The first way was open.** Lima's user connected to `/run/user/<uid>/docker.sock` itself. A
+  project's container reaches that runtime folder through a bind mount of its own daemon
+  (`docker run -v /run/user/<uid>:/x`), replaced the socket with a link to the other project's
+  socket, and Lima's user, which the ACLs let into both folders, would have followed it.
+- **The way now:** a socket unit of the VM's systemd, `/run/egon/<project>/docker.sock` (root's
+  folder, 0755; the socket 0600, Lima's user's), `Accept=yes`, and per connection
+  `socat -t 3600 STDIO UNIX-CONNECT:/run/user/<uid>/docker.sock` as the project's user. Lima
+  forwards that socket. Through it: `docker run` with output, `docker run -i` with stdin to its
+  end and output after it, five seconds of streamed lines, `exec`, `build` with a 20 MB context,
+  `compose up --wait` with its port on `127.0.0.1` of the Mac.
+- The attack again: the link to the other project's socket, and one to a socket of Lima's user,
+  ended the project's own way with EOF, and nothing of the other came back. A container of the
+  project could not change `/run/egon/<project>/` after a reboot ("Permission denied", the folder
+  `nobody`'s in its namespace); before, its daemon had started ahead of the socket units, so
+  `/run/egon/` was missing from rootlesskit's copy of `/run`, and Docker made an empty folder for
+  the bind mount there, the namespace's own. The VM's socket stayed root's either way.
+- Lima's docker template sets up a rootless daemon for Lima's own user at every boot (provision
+  `mode: user`) and waits for `rootlesskit` (`probes`). `limactl create --set '.provision |=
+  map(select(.mode != "user"))' --set '.probes = []'` leaves both out; after a reboot Lima's
+  user ran no `dockerd`.
+- Lima makes a forward's socket on the Mac at the VM's start, before the socket in the VM exists.
+  `limactl shell` passes stdin on (`sudo bash -s` ran a setup script). 483 of 2899 MiB used with
+  two idle daemons.
+
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
 - **Headless runs** (`claude -p`) do not load plugins from project settings: use

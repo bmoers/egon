@@ -62,7 +62,10 @@ Colima is on the Mac mini already (`/etc/sudoers.d/colima`, CLAUDE.md). We build
 
 **The proof of concept ran on 2026-12-11** (CLAUDE.md) and held: a Lima VM of its own without
 mounts, a rootless daemon per project user, each daemon's own socket forwarded by Lima to the Mac
-with an ACL for Lima's forwarding user, no proxy in between. ADR-010 §2.12 names that way now.
+with an ACL for Lima's forwarding user, no proxy in between. A security review of the first build
+found that way open (a project could link its socket to another's, and Lima's user followed);
+**a second proof of concept the same day** (`test/live/docker-proxy-probe.sh`) held for root's
+socket in `/run/egon/<project>/` and `socat` as the project's user. ADR-010 §2.12 names that way.
 **The probe ran the same day** (`test/live/docker-probe.sh`, CLAUDE.md): a hidden owner of the VM
 and a LaunchDaemon of egon's own keep it running without a login, with Lima 2.0.3; each
 project's socket lies in a folder of its own whose inheritable ACL gives the project's group the
@@ -113,11 +116,12 @@ found, and ADR-010 §2.12 says which way is built: a daemon per project, or one 
 `egon host install` sets up, once per Mac, a hidden owner of the VM, the VM of egon from Lima's
 rootless `docker` template without mounts, and a LaunchDaemon of egon's that keeps it running
 without a login (`limactl start --foreground` as the owner). For every project whose profile has
-`instance` it sets up a Linux user in the VM with a rootless daemon of its own, started
-when the VM boots, whose socket Lima forwards to a folder of the owner's with the project's group
-and an inheritable ACL for that group. Each daemon binds published ports to loopback by default
-and has a cap for the build cache. The project's `DOCKER_HOST` is that socket, in the project's
-folder of egon's layout. The host level goes up by one.
+`instance` it sets up a Linux user in the VM with a rootless daemon of its own, started when the
+VM boots, and a socket of root's in `/run/egon/<project>/` whose connections `socat` passes on as
+that user; Lima forwards that socket to a folder of the owner's with the project's group and an
+inheritable ACL for that group. Lima's own user gets no daemon. Each daemon binds published ports
+to loopback by default and has a cap for the build cache. The project's `DOCKER_HOST` is that
+socket, in the project's folder of egon's layout. The host level goes up by one.
 
 #### R2.1: The VM is there
 
@@ -158,6 +162,13 @@ stays egon's own, so no registry login is reachable, and names the folders of th
 
 - **WHEN** the agent of one project lists images and volumes, and tries the other project's socket
 - **THEN** it sees none of another project, and the other socket refuses it
+
+#### R3.5: A link reaches no other daemon
+
+- **WHEN** a container of one project replaces that project's socket in its runtime folder with
+  a link to another project's socket, or to a socket of Lima's user
+- **THEN** the project's way ends there and reaches nothing of the other, and the socket in
+  `/run/egon/<project>/` stays root's
 
 ### R4: The VM never fills the disk
 

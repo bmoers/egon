@@ -445,12 +445,23 @@ under launchd checked by a probe (`test/live/docker-probe.sh`; both in CLAUDE.md
   (`dockerd-rootless-setuptool.sh install`, `loginctl enable-linger`, so it starts when the VM
   boots), and its agent reaches that daemon's socket and no other. Images, volumes, containers
   and the build cache are the project's own, and a container is root only in the project's own
-  user namespace, not in the VM. Lima forwards each daemon's own socket,
-  `/run/user/<uid>/docker.sock`, to a socket on the Mac (`portForwards`, `guestSocket` and
-  `hostSocket`); its forwarding user reaches it through an ACL that the project user's
-  `docker.service` sets after every start (`x` on the runtime folder, `rw` on the socket). No
-  proxy in between: `systemd-socket-proxyd` lost the output of containers. Colima is not used: it
-  documents no rootless Docker, and it forwards a published port to every interface of the Mac.
+  user namespace, not in the VM. Colima is not used: it documents no rootless Docker, and it
+  forwards a published port to every interface of the Mac.
+- **The way to each daemon goes through a socket of root's and a proxy as the project's user**
+  (Boris, 2026-12-11, after a security review of the first build and a second proof of concept,
+  `test/live/docker-proxy-probe.sh`, CLAUDE.md). Lima forwards `/run/egon/<project>/docker.sock`
+  to a socket on the Mac (`portForwards`, `guestSocket` and `hostSocket`): a socket unit of the
+  VM's systemd, in a folder of root's, that only Lima's user may open. Each connection goes on
+  through `socat` as the project's own user to its daemon's socket, `/run/user/<uid>/docker.sock`.
+  The first way forwarded that socket itself, with an ACL for Lima's user: but the project
+  controls its runtime folder (a container of its own daemon reaches it through a bind mount),
+  so it could replace the socket with a link to another project's, and Lima's user, which the
+  ACLs let into every project's folder, followed it into that project's daemon; a link to a
+  daemon of Lima's own user, which is sudo's in the VM, would have made it root there. Now a
+  link reaches only what the project's user may reach anyway. Lima's docker template sets up
+  such a daemon for its own user at every boot; egon's VM leaves that provision and its probe
+  out. `socat` passes what `systemd-socket-proxyd` lost (the output of containers, stdin to its
+  end and the output after it, a 20 MB build context, `exec`, `compose up --wait`).
 - **The fallback, not needed: one daemon for all** (accepted by Boris, 2026-12-11, should the
   proof of concept have failed; a VM per project stays too much). The agents are then in a group
   that may use its socket, and more remains than the first draft said: through the daemon, one
@@ -469,7 +480,10 @@ under launchd checked by a probe (`test/live/docker-probe.sh`; both in CLAUDE.md
   interface, and Colima forwards such a port to every interface of the Mac (its
   `environment/vm/lima/yaml.go`, read 2026-12-11; Lima alone forwards to `127.0.0.1`). The
   daemon in egon's VM binds published ports to loopback by default (`"ip": "127.0.0.1"` in its
-  `daemon.json`), whatever a Compose file says.
+  `daemon.json`), whatever a Compose file says. On `127.0.0.1` of the Mac every account reaches
+  it, the agents of other projects too, as it reaches an `up` that runs as a plain process: the
+  core and `uat` need it there (ADR-004 §2.2). So a local instance holds test data from the
+  worktree only, and its `uat` gets no secret (review, 2026-12-11).
 - **The VM never fills the disk** (Boris, 2026-12-11). `down` removes an instance after its
   cycle (ADR-004 §2.2). A job every night, in the manner of 2.10, prunes in every daemon what
   costs nothing to make again: stopped containers, images without a tag, and every unused
