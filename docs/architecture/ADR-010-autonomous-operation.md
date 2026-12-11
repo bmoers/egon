@@ -390,6 +390,14 @@ project's shortcut and the job of the tools. The person must hear when a release
   - every `egon host` command but `install`, for the whole Mac, naming the projects behind first.
 - The first `install --yes` after a new level writes the project's LaunchDaemon again, and with
   it stops and starts the daemon, as for any plist that changed.
+- **`install` runs as the pinned release.** It sets the Mac up as the egon it runs: the person's
+  own, which only `egon update` raises, while the daemon follows the pin itself. So `install`
+  refuses when the person's egon is another release than `origin/<base>` pins, and when that pin
+  is older than what the core runs already: a checkout that has not fetched since. The daemon
+  and its notice name `egon update` before `install --yes`. Live on 2026-12-11: a person's
+  v0.20.0, in a checkout whose `origin/main` still pinned v0.20.0, set a daemon on v0.28.0 back
+  to v0.20.0; the core's doctor then kept the daemon from loading anew. A pin lowered on GitHub
+  on purpose the daemon follows itself.
 
 ## 3. Consequences
 

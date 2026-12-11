@@ -190,7 +190,8 @@ After installing, the checkout follows `main` where that is safe, and an open pi
 release is closed as superseded. Where the release brings a newer shortcut `egon`, `egon update`
 puts it in place; each copy carries a number (`# egon-shim 3`), so a project that pins an older
 release never turns it back. When this Mac runs the repository autonomously and the release needs
-`egon host install --yes` once more, `egon update` says so too.
+`egon host install --yes` once more, `egon update` says so too. Run `egon update` before
+`egon host install` on that Mac as well: install runs only as the release the base pins.
 
 From a version without `egon update` (before v0.1.8), raise `ref` through a pull request
 yourself, then in each clone, with the new tag:

@@ -170,10 +170,13 @@ async function world(t: TestContext, mine = MINE) {
   const system: HostSystem = { runner: mac.runner, launchDaemons: join(root, 'LaunchDaemons'), sudoersDir: join(root, 'sudoers.d'), usersDir: users, path: `${bin}:/usr/bin:/bin`, uid: () => uid, rootUid: process.getuid?.() ?? 0 };
   let stdin = Buffer.from('');
   let tty = false;
+  // The person's egon as an installed release, a copy in Claude Code's plugin cache; without,
+  // the working tree of egon runs, as a person who develops it.
+  let release: { configDir: string; pluginRoot: string } | undefined;
   const command = hostCommand({ system, stdin: () => stdin, stdinIsTTY: () => tty });
   const hostIn = async (cwd: string, ...args: string[]) => {
-    const ctx = testCtx({ cwd, env: { ...repo.env, SUDO_USER: 'bo' } });
-    Object.assign(ctx.config, { hostRoot });
+    const ctx = testCtx({ cwd, env: { ...repo.env, SUDO_USER: 'bo', ...(release ? { CLAUDE_CONFIG_DIR: release.configDir } : {}) } });
+    Object.assign(ctx.config, { hostRoot, ...(release ? { pluginRoot: release.pluginRoot } : {}) });
     let turn: ErrorTurn | undefined;
     const code = await command.run(ctx, args).catch(async (e: unknown) => {
       // As the command line would: a refusal by exception is a usage error with its message,
@@ -196,6 +199,14 @@ async function world(t: TestContext, mine = MINE) {
     hostRoot,
     users,
     setUid: (n: number) => (uid = n),
+    /** The person runs egon `version` from the plugin cache. */
+    setRelease: (version: string) => {
+      const configDir = join(repo.root, 'person-claude');
+      const pluginRoot = join(configDir, 'plugins', 'cache', 'egon', 'egon', version);
+      mkdirSync(join(pluginRoot, '.claude-plugin'), { recursive: true });
+      writeFileSync(join(pluginRoot, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'egon', version }));
+      release = { configDir, pluginRoot };
+    },
     setStdin: (text: string, isTty = false) => ((stdin = Buffer.from(text)), (tty = isTty)),
   };
 }
@@ -537,6 +548,13 @@ test('the secrets from stdin, then install again: doctor as the core passes, the
   assert.equal(again.code, EXIT.ok);
   assert.doesNotMatch(again.out, /^made: /m, 'what exists and is right stays');
   assert.match(again.out, /keep: works\.egon\.o-r is loaded/);
+
+  // A daemon install did not stop runs on, and install says so (live, 2026-12-11).
+  w.mac.doctorCode = 1;
+  const runsOn = await w.host('install', '--yes');
+  assert.equal(runsOn.code, EXIT.refused);
+  assert.match(runsOn.out, /egon doctor as _egon_o-r found errors; the daemon runs on as it was, install loads nothing:/);
+  assert.ok(w.mac.loaded.has('system/works.egon.o-r'));
 });
 
 /** A project of o/r installed with its secrets and its daemon loaded. */
@@ -644,6 +662,33 @@ test('install with a new pin updates the core\'s plugin, and says made only once
   assert.notEqual(stale.code, EXIT.ok);
   assert.match(stale.out, /^install stopped: .*after claude plugin update, _egon_o-r runs egon 0\.10\.0, not v0\.11\.0/m);
   assert.doesNotMatch(stale.out, /^made: egon v0\.11\.0/m);
+});
+
+test('install never sets the Mac back: a checkout behind GitHub, or the person\'s egon another release than the pin (live, 2026-12-11)', async (t) => {
+  const w = await world(t);
+  assert.equal((await w.host('install', '--yes')).code, EXIT.ok);
+  // The daemon followed a newer pin itself; this checkout has not fetched since.
+  const installed = join(w.p, 'home', 'core', '.claude', 'plugins', 'installed_plugins.json');
+  const core = (version: string) => writeFileSync(installed, JSON.stringify({ plugins: { 'egon@egon': [{ scope: 'project', projectPath: join(w.p, 'repo'), version }] } }));
+  core('0.28.0');
+  const calls = w.mac.calls.length;
+  const behind = await w.host('install', '--yes');
+  assert.equal(behind.code, EXIT.refused);
+  assert.match(behind.out, /^refused: egon v0\.9\.0 for _egon_o-r \(origin\/main of this checkout pins v0\.9\.0, and _egon_o-r runs v0\.28\.0 already: the checkout is behind GitHub\. egon update fetches it and installs the pinned release here, then install again\)$/m);
+  assert.match(behind.out, /^Nothing was changed\.$/m);
+  const since = w.mac.calls.slice(calls);
+  assert.ok(!since.some((c) => c.command.endsWith('/claude')), 'no plugin command');
+  assert.ok(!since.some((c) => c.command === 'launchctl' && ['bootout', 'bootstrap'].includes(c.args[0] ?? '')), 'the daemon left alone');
+  assert.match(readFileSync(installed, 'utf8'), /"version":"0\.28\.0"/);
+
+  // The person's egon, which only egon update raises, is older than the pin: install would set
+  // up what that release writes, at its level.
+  core('0.9.0');
+  w.setRelease('0.8.0');
+  const older = await w.host('install', '--yes');
+  assert.equal(older.code, EXIT.refused);
+  assert.match(older.out, /^refused: egon v0\.8\.0 \(origin\/main pins v0\.9\.0, and install sets up the Mac as the egon it runs: egon update installs the pinned release here, then install again\)$/m);
+  assert.doesNotMatch(older.out, /^made: /m);
 });
 
 test('list: every project with its users and daemon', async (t) => {

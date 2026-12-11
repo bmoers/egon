@@ -76,7 +76,9 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   `node` than Homebrew's ends once no FR is open, so launchd starts it on the new one. What
   `install` sets up as root has a level (ADR-010 §2.11, Boris, 2026-12-08): a release that changes
   it raises the level, and `egon update`, the daemon and every `egon host` command tell the
-  person to run `egon host install --yes` once; a test keeps the level honest.
+  person to run `egon host install --yes` once; a test keeps the level honest. `install` runs
+  only as the release the base pins, and never sets the core back to an older pin than it runs
+  (2026-12-11: from a checkout behind GitHub, an older egon set a daemon back to v0.20.0).
 - **Watching** (ADR-002 §2.3, v0.1.3): where nothing is left to do, or an FR waits for an
   approval or a merge, `run` waits and looks at GitHub every two minutes instead of ending; it
   ends on a halt, on `Failed` and with Ctrl-C. `watch: false` or `egon run --once` end it. An
