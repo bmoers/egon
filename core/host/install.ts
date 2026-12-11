@@ -13,7 +13,7 @@ import { originRepoName } from '../github/client.ts';
 import { loadLocal, LOCAL_PATH, type LocalSettings } from '../local.ts';
 import { parseProfile, PROFILE_PATH } from '../profile.ts';
 import { readAtRef, type Repo } from '../repo.ts';
-import { installedVersion, readPin, type Pin } from '../steps/update.ts';
+import { claudeConfigDir, compareTags, installedVersion, readPin, runningRelease, type Pin } from '../steps/update.ts';
 import { yourTurn } from '../text.ts';
 import { levelMarker, releaseHostLevel } from './level.ts';
 import { toolsInstallItems } from './tools.ts';
@@ -306,6 +306,14 @@ export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Prom
   const settings = await readAtRef(ctx, repo, `origin/${base}`, SETTINGS);
   const pin: Pin | undefined = settings ? readPin(settings.toString('utf8')) : undefined;
   if (!pin) need(SETTINGS, `origin/${base} pins no release of egon`, 'pin one first (README, Installation)');
+  // install sets up what the release it runs writes, at that release's level (§2.11): the
+  // person's own egon, which only egon update raises, while the daemon follows the pin itself.
+  // An older one would set the Mac back (live, 2026-12-11). From a working tree, a person
+  // develops egon: not judged, as egon run does not judge it either.
+  const running = runningRelease(ctx.config.pluginRoot, claudeConfigDir(ctx));
+  if (pin && running !== undefined && pin.ref !== `v${running}`) {
+    need(`egon v${running}`, `origin/${base} pins ${pin.ref}, and install sets up the Mac as the egon it runs`, 'egon update installs the pinned release here, then install again');
+  }
   return { missing, fixes, repoName, base, mine, ...(pin ? { pin } : {}) };
 }
 
@@ -386,6 +394,15 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
   }
   if (!known && existsSync(p.root)) refuse(p.root, 'it exists, but no user of this repository; pick another project with --name');
   if (items.some((i) => i.state === 'refuse') || !pin || !mine.app || !mine.telegram) return { checkout: repo.main, project: p, items, secrets: [] };
+
+  // The pin comes from this checkout's origin/<base>, which only a fetch moves. Older than what
+  // the core runs already, the checkout is behind GitHub, and install would set the daemon back
+  // (live, 2026-12-11: from v0.28.0 to v0.20.0). A pin lowered on GitHub the daemon follows itself.
+  const coreRuns = existsSync(p.repo) ? installedVersion(join(p.coreHome, '.claude'), p.repo) : undefined;
+  if (coreRuns !== undefined && /^v[0-9]+\.[0-9]+\.[0-9]+$/.test(pin.ref) && compareTags(`v${coreRuns}`, pin.ref) > 0) {
+    refuse(`egon ${pin.ref} for ${p.coreUser}`, `origin/${base} of this checkout pins ${pin.ref}, and ${p.coreUser} runs v${coreRuns} already: the checkout is behind GitHub. egon update fetches it and installs the pinned release here, then install again`);
+    return { checkout: repo.main, project: p, items, secrets: [] };
+  }
 
   // Users and group (§2.2): IDs from 450 to 499, the core's equal to the group's.
   const ids = freeIds(used.ids);
@@ -607,7 +624,9 @@ export async function applyInstall(ctx: Ctx, sys: HostSystem, plan: InstallPlan)
   // The core's doctor, as the core: only a project it passes runs.
   const doctor = await coreDoctor(ctx, sys, p);
   if (doctor.code !== 0) {
-    lines.push(`egon doctor as ${p.coreUser} found errors; the daemon is not loaded:`, ...[doctor.stdout.trim(), doctor.stderr.trim()].filter((l) => l !== ''));
+    // install loads nothing then, and stops only a daemon whose plist it wrote anew.
+    const runsOn = await loaded(sys, p);
+    lines.push(`egon doctor as ${p.coreUser} found errors; ${runsOn ? 'the daemon runs on as it was, install loads nothing' : 'the daemon is not loaded'}:`, ...[doctor.stdout.trim(), doctor.stderr.trim()].filter((l) => l !== ''));
     lines.push(...yourTurn({ where: inCheckout(plan), steps: [{ say: 'Fix what egon doctor found above, then run install again; it loads the daemon once doctor passes:', copy: [installAgain(plan)] }] }));
     return { lines, ok: false };
   }

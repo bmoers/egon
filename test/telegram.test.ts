@@ -322,6 +322,11 @@ test('the tools of the Mac (ADR-010 §2.10): names and versions go out, the line
   // A tools notice without its news says nothing.
   await channel.notify({ event: 'tools', line: 'x', next: 'x' });
   assert.deepEqual(s.bot.messages(), ['egons Werkzeuge auf diesem Mac sind aktualisiert: git 2.56.0 → 2.56.1. Das nächtliche Update von egons Werkzeugen schlug fehl: claude. Details auf test-mac: egon host list.']);
+
+  // A Mac set up below this release's level: the person's own egon comes first, which only
+  // egon update raises, while the daemon follows the pin itself (live, 2026-12-11).
+  await channel.notify({ event: 'tools', line: 'x', next: 'x', tools: { updated: [], failed: [], host: { level: 1, need: 3 } } });
+  assert.equal(s.bot.messages().at(-1), 'egon host install --yes muss auf diesem Mac noch einmal laufen, nach egon update im Checkout des Projekts (eingerichtet auf Stufe 1, dieses egon braucht 3). Details auf test-mac: egon host list.');
 });
 
 test('a network error or a second poller never ends the run: logged without the token, then a growing pause; 409 is said once', async (t) => {

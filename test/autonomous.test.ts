@@ -277,7 +277,7 @@ test('autonomous: a Mac set up below the level this release needs is told once, 
   const told = w.channel.notices.filter((n) => n.event === 'tools');
   assert.equal(told.length, 1, 'once');
   assert.deepEqual(told[0]?.tools, { updated: [], failed: [], host: { level: 1, need: 2 } });
-  const line = "egon host install has to run once more on this Mac: it is set up at level 1, and this egon needs level 2. In your own terminal, in the project's checkout: egon host install --yes; it keeps everything else";
+  const line = "egon host install has to run once more on this Mac: it is set up at level 1, and this egon needs level 2. In your own terminal, in the project's checkout: egon update first, so that install runs as this egon too, then egon host install --yes; it keeps everything else";
   assert.equal(told[0]?.line, line);
   assert.equal(w.ctx.captured.stdout.filter((l) => l === line).length, 2, 'at both starts');
 
