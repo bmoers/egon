@@ -346,7 +346,12 @@ are in CLAUDE.md (2026-12-11, Claude Code 2.1.341, Docker Desktop and Colima).
   that group; the core's `down` reaches containers, not a plain process. Each profile command
   makes the isolated folders anew (ADR-002 §2.5), also while `up` runs: `uat` does so after the
   instance answers, when the build and pulls of `up` are done.
-- **Not yet:** the owner checklist's hand run of the cycle in the sandbox with
-  `docker compose up --build`, which Boris and Claude run together before the merge.
+- **The hand run of the owner checklist**, in the sandbox on 2026-12-11 (egon from this branch's
+  working tree, attended, Docker Desktop, Sonnet): FRs 0009 and 0010 went through with
+  `docker compose up --build` as `up`, each with `down` five times, `uat` green and no
+  container left; for FR 0011 `egon run` got SIGINT while its instance was up, ended with 130
+  after 4 seconds with the container gone and the run state untouched, and a second run
+  finished it. CLAUDE.md has the details. The main flow, cut off by the signal, printed its
+  `Stopping` as an error; `main` now leaves that to `shutdown.ts`.
 
 Outside `touches`: none.

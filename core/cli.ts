@@ -26,6 +26,7 @@ import { watch } from './commands/watch.ts';
 import { weakening } from './commands/weakening.ts';
 import { createContext, type Ctx } from './context.ts';
 import { EgonError, EXIT, type ErrorTurn, type ExitCode } from './errors.ts';
+import { Stopping } from './wrap/proc.ts';
 import { originToken } from './github/identity.ts';
 import { shellWord, wrap, yourTurn, type Turn } from './text.ts';
 
@@ -153,6 +154,9 @@ export async function main(
   try {
     return await command.run(ctx, args);
   } catch (error) {
+    // Stopped by a signal: shutdown.ts says so and ends the process; the work it cut off is no
+    // error of the command.
+    if (error instanceof Stopping) return error.exitCode;
     if (error instanceof EgonError) {
       ctx.out.error(`egon ${name}: ${error.message}`);
       if (error.turn) ctx.out.error(yourTurn(turnOf(error.turn, [name, ...args])).join('\n'));
