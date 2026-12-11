@@ -7,10 +7,10 @@
 // core user, in its repository; a command that writes stops the daemon first, because the daemon
 // holds the run's lock, and starts it again after. `secret` puts a secret from stdin into its
 // file, so its value is never an argument.
-import { existsSync, readFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, fchmodSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Command } from '../cli.ts';
-import { EgonError, EXIT, runIt, step, UsageError } from '../errors.ts';
+import { EgonError, EXIT, runIt, step, UsageError, type ExitCode } from '../errors.ts';
 import { privateKey } from '../github/app.ts';
 import { originRepoName } from '../github/client.ts';
 import { absentPlan } from '../host/absent.ts';
@@ -24,6 +24,7 @@ import { WRITING_COMMANDS } from '../sessions.ts';
 import { installedVersion } from '../steps/update.ts';
 import { readToolsStatus, toolsAttention, toolsLayout } from '../tools.ts';
 import { shellWord, yourTurn } from '../text.ts';
+import { uatNameProblem, uatSecretsDir, uatValueProblem } from '../uat-secrets.ts';
 import type { Ctx } from '../context.ts';
 
 export interface HostDeps {
@@ -337,10 +338,11 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
 
         case 'secret': {
           const name = flag('project');
-          noMore(1);
+          noMore(rest[0] === 'uat' ? 2 : 1);
           asRoot(sys, args);
+          if (rest[0] === 'uat') return hostUatSecret(ctx, sys, deps, name, rest[1]);
           const which = rest[0] as SecretName | undefined;
-          if (!which || !SECRET_NAMES.includes(which)) throw new UsageError(`egon host secret takes one of ${SECRET_NAMES.join(', ')}`);
+          if (!which || !SECRET_NAMES.includes(which)) throw new UsageError(`egon host secret takes one of ${SECRET_NAMES.join(', ')}, or uat <NAME>`);
           if (deps.stdinIsTTY()) {
             throw new UsageError('egon host secret reads the value from stdin, never from the terminal or an argument', {
               steps: [step(`Pipe the value in. ${EGON_HOST} install --yes names the command for each secret that is missing.`)],
@@ -370,3 +372,50 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
   };
 }
 
+/**
+ * A secret of the remote `uat` (ADR-004 §2.2, ADR-010 §2.3): `secrets/uat/<NAME>`, a file of the
+ * core user with mode 0600 in a folder with 0700, which this makes when it is missing. The agent
+ * reads none of them; only the core puts them into the env of the remote `uat`.
+ */
+async function hostUatSecret(ctx: Ctx, sys: HostSystem, deps: HostDeps, projectName: string | undefined, secretName: string | undefined): Promise<ExitCode> {
+  if (secretName === undefined) throw new UsageError('egon host secret uat takes the name of the secret, as uat_secrets lists it: egon host secret uat TEST_PASSWORD');
+  const problem = uatNameProblem(secretName);
+  if (problem) throw new UsageError(`${problem}; nothing stored`);
+  if (deps.stdinIsTTY()) {
+    throw new UsageError('egon host secret reads the value from stdin, never from the terminal or an argument', {
+      steps: [step('Pipe the value in, for example from the Keychain where egon secret uat keeps it, or from a file only you read.')],
+    });
+  }
+  const p = await findProject(ctx, sys, projectName);
+  const value = deps.stdin().toString('utf8').replace(/\r?\n$/, '');
+  const bad = uatValueProblem(value);
+  if (bad) throw new UsageError(`the value ${bad}; nothing stored`);
+  const dir = uatSecretsDir(p.secrets);
+  const owner = `${p.coreUser}:${p.group}`;
+  let made = false;
+  try {
+    mkdirSync(dir, { mode: 0o700 });
+    made = true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  }
+  // root changes the folder through a descriptor opened without following a link: a link the
+  // core user put in its place is refused, never followed (made before or by hand: its rights
+  // become the core's own, as readSecretFile wants them).
+  let fd: number;
+  try {
+    fd = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  } catch {
+    throw new UsageError(`${dir} is not a folder; egon writes a secret only into a folder of its own`);
+  }
+  try {
+    fchmodSync(fd, 0o700);
+  } finally {
+    closeSync(fd);
+  }
+  await sh(sys, 'chown', ['-h', owner, dir]);
+  const path = join(dir, secretName);
+  await writeSafely(sys, path, `${value}\n`, 0o600, owner);
+  ctx.out.print(`${made ? `made ${dir} (0700); ` : ''}stored ${path} (not shown), for ${p.coreUser} only; only the remote uat gets it`);
+  return EXIT.ok;
+}

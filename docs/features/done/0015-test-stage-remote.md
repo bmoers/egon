@@ -44,11 +44,10 @@ deployments" and "… for deployment statuses"):
 - `auto_inactive` (default true in the REST API) sets earlier successful deployments of an
   environment to `inactive` when a later one succeeds.
 
-Open, and the first step of this FR, checked live in the sandbox with
-`templates/deploy-test.yml`: which commit the deployment of a workflow on `pull_request`
-carries, the PR's head or GitHub's merge commit; and whether a deployment of Actions gets
-`inactive` when another pull request deploys to the same environment. The results go into
-CLAUDE.md, and the core matches what they say.
+Checked live in the sandbox on 2026-12-11, before the build (CLAUDE.md): the deployment of a
+job on `pull_request` carries the PR's head commit and the head branch as `ref`; a new commit of
+the same pull request sets its earlier deployment `inactive`, another pull request's does not;
+the job needs no permission beyond `contents: read` for it.
 
 The app's permissions are in `core/github/app.ts` (`APP_PERMISSIONS`); `egon doctor` reports
 every permission the token lacks as an error (`core/doctor.ts`, `missingPermissions`). The run
@@ -61,7 +60,6 @@ itself: the requirements carry no `Spec:` line (ADR-011 §2.2).
 
 ## Scope
 
-- The live check of the deployment's commit and of `inactive`, recorded in CLAUDE.md.
 - The profile: `remote` in `test_env`, alone or after `local`; `deploy_environment` (default
   `test`); `deploy_url`; `uat_secrets`; `limits.deploy_minutes` (default 30).
 - The secrets of `uat`: `egon secret uat <NAME>`, `egon host secret uat <NAME>`, only the core
@@ -165,8 +163,8 @@ stores it, and autonomous it checks that the agent cannot read them.
 ### R3: The deployment of the commit
 
 After the push the CI's checks come first; red is a fix round as always. Once they are complete
-the core looks in `deploy_environment` for the newest deployment of the PR's commit, the commit
-as the live check found it, and waits within `limits.deploy_minutes` until its latest status is
+the core looks in `deploy_environment` for the newest deployment of the PR's head commit (live,
+2026-12-11), and waits within `limits.deploy_minutes` until its latest status is
 `success`. It checks that status's `environment_url` against `deploy_url`, waits until the URL
 answers with a status below 500 (`limits.command_minutes`), and runs `uat` with `EGON_ENV_URL`
 set to it and with the secrets of `uat`. After a fix round's push it waits for the deployment of
@@ -317,14 +315,11 @@ says that the accounts are stored twice, in GitHub's secrets and with `egon secr
 
 ## Stop conditions
 
-- The live check shows that GitHub's deployment carries neither the PR's head nor a commit the
-  core can map to it: stop and ask; ADR-004 §2.2 changes first.
-- The live check shows a behaviour of `inactive` that R4 does not cover: stop and name it; ADR-004
-  §2.2 changes first.
+- A deployment in the sandbox behaves other than CLAUDE.md records it (2026-12-11): stop and
+  name it; ADR-004 §2.2 changes first.
 
 ## Owner checklist
 
-- Before the merge: the live check done and recorded in CLAUDE.md.
 - Before the merge: the app's permission Deployments: read added and accepted for the sandbox.
 - Before the merge: a run in the sandbox with a deploy job on the skeleton and a test system,
   green and red once each, and once with a second pull request that deploys in between.
@@ -352,3 +347,59 @@ says that the accounts are stored twice, in GitHub's secrets and with `egon secr
   host of a shared suffix; base64 inside a longer text, for a Basic auth header.
 - `touches` names `CLAUDE.md`, which `core/fr.ts` reports as agent configuration: kept on purpose
   (Boris, 2026-12-11), since a person builds this FR and records the live check there.
+
+## Implementation notes
+
+Built by hand on request (Boris, 2026-12-11), not by a run of egon; checked with `npm test`, the
+type check, `claude plugin validate .` and `/code-review` (medium). The live check of the
+deployment's commit and of `inactive` ran first (CLAUDE.md, 2026-12-11).
+
+- **The profile** (`core/profile.ts`, `core/deploy-url.ts`): `remote` alone or after `local`,
+  `deploy_environment`, `deploy_url` (an origin; `*` within one label, three fixed labels after a
+  label of `*` alone, two after one with a fixed part; no `:443`), `uat_secrets`,
+  `limits.deploy_minutes`.
+- **The secrets of uat** (`core/uat-secrets.ts`): attended in the Keychain, service
+  `egon-uat-secret`, account `<owner>/<repo>/<NAME>`, the value as base64 since the Keychain
+  wrapper stores plain values only; autonomous `secrets/uat/<NAME>`, read with `readSecretFile`.
+  A value has at least eight characters, no line break and no blank at either end, so both ways
+  give `uat` the same value. `egon host secret uat` gives an existing `secrets/uat/` the core
+  user's owner and 0700 too.
+- **Replaced by name** (`core/redact.ts`): plain, URL-encoded (also with `+`), base64 and its URL
+  form, and the stable middle of the base64 for each of the three offsets. `execProfileCommand`
+  takes a `redact` that is applied before the log is written and the output returned.
+- **The step** (`core/steps/remote-uat.ts`, `core/github/deployments.ts`), step 11b of the run,
+  after green CI: the newest deployment of the head; `success` with a URL goes on, `failure` or
+  `error` is a fix round with the status as a quote, anything else waits within
+  `limits.deploy_minutes`. Then `deploy_url`, the wait for an answer below 500 within
+  `limits.command_minutes`, `uat` with the secrets, the check for a deployment that came
+  between, the comment (the last 200 lines, at most 50,000 characters), and `uatRemote` in the
+  run state. A new deployment of the same commit at the same URL takes nothing.
+- **The gate** wants a green `uatRemote` of the head for a code PR with `remote`.
+- **The app:** `deployments: read` is in `APP_PERMISSIONS`, so the setup's form asks for it;
+  `egon doctor` names it missing only with `remote`.
+- **`/code-review` (medium)** found six problems, each fixed with a test: a comment over
+  GitHub's limit, blanks lost from a file's value, a locked Keychain as an unexpected error, a
+  re-run of the same commit counted as taking the instance, an existing `secrets/uat/` with
+  other rights, and `:443` in `deploy_url`. It also assumed that another pull request's
+  deployment sets ours `inactive`; the live check found it does not (another URL).
+- **The automated security review** of the commit found three more, fixed with tests: a label
+  of `**` or `*-` in `deploy_url` counted as one with a fixed part, so `https://**.example.com`
+  matched `https://www.example.com`; `egon host secret uat` changed the folder's mode with
+  `chmod`, which follows a link (now through a descriptor opened with `O_NOFOLLOW`); and the
+  forms of a value lacked JSON- and HTML-escaped ones, `encodeURI` and lower-case percent codes.
+  Left: between that check and the write, the core user could still swap the folder, the same
+  window `secrets/` has for every secret; Node has no `openat`, and the agent, not the core
+  user, is whom ADR-010 guards against.
+- **Accepted, not changed:** attended, the secrets of uat are in the env of `uat`, a process of
+  the person's own user, which other processes of that user can read (`ps eww`): the known gap of
+  attended operation (ADR-002 §2.5).
+- **R6.2 and R6.3** need no code: a blocking PR goes through `driveBlock`, and a merge by hand
+  through the existing path; neither reads `uatRemote`.
+- **The owner checklist's sandbox run** used Netlify with a token of the owner's existing
+  account, which reaches more than the test system: against ADR-004 §2.2 for this probe only,
+  by Boris's decision (2026-12-11), since a team of its own costs extra. It went through on
+  2026-12-11 (sandbox #84, #85): the deployment of the head found, its URL allowed, `uat` green
+  against it, the comment with `[TEST_PASSWORD]` in place of the value, the merge; CLAUDE.md has
+  the details. The app's Deployments: read was added and accepted before.
+
+Outside `touches`: none.

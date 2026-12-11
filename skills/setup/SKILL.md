@@ -170,10 +170,26 @@ Ask first how egon is to run for this repository on this Mac:
        loses what failed and what the review has seen. `400k` costs less in a long session,
        at that price. `auto` follows Claude Code's own default, which changed without notice
        in 2.1.334.
-     - `test_env`: `none`, or `[local]` when the project can start an instance of its
-       worktree that acceptance tests run against, before the push (ADR-004 §2.2). The stage
-       `remote` comes with FR 0015 and is refused until then. With `local`, propose the
-       commands from the project:
+     - `test_env`: `none`, or a list of the stages in the order `local`, `remote`
+       (ADR-004 §2.2). `local`: an instance of the worktree that acceptance tests run against
+       before the push. `remote`: the test system the project's CI/CD deploys a pull request
+       to, after the push. A project may have one of them or both.
+     - With `remote`:
+       - `deploy_environment`: the GitHub environment the deploy job references (default
+         `test`), and `deploy_url`, required: the origins its test systems may have, `https`
+         only, `*` for characters within one label (`https://pr-*.test.example.com`). egon runs
+         `uat` against no other URL.
+       - Show `${CLAUDE_PLUGIN_ROOT}/templates/deploy-test.yml`, the skeleton of the deploy job,
+         and say what its comments say: the person puts it into the project's workflow and
+         fills in the deploy (egon never writes `.github/`); the token of that environment
+         reaches the test system only, never production; no filter by paths.
+       - `uat_secrets`: names of the accounts `uat` logs in with, of a test system with test
+         data only. They are stored twice: in GitHub's secrets for the deploy and the seed, and
+         by the person with `egon secret uat <NAME>` (autonomous: `egon host secret uat
+         <NAME>`); only the remote `uat` gets them.
+       - The GitHub App needs Deployments: read: on the app's page, Permissions & events,
+         Repository permissions, then accept it in the installation. `egon doctor` checks it.
+     - With `local`, propose the commands from the project:
        - `up`: what starts the instance in the foreground on `$EGON_PORT`, under the name
          `$EGON_INSTANCE`. With a compose file `docker compose -p "$EGON_INSTANCE" up --build`,
          its entry point mapped to loopback, `127.0.0.1:${EGON_PORT}:<port>`: Docker publishes

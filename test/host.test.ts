@@ -4,7 +4,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { main } from '../core/cli.ts';
 import { hostCommand } from '../core/commands/host.ts';
@@ -528,6 +528,35 @@ test('the secrets from stdin, then install again: doctor as the core passes, the
   assert.equal(readFileSync(outside, 'utf8'), 'root\'s file\n');
   assert.ok(lstatSync(token).isFile());
   assert.equal(readFileSync(token, 'utf8'), 'sk-ant-oat01-again\n');
+
+  // FR 0015 R2.4, R2.5: a secret of uat, in secrets/uat/ of its own; a name that is no name never.
+  // A link in place of the folder is refused, never followed (security review).
+  const elsewhere = join(w.p, '..', 'elsewhere');
+  mkdirSync(elsewhere, { mode: 0o755 });
+  symlinkSync(elsewhere, join(w.p, 'secrets', 'uat'));
+  w.setStdin('a test password');
+  assert.match((await w.host('secret', 'uat', 'TEST_PASSWORD')).err, /is not a folder; egon writes a secret only into a folder of its own/);
+  assert.equal(statSync(elsewhere).mode & 0o777, 0o755, 'the link\'s target is untouched');
+  assert.deepEqual(readdirSync(elsewhere), []);
+  rmSync(join(w.p, 'secrets', 'uat'));
+  // A folder made before with other rights gets the core's own (review).
+  mkdirSync(join(w.p, 'secrets', 'uat'), { mode: 0o750 });
+  chmodSync(join(w.p, 'secrets', 'uat'), 0o750);
+  w.setStdin('a test password');
+  assert.match((await w.host('secret', 'uat', '../claude-token')).err, /no name of a secret of uat/);
+  assert.deepEqual(readdirSync(join(w.p, 'secrets', 'uat')), [], 'no file written');
+  w.setStdin('short');
+  assert.match((await w.host('secret', 'uat', 'TEST_PASSWORD')).err, /fewer than 8 characters/);
+  w.setStdin('a test password\n');
+  const uat = await w.host('secret', 'uat', 'TEST_PASSWORD');
+  assert.equal(uat.code, EXIT.ok, uat.err);
+  assert.doesNotMatch(uat.out, /a test password/);
+  const uatFile = join(w.p, 'secrets', 'uat', 'TEST_PASSWORD');
+  assert.equal(readFileSync(uatFile, 'utf8'), 'a test password\n');
+  assert.equal(statSync(uatFile).mode & 0o777, 0o600);
+  assert.equal(statSync(join(w.p, 'secrets', 'uat')).mode & 0o777, 0o700);
+  assert.ok(w.mac.ran('chown').some((c) => c.args.join(' ') === `-h _egon_o-r:_egon_o-r ${join(w.p, 'secrets', 'uat')}`), 'the folder made before is the core user\'s now');
+  assert.ok(w.mac.ran('chown').some((c) => c.args.join(' ') === `-h _egon_o-r:_egon_o-r ${uatFile}`));
 
   w.mac.doctorCode = 1;
   const failed = await w.host('install', '--yes');

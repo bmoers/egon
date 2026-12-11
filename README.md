@@ -269,6 +269,14 @@ cycle with `egon exec uat`. With Docker, `up` is typically
 Docker context, without a registry login. `/egon:setup` proposes the commands
 ([ADR-004](docs/architecture/ADR-004-autonomous-testing-and-review.md)).
 
+With `remote` in `test_env`, egon also tests on the test system your CI/CD deploys the pull
+request to. Your deploy job references a GitHub environment with the URL
+(`templates/deploy-test.yml` is the skeleton); egon waits for the deployment of the PR's head,
+runs `uat` against it only when its URL matches `deploy_url`, and posts the result on the pull
+request. The accounts `uat` logs in with (`uat_secrets`, stored with `egon secret uat <NAME>`)
+go to that `uat` alone, and every value is replaced by its name in what egon keeps. egon merges
+only after a green `uat`; you can always merge by hand.
+
 ### Run
 
 In a terminal of your own, at the root of the repository, not inside Claude Code:

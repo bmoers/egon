@@ -1,4 +1,4 @@
-// egon secret claude-token | telegram-token
+// egon secret claude-token | telegram-token | uat <NAME>
 //
 // The person's way to put a token into the Keychain (Boris, 2026-12-05). It asks once and hidden,
 // says what it got (how many characters, never the value), checks the token before it stores it
@@ -7,17 +7,20 @@
 // itself; it ends with what is left, such as /start in Telegram, alone or in a group. A person
 // runs it in their own terminal; the setup skill only names it, and no model sees the token.
 // `security add-generic-password -w`, which it replaces, asks twice, shows nothing and says
-// nothing when it worked.
+// nothing when it worked. `uat <NAME>` stores a secret of the remote `uat` (ADR-004 §2.2) the same
+// way, as base64, under the repository's name.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';
-import { EXIT, Refused, runIt, step, UsageError } from '../errors.ts';
+import type { Ctx } from '../context.ts';
+import { EXIT, Refused, runIt, step, UsageError, type ExitCode } from '../errors.ts';
 import { originRepoName } from '../github/client.ts';
 import { CLAUDE_TOKEN_SERVICE, loadLocal, LOCAL_PATH, parseLocal, TELEGRAM_TOKEN_SERVICE, withTopLevel, type LocalSettings } from '../local.ts';
 import { locateRepo, type Repo } from '../repo.ts';
 import { BotApi, setupSteps, telegramAccount } from '../telegram.ts';
 import { shellWord, yourTurn, type TurnStep } from '../text.ts';
+import { toKeychain, UAT_SECRET_SERVICE, uatAccount, uatNameProblem, uatValueProblem } from '../uat-secrets.ts';
 import { Keychain } from '../wrap/keychain.ts';
 
 const NAMES = ['claude-token', 'telegram-token'] as const;
@@ -80,14 +83,16 @@ const PROMPTS: Record<Name, string> = {
 export function secretCommand(deps: SecretDeps = { keychainOf: (env) => new Keychain(env), readValue: readHidden }): Command {
   return {
     name: 'secret',
-    usage: 'secret claude-token | secret telegram-token',
-    summary: 'store the Claude token or this repository\'s Telegram bot token in the Keychain: asked once and hidden, checked, never shown',
+    usage: 'secret claude-token | secret telegram-token | secret uat <NAME>',
+    summary: 'store the Claude token, this repository\'s Telegram bot token or a secret of uat in the Keychain: asked once and hidden, checked, never shown',
     writes: true,
     async run(ctx, args) {
-      const { positionals } = parse('secret', args, {}, { min: 1, max: 1 });
+      const { positionals } = parse('secret', args, {}, { min: 1, max: 2 });
+      if (positionals[0] === 'uat') return storeUat(ctx, deps, positionals[1]);
+      if (positionals.length > 1) throw new UsageError('egon secret takes one name; only uat takes the name of its secret too');
       // The settings write claude_token with an underscore: take that spelling too (second Mac, 2026-12-05).
       const name = (positionals[0] ?? '').replace(/_/g, '-') as Name;
-      if (!NAMES.includes(name)) throw new UsageError('egon secret takes claude-token or telegram-token', runIt("The GitHub App's key goes in with:", 'egon app-key import <file>'));
+      if (!NAMES.includes(name)) throw new UsageError('egon secret takes claude-token, telegram-token or uat <NAME>', runIt("The GitHub App's key goes in with:", 'egon app-key import <file>'));
       const repo = await locateRepo(ctx);
       const local = loadLocal(repo).settings;
       // A machine that keeps the token as a file (ADR-010 §2.3) reads it there: one in the Keychain would be a second copy nobody reads.
@@ -205,6 +210,37 @@ function noteClaudeToken(repo: Pick<Repo, 'main'>, local: LocalSettings, today: 
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, after);
   return 'noted';
+}
+
+/**
+ * A secret of the remote `uat` (ADR-004 §2.2): an account of a test system, stored as base64 under
+ * the repository's name. Autonomous, it is a file of the core user instead (egon host secret).
+ */
+async function storeUat(ctx: Ctx, deps: SecretDeps, name: string | undefined): Promise<ExitCode> {
+  if (name === undefined) throw new UsageError('egon secret uat takes the name of the secret, as uat_secrets lists it: egon secret uat TEST_PASSWORD');
+  const problem = uatNameProblem(name);
+  if (problem) throw new UsageError(`${problem}; nothing stored`);
+  const repo = await locateRepo(ctx);
+  if (loadLocal(repo).settings.operation === 'autonomous') {
+    throw new UsageError('this repository runs autonomously: its secrets of uat are files of the core user, not Keychain items', {
+      steps: [step('Pipe the value in, as the person who set the project up:', `egon host secret uat ${name}`)],
+    });
+  }
+  const keychain = deps.keychainOf(ctx.config.env);
+  if ((await keychain.state()) === 'locked') {
+    throw new Refused('the login keychain is locked, and this terminal cannot ask to unlock it (as over SSH); nothing asked, nothing stored', {
+      where: 'In this terminal:',
+      steps: [step('Unlock it; it asks for your login password:', 'security unlock-keychain'), step('Then store the secret:', `egon secret uat ${name}`)],
+    });
+  }
+  const value = (await deps.readValue(`Type or paste the value of ${name} and press Enter (nothing shows): `)).replace(/\r?\n$/, '');
+  const bad = uatValueProblem(value);
+  if (bad) throw new UsageError(`the value ${bad}; nothing stored`, { again: true, steps: [] });
+  ctx.out.print(`Got ${[...value].length} characters (not shown).`);
+  const account = uatAccount(await originRepoName(ctx, repo), name);
+  await store(keychain, UAT_SECRET_SERVICE, account, toKeychain(value));
+  ctx.out.print(`Stored the secret ${name} of uat in the Keychain (${UAT_SECRET_SERVICE}, account ${account}). Only the remote uat gets it; use an account of a test system with test data only.`);
+  return EXIT.ok;
 }
 
 /** Stores the value and reads it back: what is in the Keychain is what was given. */

@@ -30,6 +30,7 @@ test('an empty profile gets the defaults of ADR-003', () => {
     sessionMinutes: 120,
     commandMinutes: 30,
     ciMinutes: 60,
+    deployMinutes: 30,
     postMergeMinutes: 30,
     answerHours: 24,
   });
@@ -87,13 +88,50 @@ test('every problem is named at once', () => {
   );
 });
 
-test('what is not built yet is refused, and says where it comes', () => {
+test('what is not built yet is refused', () => {
   fails('paths:\n  builds: docs/builds', /paths\.builds must be off/);
-  fails('test_env: [remote]\ncommands:\n  uat: npm run uat', /test_env remote comes with the test stage remote \(FR 0015\)/);
-  fails('deploy_url: ["https://test.example.com"]', /deploy_url comes with the test stage remote \(FR 0015\)/);
-  fails('uat_secrets: [TEST_PASSWORD]', /uat_secrets comes with the test stage remote/);
-  fails('deploy_environment: test', /deploy_environment comes with the test stage remote/);
-  fails('limits:\n  deploy_minutes: 30', /limits\.deploy_minutes comes with the test stage remote/);
+});
+
+// FR 0015 R1.1
+test('the stage remote alone: uat and deploy_url; the environment test by default', () => {
+  const p = parseProfile(profileText('test_env: [remote]\ndeploy_url: ["https://test.example.com"]\ncommands:\n  uat: npx playwright test'));
+  assert.deepEqual(p.testEnv, ['remote']);
+  assert.equal(p.deployEnvironment, 'test');
+  assert.deepEqual(p.deployUrl, ['https://test.example.com']);
+  assert.deepEqual(p.uatSecrets, []);
+  assert.equal(p.limits.deployMinutes, 30);
+  const both = parseProfile(profileText('test_env: [local, remote]\ndeploy_url: ["https://pr-*.example.com"]\ndeploy_environment: staging\nuat_secrets: [TEST_PASSWORD]\nlimits:\n  deploy_minutes: 20\ncommands:\n  up: npm start\n  uat: npm run uat'));
+  assert.deepEqual(both.testEnv, ['local', 'remote']);
+  assert.equal(both.deployEnvironment, 'staging');
+  assert.deepEqual(both.uatSecrets, ['TEST_PASSWORD']);
+  assert.equal(both.limits.deployMinutes, 20);
+});
+
+// FR 0015 R1.2
+test('the stage remote needs deploy_url and uat', () => {
+  fails('test_env: [remote]\ncommands:\n  uat: npm run uat', /deploy_url is needed with the test stage remote/);
+  fails('test_env: [remote]\ndeploy_url: ["https://test.example.com"]', /commands\.uat is needed with the test stage remote/);
+});
+
+// FR 0015 R1.3
+test('deploy_url takes origins only, with a wildcard that cannot reach a shared suffix', () => {
+  const remote = (url: string) => `test_env: [remote]\ncommands:\n  uat: npm run uat\ndeploy_url: ["${url}"]`;
+  fails(remote('http://test.example.com'), /'http:\/\/test\.example\.com' must start with https:\/\//);
+  fails(remote('https://test.example.com/app'), /must be an origin: https:\/\/host, without a path/);
+  fails(remote('https://*.example.com'), /needs 3 fixed labels after a label of \* alone/);
+  fails(remote('https://pr-*.com'), /needs 2 fixed labels after a label with \*/);
+  fails('deploy_url: ["https://test.example.com"]', /deploy_url needs remote in test_env/);
+});
+
+// FR 0015 R1.5
+test('uat_secrets: names of variables, none the core keeps, only with remote', () => {
+  const remote = (names: string) => `test_env: [remote]\ncommands:\n  uat: npm run uat\ndeploy_url: ["https://test.example.com"]\nuat_secrets: [${names}]`;
+  fails(remote('GH_TOKEN'), /uat_secrets GH_TOKEN would bring a GitHub or SSH credential back/);
+  fails(remote('PATH'), /uat_secrets PATH is set by the core/);
+  fails(remote('EGON_ENV_URL'), /uat_secrets EGON_ENV_URL is set by the core/);
+  fails(remote('DOCKER_HOST'), /uat_secrets DOCKER_HOST would bring a registry credential back/);
+  fails(remote('test-password'), /'test-password' is not a name of capital letters, digits and _/);
+  fails('uat_secrets: [TEST_PASSWORD]', /uat_secrets needs remote in test_env/);
 });
 
 // FR 0014 R1.1

@@ -1,5 +1,6 @@
 // The project profile `.claude/egon.md` (ADR-003 §2.2). The core reads it from
 // origin/<base>, never from an FR branch or the working tree (see repo.ts).
+import { deployUrlProblem } from './deploy-url.ts';
 import { BASE_VARS, reservedName } from './env.ts';
 import { UsageError } from './errors.ts';
 import { splitFrontmatter } from './frontmatter.ts';
@@ -42,12 +43,6 @@ export function hasStage(profile: Pick<Profile, 'testEnv'>, stage: TestStage): b
   return profile.testEnv.includes(stage);
 }
 
-/**
- * Keys of the stage `remote`, which FR 0015 builds: known, so a profile that names them is told
- * why, and refused until then. Not in KEY_TREE, so the template need not name them yet.
- */
-const REMOTE_KEYS = { top: ['deploy_environment', 'deploy_url', 'uat_secrets'], limits: ['deploy_minutes'] } as const;
-const REMOTE_LATER = 'comes with the test stage remote (FR 0015), which is not built yet';
 
 /** The keys of the profile as a tree; a leaf is null. The parser and PROFILE_KEYS read it. */
 type KeyTree = { readonly [key: string]: KeyTree | null };
@@ -57,6 +52,9 @@ const KEY_TREE: KeyTree = {
   paths: leaves(['features', 'specs', 'builds', 'reviews']),
   areas: null,
   test_env: null,
+  deploy_environment: null,
+  deploy_url: null,
+  uat_secrets: null,
   commands: leaves(COMMAND_NAMES),
   lockfiles: null,
   weakening_patterns: null,
@@ -71,7 +69,7 @@ const KEY_TREE: KeyTree = {
     build_allowed_by_agent: leaves(['model', 'effort']),
     compact_window: null,
   },
-  limits: leaves(['fix_rounds', 'session_minutes', 'command_minutes', 'ci_minutes', 'post_merge_minutes', 'answer_hours']),
+  limits: leaves(['fix_rounds', 'session_minutes', 'command_minutes', 'ci_minutes', 'deploy_minutes', 'post_merge_minutes', 'answer_hours']),
   review: leaves(['code_review', 'low_max', 'medium_max']),
 };
 
@@ -122,6 +120,8 @@ export interface Limits {
   readonly sessionMinutes: number;
   readonly commandMinutes: number;
   readonly ciMinutes: number;
+  /** With remote: from the CI's checks to a successful deployment (ADR-004 §2.2). */
+  readonly deployMinutes: number;
   readonly postMergeMinutes: number;
   readonly answerHours: number;
 }
@@ -134,6 +134,12 @@ export interface Profile {
   readonly areas: readonly string[];
   /** The test stages (ADR-004 §2.2); empty for `none`. */
   readonly testEnv: readonly TestStage[];
+  /** With remote: the GitHub environment the CI/CD deploys to (ADR-004 §2.2). */
+  readonly deployEnvironment: string;
+  /** With remote: the origins a test system may have (deploy-url.ts). */
+  readonly deployUrl: readonly string[];
+  /** With remote: names of the secrets only the remote `uat` gets (ADR-004 §2.2). */
+  readonly uatSecrets: readonly string[];
   readonly commands: Readonly<Record<CommandName, string>>;
   readonly lockfiles: readonly string[];
   readonly weakeningPatterns: readonly string[];
@@ -200,9 +206,13 @@ const DEFAULT_LIMITS: Limits = {
   sessionMinutes: 120,
   commandMinutes: 30,
   ciMinutes: 60,
+  deployMinutes: 30,
   postMergeMinutes: 30,
   answerHours: 24,
 };
+
+/** The name of a secret of `uat`: an environment variable (ADR-004 §2.2). */
+export const UAT_SECRET_NAME = /^[A-Z_][A-Z0-9_]*$/;
 
 /** Model names go to `claude --model` as one argument; never something that reads as a flag. */
 export const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._[\]-]*$/;
@@ -291,7 +301,6 @@ function parseTestEnv(f: Fields, value: YamlValue | undefined): TestStage[] {
     else stages.push(item as TestStage);
   }
   if (stages.join() === 'remote,local') f.problem('test_env', 'must name the stages in the order local, remote');
-  if (stages.includes('remote')) f.problem('test_env', `remote ${REMOTE_LATER}`);
   return stages;
 }
 
@@ -299,8 +308,7 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
   const { frontmatter, body } = splitFrontmatter(text, source);
   const raw = parseYaml(frontmatter, source);
   const f = new Fields(source);
-  const top = f.map(raw, '', [...keysUnder(''), ...REMOTE_KEYS.top]);
-  for (const key of REMOTE_KEYS.top) if (top[key] !== undefined) f.problem(key, REMOTE_LATER);
+  const top = f.map(raw, '', keysUnder(''));
 
   const base = f.string(top['base'], 'base', 'main');
   if (!BRANCH_NAME.test(base)) f.problem('base', 'is not a valid branch name');
@@ -352,6 +360,34 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
     }
   }
   if (testEnv.length === 0 && commands.uat !== '') f.problem('commands.uat', 'needs local or remote in test_env (ADR-004 §2.2)');
+
+  // The stage remote (ADR-004 §2.2): where the CI/CD deploys, where a test system may be, and the
+  // secrets only its `uat` gets.
+  const remote = testEnv.includes('remote');
+  const deployEnvironment = f.string(top['deploy_environment'], 'deploy_environment', 'test');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(deployEnvironment)) f.problem('deploy_environment', 'must be the name of a GitHub environment: letters, digits, ., _ and -');
+  const deployUrl = f.stringList(top['deploy_url'], 'deploy_url');
+  for (const entry of deployUrl) {
+    const problem = deployUrlProblem(entry);
+    if (problem) f.problem('deploy_url', `'${entry}' ${problem}`);
+  }
+  const uatSecrets = f.stringList(top['uat_secrets'], 'uat_secrets');
+  uatSecrets.forEach((name, index) => {
+    if (!UAT_SECRET_NAME.test(name)) f.problem('uat_secrets', `'${name}' is not a name of capital letters, digits and _`);
+    else if (uatSecrets.indexOf(name) !== index) f.problem('uat_secrets', `${name} is named twice`);
+    else {
+      // A name the env was built to keep out, or one of the core's own values (ADR-003 §2.2).
+      const reserved = (BASE_VARS as readonly string[]).includes(name) || name.startsWith('LC_') ? 'is set by the core' : reservedName(name);
+      if (reserved) f.problem('uat_secrets', `${name} ${reserved}`);
+    }
+  });
+  if (remote) {
+    if (commands.uat === '') f.problem('commands.uat', 'is needed with the test stage remote (ADR-004 §2.2)');
+    if (deployUrl.length === 0) f.problem('deploy_url', 'is needed with the test stage remote: where a test system may be (ADR-004 §2.2)');
+  } else {
+    if (deployUrl.length > 0) f.problem('deploy_url', 'needs remote in test_env (ADR-004 §2.2)');
+    if (uatSecrets.length > 0) f.problem('uat_secrets', 'needs remote in test_env: only the remote uat gets them (ADR-004 §2.2)');
+  }
 
   const lockfiles = f.stringList(top['lockfiles'], 'lockfiles');
   for (const entry of lockfiles) {
@@ -416,13 +452,13 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
     return DEFAULT_COMPACT_WINDOW;
   })(rawSessions['compact_window']);
 
-  const rawLimits = f.map(top['limits'], 'limits', [...keysUnder('limits'), ...REMOTE_KEYS.limits]);
-  for (const key of REMOTE_KEYS.limits) if (rawLimits[key] !== undefined) f.problem(`limits.${key}`, REMOTE_LATER);
+  const rawLimits = f.map(top['limits'], 'limits', keysUnder('limits'));
   const limits: Limits = {
     fixRounds: f.positiveInt(rawLimits['fix_rounds'], 'limits.fix_rounds', DEFAULT_LIMITS.fixRounds),
     sessionMinutes: f.positiveInt(rawLimits['session_minutes'], 'limits.session_minutes', DEFAULT_LIMITS.sessionMinutes),
     commandMinutes: f.positiveInt(rawLimits['command_minutes'], 'limits.command_minutes', DEFAULT_LIMITS.commandMinutes),
     ciMinutes: f.positiveInt(rawLimits['ci_minutes'], 'limits.ci_minutes', DEFAULT_LIMITS.ciMinutes),
+    deployMinutes: f.positiveInt(rawLimits['deploy_minutes'], 'limits.deploy_minutes', DEFAULT_LIMITS.deployMinutes),
     postMergeMinutes: f.positiveInt(rawLimits['post_merge_minutes'], 'limits.post_merge_minutes', DEFAULT_LIMITS.postMergeMinutes),
     answerHours: f.positiveInt(rawLimits['answer_hours'], 'limits.answer_hours', DEFAULT_LIMITS.answerHours),
   };
@@ -440,6 +476,9 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
     paths: { features, specs, builds: 'off', reviews: 'off' },
     areas,
     testEnv,
+    deployEnvironment,
+    deployUrl,
+    uatSecrets,
     commands,
     lockfiles,
     weakeningPatterns,

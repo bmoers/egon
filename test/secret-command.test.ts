@@ -140,7 +140,7 @@ test('secret: what is no token is refused before anything is stored', async (t) 
   assert.deepEqual(w.kc.calls.map((c) => c.args[0]), ['show-keychain-info', 'show-keychain-info', 'show-keychain-info'], 'nothing stored');
   await assert.rejects(
     w.run(['app-key'], CLAUDE),
-    (e: unknown) => e instanceof UsageError && e.message === 'egon secret takes claude-token or telegram-token' && e.turn?.steps[0]?.copy?.[0] === 'egon app-key import <file>',
+    (e: unknown) => e instanceof UsageError && e.message === 'egon secret takes claude-token, telegram-token or uat <NAME>' && e.turn?.steps[0]?.copy?.[0] === 'egon app-key import <file>',
   );
 });
 
@@ -306,4 +306,38 @@ test('Keychain.describe: the account and the day an item was stored, never its v
   assert.equal(await new Keychain({}, fakeRunner(async () => result('', 44)).runner).describe('egon-github-app-key'), undefined);
   assert.equal(await new Keychain({}, fakeRunner(async () => result('something else\n')).runner).describe('egon-github-app-key'), undefined);
   await assert.rejects(new Keychain({}, fakeRunner(async () => result('', 51, 'odd')).runner).describe('x'), /cannot be looked up \(exit 51\): odd/);
+});
+
+// FR 0015 R2: a secret of the remote uat, in the Keychain as base64 under the repository's name.
+test('secret uat: stored as base64 under the repository and the name, never shown; any character', async (t) => {
+  const w = await world(t);
+  const value = 'p@ss wörd!#$%&';
+  assert.equal(await w.run(['uat', 'TEST_PASSWORD'], `${value}\n`), EXIT.ok);
+  assert.deepEqual(w.asked, ['prompt Type or paste the value of TEST_PASSWORD and press Enter (nothing shows): ']);
+  assert.equal(w.kc.items.get('egon-uat-secret o/r/TEST_PASSWORD'), Buffer.from(value).toString('base64'));
+  assert.ok(w.kc.calls.every((c) => !c.args.join(' ').includes('wörd')), 'never an argument');
+  assert.doesNotMatch(w.out(), /wörd/);
+  assert.match(w.out(), /Stored the secret TEST_PASSWORD of uat in the Keychain \(egon-uat-secret, account o\/r\/TEST_PASSWORD\)/);
+});
+
+// FR 0015 R2.3
+test('secret uat: a value of fewer than eight characters is refused, and nothing is stored', async (t) => {
+  const w = await world(t);
+  await assert.rejects(w.run(['uat', 'TEST_PASSWORD'], 'short\n'), (e: unknown) => e instanceof UsageError && /fewer than 8 characters/.test(e.message));
+  // A file of an autonomous project is read without blanks at its end: the same value both ways.
+  await assert.rejects(w.run(['uat', 'TEST_PASSWORD'], 'long password \n'), (e: unknown) => e instanceof UsageError && /starts or ends with a blank/.test(e.message));
+  assert.equal(w.kc.items.size, 0);
+});
+
+// FR 0015 R2.4, for egon secret
+test('secret uat: a name that is no name is refused before anything is asked', async (t) => {
+  const w = await world(t);
+  await assert.rejects(w.run(['uat', '../claude-token'], 'long enough\n'), (e: unknown) => e instanceof UsageError && /no name of a secret of uat/.test(e.message));
+  await assert.rejects(w.run(['uat'], 'long enough\n'), (e: unknown) => e instanceof UsageError && /takes the name of the secret/.test(e.message));
+  assert.deepEqual(w.asked, []);
+});
+
+test('secret uat: autonomous, the secrets are files of the core user, not Keychain items', async (t) => {
+  const w = await world(t, '---\noperation: autonomous\n---\n');
+  await assert.rejects(w.run(['uat', 'TEST_PASSWORD'], 'long enough\n'), (e: unknown) => e instanceof UsageError && /egon host secret uat TEST_PASSWORD/.test(JSON.stringify(e)));
 });

@@ -197,11 +197,11 @@ again the same day after an independent review of the draft; what it changed say
 - Then it runs `uat` with `EGON_ENV_URL` set to the URL. One test system for every pull request
   or one instance per pull request: the URL is in the deployment, and the core needs to know
   neither.
-- Open, checked live before it is built: which commit the deployment of a workflow on
-  `pull_request` carries, the PR's head or GitHub's merge commit (the docs say only that
-  `GITHUB_SHA` is the merge commit); and whether GitHub sets an earlier deployment of the
-  environment to `inactive` once a later one succeeds, as `auto_inactive` of the REST API does
-  by default (GitHub Docs, "REST API endpoints for deployment statuses").
+- Checked live in the sandbox on 2026-12-11 (CLAUDE.md): the deployment of a job on
+  `pull_request` carries the PR's head commit, not GitHub's merge commit (the docs say only that
+  `GITHUB_SHA` is the merge commit), so the core looks for it by the head. A new commit of the
+  same pull request sets its earlier deployment `inactive`; another pull request's, with
+  another URL, does not.
 - **A deployment that came between** (changed after the review). Other pull requests deploy to
   the test system too, a person's or Dependabot's (Boris, 2026-12-11). After `uat` the core
   reads the environment's deployments again. A newer one of another commit with the same
@@ -457,7 +457,7 @@ The result goes to the PR as a comment and, when switched on, to `<reviews>/<id>
   test system only, a seed of its own with the accounts of `uat_secrets`, and egon's GitHub App
   reads deployments (ADR-006 §2.3).
 - Local tests with Docker run autonomously only on the agent's own Docker (ADR-010 §2.12).
-- Open until checked live: the commit of a deployment on `pull_request` and `inactive` (§2.2,
-  FR 0015). Checked on 2026-12-11: the Bash time limit of a session and Docker's endpoint and
-  plugins under egon's own `DOCKER_CONFIG` (§2.2, FR 0014, CLAUDE.md).
+- Checked live on 2026-12-11 (§2.2, CLAUDE.md): the commit of a deployment on `pull_request`
+  and `inactive` (FR 0015); the Bash time limit of a session and Docker's endpoint and plugins
+  under egon's own `DOCKER_CONFIG` (FR 0014).
 - Open: an instance whose worktree is gone (§2.2).

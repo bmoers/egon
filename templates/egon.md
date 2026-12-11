@@ -9,7 +9,10 @@ paths:
   builds: off
   reviews: off
 areas: []                      # monorepo: e.g. [web, api, shared]; FRs in <features>/<status>/<area>/
-test_env: none                 # none, or [local]: an instance of the worktree before the push
+test_env: none                 # none, or a list of local and remote, in this order (ADR-004)
+deploy_environment: test       # remote: the GitHub environment the CI/CD deploys to
+deploy_url: []                 # remote, required: origins of a test system, https://pr-*.x.com
+uat_secrets: []                # remote: names of secrets only the remote uat gets
 commands:                      # run through `egon exec`, never from an FR (ADR-004)
   setup: ""                    # tools and dependencies in the worktree
   verify: ""                   # all deterministic gates; required before the first FR
@@ -46,6 +49,7 @@ limits:
   session_minutes: 120
   command_minutes: 30
   ci_minutes: 60
+  deploy_minutes: 30           # remote: from the CI's checks to a successful deployment
   post_merge_minutes: 30
   answer_hours: 24
 ---

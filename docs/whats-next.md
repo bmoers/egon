@@ -202,8 +202,8 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
 - **macOS only:** the Keychain and the notifications are macOS; no Linux, no Docker image.
 - **Autonomous only in the sandbox:** the sandbox ran under launchd on two Macs; no real
   project has run autonomously yet.
-- `test_env` has the stage `local` (FR 0014); `remote` is refused until FR 0015, and an
-  autonomous project's `up` runs without Docker until FR 0016 (ADR-004 §2.2, ADR-010 §2.12).
+- `test_env` has the stages `local` (FR 0014) and `remote` (FR 0015); an autonomous project's
+  `up` runs without Docker until FR 0016 (ADR-004 §2.2, ADR-010 §2.12).
   The paths `builds` and `reviews` are `off` only.
 - `merge: auto-unprotected` and `auto-unprotected-codeowners` (ADR-006 §2.1, 2026-12-11): decided,
   drafted as FR 0019, not built; the core refuses them until it is merged.
@@ -435,16 +435,17 @@ clones of its own and the core fetches from them. People's homes must be closed 
   - FR 0014, `local`, built: an instance of the worktree before the push, `up` kept running by
     the core on `EGON_PORT` under the name `EGON_INSTANCE`, `uat` against it, `down` always and
     wherever an instance may be left, no registry login, no secret.
-  - FR 0015, `remote`: the CI/CD deploys, egon takes the URL from GitHub's deployment of the
+  - FR 0015, `remote`, built: the CI/CD deploys, egon takes the URL from GitHub's deployment of the
     commit, checks it against `deploy_url`, runs `uat` against it with the secrets of `uat`,
     which only the core reads and which it replaces in every output, and writes the result into
     the PR; egon's merge waits for green, a person's never; the app reads Deployments.
   - FR 0016: Docker for the agent on one VM of egon per Mac without mounts (ADR-010 §2.12),
     pruned every night; first a proof of concept for a rootless daemon per project, with one
     daemon for all as the fallback.
-  - Checked live first, each in its FR: the commit of a deployment on `pull_request` and
-    `inactive` (0015); the VM (0016). Done on 2026-12-11 for 0014: the Bash time limit of a
-    session and Docker under egon's own `DOCKER_CONFIG`, as ADR-004 §2.2 assumed (CLAUDE.md).
+  - Checked live first, each in its FR: the VM (0016). Done on 2026-12-11, as ADR-004 §2.2
+    assumed (CLAUDE.md): for 0014 the Bash time limit of a session and Docker under egon's own
+    `DOCKER_CONFIG`; for 0015 the commit of a deployment on `pull_request` (the PR's head) and
+    `inactive`.
 - Design (ADR-007): `/egon:design`, the design system and an FR's screens as HTML with images
   rendered by `egon render` and held by a manifest (FR 0017), `build` and `review` with them,
   the build's images from `uat` (FR 0018); after the stage `local`.

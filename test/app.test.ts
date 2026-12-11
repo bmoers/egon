@@ -99,6 +99,11 @@ test('the app: info, installation, a token reused until five minutes before its 
   const again = new GitHubApp(late, '42', async () => privateKey(PEM));
   await again.token({ owner: 'o', name: 'r' });
   assert.deepEqual(missingPermissions({ contents: 'read', metadata: 'read', checks: 'write' }), ['contents: write', 'pull_requests: write', 'workflows: write', 'statuses: read']);
+  // FR 0015 R7.1, R7.2: Deployments: read only with the stage remote.
+  const full = { contents: 'write', pull_requests: 'write', workflows: 'write', checks: 'read', statuses: 'read', metadata: 'read' };
+  assert.deepEqual(missingPermissions(full), [], 'without remote, no error for it');
+  assert.deepEqual(missingPermissions(full, true), ['deployments: read']);
+  assert.deepEqual(missingPermissions({ ...full, deployments: 'read' }, true), []);
 
   const none = new GitHubApp(testCtx({ http: fakeApi({ installed: false }).http, now: NOW }), '42', async () => privateKey(PEM));
   // Installing it is the person's turn, set apart after the line; then the same command again (2026-12-06).

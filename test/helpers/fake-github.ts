@@ -41,6 +41,21 @@ export interface FakeCall {
   readonly token?: string;
 }
 
+export interface FakeDeploymentStatus {
+  readonly state: string;
+  readonly environment_url?: string;
+  readonly log_url?: string;
+  readonly description?: string;
+}
+
+export interface FakeDeployment {
+  readonly id: number;
+  readonly sha: string;
+  readonly ref: string;
+  readonly environment: string;
+  readonly statuses: FakeDeploymentStatus[];
+}
+
 export class FakeGitHub {
   readonly origin: string;
   readonly git: Git;
@@ -56,6 +71,12 @@ export class FakeGitHub {
   /** Check runs of a commit that has none of its own in `checks`. */
   defaultChecks: FakeCheck[] = [];
   readonly statuses = new Map<string, { context: string; state: string }[]>();
+  /** Deployments (ADR-004 §2.2), oldest first; their statuses newest last. */
+  readonly deployments: FakeDeployment[] = [];
+  /** Makes the deployment of a commit the first time egon looks for it, as a deploy job would. */
+  deployFor: ((sha: string, environment: string) => FakeDeploymentStatus[] | undefined) | undefined;
+  /** Called when egon lists an environment's deployments without a commit: after uat, for one that came between. */
+  onDeploymentsListed: ((environment: string) => void) | undefined;
   readonly jobLogs = new Map<number, string>();
   protection: { protected: boolean; requiredChecks: string[] } = { protected: false, requiredChecks: [] };
   rules: { type: string; parameters?: unknown }[] | 'not-found' = [];
@@ -97,6 +118,13 @@ export class FakeGitHub {
     const text = typeof body === 'string' ? body : JSON.stringify(body);
     const reason = status < 300 ? 'OK' : 'Error';
     return result(`HTTP/2.0 ${status} ${reason}\nContent-Type: application/json\n\n${text}`, status < 400 ? 0 : 1);
+  }
+
+  /** A deployment of `sha` in `environment`, as a deploy job records it. */
+  deploy(sha: string, environment: string, statuses: FakeDeploymentStatus[], ref = 'fr/0001'): FakeDeployment {
+    const d = { id: 9000 + this.deployments.length, sha, ref, environment, statuses };
+    this.deployments.push(d);
+    return d;
   }
 
   async #api(args: readonly string[], input: string | undefined): Promise<RunResult> {
@@ -194,6 +222,22 @@ export class FakeGitHub {
     if (method === 'GET' && statuses) {
       const list = page > 1 ? [] : (this.statuses.get(statuses[1] ?? '') ?? []);
       return this.#answer(200, list.map((s) => ({ ...s, target_url: 'https://ci.test' })));
+    }
+    if (method === 'GET' && rest === 'deployments') {
+      const environment = params.get('environment') ?? '';
+      const sha = params.get('sha');
+      if (sha && this.deployFor && !this.deployments.some((d) => d.sha === sha && d.environment === environment)) {
+        const statuses = this.deployFor(sha, environment);
+        if (statuses) this.deploy(sha, environment, statuses);
+      }
+      if (sha === null) this.onDeploymentsListed?.(environment);
+      const list = this.deployments.filter((d) => d.environment === environment && (sha === null || d.sha === sha)).reverse();
+      return this.#answer(200, list.map((d) => ({ id: d.id, sha: d.sha, ref: d.ref, environment: d.environment, created_at: '2026-12-11T00:00:00Z' })));
+    }
+    const depStatuses = /^deployments\/([0-9]+)\/statuses$/.exec(rest);
+    if (method === 'GET' && depStatuses) {
+      const d = this.deployments.find((x) => x.id === Number(depStatuses[1]));
+      return d ? this.#answer(200, [...d.statuses].reverse()) : this.#answer(404, { message: 'Not Found' });
     }
     const job = /^actions\/jobs\/([0-9]+)\/logs$/.exec(rest);
     if (method === 'GET' && job) {

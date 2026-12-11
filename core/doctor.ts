@@ -11,7 +11,8 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
-import { agentOf, agentProbe } from './agent.ts';
+import { agentOf, agentProbe, hostLayout, hostProject } from './agent.ts';
+import { readUatSecret, storeStep, UAT_SECRET_SERVICE, uatSecretsDir, uatStoreOf, type UatStore } from './uat-secrets.ts';
 import { cleanupPlan } from './cleanup.ts';
 import { markedProject, prerequisites } from './host/install.ts';
 import { defaultSystem, loaded as daemonLoaded, markedAccounts, project, stopped as daemonStopped, EGON_HOST, type HostSystem } from './host/system.ts';
@@ -285,6 +286,13 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     await guard('test env', async () => {
       for (const check of await testEnvChecks(ctx, p, autonomous)) add(check);
     });
+    if (hasStage(p, 'remote') && p.uatSecrets.length > 0 && local) {
+      const l = local;
+      await guard('test env', async () => {
+        const store = uatStoreOf(ctx, r, l, options.repoName ?? (await originRepoName(ctx, r)), options.keychain ?? new Keychain(ctx.config.env));
+        for (const check of await uatSecretChecks(store, p.uatSecrets)) add(check);
+      });
+    }
   }
 
   if (local?.operation === 'autonomous') {
@@ -299,6 +307,11 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
         return;
       }
       const files = [l.claudeToken?.source, l.app?.key, l.telegram?.token].flatMap((source) => (source?.kind === 'file' ? [source.path] : []));
+      // The secrets of uat too: the core's alone (ADR-010 §2.3).
+      if (profile && hasStage(profile, 'remote')) {
+        const dir = uatSecretsDir(hostLayout(ctx.config.hostRoot, hostProject(r.main, ctx.config.hostRoot) ?? '').secrets);
+        files.push(...profile.uatSecrets.map((name) => join(dir, name)).filter((path) => existsSync(path)));
+      }
       const readable: string[] = [];
       for (const path of files) if ((await agentProbe(ctx, agent, '-r', path)).code === 0) readable.push(path);
       add(
@@ -338,11 +351,18 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
       const info = await github.info();
       add({ area: 'github app', level: 'ok', detail: `${info.name} (${info.slug}, ID ${info.id}); the key ${describeSecret(app.key)} has the fingerprint ${keyFingerprint(key)}; compare it on the app's page (Credentials, Key pairs): one key per machine, a key no machine uses can go` });
       const token = await github.token(name);
-      const missing = missingPermissions(token.permissions);
+      // Deployments: read only with the stage remote: a project without it must not fail on a
+      // permission it never uses, and an autonomous daemon loads only once doctor passes.
+      const missing = missingPermissions(token.permissions, profile ? hasStage(profile, 'remote') : false);
       add(
         missing.length === 0
           ? { area: 'github app', level: 'ok', detail: `installed on ${name.owner}/${name.name}; token with ${Object.entries(token.permissions).map(([k, v]) => `${k}: ${v}`).join(', ')}` }
-          : { area: 'github app', level: 'error', detail: `the installation token lacks ${missing.join(', ')}`, fix: "add them on the app's page, then accept the new permissions on the installation" },
+          : {
+              area: 'github app',
+              level: 'error',
+              detail: `the installation token lacks ${missing.join(', ')}`,
+              fix: `add ${missing.length > 1 ? 'them' : 'it'} on the app's page (Permissions & events, Repository permissions, then Save changes), then accept the new permissions on the installation (Settings, Applications, Configure)`,
+            },
       );
       // CI logs (the fix brief) need Actions: read; ADR-006 leaves that to this probe.
       const runs = await ctx.http.github('GET', `repos/${name.owner}/${name.name}/actions/runs?per_page=1`, token.token);
@@ -800,14 +820,22 @@ export async function repairRunState(ctx: Ctx, repo: Repo): Promise<string[]> {
 export async function testEnvChecks(ctx: Ctx, p: Profile, autonomous: boolean): Promise<Check[]> {
   if (p.testEnv.length === 0) return [{ area: 'test env', level: 'ok', detail: 'none: no instance and no uat (test_env)' }];
   const c = p.commands;
+  const local = hasStage(p, 'local');
   const checks: Check[] = [
     {
       area: 'test env',
       level: 'ok',
-      detail: `stage${p.testEnv.length > 1 ? 's' : ''} ${p.testEnv.join(', ')}: up \`${c.up}\`, uat \`${c.uat}\`, ${c.down === '' ? 'no down' : `down \`${c.down}\``}`,
+      detail: `stage${p.testEnv.length > 1 ? 's' : ''} ${p.testEnv.join(', ')}: ${local ? `up \`${c.up}\`, ` : ''}uat \`${c.uat}\`${local ? `, ${c.down === '' ? 'no down' : `down \`${c.down}\``}` : ''}`,
     },
   ];
-  if (!hasStage(p, 'local')) return checks;
+  if (hasStage(p, 'remote')) {
+    checks.push({
+      area: 'test env',
+      level: 'ok',
+      detail: `remote: the deployment of a PR's head in the environment ${p.deployEnvironment}, within ${p.limits.deployMinutes} min, at a URL of ${p.deployUrl.join(', ')}; ${p.uatSecrets.length === 0 ? 'no secrets of uat' : `uat gets ${p.uatSecrets.join(', ')}`}`,
+    });
+  }
+  if (!local) return checks;
   if (autonomous) {
     checks.push({
       area: 'test env',
@@ -826,6 +854,18 @@ export async function testEnvChecks(ctx: Ctx, p: Profile, autonomous: boolean): 
       : 'no Docker context found: up, uat and down get no DOCKER_HOST, which is fine for an up without Docker',
   });
   return checks;
+}
+
+/** Every secret of the remote `uat` stored (ADR-004 §2.2); a missing one is an error with its command. */
+export async function uatSecretChecks(store: UatStore, names: readonly string[]): Promise<Check[]> {
+  const missing: string[] = [];
+  for (const name of names) if ((await readUatSecret(store, name)) === undefined) missing.push(name);
+  const where = store.kind === 'files' ? `files in ${store.dir}` : `the Keychain (${UAT_SECRET_SERVICE})`;
+  if (missing.length === 0) return [{ area: 'test env', level: 'ok', detail: `the secrets of uat (${names.join(', ')}) are in ${where} (not shown); only the remote uat gets them` }];
+  return missing.map((name) => {
+    const s = storeStep(store, name);
+    return { area: 'test env', level: 'error', detail: `the secret ${name} of uat is not stored (${where})`, fix: `${s.say} ${s.copy.join('; ')}` };
+  });
 }
 
 /** Where a check is shown, by its area; an area not named here goes to Other. */

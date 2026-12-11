@@ -20,7 +20,7 @@ import type { Ctx } from '../context.ts';
 import { frPathIn, SECTION, type Fr } from '../fr.ts';
 import { checksOf, verdictOf, type CheckInfo } from '../github/ci.ts';
 import type { GitHub, PrInfo } from '../github/client.ts';
-import type { Profile } from '../profile.ts';
+import { hasStage, type Profile } from '../profile.ts';
 import { fetchOrigin, type Repo } from '../repo.ts';
 import type { FrState } from '../state.ts';
 import { titleProblem } from './publish.ts';
@@ -135,6 +135,11 @@ export async function mergeGate(ctx: Ctx, repo: Repo, gh: GitHub, input: GateInp
     const reviewed = input.state?.reviewed;
     if (reviewed?.sha !== head || !reviewed.clean) {
       no('refused', `no review result without open findings for ${head.slice(0, 7)}`);
+    }
+    // egon's merge only; a person can always merge by hand (ADR-004 §2.2, ADR-006 §2.1).
+    const uat = input.state?.uatRemote;
+    if (hasStage(profile, 'remote') && (uat?.sha !== head || !uat.ok)) {
+      no('refused', `no green uat on the test system for ${head.slice(0, 7)} (test_env remote)${uat?.sha === head ? `: it failed against ${uat.url}` : ''}`);
     }
   } else {
     const blocked = blockedPath(fr, profile);

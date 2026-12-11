@@ -1,0 +1,40 @@
+# The skeleton of a deploy job for egon's test stage remote (ADR-004 §2.2). egon never deploys and
+# never writes .github/: a person puts this into the project's workflow and fills in the deploy
+# step. What egon needs of it: a job that references the GitHub environment of
+# `deploy_environment` with the URL of the test system, so GitHub records a deployment of the
+# PR's head commit with that URL; egon reads it, checks the URL against `deploy_url`, and runs
+# `uat` against it.
+#
+# - The token of this environment reaches the test system only, never production, never one
+#   token for both: this job runs code of the pull request (scripts, package hooks, Dockerfiles)
+#   while it holds the token.
+# - The stricter form: a build job without the environment, and a deploy job with it that only
+#   takes what the build job made.
+# - An environment with a rule for branches must allow refs/pull/*/merge, the ref of a run on
+#   pull_request.
+# - No `deployment: false` on the environment, and no filter by paths: every pull request of an
+#   FR must deploy, or egon waits for a deployment that never comes.
+# - The test system holds test data only. Its seed, with the accounts of `uat_secrets`, is the
+#   project's: the deploy takes them from GitHub's secrets, egon's `uat` from `egon secret uat`.
+name: deploy-test
+on: pull_request
+permissions:
+  contents: read
+concurrency:
+  group: deploy-test-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: test
+      url: ${{ steps.deploy.outputs.url }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: deploy
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          # The project's deploy: build, deploy to the test system, and print its URL.
+          # One instance per pull request, for example: url=https://pr-$PR.test.example.com
+          echo "url=https://pr-$PR.test.example.com" >> "$GITHUB_OUTPUT"
