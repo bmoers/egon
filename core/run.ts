@@ -18,14 +18,15 @@ import { verifyFr } from './checks/verify.ts';
 import type { Ctx } from './context.ts';
 import { frFileUrl } from './dashboard.ts';
 import { errorText, Failure } from './errors.ts';
-import { execProfileCommand, tail } from './exec.ts';
+import { execProfileCommand, tail, type ExecResult } from './exec.ts';
 import { evidenceItems, ownerChecklist, SECTION, testIds, type Fr } from './fr.ts';
 import { openFr, readyFrAt, type FrContext } from './frctx.ts';
 import { failedJobLog, baseProtection, waitForChecks } from './github/ci.ts';
 import type { GitHub } from './github/client.ts';
 import { loadLocal, operationOf, readClaudeToken } from './local.ts';
 import type { LookAgain, Sleep } from './look.ts';
-import type { Profile } from './profile.ts';
+import { hasStage, type Profile } from './profile.ts';
+import { downInstance, guardInstance, runCycle, uatTimeoutMs } from './cycle.ts';
 import { queueView } from './queue.ts';
 import { fetchOrigin, loadBaseProfile, remoteFrBranches, type Repo } from './repo.ts';
 import { settleMovedDrafts } from './drafts.ts';
@@ -54,7 +55,7 @@ import { daemonLabel, defaultSystem } from './host/system.ts';
 import { liveSession } from './live-session.ts';
 import { CLAUDE_RETRY_MS, readToolsSeen, readToolsStatus, toolsAttention, toolsLayout, toolsLine, toolsNews, writeToolsSeen, type HostBehind, type ToolsSeen, type ToolsStatus } from './tools.ts';
 import { Keychain } from './wrap/keychain.ts';
-import { run as runProcess } from './wrap/proc.ts';
+import { run as runProcess, Stopping } from './wrap/proc.ts';
 
 /** What a run needs from outside; tests replace each. */
 export interface RunDeps {
@@ -192,6 +193,8 @@ interface Run {
   readonly gh: GitHub;
   /** The run waits and looks again where it would end (ADR-002 §2.3); not with --once. */
   readonly watching: boolean;
+  /** FRs whose instance this run has cleaned up at their first step (ADR-004 §2.2). */
+  readonly downed: Set<string>;
 }
 
 /** The FRs with run state, by status; ignores the archived states of blocked FRs. */
@@ -235,6 +238,8 @@ export async function runQueue(ctx: Ctx, repo: Repo, deps: RunDeps, lockTakenOve
     clearLastFailure(repo);
     return result;
   } catch (error) {
+    // Stopped by a signal (shutdown.ts): no unexpected error, nothing to tell or keep.
+    if (error instanceof Stopping) throw error;
     const text = errorText(error).split('\n').map((l) => l.trim()).filter((l) => l !== '').join('; ').slice(0, 600);
     // Started again by launchd a few minutes later, an autonomous run may end the same way: said
     // once, and kept for egon status (second Mac, 2026-12-05). Attended, a person started it and
@@ -385,7 +390,7 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
   // again; undefined means go on, a result means end.
   // Autonomous always watches: an end would only make launchd start it again.
   const watching = !deps.once && (start.local.watch || autonomous);
-  const run: Run = { notify, ctx, repo, deps, start, gh: await deps.connect(profile), watching };
+  const run: Run = { notify, ctx, repo, deps, start, gh: await deps.connect(profile), watching, downed: new Set() };
   const settle = async (end: RunEnd, message: string): Promise<RunResult | undefined> => {
     if (!watching || (!WATCHED.has(end) && !autonomous)) return { end, message };
     await pause(end, message);
@@ -648,6 +653,33 @@ async function fail(run: Run, id: string, message: string): Promise<Driven> {
 /** Drives one FR until it is merged or blocked (next) or something waits for a person. */
 export async function drive(run: Run, id: string): Promise<Driven> {
   const { ctx, repo } = run;
+  const state = readFrState(repo, id);
+  let unguard = (): void => undefined;
+  // Only an FR in progress may have an instance; one that is complete, failed or blocked is
+  // settled by its steps without opening it, as before the stage local.
+  if (state && state.status !== 'complete' && state.status !== 'failed' && !readBlockState(repo, id)) {
+    // An FR that does not open is for its steps to report, with their own words.
+    const frc = await openFr(ctx, id, repo, state.baseSha, { worktree: 'optional' }).catch(() => undefined);
+    if (frc && hasStage(frc.profile, 'local') && existsSync(frc.worktree)) {
+      // A crash or a power cut leaves `up` and its containers: `down` first (ADR-004 §2.2).
+      if (!run.downed.has(id)) {
+        run.downed.add(id);
+        await downLeft(run, frc);
+      }
+      // A signal while this FR runs: its instance's `down` before egon ends.
+      unguard = await guardInstance(ctx, frc);
+    }
+  }
+  try {
+    return await driveSteps(run, id);
+  } finally {
+    unguard();
+  }
+}
+
+/** The steps of one FR, until it ends or waits. */
+async function driveSteps(run: Run, id: string): Promise<Driven> {
+  const { ctx, repo } = run;
   for (let steps = 0; steps < 200; steps += 1) {
     const blockState = readBlockState(repo, id);
     if (blockState) return driveBlock(run, id);
@@ -750,6 +782,18 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
     return 'again';
   }
 
+  // 6b. The stage local: an instance of exactly this commit and uat against it (ADR-004 §2.2).
+  // Red is a finding for a fix round, as a red verify is.
+  if (hasStage(frc.profile, 'local') && state.uatLocal?.sha !== sha) {
+    const c = await runCycle(ctx, frc);
+    await downNotice(run, frc, c.down);
+    if (!c.ok) {
+      return fixRound(run, frc, state, { findings: [], scope: [], quoted: [{ title: `uat (stage local): ${c.summary}`, text: tail(c.output, 200) }] });
+    }
+    updateFrState(repo, id, (s) => ({ ...s, uatLocal: { sha, at: ctx.now().toISOString() } }));
+    return 'again';
+  }
+
   // 7. finalize: FR to done/, notes; the core's own commit counts as verified.
   if (state.finalized?.sha !== sha) {
     let f: Awaited<ReturnType<typeof finalize>>;
@@ -764,7 +808,10 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
         needed: 'A person changes the FR to the specs as they are now (Spec: lines, names), or the specs.',
       });
     }
-    updateFrState(repo, id, (s) => ({ ...s, verified: { sha: f.sha, at: ctx.now().toISOString() }, finalized: { sha: f.sha, at: ctx.now().toISOString() } }));
+    // The core's own commit (the FR file, its notes, the specs) counts as verified and, with the
+    // stage local, as tested: it changes nothing an instance runs.
+    const at = ctx.now().toISOString();
+    updateFrState(repo, id, (s) => ({ ...s, verified: { sha: f.sha, at }, finalized: { sha: f.sha, at }, ...(s.uatLocal?.sha === sha ? { uatLocal: { sha: f.sha, at } } : {}) }));
     return 'again';
   }
 
@@ -972,7 +1019,9 @@ async function session(run: Run, frc: FrContext, kind: SessionKind, round: numbe
           baseSha: state.baseSha,
           round,
           fixRounds: frc.profile.limits.fixRounds,
-          commands: (['setup', 'verify', 'pr'] as const).filter((c) => frc.profile.commands[c] !== ''),
+          // With the stage local, `egon exec uat` runs the whole cycle (ADR-004 §2.2).
+          commands: (['setup', 'verify', 'pr', 'uat'] as const).filter((c) => frc.profile.commands[c] !== '' && (c !== 'uat' || hasStage(frc.profile, 'local'))),
+          ...(hasStage(frc.profile, 'local') ? { uatTimeoutMs: uatTimeoutMs(frc.profile) } : {}),
           findings: state.next?.findings ?? [],
           scope: state.next?.scope ?? [],
           quoted: state.next?.quoted ?? [],
@@ -993,6 +1042,9 @@ async function session(run: Run, frc: FrContext, kind: SessionKind, round: numbe
   // The lock is what holds against writing commands from a session (sessions.ts): it must
   // still be this run's.
   if (readLock(repo)?.pid !== process.pid) throw new Failure('the lock of the run was taken or removed while a session ran; the run stops');
+  // Claude Code may have stopped the session's `egon exec uat` halfway, and a stopped command
+  // has no time for its own `down` (live, 2026-12-11): the core runs it (ADR-004 §2.2).
+  await downLeft(run, frc);
   return out;
 }
 
@@ -1146,6 +1198,7 @@ async function settleConflict(run: Run, frc: FrContext, pending: PendingConflict
 async function stopFr(run: Run, frc: FrContext, stop: StopReport): Promise<Driven> {
   const { ctx, repo, gh } = run;
   const fr: Fr = await readyFrAt(ctx, repo, frc.baseRef, frc.profile, frc.id);
+  await downLeft(run, frc);
   const r = await block(ctx, repo, gh, frc.profile, fr, stop);
   await run.notify({
     event: 'stopped',
@@ -1204,6 +1257,7 @@ async function afterMerge(run: Run, frc: FrContext, mergeSha: string): Promise<D
       return { next: false, end: 'halted', message: post.halt.reason };
     }
   }
+  await downLeft(run, frc);
   const done = await finish(ctx, repo, gh, frc.profile, id);
   await run.notify({
     event: 'merged',
@@ -1215,6 +1269,31 @@ async function afterMerge(run: Run, frc: FrContext, mergeSha: string): Promise<D
     ...(done.afterMerge ? { detail: done.afterMerge } : {}),
   });
   return NEXT;
+}
+
+/**
+ * `down` wherever an instance of the stage local may be left (ADR-004 §2.2): at an FR's first
+ * step in a run, after each of its sessions, before finish and block remove the worktree. It
+ * needs the worktree; without one there is nothing it can run in (ADR-004 §2.2, open).
+ */
+async function downLeft(run: Run, frc: FrContext): Promise<void> {
+  if (!hasStage(frc.profile, 'local') || !existsSync(frc.worktree)) return;
+  try {
+    await downNotice(run, frc, await downInstance(run.ctx, frc));
+  } catch (error) {
+    // A cleanup that cannot run (the clone went apart, origin unreadable) must not keep the
+    // step it comes before from running, block and finish least of all: a notice, as when red.
+    if (error instanceof Stopping) throw error;
+    appendEvent(run.repo, run.ctx.now(), { event: 'down-failed', fr: frc.id, detail: errorText(error) });
+    await run.notify({ event: 'info', fr: frc.id, line: run.deps.m.downRed(errorText(error)), next: run.deps.m.downNext });
+  }
+}
+
+/** A red `down` is a notice, never a fix round; the result of `uat` stands (ADR-005 §2.3). */
+async function downNotice(run: Run, frc: FrContext, down: ExecResult | undefined): Promise<void> {
+  if (!down || down.ok) return;
+  appendEvent(run.repo, run.ctx.now(), { event: 'down-failed', fr: frc.id, detail: `${down.ended}; log: ${down.log}` });
+  await run.notify({ event: 'info', fr: frc.id, line: run.deps.m.downRed(down.ended), next: run.deps.m.downNext, detail: tail(down.output, 20) });
 }
 
 /** For `run`: the lock's holder before this run, when its process is gone. */

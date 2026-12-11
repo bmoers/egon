@@ -21,7 +21,7 @@ const ROOT = loadConfig({}).pluginRoot;
  * What install writes as root at this level. Whatever of it changes, a Mac set up before needs
  * `egon host install --yes` once: raise templates/host-level by one and put the new sha256 here.
  */
-const FINGERPRINT = { level: 3, sha256: 'da87306be8eebf4982651878ea765f5a62b8977a7b726debd0f06267930e32ad' };
+const FINGERPRINT = { level: 4, sha256: 'fed4207993bfaa3cae9c0b40d9dcc274e960af19accfa70beec4bc0abaf5ce95' };
 
 test('the level of egon host install: what install writes as root changed, so the level goes up (ADR-010 §2.11)', () => {
   const sys = { launchDaemons: '/Library/LaunchDaemons', sudoersDir: '/etc/sudoers.d' } as HostSystem;
@@ -39,6 +39,13 @@ test('the level of egon host install: what install writes as root changed, so th
     FINGERPRINT,
     'egon host install writes something new or different as root: raise templates/host-level by one and record the new sha256 in FINGERPRINT, so a Mac set up before is told to run egon host install --yes',
   );
+});
+
+// FR 0014 R7.1
+test('the LaunchDaemon lets down finish: ExitTimeOut 90, above the 10 s and 60 s on SIGTERM', () => {
+  const sys = { launchDaemons: '/Library/LaunchDaemons', sudoersDir: '/etc/sudoers.d' } as HostSystem;
+  const p = project({ config: { hostRoot: '/var/egon' } } as Ctx, sys, 'owner-repo', 'owner/repo');
+  assert.match(plistText(p, HOMEBREW_PATH, 4), /<key>ExitTimeOut<\/key><integer>90<\/integer>/);
 });
 
 test('levels: the release\'s from templates/host-level, a plist\'s from its marker; one from before levels is 1, none is 0', (t) => {

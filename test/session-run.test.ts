@@ -91,6 +91,24 @@ test('build: fixed command, every flag, the core env; done is recorded with toke
   assert.deepEqual(readEvents(s.w.r).map((e) => e.event), ['session-start', 'session-end']);
 });
 
+// FR 0014 R5.4
+test('a session of a project with the stage local gets a Bash limit for a whole cycle and its instance', async (t) => {
+  const s = await setup(t, { profile: profileText('test_env: [local]\ncommands:\n  verify: "true"\n  up: npm start\n  uat: npm run uat\nlimits:\n  command_minutes: 30') });
+  await s.w.repo.git.out(['remote', 'set-url', 'origin', 'https://github.com/acme/shop.git'], { cwd: s.w.r.main });
+  Object.assign(s.ctx.config, { bins: { ...s.ctx.config.bins, docker: join(s.w.repo.root, 'no-docker') } });
+  await runSession(s.ctx, s.start, { kind: 'build', repo: s.w.r, profile: s.frc.profile, frc: s.frc, round: 0, brief: s.brief, launch: { kind: 'start', sessionId: ID } });
+  const env = s.calls[0]?.options.env ?? {};
+  // Twice the command limit for the wait and uat, five minutes for the end and down.
+  assert.equal(env['BASH_MAX_TIMEOUT_MS'], '3900000');
+  assert.equal(env['BASH_DEFAULT_TIMEOUT_MS'], undefined);
+  assert.equal(env['EGON_INSTANCE'], 'egon-acme-shop-0001');
+  assert.equal(env['DOCKER_HOST'], undefined, 'no docker, no DOCKER_HOST');
+
+  const plain = await setup(t);
+  await runSession(plain.ctx, plain.start, { kind: 'build', repo: plain.w.r, profile: plain.frc.profile, frc: plain.frc, round: 0, brief: plain.brief, launch: { kind: 'start', sessionId: ID } });
+  assert.equal(plain.calls[0]?.options.env?.['BASH_MAX_TIMEOUT_MS'], undefined, 'not without the stage local');
+});
+
 test('resume: the answer as a quote, the same session, the tokens add up', async (t) => {
   const s = await setup(t, { answer: (call) => (call.args.includes('--resume') ? stream(DONE) : stream({ status: 'question', question: { text: 'Default length?', context: 'T3', options: ['40', '80'] } })) });
   const req = { kind: 'build' as const, repo: s.w.r, profile: s.frc.profile, frc: s.frc, round: 0, brief: s.brief };

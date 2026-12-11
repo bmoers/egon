@@ -44,6 +44,14 @@ and the merge. The FR is the only measure of what to build.
   runner directly. What counts is `${CLAUDE_PLUGIN_ROOT}/bin/egon exec verify` (and
   `exec setup` when dependencies are missing): only there do environment and time limit
   hold, and only its result goes into the run.
+- **The instance, with `uat` among the brief's profile commands.** The project tests against
+  a running instance of the worktree. Run `${CLAUDE_PLUGIN_ROOT}/bin/egon exec uat` with the
+  Bash tool's `timeout` set to the brief's "Timeout for egon exec uat": one call starts the
+  instance on a port of its own, waits for it, runs `uat` against it and cleans up after it,
+  and a cycle with an image build takes longer than the two minutes a command gets by default.
+  Never start or stop the instance yourself (`docker compose up`, a dev server in the
+  background): `egon exec up` and `egon exec down` are refused, and the core runs the same
+  cycle after you.
 - **Only what the FR allows.** Write files only inside this worktree, and change only paths
   named in `touches`. Never change the FR file, nor the specs its lines `Spec:` name and their
   index: the core writes them from the requirements (a change of yours there is overwritten),
@@ -98,7 +106,8 @@ again: keep the fix where the problem is.
 
 ## Before you end with done
 
-- `egon exec verify` is green on your last commit.
+- `egon exec verify` is green on your last commit, and with `uat` in the brief, `egon exec uat`
+  too.
 - `${CLAUDE_PLUGIN_ROOT}/bin/egon scope $ARGUMENTS` reports nothing outside `touches`.
 - The working tree is clean: everything is committed.
 - Every scenario (every `Tn` in the earlier form) has its test, and every requirement (every

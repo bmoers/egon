@@ -170,9 +170,26 @@ Ask first how egon is to run for this repository on this Mac:
        loses what failed and what the review has seen. `400k` costs less in a long session,
        at that price. `auto` follows Claude Code's own default, which changed without notice
        in 2.1.334.
-     - Settings Phase 1 does not build yet (`test_env` other than `none`, `paths.builds`,
-       `paths.reviews`, the commands `up`, `down`, `env_url`, `uat`): say so, and keep the
-       default.
+     - `test_env`: `none`, or `[local]` when the project can start an instance of its
+       worktree that acceptance tests run against, before the push (ADR-004 §2.2). The stage
+       `remote` comes with FR 0015 and is refused until then. With `local`, propose the
+       commands from the project:
+       - `up`: what starts the instance in the foreground on `$EGON_PORT`, under the name
+         `$EGON_INSTANCE`. With a compose file `docker compose -p "$EGON_INSTANCE" up --build`,
+         its entry point mapped to loopback, `127.0.0.1:${EGON_PORT}:<port>`: Docker publishes
+         a port without a host address on every interface. Without Docker, the dev server's
+         script with that port.
+       - `uat`: the acceptance tests against `$EGON_ENV_URL`, headless (Playwright, …).
+       - `down`: with compose `docker compose -p "$EGON_INSTANCE" down -v --remove-orphans`.
+         It runs after every cycle and wherever an instance may be left, so it must do no
+         harm when nothing is up.
+
+       Say that `up` builds what it runs into the image, without a bind mount of the
+       worktree; that the local seed is small and comes from the worktree (ADR-004 §2.8);
+       that no registry login is used locally; and that an autonomous project runs `up`
+       without Docker until FR 0016.
+     - Settings egon does not build yet (`paths.builds`, `paths.reviews`): say so, and keep
+       the default.
 
      - **No profile yet:** write it from the template with the chosen values, the template's
        comments kept, so the file explains itself later.

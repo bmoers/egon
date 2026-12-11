@@ -12,7 +12,8 @@ import { claudeEnv, isolation } from './env.ts';
 import { Failure } from './errors.ts';
 import type { FrContext } from './frctx.ts';
 import { effectivePermissionMode, loadLocal, type LocalSettings } from './local.ts';
-import type { Profile } from './profile.ts';
+import { hasStage, type Profile } from './profile.ts';
+import { localSessionEnv } from './cycle.ts';
 import type { Repo } from './repo.ts';
 import { appendEvent } from './runstate.ts';
 import { readStatus, statusSchema, type DoneOf, type ReviewExpectation, type SessionStatus, type StopReport } from './schemas.ts';
@@ -20,7 +21,7 @@ import { claudeArgs, parseStream, sessionSettings, unexpectedLoad, type SessionI
 import { logDir, readFrState, stateDirOf, stateModes, updateFrState, type PendingConflict, type SessionKind, type SessionLoaded, type SessionRecord, type TokenUsage } from './state.ts';
 import { quote } from './steps/files.ts';
 import { openConflictMerge, prepareBaseWork, prepareWork, takeWork, workState } from './work.ts';
-import type { RunResult } from './wrap/proc.ts';
+import { throwIfStopping, type RunResult } from './wrap/proc.ts';
 
 /** What `run` fixed when it started; every session start compares against it. */
 export interface RunStart {
@@ -167,6 +168,7 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
       EGON_STATE: repo.stateDir,
       EGON_WORK: cwd,
       EGON_BASE: profile.base,
+      ...(hasStage(profile, 'local') ? await localSessionEnv(ctx, frc, profile) : {}),
     }),
   );
   const args = claudeArgs(sessionPrompt(kind, id, req.launch), req.launch, {
@@ -212,6 +214,8 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
     await sweep(ctx, agent);
   }
   if (!streamed) appendFileSync(log, result.stdout, logMode);
+  // Ended by egon's own signal: the record stays open, and the next run resumes the session.
+  throwIfStopping(`the ${kind} session`);
   const out = parseStream(result.stdout);
   const loaded = loadedOf(out.init);
   if (loaded && loaded.unexpected.length > 0) {

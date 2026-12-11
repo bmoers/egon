@@ -301,3 +301,57 @@ FR 0016. `templates/egon.md` names the new settings.
   `down`, and no `BASH_DEFAULT_TIMEOUT_MS`; an instance without a worktree named as open.
 - `touches` names `CLAUDE.md`, which `core/fr.ts` reports as agent configuration: kept on purpose
   (Boris, 2026-12-11), since a person builds this FR and records the live checks there.
+
+## Implementation notes
+
+Built by hand on request (Boris, 2026-12-11), not by a run of egon; checked with `npm test`, the
+type check and `claude plugin validate .`. The live checks of the owner checklist ran first and
+are in CLAUDE.md (2026-12-11, Claude Code 2.1.341, Docker Desktop and Colima).
+
+- **The cycle** is `core/cycle.ts`. `up` runs through `execProfileCommand` without a time limit
+  of its own and with an `AbortSignal`, which the process wrapper turns into TERM and KILL after
+  10 seconds, as it does a time limit. The agent's processes are swept once after `down`, not
+  after each command: `up` must outlive the wait and `uat`.
+- **The instance's name** is `egon-<project>-<id>`: autonomous the project's name, attended
+  `owner-name` of origin; an origin that is no GitHub repository (a local mirror, the tests)
+  gives the checkout's folder. A session gets it from the core as `EGON_INSTANCE`, as its
+  clone's origin is the core.
+- **DOCKER_HOST** comes from `docker context inspect` in the person's environment, once per run,
+  attended only; `docker` is in `config.bins`, so a test can name one that is not there. egon's
+  own `config.json` names `~/.docker/cli-plugins`, `/opt/homebrew/lib/docker/cli-plugins` and
+  `/usr/local/lib/docker/cli-plugins`.
+- **The session's time limit**: `BASH_MAX_TIMEOUT_MS` in the env, and the same value in the
+  build brief as "Timeout for egon exec uat", which the skill passes as the Bash tool's timeout;
+  the skill does not read the env itself.
+- **In the run**, the cycle is step 6b, after a green `verify`, on exactly the commit
+  (`uatLocal` in the run state); finalize's own commit counts as tested, as it counts as
+  verified. `down` runs at an FR's first step in a run, after each of its sessions, and before
+  `finish` and `block`; a red one is a notice (`down-failed`).
+- **On a signal** (`core/shutdown.ts`), the instance's `down` runs before egon ends, within 60
+  seconds, with an env built before `up` started. Meanwhile nothing new starts (`Stopping` in
+  `core/wrap/proc.ts`), and a command or session the signal ended counts as no result: no fix
+  round, no failed session, nothing written; the next run resumes it, as when egon ended at
+  once. A second Ctrl-C ends egon at once.
+- **R5.3** is tested with `test_env: none`: the stage remote comes with FR 0015.
+- **`/code-review` (medium)** found five problems in the first version, each fixed with a test:
+  `up`'s promise had no handler while the cycle waited, so a signal ended Node before any
+  `down`; an empty `env_url: ""`, as the earlier template wrote it, refused every existing
+  profile and snapshot; an `up` that detached without holding its pipe was never ended; `drive`
+  opened every FR, also a settled one in a project without the stage; and a `down` that could
+  not run (the clone went apart) kept `block` and `finish` from running. `down` at the end of a
+  cycle now has four minutes, within the five a session's timeout keeps for it.
+- **Open:** an instance whose worktree is gone (ADR-004 §2.2). An `up` without Docker that a
+  session's own `egon exec uat` started lives in that command's process group: Claude Code ends
+  it at its limit (live), but when egon itself stops, its signal reaches the session and not
+  that group; the core's `down` reaches containers, not a plain process. Each profile command
+  makes the isolated folders anew (ADR-002 §2.5), also while `up` runs: `uat` does so after the
+  instance answers, when the build and pulls of `up` are done.
+- **The hand run of the owner checklist**, in the sandbox on 2026-12-11 (egon from this branch's
+  working tree, attended, Docker Desktop, Sonnet): FRs 0009 and 0010 went through with
+  `docker compose up --build` as `up`, each with `down` five times, `uat` green and no
+  container left; for FR 0011 `egon run` got SIGINT while its instance was up, ended with 130
+  after 4 seconds with the container gone and the run state untouched, and a second run
+  finished it. CLAUDE.md has the details. The main flow, cut off by the signal, printed its
+  `Stopping` as an error; `main` now leaves that to `shutdown.ts`.
+
+Outside `touches`: none.

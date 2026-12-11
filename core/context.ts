@@ -23,7 +23,7 @@ export interface Ctx {
   readonly git: Git;
   readonly gh: Gh;
   readonly claude: Claude;
-  /** Only for the GitHub App's JWT calls (wrap/http.ts). */
+  /** The GitHub App's JWT calls, Telegram, and whether a test instance answers (wrap/http.ts). */
   readonly http: Http;
   readonly out: Output;
   now(): Date;

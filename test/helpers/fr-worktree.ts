@@ -8,6 +8,7 @@ import { openFr, type FrContext } from '../../core/frctx.ts';
 import { locateRepo, type Repo } from '../../core/repo.ts';
 import { initialFrState, saveProfileSnapshot, writeFrState, type AgentConfigBaseline } from '../../core/state.ts';
 import { prepareWork } from '../../core/work.ts';
+import type { Fetch } from '../../core/wrap/http.ts';
 import { testCtx } from './ctx.ts';
 import { frText, profileText } from './fr.ts';
 import { makeRepo, type TestRepo } from './repo.ts';
@@ -27,9 +28,10 @@ export interface FrWorktree {
   open(): Promise<FrContext>;
   /**
    * A Ctx as a session has it (ADR-010 §2.4): in the FR's clone, which the core prepares first,
-   * with EGON_SESSION, EGON_STATE and EGON_WORK. Returns it with the clone's path.
+   * with EGON_SESSION, EGON_STATE and EGON_WORK. Returns it with the clone's path. `http`: the
+   * fetch the session's HTTP calls get (a test instance on 127.0.0.1).
    */
-  session(env?: Record<string, string>): Promise<{ ctx: ReturnType<typeof testCtx>; work: string }>;
+  session(env?: Record<string, string>, http?: Fetch): Promise<{ ctx: ReturnType<typeof testCtx>; work: string }>;
 }
 
 export interface FrWorktreeOptions {
@@ -91,10 +93,14 @@ export async function makeFrWorktree(t: TestContext, options: FrWorktreeOptions 
       return repo.git.out(['rev-parse', 'HEAD'], { cwd: worktree });
     },
     open: () => openFr(ctx, '0001', r),
-    async session(env = {}) {
+    async session(env = {}, http) {
       const frc = await openFr(ctx, '0001', r);
       await prepareWork(ctx, frc);
-      const session = testCtx({ cwd: frc.work, env: { ...repo.env, ...options.env, EGON_SESSION: 'build', EGON_FR: '0001', EGON_STATE: r.stateDir, EGON_WORK: frc.work, EGON_BASE: 'main', ...env } });
+      const session = testCtx({
+        cwd: frc.work,
+        env: { ...repo.env, ...options.env, EGON_SESSION: 'build', EGON_FR: '0001', EGON_STATE: r.stateDir, EGON_WORK: frc.work, EGON_BASE: 'main', ...env },
+        ...(http ? { http } : {}),
+      });
       return { ctx: session, work: frc.work };
     },
   };

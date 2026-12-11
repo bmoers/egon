@@ -256,6 +256,17 @@ writes only what the code does today and asks you where the sources disagree.
 merge. `/egon:setup` offers it. `/egon:new` and the build session read the specs before the FRs
 that built them.
 
+### Test against a running instance
+
+With `test_env: [local]` in `.claude/egon.md`, egon tests every FR against an instance of its
+worktree before it pushes. The core starts `up` on a free port of `127.0.0.1` (`EGON_PORT`, under
+the name `EGON_INSTANCE`), waits until it answers, runs `uat` against `EGON_ENV_URL`, and runs
+`down` after it, whatever happened. A red `uat` is a fix round. A build session runs the same
+cycle with `egon exec uat`. With Docker, `up` is typically
+`docker compose -p "$EGON_INSTANCE" up --build`, its port on loopback; egon takes your current
+Docker context, without a registry login. `/egon:setup` proposes the commands
+([ADR-004](docs/architecture/ADR-004-autonomous-testing-and-review.md)).
+
 ### Run
 
 In a terminal of your own, at the root of the repository, not inside Claude Code:

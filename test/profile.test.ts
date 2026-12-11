@@ -15,7 +15,7 @@ test('an empty profile gets the defaults of ADR-003', () => {
   const p = parseProfile(profileText(''));
   assert.equal(p.base, 'main');
   assert.equal(p.paths.features, 'docs/features');
-  assert.equal(p.testEnv, 'none');
+  assert.deepEqual(p.testEnv, []);
   assert.equal(p.merge, 'auto');
   assert.equal(p.identity, 'user');
   assert.equal(p.language, 'en');
@@ -87,10 +87,49 @@ test('every problem is named at once', () => {
   );
 });
 
-test('Phase 1 refuses what is not built yet', () => {
-  fails('test_env: local', /test_env local is not built yet/);
+test('what is not built yet is refused, and says where it comes', () => {
   fails('paths:\n  builds: docs/builds', /paths\.builds must be off/);
-  fails('commands:\n  up: docker compose up', /commands\.up needs test_env local or remote/);
+  fails('test_env: [remote]\ncommands:\n  uat: npm run uat', /test_env remote comes with the test stage remote \(FR 0015\)/);
+  fails('deploy_url: ["https://test.example.com"]', /deploy_url comes with the test stage remote \(FR 0015\)/);
+  fails('uat_secrets: [TEST_PASSWORD]', /uat_secrets comes with the test stage remote/);
+  fails('deploy_environment: test', /deploy_environment comes with the test stage remote/);
+  fails('limits:\n  deploy_minutes: 30', /limits\.deploy_minutes comes with the test stage remote/);
+});
+
+// FR 0014 R1.1
+test('a profile with the stage local and its commands', () => {
+  const p = parseProfile(profileText('test_env: [local]\ncommands:\n  up: docker compose -p "$EGON_INSTANCE" up --build\n  uat: npx playwright test'));
+  assert.deepEqual(p.testEnv, ['local']);
+  assert.equal(p.commands.up, 'docker compose -p "$EGON_INSTANCE" up --build');
+  assert.equal(p.commands.down, '', 'down is optional');
+  assert.deepEqual(parseProfile(profileText('test_env: none')).testEnv, []);
+});
+
+// FR 0014 R1.2
+test('the stage local needs up and uat', () => {
+  fails('test_env: [local]\ncommands:\n  uat: npx playwright test', /commands\.up is needed with the test stage local/);
+  fails('test_env: [local]\ncommands:\n  up: npm start', /commands\.uat is needed with the test stage local/);
+});
+
+// FR 0014 R1.3
+test('env_url is gone: the URL comes from the stage', () => {
+  fails('commands:\n  env_url: echo http://x', /commands\.env_url is gone: the URL of a test system now comes from its stage/);
+  // The template before FR 0014 wrote it empty: such a profile, and its snapshot, still read.
+  assert.equal(parseProfile(profileText('commands:\n  env_url: ""\n  up: ""\n  uat: ""\n  down: ""')).commands.up, '');
+});
+
+// FR 0014 R1.4
+test('the stages come in the order local, remote', () => {
+  fails('test_env: [remote, local]\ncommands:\n  up: npm start\n  uat: npm run uat', /test_env must name the stages in the order local, remote/);
+  fails('test_env: [local, local]\ncommands:\n  up: npm start\n  uat: npm run uat', /'local' is named twice/);
+  fails('test_env: [staging]', /'staging' is not a stage/);
+  fails('test_env: local', /test_env must be none or a list of local and remote/);
+});
+
+test('up, down and uat need a stage that runs them', () => {
+  fails('commands:\n  up: docker compose up', /commands\.up needs local in test_env/);
+  fails('commands:\n  down: docker compose down', /commands\.down needs local in test_env/);
+  fails('commands:\n  uat: npx playwright test', /commands\.uat needs local or remote in test_env/);
 });
 
 test('model names cannot be read as flags; efforts are a fixed list', () => {

@@ -30,6 +30,8 @@ export interface BuildBrief {
   readonly fixRounds: number;
   /** Profile commands the session may run with `egon exec` (set ones only). */
   readonly commands: readonly string[];
+  /** With the stage local: the Bash timeout for `egon exec uat`, a whole cycle (ADR-004 §2.2). */
+  readonly uatTimeoutMs?: number;
   /** From the last review, when it found something (the core's own file, not the PR). */
   readonly findings: readonly Finding[];
   /** Paths outside touches the core found, when that is why this round runs. */
@@ -199,6 +201,7 @@ export function renderBrief(brief: Brief): string {
     `- Worktree: ${brief.worktree}`,
     `- Branch from origin/${brief.base} at ${brief.baseSha}`,
     `- Profile commands: ${brief.commands.length === 0 ? 'none' : brief.commands.join(', ')}`,
+    ...(brief.uatTimeoutMs === undefined ? [] : [`- Timeout for egon exec uat: ${brief.uatTimeoutMs} ms, the Bash tool's timeout for that call`]),
     '',
   ];
   if (brief.findings.length > 0) {

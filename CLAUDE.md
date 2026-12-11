@@ -802,6 +802,22 @@ env and flags, Haiku, the token):
     running: the default socket can lead to another Docker than the person's current context,
     so the core sets `DOCKER_HOST` whenever the context has one.
 
+The stage `local` in the sandbox, 2026-12-11, egon from the working tree of FR 0014, attended on
+the owner's Mac (Docker Desktop, Engine 29.10.1), Claude Code 2.1.341, Sonnet; a web page of Node
+in `node:22-alpine`, `up` `docker compose -p "$EGON_INSTANCE" up --build` with the port on
+`127.0.0.1:${EGON_PORT}`, `uat` `node --test 'uat/*.uat.js'` (FRs 0009 to 0011):
+
+- FR 0009 (#76) and FR 0010 (#78) went through as planned, about 2.5 minutes each from reserve
+  to finish: `down` at the FR's first step, after the build, at the end of the cycle, after the
+  review and before finish; `up` built the image and `uat` was green against the instance
+  (3 and 6 tests); no container was left. The build session ran `egon exec uat` twice, each time
+  with `timeout: 900000`, the value of its brief (`command_minutes: 5`). Compose answered the
+  group's TERM with "Gracefully Stopping" and exit 130.
+- FR 0011: SIGINT to `egon run` while its instance was up. It said "stopping (SIGINT); cleaning
+  up first, at most 60 s", ended with 130 after 4 s, and left no container, no compose process
+  and no lock; the run state had no fix round, no failed session and no `uatLocal`. A second run
+  ran `down`, the cycle again, the review, and merged it (#80).
+
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
 - **Headless runs** (`claude -p`) do not load plugins from project settings: use

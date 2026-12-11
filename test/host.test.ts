@@ -871,13 +871,13 @@ test('the level (ADR-010 §2.11): install writes it into both LaunchDaemons; a M
   w.setUid(0);
   await w.host('install', '--yes');
   const project = join(w.system.launchDaemons, 'works.egon.o-r.plist');
-  for (const plist of [project, join(w.system.launchDaemons, 'works.egon.tools.plist')]) assert.match(readFileSync(plist, 'utf8'), /^<!-- egon:\S+ \(egon host install, level 3; /m, plist);
+  for (const plist of [project, join(w.system.launchDaemons, 'works.egon.tools.plist')]) assert.match(readFileSync(plist, 'utf8'), /^<!-- egon:\S+ \(egon host install, level 4; /m, plist);
   assert.doesNotMatch((await w.host('list')).out, /^attention:/m);
 
   // As a release before levels left it.
-  writeFileSync(project, readFileSync(project, 'utf8').replace('egon host install, level 3;', 'egon host install;'));
+  writeFileSync(project, readFileSync(project, 'utf8').replace('egon host install, level 4;', 'egon host install;'));
   w.setUid(501);
-  assert.match((await w.host('list')).out, /^attention: this Mac is set up at level 1, and this egon needs level 3: egon host install --yes, in your own terminal in the checkout of o-r; it keeps everything else\n/);
+  assert.match((await w.host('list')).out, /^attention: this Mac is set up at level 1, and this egon needs level 4: egon host install --yes, in your own terminal in the checkout of o-r; it keeps everything else\n/);
   w.setUid(0);
   const plan = await w.host('install');
   assert.doesNotMatch(plan.out, /^attention:/m, 'install is the way');

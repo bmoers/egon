@@ -172,6 +172,8 @@ export interface FrState {
   readonly fixRound: number;
   readonly testsCommit?: string;
   readonly verified?: { readonly sha: string; readonly at: string };
+  /** The cycle of the stage local was green on this commit (ADR-004 §2.2). */
+  readonly uatLocal?: { readonly sha: string; readonly at: string };
   /** The commit finalize made: FR in done/, notes appended. The review runs on it. */
   readonly finalized?: { readonly sha: string; readonly at: string };
   /** The review result for exactly this commit (ADR-006 §2.1); file in the FR's state dir. */

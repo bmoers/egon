@@ -1,6 +1,7 @@
 // The only HTTP calls the core makes itself, with Node's fetch: the three calls of the GitHub
 // App that need its JWT (GET /app, the installation of a repository, an installation token),
-// and the Bot API of Telegram (ADR-008), only on api.telegram.org.
+// the Bot API of Telegram (ADR-008), only on api.telegram.org, and whether a test instance
+// answers (ADR-004 §2.2).
 // GitHub wants the JWT as `Authorization: Bearer`; `gh api` would send `token`, and a header
 // on its command line would show in `ps`. Everything else goes through gh. The JWT and the
 // tokens stay in memory: never in an argument, a log or a file. The bot token is part of
@@ -12,7 +13,10 @@ export interface HttpResponse {
   readonly data: unknown;
 }
 
-export type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{ status: number; text(): Promise<string> }>;
+export type Fetch = (
+  url: string,
+  init: { method: string; headers: Record<string, string>; body?: string; redirect?: 'manual'; signal?: AbortSignal },
+) => Promise<{ status: number; text(): Promise<string> }>;
 
 const API = 'https://api.github.com';
 const TELEGRAM = 'https://api.telegram.org';
@@ -90,5 +94,21 @@ export class Http {
       // Not JSON: kept as the blacked-out text.
     }
     return { status: response.status, data };
+  }
+
+  /**
+   * Whether a test instance answers (ADR-004 §2.2): the HTTP status of one GET, redirects not
+   * followed, or undefined when nothing answers within the time. Only http and https; the body
+   * is never read.
+   */
+  async probe(url: string, timeoutMs = 2_000): Promise<number | undefined> {
+    if (!/^https?:\/\//.test(url)) throw new Failure(`probe: not an http or https URL: ${url}`);
+    try {
+      const response = await this.#fetch(url, { method: 'GET', headers: { 'User-Agent': 'egon' }, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
+      return response.status;
+    } catch {
+      // Refused, reset, timed out: not there yet.
+      return undefined;
+    }
   }
 }

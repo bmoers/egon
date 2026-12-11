@@ -28,7 +28,8 @@ import { APP_KEY_SERVICE, CLAUDE_TOKEN_SERVICE, loadLocal, operationOf, readClau
 import { findOnPath, LSREGISTER, resolveNotifier } from './local-channel.ts';
 import { keeperPaths, specFilePath, specKeeperPaths } from './fr.ts';
 import { liveSession } from './live-session.ts';
-import { formatCompactWindow, PROFILE_PATH, type BuildLimit, type Profile } from './profile.ts';
+import { formatCompactWindow, hasStage, PROFILE_PATH, type BuildLimit, type Profile } from './profile.ts';
+import { personDockerHost } from './cycle.ts';
 import { fetchOrigin, loadBaseProfile, readAtRef, locateRepo, type Repo } from './repo.ts';
 import { movedDraftState, settleMovedDrafts } from './drafts.ts';
 import { describeSecret } from './secret.ts';
@@ -275,6 +276,14 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
           fix: 'security unlock-keychain in the terminal egon runs in; it asks for your login password. Every SSH login keeps its own: for Claude Code, /exit, unlock, then claude --continue',
         });
       } else if (state === 'open') add({ area: 'keychain', level: 'ok', detail: 'the login keychain is open' });
+    });
+  }
+
+  if (profile) {
+    const p: Profile = profile;
+    const autonomous = local?.operation === 'autonomous';
+    await guard('test env', async () => {
+      for (const check of await testEnvChecks(ctx, p, autonomous)) add(check);
     });
   }
 
@@ -784,10 +793,45 @@ export async function repairRunState(ctx: Ctx, repo: Repo): Promise<string[]> {
  * through them. Warnings alone leave no step, a person may keep them; and the core's doctor in an
  * autonomous project leaves the step to egon host install, which ran it.
  */
+/**
+ * The test stages (ADR-004 §2.2): which, with their commands, and attended with `local` the
+ * Docker endpoint the commands get. Autonomous, Docker for the agent comes with FR 0016.
+ */
+export async function testEnvChecks(ctx: Ctx, p: Profile, autonomous: boolean): Promise<Check[]> {
+  if (p.testEnv.length === 0) return [{ area: 'test env', level: 'ok', detail: 'none: no instance and no uat (test_env)' }];
+  const c = p.commands;
+  const checks: Check[] = [
+    {
+      area: 'test env',
+      level: 'ok',
+      detail: `stage${p.testEnv.length > 1 ? 's' : ''} ${p.testEnv.join(', ')}: up \`${c.up}\`, uat \`${c.uat}\`, ${c.down === '' ? 'no down' : `down \`${c.down}\``}`,
+    },
+  ];
+  if (!hasStage(p, 'local')) return checks;
+  if (autonomous) {
+    checks.push({
+      area: 'test env',
+      level: 'warn',
+      detail: 'the agent has no Docker of its own yet (FR 0016): up runs here without Docker, as a plain process',
+      fix: 'an up without Docker, or test_env without local until FR 0016',
+    });
+    return checks;
+  }
+  const host = await personDockerHost(ctx);
+  checks.push({
+    area: 'test env',
+    level: 'ok',
+    detail: host
+      ? `up, uat and down get DOCKER_HOST ${host}, from your current Docker context, and egon's own DOCKER_CONFIG without a registry login`
+      : 'no Docker context found: up, uat and down get no DOCKER_HOST, which is fine for an up without Docker',
+  });
+  return checks;
+}
+
 /** Where a check is shown, by its area; an area not named here goes to Other. */
 const GROUPS: readonly (readonly [string, readonly string[]])[] = [
   ['This Mac', ['node', 'git', 'gh', 'claude', 'claude token', 'live session', 'keychain', 'shortcut']],
-  ['Repository', ['repository', 'origin', 'profile', 'areas', 'fr folders', 'specs', 'local settings', 'git identity', 'git exclude', 'drafts', 'codeowners', 'api key helper', 'plugin']],
+  ['Repository', ['repository', 'origin', 'profile', 'test env', 'areas', 'fr folders', 'specs', 'local settings', 'git identity', 'git exclude', 'drafts', 'codeowners', 'api key helper', 'plugin']],
   ['GitHub', ['github app', 'base protection']],
   ['Channels', ['channels', 'telegram', 'notifications']],
   ['Sessions', ['sessions']],
