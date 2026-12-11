@@ -722,7 +722,8 @@ cask `claude-code` 2.1.332 against the native 2.1.335), the sandbox (private), i
   that pane.
 
 The test stages (ADR-004 §2.2, ADR-010 §2.12), from the docs on 2026-12-11 for the review of the
-draft. **Nothing of it is checked live;** FRs 0014 to 0016 check what they rest on first:
+draft. **Nothing of it is checked live** but what the next block says; FRs 0014 to 0016 check
+what they rest on first:
 
 - GitHub (Docs: "Workflow syntax for GitHub Actions", "Managing environments for deployment",
   "Deployments and environments", "Events that trigger workflows", REST "deployments" and
@@ -772,6 +773,34 @@ draft. **Nothing of it is checked live;** FRs 0014 to 0016 check what they rest 
   "system-defined" unless set; egon's plist does not set it.
 - Playwright (playwright.dev, "Emulation", class Page): `colorScheme` and `viewport` of a
   context, `page.emulateMedia({ colorScheme })`, `page.screenshot`.
+
+The stage `local`, checked live on 2026-12-11 for FR 0014 (Claude Code 2.1.341; on the owner's Mac
+Docker Desktop with Engine 29.10.1 and Compose v5.8.1; on the Mac mini Colima 0.9.1 with Engine
+28.4.0 and Homebrew's CLI 29.2.1, Compose 5.0.2 and Buildx 0.32.1; one-off probes with the core's
+env and flags, Haiku, the token):
+
+- A session's foreground Bash command without a timeout ends after 2 minutes; with
+  `timeout: 720000` and no `BASH_MAX_TIMEOUT_MS`, after 10 minutes; with
+  `BASH_MAX_TIMEOUT_MS=900000` and `timeout: 720000`, a command of 661 s ran to its end. At the
+  limit Claude Code sends TERM and about a second later ends the command's whole tree, a child
+  in a process group of its own (`setsid`) too. The session gets `Exit code 143` and "Command
+  timed out after 2m 0s" as the tool's result, goes on and gives its status. So a stopped
+  `egon exec uat` has no time for its own `down`: the `down` after the session cleans up, and
+  what lives outside the tree, containers in Docker's VM, waits for it.
+- Under egon's own `DOCKER_CONFIG` (`credsStore: egon-none`, the base variables only):
+  - Colima: without `DOCKER_HOST`, `docker info` fails on `unix:///var/run/docker.sock`; with
+    the endpoint of the person's current context (`docker context inspect`) it answers.
+    `docker compose` and `docker buildx` are "unknown command" until `cliPluginsExtraDirs`
+    names `/opt/homebrew/lib/docker/cli-plugins`. With both, `compose up --build --wait` built
+    an image on `nginx:alpine`, pulled anonymously, served it on `127.0.0.1:$EGON_PORT`, and
+    `down -v --rmi local --remove-orphans` left nothing.
+  - Docker Desktop worked without either on the owner's Mac: `/var/run/docker.sock` links to
+    `~/.docker/run/docker.sock` (its option for the default socket was on), and
+    `/usr/local/lib/docker/cli-plugins`, a folder the CLI searches anyway, links to the
+    plugins in Docker.app. Not to be relied on.
+  - On the Mac mini `/var/run/docker.sock` linked to the socket of a Docker Desktop that was not
+    running: the default socket can lead to another Docker than the person's current context,
+    so the core sets `DOCKER_HOST` whenever the context has one.
 
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 

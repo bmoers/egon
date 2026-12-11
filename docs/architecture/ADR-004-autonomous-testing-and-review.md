@@ -135,8 +135,10 @@ again the same day after an independent review of the draft; what it changed say
   2026-12-11). So with `local` the core gives every session `BASH_MAX_TIMEOUT_MS` for a whole
   cycle: twice `limits.command_minutes` for the wait and `uat`, and five minutes more for the end
   of the group and `down`. The skill `build` passes that as the timeout of `egon exec uat`
-  (review; to check live). That rule lives in a prompt on purpose: it protects nothing, and a
-  cycle Claude Code stops all the same is cleaned up by the `down` after the session.
+  (review; checked live 2026-12-11, CLAUDE.md). That rule lives in a prompt on purpose: it
+  protects nothing, and a cycle Claude Code stops all the same is cleaned up by the `down` after
+  the session. That `down` is the one that counts: at its limit Claude Code ends the command's
+  whole tree about a second after TERM, so `egon exec uat` has no time for a `down` of its own.
   `BASH_DEFAULT_TIMEOUT_MS` stays as it is, or any hanging command could run that long.
 - Docker attended is the person's own: the session runs as them anyway (ADR-002 §2.5, H1). But
   profile commands and sessions run with egon's own `DOCKER_CONFIG` (ADR-002 §2.5), where the
@@ -145,7 +147,9 @@ again the same day after an independent review of the draft; what it changed say
   Colima's socket lies in the home (their docs, read 2026-12-11). So the core reads the endpoint
   of the person's current context once, in the person's own environment, and passes it as
   `DOCKER_HOST`; egon's `config.json` names the folders of the CLI plugins, or `docker compose`
-  is not found (review; to check live).
+  is not found (review; checked live 2026-12-11 with Colima, CLAUDE.md). The core sets
+  `DOCKER_HOST` whenever the context has an endpoint: a Mac's default socket may lead to another
+  Docker than the person's.
 - Autonomous, the agent needs a Docker of its own that reaches none of the Mac's files
   (ADR-010 §2.12), and gets its `DOCKER_HOST` from there.
 - An egon in a container (not built, ADR-002) refuses `local`; that is a rule of the design.
@@ -454,6 +458,6 @@ The result goes to the PR as a comment and, when switched on, to `<reviews>/<id>
   reads deployments (ADR-006 §2.3).
 - Local tests with Docker run autonomously only on the agent's own Docker (ADR-010 §2.12).
 - Open until checked live: the commit of a deployment on `pull_request` and `inactive` (§2.2,
-  FR 0015); the Bash time limit of a session and Docker's endpoint and plugins under egon's own
-  `DOCKER_CONFIG` (§2.2, FR 0014).
+  FR 0015). Checked on 2026-12-11: the Bash time limit of a session and Docker's endpoint and
+  plugins under egon's own `DOCKER_CONFIG` (§2.2, FR 0014, CLAUDE.md).
 - Open: an instance whose worktree is gone (§2.2).
