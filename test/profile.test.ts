@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { UsageError } from '../core/errors.ts';
-import { DEFAULT_SESSIONS, formatCompactWindow, parseProfile } from '../core/profile.ts';
+import { DEFAULT_SESSIONS, formatCompactWindow, parseProfile, parseProfileForPin } from '../core/profile.ts';
 import { profileText } from './helpers/fr.ts';
 
 function fails(frontmatter: string, pattern: RegExp): void {
@@ -217,4 +217,19 @@ test('base and features path must be usable', () => {
 test('permission modes are the four of ADR-003', () => {
   assert.equal(parseProfile(profileText('permission_mode: dontAsk')).permissionMode, 'dontAsk');
   fails('permission_mode: plan', /permission_mode must be one of/);
+});
+
+// A newer release wrote keys this one does not know: it must still reach that release (2026-12-11).
+test('parseProfileForPin: in full when it reads, else base and identity, with the problems apart', () => {
+  const full = parseProfileForPin(profileText('base: trunk\nidentity: app'));
+  assert.equal(full.unread, undefined);
+  assert.equal(full.profile.base, 'trunk');
+  const newer = parseProfileForPin(profileText('base: trunk\nidentity: app\nfuture_key: 1\ntest_env: [later]'));
+  assert.equal(newer.profile.base, 'trunk');
+  assert.equal(newer.profile.identity, 'app');
+  assert.match(newer.unread ?? '', /future_key is not a known key/);
+  assert.match(newer.unread ?? '', /'later' is not a stage/);
+  const broken = parseProfileForPin('---\nbase: [\n---\n');
+  assert.equal(broken.profile.base, 'main', 'not even YAML: the defaults');
+  assert.ok(broken.unread);
 });

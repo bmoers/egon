@@ -46,7 +46,13 @@ export const update: Command = {
     const repo = await locateRepo(ctx);
     return withLock(repo, 'update', ctx.now(), async () => {
       await fetchOrigin(ctx, repo);
-      const { profile } = await loadBaseProfile(ctx, repo);
+      // A newer release may have written keys this one does not know: base and identity are all
+      // update needs to get to it (profile.ts, parseProfileForPin).
+      const { profile, unread } = await loadBaseProfile(ctx, repo, { forPin: true });
+      if (unread) {
+        ctx.out.print(`The profile on ${profile.base} holds what this egon cannot read; to update, it reads only base (${profile.base}) and identity (${profile.identity}):`);
+        for (const line of unread.split('\n')) ctx.out.print(`  ${line}`);
+      }
       // Installing needs no app: a fresh clone without its settings reads origin through the
       // person's own gh login, and only the pin PR waits for the app (second Mac, 2026-12-05).
       const local = loadLocal(repo).settings;

@@ -4,7 +4,7 @@
 import { basename, dirname, join } from 'node:path';
 import type { Ctx } from './context.ts';
 import { Failure, runIt, UsageError } from './errors.ts';
-import { parseProfile, PROFILE_PATH, type Profile } from './profile.ts';
+import { parseProfile, parseProfileForPin, PROFILE_PATH, type Profile } from './profile.ts';
 
 export interface Repo {
   /** Top of the worktree the command runs in. */
@@ -140,35 +140,43 @@ export interface BaseProfile {
   readonly profile: Profile;
   /** The ref everything is read from: `origin/<base>`. */
   readonly ref: string;
+  /** With `forPin`: what this release could not read; the profile then holds base and identity only. */
+  readonly unread?: string;
 }
 
-async function profileAt(ctx: Ctx, repo: Repo, branch: string): Promise<Profile> {
+async function profileAt(ctx: Ctx, repo: Repo, branch: string, forPin = false): Promise<{ profile: Profile; unread?: string }> {
   const bytes = await readAtRef(ctx, repo, `origin/${branch}`, PROFILE_PATH);
   if (!bytes) {
     throw new UsageError(`no ${PROFILE_PATH} on origin/${branch}`, runIt('Create one from the template with the setup skill:', '/egon:setup', 'In Claude Code, in this repository:'));
   }
-  return parseProfile(bytes.toString('utf8'), `origin/${branch}:${PROFILE_PATH}`);
+  const source = `origin/${branch}:${PROFILE_PATH}`;
+  return forPin ? parseProfileForPin(bytes.toString('utf8'), source) : { profile: parseProfile(bytes.toString('utf8'), source) };
 }
 
 /**
  * Reads the profile from origin's default branch; if it names another base, from that
- * branch, which must name itself (otherwise two branches disagree about the base).
+ * branch, which must name itself (otherwise two branches disagree about the base). `forPin`:
+ * as far as a release needs it to reach another one (profile.ts, parseProfileForPin).
  */
-export async function loadBaseProfile(ctx: Ctx, repo: Repo): Promise<BaseProfile> {
+export async function loadBaseProfile(ctx: Ctx, repo: Repo, options: { readonly forPin?: boolean } = {}): Promise<BaseProfile> {
+  const forPin = options.forPin === true;
   // Inside a session the core names the base: origin's HEAD would be the core's checkout.
-  if (ctx.config.base !== '') return { profile: await profileAt(ctx, repo, ctx.config.base), ref: `origin/${ctx.config.base}` };
+  if (ctx.config.base !== '') {
+    const at = await profileAt(ctx, repo, ctx.config.base, forPin);
+    return { ...at, ref: `origin/${ctx.config.base}` };
+  }
   const head = await originDefaultBranch(ctx, repo);
-  let profile = await profileAt(ctx, repo, head);
-  if (profile.base !== head) {
-    const named = profile.base;
-    profile = await profileAt(ctx, repo, named);
-    if (profile.base !== named) {
+  let at = await profileAt(ctx, repo, head, forPin);
+  if (at.profile.base !== head) {
+    const named = at.profile.base;
+    at = await profileAt(ctx, repo, named, forPin);
+    if (at.profile.base !== named) {
       throw new UsageError(
-        `the profile on origin/${head} names base '${named}', but the profile there names '${profile.base}'`,
+        `the profile on origin/${head} names base '${named}', but the profile there names '${at.profile.base}'`,
       );
     }
   }
-  return { profile, ref: `origin/${profile.base}` };
+  return { ...at, ref: `origin/${at.profile.base}` };
 }
 
 /** Branches `fr/<id>` that exist on origin right now (the reservations, ADR-002 §2.3). */
