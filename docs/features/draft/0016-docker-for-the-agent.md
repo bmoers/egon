@@ -8,15 +8,17 @@ touches:
   - core/commands/host.ts
   - core/agent.ts
   - core/doctor.ts
+  - core/profile.ts
   - core/i18n.ts
   - templates/
   - test/
+  - docs/architecture/ADR-003-feature-request-and-storage.md
   - docs/architecture/ADR-010-autonomous-operation.md
   - CLAUDE.md
   - README.md
   - docs/whats-next.md
 new_dependencies:
-  - "lima (Homebrew), 2.2 or later for its start at boot, for the Mac's one Docker VM"
+  - "lima (Homebrew), 2.0 or later, for the Mac's one Docker VM"
   - "docker, docker-compose and docker-buildx (Homebrew), the CLI and its plugins for the agent"
 ---
 
@@ -60,16 +62,21 @@ Colima is on the Mac mini already (`/etc/sudoers.d/colima`, CLAUDE.md). We build
 
 **The proof of concept ran on 2026-12-11** (CLAUDE.md) and held: a Lima VM of its own without
 mounts, a rootless daemon per project user, each daemon's own socket forwarded by Lima to the Mac
-with an ACL for Lima's forwarding user, no proxy in between. ADR-010 §2.12 names that way now;
-the probe is next.
+with an ACL for Lima's forwarding user, no proxy in between. ADR-010 §2.12 names that way now.
+**The probe ran the same day** (`test/live/docker-probe.sh`, CLAUDE.md): a hidden owner of the VM
+and a LaunchDaemon of egon's own keep it running without a login, with Lima 2.0.3; each
+project's socket lies in a folder of its own whose inheritable ACL gives the project's group the
+socket. The size of the VM comes from the profile's `instance` (ADR-003, ADR-010 §2.12).
 
 ## Scope
 
 - The proof of concept for a rootless daemon per project, then the probe, and their results in
   CLAUDE.md and in ADR-010 §2.12, before anything is built.
-- `egon host install`: the VM without mounts, its start at boot, a daemon per project or the
-  group of the one daemon, loopback for published ports, the cap of the build cache; the host
-  level.
+- `egon host install`: the VM's owner, the VM without mounts and sized from the projects'
+  `instance`, egon's LaunchDaemon that keeps it running, per project a Linux user with a rootless
+  daemon and its socket in a folder of the project's group; loopback for published ports, the
+  cap of the build cache; the host level.
+- The profile's `instance`, and its check in `validate`.
 - `DOCKER_HOST` for the agent's sessions and profile commands, per project; `DOCKER_CONFIG`
   stays egon's own.
 - The prune every night, and its report.
@@ -103,23 +110,29 @@ found, and ADR-010 §2.12 says which way is built: a daemon per project, or one 
 
 ### R2: install sets up the VM
 
-`egon host install` sets up, once per Mac, the VM of egon without mounts and its start at boot.
-The Docker daemon in it binds published ports to loopback by default and has a cap for the build
-cache. For every project whose profile has `local` in `test_env` it sets up what the proof of
-concept chose: a Linux user with a daemon of its own and the way to its socket, or the agent's
-membership in the group of the one daemon. It records the project's `DOCKER_HOST`. The host
-level goes up by one.
+`egon host install` sets up, once per Mac, a hidden owner of the VM, the VM of egon from Lima's
+rootless `docker` template without mounts, and a LaunchDaemon of egon's that keeps it running
+without a login (`limactl start --foreground` as the owner). For every project whose profile has
+`instance` it sets up a Linux user in the VM with a rootless daemon of its own, started
+when the VM boots, whose socket Lima forwards to a folder of the owner's with the project's group
+and an inheritable ACL for that group. Each daemon binds published ports to loopback by default
+and has a cap for the build cache. The project's `DOCKER_HOST` is that socket, in the project's
+folder of egon's layout. The host level goes up by one.
 
 #### R2.1: The VM is there
 
-- **WHEN** `egon host install --yes` ran for a project with `local`
-- **THEN** the VM runs and has no mount, and the project's `DOCKER_HOST` is recorded
+- **WHEN** `egon host install --yes` ran for a project with `instance`
+- **THEN** the VM runs and has no mount, and the project's socket answers its agent
 
-#### R2.2: A second project
+#### R2.2: Without instance
 
-- **WHEN** `egon host install --yes` ran for a second project with `local`
-- **THEN** it uses the same VM, and its `DOCKER_HOST` is its own where the proof of concept
-  chose a daemon per project
+- **WHEN** `egon host install --yes` ran for a project with `local` and no `instance`
+- **THEN** it sets up no VM and no daemon for it
+
+#### R2.3: A second project
+
+- **WHEN** `egon host install --yes` ran for a second project with `instance`
+- **THEN** it uses the same VM, and its `DOCKER_HOST` is its own and reaches a daemon of its own
 
 ### R3: The agent's commands reach it
 
@@ -143,18 +156,17 @@ stays egon's own, so no registry login is reachable, and names the folders of th
 
 #### R3.4: Another project's Docker
 
-- **WHEN** the proof of concept chose a daemon per project, and the agent of one project lists
-  images and volumes
-- **THEN** it sees none of another project
+- **WHEN** the agent of one project lists images and volumes, and tries the other project's socket
+- **THEN** it sees none of another project, and the other socket refuses it
 
 ### R4: The VM never fills the disk
 
-A job every night, set up by `install` in the manner of the job of the tools (ADR-010 §2.10),
-prunes in every daemon stopped containers, images without a tag and every unused volume, named
-ones too. Unused images and the build cache go only when less than a tenth of the VM's disk is
-free; not by age, since `until` counts from an image's creation. It writes a report the daemons
-read, and a failure goes to the person over the channels as the tools' does. It never touches a
-running container.
+A job every night, set up by `install` in the manner of the job of the tools (ADR-010 §2.10) and
+run as the VM's owner, never as root on the Mac, prunes in every daemon stopped containers, images
+without a tag and every unused volume, named ones too. Unused images and the build cache go only
+when less than a tenth of the VM's disk is free; not by age, since `until` counts from an image's
+creation. It writes a report the daemons read, and a failure goes to the person over the channels
+as the tools' does. It never touches a running container.
 
 #### R4.1: The night's prune
 
@@ -177,8 +189,8 @@ running container.
 
 ### R5: doctor and absent
 
-`egon doctor`, autonomous and with `local`, checks the VM, the project's socket as the agent, the
-missing mounts and the free space of the VM's disk, each with its fix; low space is a warning.
+`egon doctor`, autonomous and with `instance`, checks the VM, the project's socket as the agent,
+the missing mounts and the free space of the VM's disk, each with its fix; low space is a warning.
 `egon host absent` removes a project's daemon and Linux user where it has one, and the VM and the
 nightly job once no project of the Mac uses them.
 
@@ -191,6 +203,37 @@ nightly job once no project of the Mac uses them.
 
 - **WHEN** the VM's disk has less than a tenth free
 - **THEN** `egon doctor` reports a warning that names the prune
+
+### R6: The VM's size comes from the projects
+
+The profile's `instance` says that `up` uses Docker and what one instance needs: `cpus`, `memory`,
+`disk`, by default 1, 1 GiB and 10 GiB. `install` sizes the VM from every project of the Mac with
+`instance`: memory 1 GiB
+plus the sum, disk 10 GiB plus the sum, CPUs the most of any one project. The disk only grows.
+When the size or the forwarded sockets change, `install` and `absent` restart the VM and say so.
+
+#### R6.1: One project
+
+- **WHEN** `egon host install --yes` ran for the only project with `instance`, as
+  `instance: { cpus: 1 }`
+- **THEN** the VM has 1 CPU, 2 GiB of memory and 20 GiB of disk
+
+#### R6.2: A second project
+
+- **WHEN** a second project with `instance: { cpus: 2, memory: 2GiB }` is installed
+- **THEN** the VM is restarted with 2 CPUs, 4 GiB of memory and 30 GiB of disk, and `install`
+  said it would restart it
+
+#### R6.3: A project leaves
+
+- **WHEN** `egon host absent` removes the second project
+- **THEN** the VM has 1 CPU and 2 GiB again, and its disk stays at 30 GiB
+
+#### R6.4: validate
+
+- **WHEN** a profile has `instance: { memory: 100MiB }`, a key other than the three, or
+  `instance` without `local`
+- **THEN** `egon validate` refuses it and names the key
 
 ## Stop conditions
 

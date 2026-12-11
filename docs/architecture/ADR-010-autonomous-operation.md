@@ -3,7 +3,7 @@
 **Status:** Accepted (Boris, 2026-12-03); §2.10 added (Boris, 2026-12-07); §2.11 added (Boris,
 2026-12-08); §2.12 and the secrets of `uat` in §2.3 added (Boris, 2026-12-11) and changed the
 same day after an independent review; §2.12's way decided after a proof of concept and its
-operation checked by a probe (Boris, 2026-12-11)\
+operation checked by a probe, and the VM sized from the projects' `instance` (Boris, 2026-12-11)\
 **Date:** 2026-12-02\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -459,8 +459,10 @@ under launchd checked by a probe (`test/live/docker-probe.sh`; both in CLAUDE.md
   leave an image under a tag that a later build takes without pulling. It reads no file of the
   Mac. This softens 2.1 and 2.8 for what lies in Docker. A project that cannot bear it uses
   `local` without Docker, or `remote` only.
-- **Either way** each project gets its `DOCKER_HOST` from what `install` set up, never from a
-  path fixed in the code, so going from one daemon to one per project changes the setup only;
+- **Either way** each project gets its `DOCKER_HOST` from what `install` set up: the socket in
+  the project's folder of egon's layout, the way the core finds its secrets (Boris, 2026-12-11),
+  never a path of a person's Docker; going from one daemon to one per project changes the setup
+  only;
   and an instance's name carries the project (`EGON_INSTANCE`, ADR-004 §2.2), or two projects'
   FRs with one ID would be one Compose project.
 - **A published port stays on the Mac.** Docker publishes a port without a host address on every
@@ -502,9 +504,22 @@ under launchd checked by a probe (`test/live/docker-probe.sh`; both in CLAUDE.md
     (`file_inherit`) gives the group read and write on it, also on the socket Lima makes again
     after a restart. Lima makes it 0600 whatever the `Umask`. The project's agent reaches its
     daemon, nobody else does, and nobody but the owner reads the VM's files.
-  - A database with a named volume runs, and its data outlives the container; root reaches every
-    project's daemon, so the nightly prune runs as root (2.10).
+  - A database with a named volume runs, and its data outlives the container; root on the Mac
+    reaches every project's daemon. The nightly prune needs no root on the Mac, though (Boris,
+    2026-12-11): the VM's owner is root inside the VM and reaches every daemon there through
+    `limactl shell`, so the job runs as the owner, its script root's, as in 2.10.
   - Not tried: a reboot of the Mac (a restart of the daemon was).
+- **The VM is as small as its projects need** (Boris, 2026-12-11). A project whose `up` uses
+  Docker says so in its profile, with what its instance needs (`instance`, ADR-003 §2.2; default
+  1 CPU, 1 GiB memory, 10 GiB disk); only such a project gets a daemon, and one with `local` as a
+  plain process costs the VM nothing. `egon host install` sizes the VM from every project on the
+  Mac with `instance`: memory 1 GiB for
+  the VM and its daemons plus the sum of the projects', disk 10 GiB plus the sum, CPUs the most
+  any one project needs (the CPUs are shared, the memory is not). One project with the defaults
+  gives 1 CPU, 2 GiB and 20 GiB. Lima grows a disk and never shrinks it, so the disk only grows.
+  `install` and `absent` restart the VM when they change its size or its `portForwards` (a new
+  forward takes effect only at a start), so adding or removing a project restarts it. A restart
+  ends the instances that are up; a person runs `install` and `absent`, so a person picks when.
 - Then `egon host install` sets it up and `egon doctor` checks it. Until then an autonomous
   project uses `local` without Docker (a dev server as a plain process) or `remote` only.
 

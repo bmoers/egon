@@ -71,6 +71,10 @@ test_env: none                 # none, or a list of local and remote, in this or
 deploy_environment: test       # with remote: the GitHub environment the CI/CD deploys to
 deploy_url: []                 # with remote, required: where a test system may be (ADR-004 2.2)
 uat_secrets: []                # with remote: names of secrets for uat only (ADR-004 2.2)
+instance:                      # local in Docker, autonomous: what an instance needs (ADR-010 2.12)
+  cpus: 1                      # leave instance out when up needs no Docker
+  memory: 1GiB
+  disk: 10GiB
 design:                        # with paths.design: how the screens are rendered (ADR-007)
   viewports: ["1280x800", "390x844"]
   themes: [light]              # light, dark: the prefers-color-scheme of a rendering
@@ -161,6 +165,15 @@ limits:
   Never `https://*.example.com`, which matches `https://www.example.com`. The core runs the
   remote `uat` only against a deployment whose URL matches one (ADR-004 §2.2). Required with
   `remote`, refused without it.
+- `instance` says that the project's `up` runs in Docker and what one instance needs there:
+  `cpus` a whole number, `memory` and `disk` in `MiB` or `GiB`. Attended it changes nothing;
+  autonomous, `egon host install` gives the project a Docker daemon in the Mac's one VM for egon
+  only when the profile has it, and sizes the VM from the instances of all its projects
+  (ADR-010 §2.12). A project whose `up` is a plain process leaves it out and costs the VM
+  nothing. Each key may be left out and takes its default once one is set; an `instance`
+  without any value, as the template names it, is none;
+  `validate` refuses `instance` without `local`, other keys, and values below 1 CPU, 256 MiB
+  and 1 GiB.
 - The output of `report` goes to the human over the channels, after every merged FR with
   `origin: owner` and when a limit stops one of egon's own FRs (ADR-009).
 - Project-specific instructions (so that every repo can add its own rules) are in the
