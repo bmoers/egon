@@ -382,13 +382,24 @@ deployment's commit and of `inactive` ran first (CLAUDE.md, 2026-12-11).
   re-run of the same commit counted as taking the instance, an existing `secrets/uat/` with
   other rights, and `:443` in `deploy_url`. It also assumed that another pull request's
   deployment sets ours `inactive`; the live check found it does not (another URL).
+- **The automated security review** of the commit found three more, fixed with tests: a label
+  of `**` or `*-` in `deploy_url` counted as one with a fixed part, so `https://**.example.com`
+  matched `https://www.example.com`; `egon host secret uat` changed the folder's mode with
+  `chmod`, which follows a link (now through a descriptor opened with `O_NOFOLLOW`); and the
+  forms of a value lacked JSON- and HTML-escaped ones, `encodeURI` and lower-case percent codes.
+  Left: between that check and the write, the core user could still swap the folder, the same
+  window `secrets/` has for every secret; Node has no `openat`, and the agent, not the core
+  user, is whom ADR-010 guards against.
 - **Accepted, not changed:** attended, the secrets of uat are in the env of `uat`, a process of
   the person's own user, which other processes of that user can read (`ps eww`): the known gap of
   attended operation (ADR-002 §2.5).
 - **R6.2 and R6.3** need no code: a blocking PR goes through `driveBlock`, and a merge by hand
   through the existing path; neither reads `uatRemote`.
-- **The owner checklist's sandbox run** uses Netlify with a token of the owner's existing
+- **The owner checklist's sandbox run** used Netlify with a token of the owner's existing
   account, which reaches more than the test system: against ADR-004 §2.2 for this probe only,
-  by Boris's decision (2026-12-11), since a team of its own costs extra.
+  by Boris's decision (2026-12-11), since a team of its own costs extra. It went through on
+  2026-12-11 (sandbox #84, #85): the deployment of the head found, its URL allowed, `uat` green
+  against it, the comment with `[TEST_PASSWORD]` in place of the value, the merge; CLAUDE.md has
+  the details. The app's Deployments: read was added and accepted before.
 
 Outside `touches`: none.

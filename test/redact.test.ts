@@ -34,6 +34,16 @@ test('redact: base64 inside a longer text, as in a Basic auth header, at every o
   }
 });
 
+// Security review: the forms a test runner or a page prints a value in.
+test('redact: JSON-escaped, HTML-escaped, encodeURI, lower-case percent codes', () => {
+  const tricky = 'p"a<s>s\\w&rd 1';
+  const r = redactor({ TEST_PASSWORD: tricky });
+  assert.equal(r(`{"password":${JSON.stringify(tricky)}}`), '{"password":"[TEST_PASSWORD]"}');
+  assert.equal(r('value="p&quot;a&lt;s&gt;s\\w&amp;rd 1"'), 'value="[TEST_PASSWORD]"');
+  assert.equal(r(`?q=${encodeURI(tricky)}`), '?q=[TEST_PASSWORD]');
+  assert.equal(r(`?q=${encodeURIComponent(tricky).replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase())}`), '?q=[TEST_PASSWORD]');
+});
+
 test('redact: nothing to replace, nothing changed; ordinary text stays', () => {
   assert.equal(redactor({})('all green'), 'all green');
   assert.equal(redact('3 passed, 0 failed'), '3 passed, 0 failed');

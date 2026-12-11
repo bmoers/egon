@@ -27,11 +27,26 @@ function base64Cores(value: Buffer): string[] {
   return cores;
 }
 
-/** Every form a value may take in the output of `uat`: plain, URL-encoded, base64. */
+/** Every form a value may take in the output of `uat`: plain, URL-encoded, JSON- and HTML-escaped, base64. */
 export function formsOf(value: string): string[] {
   const bytes = Buffer.from(value, 'utf8');
   const uri = encodeURIComponent(value);
-  const forms = [value, uri, uri.replace(/%20/g, '+'), B64(bytes), URL_SAFE(B64(bytes))];
+  const lower = (s: string) => s.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase());
+  const html = value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const forms = [
+    value,
+    uri,
+    lower(uri),
+    uri.replace(/%20/g, '+'),
+    lower(uri.replace(/%20/g, '+')),
+    encodeURI(value),
+    lower(encodeURI(value)),
+    // Inside a JSON string, as a test runner or a log of requests prints it.
+    JSON.stringify(value).slice(1, -1),
+    html,
+    B64(bytes),
+    URL_SAFE(B64(bytes)),
+  ];
   for (const core of base64Cores(bytes)) forms.push(core, URL_SAFE(core));
   return [...new Set(forms)].filter((f) => f.length >= MIN_FORM || f === value);
 }

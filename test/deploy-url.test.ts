@@ -30,4 +30,7 @@ test('deploy_url: what is no origin', () => {
   assert.match(deployUrlProblem('https://user@test.example.com') ?? '', /must be an origin/);
   // A URL's origin leaves :443 out: an entry with it would match nothing (review).
   assert.match(deployUrlProblem('https://test.example.com:443') ?? '', /leave out the default port/);
+  // A label without a letter or digit of its own is * alone (security review): ** matched www.
+  assert.match(deployUrlProblem('https://**.example.com') ?? '', /needs 3 fixed labels after a label of \* alone/);
+  assert.match(deployUrlProblem('https://*-.example.com') ?? '', /needs 3 fixed labels after a label of \* alone/);
 });

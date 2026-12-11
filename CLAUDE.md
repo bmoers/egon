@@ -838,6 +838,24 @@ through `GET /repos/{owner}/{repo}/deployments?environment=test` and the statuse
   the check (the log storage's URL was out of its reach), so `GITHUB_SHA` was not seen; the
   docs name the merge commit.
 
+The stages `local` and `remote` in the sandbox, 2026-12-11, egon from the working tree of FR
+0015, attended on the owner's Mac, Claude Code 2.1.341, Sonnet; `test_env: [local, remote]`, a
+deploy job after `templates/deploy-test.yml` that deploys each PR with the Netlify CLI 27.29.0 to
+`https://pr-<n>--egon-sandbox.netlify.app` (the page's handler as a Netlify function with
+`path: "/*"`), `deploy_url: ["https://pr-*--egon-sandbox.netlify.app"]`, `uat_secrets:
+[TEST_PASSWORD]` in the Keychain, and a `uat` test that prints the secret (FR 0012):
+
+- The setup PR (#84) deployed itself: the job's `environment.url` became the deployment's
+  `environment_url` on the head, and the page answered there.
+- FR 0012 (#85) went through without a fix round, about 3.5 minutes from reserve to finish,
+  nearly 2 of them deploy and CI: the local cycle (`uat` 11 green, the secret's test skipped
+  without the secret), review, push; then the deployment of the head, its URL against
+  `deploy_url`, the answer, `uat` against the test system (12 green), the comment "uat on the
+  test system: passed" with URL, commit and deployment, and the merge by the app. The log said
+  `logged in with [TEST_PASSWORD]`; the value was in no comment of the PR.
+- The Netlify token reaches the owner's whole account, against ADR-004 §2.2: accepted for this
+  probe only (Boris).
+
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
 - **Headless runs** (`claude -p`) do not load plugins from project settings: use

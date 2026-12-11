@@ -530,6 +530,15 @@ test('the secrets from stdin, then install again: doctor as the core passes, the
   assert.equal(readFileSync(token, 'utf8'), 'sk-ant-oat01-again\n');
 
   // FR 0015 R2.4, R2.5: a secret of uat, in secrets/uat/ of its own; a name that is no name never.
+  // A link in place of the folder is refused, never followed (security review).
+  const elsewhere = join(w.p, '..', 'elsewhere');
+  mkdirSync(elsewhere, { mode: 0o755 });
+  symlinkSync(elsewhere, join(w.p, 'secrets', 'uat'));
+  w.setStdin('a test password');
+  assert.match((await w.host('secret', 'uat', 'TEST_PASSWORD')).err, /is not a folder; egon writes a secret only into a folder of its own/);
+  assert.equal(statSync(elsewhere).mode & 0o777, 0o755, 'the link\'s target is untouched');
+  assert.deepEqual(readdirSync(elsewhere), []);
+  rmSync(join(w.p, 'secrets', 'uat'));
   // A folder made before with other rights gets the core's own (review).
   mkdirSync(join(w.p, 'secrets', 'uat'), { mode: 0o750 });
   chmodSync(join(w.p, 'secrets', 'uat'), 0o750);

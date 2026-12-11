@@ -27,8 +27,10 @@ export function deployUrlProblem(entry: string): string | undefined {
   const at = wild[0];
   if (at !== undefined) {
     const after = labels.length - at - 1;
-    const needed = labels[at] === '*' ? 3 : 2;
-    if (after < needed) return `needs ${needed} fixed labels after ${labels[at] === '*' ? 'a label of * alone' : 'a label with *'}`;
+    // A label without a letter or digit of its own (`*`, `**`, `*-`) matches what `*` alone does.
+    const alone = !/[a-z0-9]/.test(labels[at] ?? '');
+    const needed = alone ? 3 : 2;
+    if (after < needed) return `needs ${needed} fixed labels after ${alone ? 'a label of * alone' : 'a label with *'}`;
   }
   return undefined;
 }
