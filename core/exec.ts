@@ -12,7 +12,7 @@ import type { CommandName } from './profile.ts';
 import { head, uncommitted } from './checks/range.ts';
 import { logDir, readFrState, stateModes, updateFrState, type CommandRecord } from './state.ts';
 import { prepareWork, workState } from './work.ts';
-import { describeEnd, type RunResult } from './wrap/proc.ts';
+import { describeEnd, throwIfStopping, type RunResult } from './wrap/proc.ts';
 
 export interface ExecResult {
   readonly name: CommandName;
@@ -30,14 +30,31 @@ export interface ExecResult {
   readonly ended: string;
 }
 
+/** The env of a profile command of this FR (ADR-002 §2.5), as the agent gets it. */
+export async function profileCommandEnv(ctx: Ctx, frc: FrContext, extraEnv: Readonly<Record<string, string>>): Promise<Record<string, string>> {
+  return agentEnv(frc.agent, commandEnv(ctx.config, frc.profile.envPass, await isolation(ctx, frc.repo), { ...extraEnv, EGON_FR: frc.id, EGON_WORKTREE: frc.work }));
+}
+
 /** How many records of profile commands the run state keeps per FR. */
 const KEEP_RECORDS = 50;
+
+/** How a command of the local cycle runs beside the others (ADR-004 §2.2, cycle.ts). */
+export interface ExecControl {
+  /** null: no limit of its own, for `up`, which lives as long as its cycle. */
+  readonly timeoutMs?: number | null;
+  /** Ends the command's process group: TERM, then KILL after killGraceMs. */
+  readonly signal?: AbortSignal;
+  readonly killGraceMs?: number;
+  /** false: the cycle ends the agent's processes once, after `down`, not after each command. */
+  readonly sweep?: boolean;
+}
 
 export async function execProfileCommand(
   ctx: Ctx,
   frc: FrContext,
   name: CommandName,
   extraEnv: Readonly<Record<string, string>> = {},
+  control: ExecControl = {},
 ): Promise<ExecResult> {
   const command = frc.profile.commands[name];
   // Inside a session the process is the agent in its clone; the core first brings the clone to
@@ -52,28 +69,26 @@ export async function execProfileCommand(
   const at = await workState(ctx, frc);
   const sha = at.head;
   const clean = at.changes.length === 0;
-  const env = agentEnv(
-    frc.agent,
-    commandEnv(ctx.config, frc.profile.envPass, await isolation(ctx, frc.repo), {
-      ...extraEnv,
-      EGON_FR: frc.id,
-      EGON_WORKTREE: frc.work,
-    }),
-  );
+  const env = await profileCommandEnv(ctx, frc, extraEnv);
   const started = ctx.now();
   // `exec 2>&1` first, so the log keeps stdout and stderr in the order they were written.
   let result: RunResult;
+  const timeoutMs = control.timeoutMs === undefined ? frc.profile.limits.commandMinutes * 60_000 : control.timeoutMs;
   try {
     result = await ctx.runShell(`exec 2>&1\n${command}`, {
       cwd: frc.work,
       env,
-      timeoutMs: frc.profile.limits.commandMinutes * 60_000,
+      ...(timeoutMs === null ? {} : { timeoutMs }),
+      ...(control.signal ? { signal: control.signal } : {}),
+      ...(control.killGraceMs === undefined ? {} : { killGraceMs: control.killGraceMs }),
       ...asAgent(frc.agent),
     });
   } finally {
-    // Nothing the command started outlives it (ADR-010 §2.5).
-    await sweep(ctx, frc.agent);
+    // Nothing the command started outlives it (ADR-010 §2.5); a cycle sweeps once at its end.
+    if (control.sweep !== false) await sweep(ctx, frc.agent);
   }
+  // Ended by egon's own signal: no result, nothing recorded (shutdown.ts).
+  throwIfStopping(name);
   const stamp = started.toISOString().replace(/[:.]/g, '-');
   // A session may only read the core's run state: its own commands log into its clone.
   const dir = inSession ? join(frc.work, '.git', 'egon', 'logs') : logDir(frc.repo, frc.id);

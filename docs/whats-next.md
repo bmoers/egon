@@ -202,8 +202,8 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
 - **macOS only:** the Keychain and the notifications are macOS; no Linux, no Docker image.
 - **Autonomous only in the sandbox:** the sandbox ran under launchd on two Macs; no real
   project has run autonomously yet.
-- `test_env` is `none` only; `local`, `remote`, `up`, `down` and `uat` are refused. The stages are
-  decided (ADR-004 §2.2, 2026-12-11, reviewed the same day) and drafted as FRs 0014 to 0016.
+- `test_env` has the stage `local` (FR 0014); `remote` is refused until FR 0015, and an
+  autonomous project's `up` runs without Docker until FR 0016 (ADR-004 §2.2, ADR-010 §2.12).
   The paths `builds` and `reviews` are `off` only.
 - No FRs written by egon itself (ADR-009 is not written), no design (ADR-007 is accepted,
   not built), no parallel builds, no adapter for the `command` channel.
@@ -430,9 +430,9 @@ clones of its own and the core fetches from them. People's homes must be closed 
 
 - The test stages (ADR-004 §2.2, Boris, 2026-12-11), drafted in `docs/features/draft/` and
   changed the same day after an independent review:
-  - FR 0014, `local`: an instance of the worktree before the push, `up` kept running by the core
-    on `EGON_PORT` under the name `EGON_INSTANCE`, `uat` against it, `down` always and wherever
-    an instance may be left, no registry login, no secret.
+  - FR 0014, `local`, built: an instance of the worktree before the push, `up` kept running by
+    the core on `EGON_PORT` under the name `EGON_INSTANCE`, `uat` against it, `down` always and
+    wherever an instance may be left, no registry login, no secret.
   - FR 0015, `remote`: the CI/CD deploys, egon takes the URL from GitHub's deployment of the
     commit, checks it against `deploy_url`, runs `uat` against it with the secrets of `uat`,
     which only the core reads and which it replaces in every output, and writes the result into

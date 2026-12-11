@@ -9,15 +9,14 @@ paths:
   builds: off
   reviews: off
 areas: []                      # monorepo: e.g. [web, api, shared]; FRs in <features>/<status>/<area>/
-test_env: none                 # Phase 1: none only
+test_env: none                 # none, or [local]: an instance of the worktree before the push
 commands:                      # run through `egon exec`, never from an FR (ADR-004)
   setup: ""                    # tools and dependencies in the worktree
   verify: ""                   # all deterministic gates; required before the first FR
   pr: ""                       # checks with PR data (EGON_PR_TITLE, ...)
-  up: ""                       # Phase 4, test_env local: start the test environment
-  down: ""                     # Phase 4, test_env local: stop it
-  env_url: ""                  # Phase 4: print the URL of the test environment
-  uat: ""                      # Phase 4: acceptance tests against env_url
+  up: ""                       # local, required: the instance on $EGON_PORT, named $EGON_INSTANCE
+  down: ""                     # local: clean up after it, idempotent; runs after every cycle
+  uat: ""                      # local, required: acceptance tests against $EGON_ENV_URL
   post_merge: ""               # check on the base after the merge (ADR-006)
   report: ""                   # after every merged FR of the owner
 lockfiles: []                  # allowed besides touches when new_dependencies names something

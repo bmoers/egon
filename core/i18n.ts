@@ -69,6 +69,8 @@ export interface Messages {
   readonly unexpected: (error: string) => string;
   readonly unexpectedStill: (since: string, error: string) => string;
   readonly conflictRoundLost: (reason: string, dropped: string | undefined) => string;
+  readonly downRed: (ended: string) => string;
+  readonly downNext: string;
   readonly notReserved: (reason: string) => string;
   readonly queueGoesOn: string;
   readonly fixThenResume: (id: string) => string;
@@ -517,6 +519,8 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     unexpected: (error) => `the run ended on an unexpected error: ${error}`,
     unexpectedStill: (since, error) => `the run still ends on the same unexpected error, since ${since}: ${error}`,
     conflictRoundLost: (reason, dropped) => `conflict round lost: ${reason}${dropped ? `; what the session tried: git show ${dropped}` : ''}`,
+    downRed: (ended) => `down of the local instance failed (${ended}); the result of uat stands`,
+    downNext: 'the next down tries again; its log is in the run state',
     notReserved: (r) => `not reserved: ${r}`,
     queueGoesOn: 'the run continues with the queue',
     fixThenResume: (id) => `fix the cause, then egon resume ${id}`,
@@ -648,6 +652,8 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     unexpected: (error) => `der Lauf endete mit einem unerwarteten Fehler: ${error}`,
     unexpectedStill: (since, error) => `der Lauf endet seit ${since} mit demselben unerwarteten Fehler: ${error}`,
     conflictRoundLost: (reason, dropped) => `Konflikt-Runde verloren: ${reason}${dropped ? `; was die Session versucht hat: git show ${dropped}` : ''}`,
+    downRed: (ended) => `down der lokalen Instanz ist fehlgeschlagen (${ended}); das Ergebnis von uat gilt`,
+    downNext: 'das nächste down versucht es wieder; sein Log liegt im Laufzustand',
     notReserved: (r) => `nicht reserviert: ${r}`,
     queueGoesOn: 'der Lauf macht mit der Warteschlange weiter',
     fixThenResume: (id) => `Ursache beheben, dann egon resume ${id}`,

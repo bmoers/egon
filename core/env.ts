@@ -158,13 +158,27 @@ export function claudeEnv(
  * (whose own `egon exec` starts profile commands) in its clone's git directory, because the
  * session may only read the core's run state (ADR-010 §2.4).
  */
-export function prepareIsolatedPlaces(repo: Repo, work = ''): IsolatedPlaces {
+export function prepareIsolatedPlaces(repo: Repo, work = '', home = ''): IsolatedPlaces {
   // Autonomous, the agent reads them and runs docker's helper: they are the run state's.
-  return work !== '' ? makeIsolatedPlaces(join(work, '.git', 'egon', 'isolated')) : makeIsolatedPlaces(join(repo.stateDir, 'isolated'), stateModes(repo));
+  const plugins = dockerPluginDirs(home);
+  return work !== ''
+    ? makeIsolatedPlaces(join(work, '.git', 'egon', 'isolated'), undefined, plugins)
+    : makeIsolatedPlaces(join(repo.stateDir, 'isolated'), stateModes(repo), plugins);
+}
+
+/**
+ * Where docker finds `compose` and `buildx` besides its own folders: in DOCKER_CONFIG, which is
+ * egon's, it looks for none of the person's. Docker Desktop links its plugins into
+ * ~/.docker/cli-plugins (and, set up as root, /usr/local/lib/docker/cli-plugins), Homebrew
+ * into /opt/homebrew/lib/docker/cli-plugins; with Colima, `docker compose` was "unknown
+ * command" without the last (live, 2026-12-11). Folders of programs, no login.
+ */
+export function dockerPluginDirs(home: string): string[] {
+  return [...(home === '' ? [] : [join(home, '.docker', 'cli-plugins')]), '/opt/homebrew/lib/docker/cli-plugins', '/usr/local/lib/docker/cli-plugins'];
 }
 
 /** The places under `root`, made anew: empty, but for docker's config and helper. */
-export function makeIsolatedPlaces(root: string, modes: StateModes = { dir: 0o700, file: 0o600, exec: 0o700 }): IsolatedPlaces {
+export function makeIsolatedPlaces(root: string, modes: StateModes = { dir: 0o700, file: 0o600, exec: 0o700 }, dockerPlugins: readonly string[] = []): IsolatedPlaces {
   const dir = (name: string) => join(root, name);
   const places = {
     ghConfigDir: dir('gh'),
@@ -178,7 +192,8 @@ export function makeIsolatedPlaces(root: string, modes: StateModes = { dir: 0o70
     rmSync(path, { recursive: true, force: true });
     mkdirSync(path, { recursive: true, mode: modes.dir });
   }
-  writeFileSync(join(places.dockerConfigDir, 'config.json'), `${JSON.stringify({ auths: {}, credsStore: DOCKER_HELPER })}\n`, { mode: modes.file });
+  const docker = { auths: {}, credsStore: DOCKER_HELPER, ...(dockerPlugins.length > 0 ? { cliPluginsExtraDirs: dockerPlugins } : {}) };
+  writeFileSync(join(places.dockerConfigDir, 'config.json'), `${JSON.stringify(docker)}\n`, { mode: modes.file });
   const helper = join(places.binDir, `docker-credential-${DOCKER_HELPER}`);
   writeFileSync(helper, DOCKER_HELPER_SCRIPT);
   chmodSync(helper, modes.exec);
@@ -207,5 +222,5 @@ export async function gitIdentity(ctx: Ctx, repo: Repo): Promise<GitIdentity> {
 /** Places and author for one start. */
 export async function isolation(ctx: Ctx, repo: Repo): Promise<Isolation> {
   const excludesFile = await ctx.git.userConfig('core.excludesFile', repo.main, 'path');
-  return { places: prepareIsolatedPlaces(repo, ctx.config.work), author: await gitIdentity(ctx, repo), ...(excludesFile ? { excludesFile } : {}) };
+  return { places: prepareIsolatedPlaces(repo, ctx.config.work, ctx.config.env['HOME'] ?? ''), author: await gitIdentity(ctx, repo), ...(excludesFile ? { excludesFile } : {}) };
 }

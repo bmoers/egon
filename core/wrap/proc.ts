@@ -45,6 +45,14 @@ export interface RunOptions {
   readonly timeoutMs?: number;
   /** Time between SIGTERM and SIGKILL. */
   readonly killGraceMs?: number;
+  /**
+   * Ends the process group when it aborts, as a time limit does: SIGTERM, then SIGKILL after
+   * killGraceMs. For a command that runs beside others until the core ends it (`up`, ADR-004
+   * §2.2).
+   */
+  readonly signal?: AbortSignal;
+  /** Starts even while egon is stopping: what cleans up on a signal (shutdown.ts). */
+  readonly whileStopping?: boolean;
   /** Each piece of stdout as it arrives, besides the whole in the result (a session's live log). */
   readonly onStdout?: (chunk: Buffer) => void;
   /**
@@ -72,6 +80,30 @@ export type Runner = (
   options?: RunOptions,
 ) => Promise<RunResult>;
 
+/** The signal egon is stopping on; from then on only what cleans up starts (shutdown.ts). */
+let stopping: string | undefined;
+
+/** What a process egon would have started gets instead while it is stopping. */
+export class Stopping extends Failure {}
+
+/**
+ * From a signal on, nothing new starts but what cleans up: the run goes on in the event loop
+ * while `down` runs, and must not start a session or a command meanwhile. Undefined: start
+ * again (tests).
+ */
+export function stopStarting(signal: string | undefined): void {
+  stopping = signal;
+}
+
+/**
+ * Throws Stopping while egon stops: a command or a session the signal ended is no result, and
+ * the run must not count it as red, failed or a fix round. What was open stays open for the next
+ * run, as when egon ended at once.
+ */
+export function throwIfStopping(what: string): void {
+  if (stopping !== undefined) throw new Stopping(`egon is stopping (${stopping}): ${what} ended without a result`);
+}
+
 /** Process groups started here and still running; ended by killAll() on shutdown. */
 const liveGroups = new Set<number>();
 
@@ -91,6 +123,10 @@ export function killAll(signal: NodeJS.Signals = 'SIGTERM'): void {
 
 export const run: Runner = (command, args, options = {}) =>
   new Promise((resolve, reject) => {
+    if (stopping !== undefined && !options.whileStopping) {
+      reject(new Stopping(`egon is stopping (${stopping}): ${command} does not start`));
+      return;
+    }
     const how = options.asUser ? sudoCommand(options.asUser, command, args, options.env ?? {}) : { command, args, env: options.env };
     const child = spawn(how.command, how.args, {
       cwd: options.cwd,
@@ -102,9 +138,26 @@ export const run: Runner = (command, args, options = {}) =>
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     let timedOut = false;
+    let ending = false;
     let timer: NodeJS.Timeout | undefined;
     let killTimer: NodeJS.Timeout | undefined;
     const pid = child.pid;
+    let closed = false;
+    const end = () => {
+      if (pid === undefined || ending) return;
+      ending = true;
+      signalGroup(pid, 'SIGTERM');
+      killTimer = setTimeout(() => signalGroup(pid, 'SIGKILL'), options.killGraceMs ?? 10_000);
+    };
+    // An `up` that detached: its leader is gone, what it started lives on in its group. An abort
+    // after the close still ends that group, with the same grace (ADR-004 §2.2).
+    const onAbort = () => {
+      if (!closed) end();
+      else if (pid !== undefined) {
+        signalGroup(pid, 'SIGTERM');
+        setTimeout(() => signalGroup(pid, 'SIGKILL'), options.killGraceMs ?? 10_000);
+      }
+    };
 
     const clear = () => {
       if (timer) clearTimeout(timer);
@@ -138,16 +191,18 @@ export const run: Runner = (command, args, options = {}) =>
       if (options.timeoutMs !== undefined) {
         timer = setTimeout(() => {
           timedOut = true;
-          signalGroup(pid, 'SIGTERM');
-          killTimer = setTimeout(() => signalGroup(pid, 'SIGKILL'), options.killGraceMs ?? 10_000);
+          end();
         }, options.timeoutMs);
       }
+      if (options.signal?.aborted) end();
+      else options.signal?.addEventListener('abort', onAbort, { once: true });
     }
 
     child.on('close', (code, signal) => {
+      closed = true;
       clear();
-      // Whatever the leader left behind in its group does not outlive a time limit.
-      if (timedOut && pid !== undefined) signalGroup(pid, 'SIGKILL');
+      // Whatever the leader left behind in its group does not outlive a time limit or an end.
+      if (ending && pid !== undefined) signalGroup(pid, 'SIGKILL');
       const stdoutBytes = Buffer.concat(out);
       resolve({
         code,

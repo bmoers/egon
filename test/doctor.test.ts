@@ -5,7 +5,7 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig } from '../core/config.ts';
 import { main } from '../core/cli.ts';
-import { codeownersGaps, doctor, formatChecks, repairRunState, sessionChecks, type Check } from '../core/doctor.ts';
+import { codeownersGaps, doctor, formatChecks, repairRunState, sessionChecks, testEnvChecks, type Check } from '../core/doctor.ts';
 import { EXIT } from '../core/errors.ts';
 import { buildFrSet } from '../core/store.ts';
 import { parseProfile } from '../core/profile.ts';
@@ -86,6 +86,21 @@ test('keychain: locked where nothing may ask (over SSH) is an error with its fix
   const asked = fakeRunner(async () => result('', 36, lockedText));
   assert.deepEqual(find(await doctor(files.ctx, { keychain: new Keychain({}, asked.runner), userSettings: files.userSettings, connect: files.connect }), 'keychain'), []);
   assert.deepEqual(asked.calls, [], 'the keychain is not asked');
+});
+
+// FR 0014 R8.1
+test('test env: the stages and their commands; attended with local, the Docker endpoint the commands get', async (t) => {
+  const ctx = testCtx();
+  Object.assign(ctx.config, { bins: { ...ctx.config.bins, docker: join(tempDir(t), 'no-docker') } });
+  const local = parseProfile(profileText('test_env: [local]\ncommands:\n  up: npm start\n  uat: npm run uat'));
+  const attended = await testEnvChecks(ctx, local, false);
+  assert.deepEqual(attended.map((c) => c.level), ['ok', 'ok']);
+  assert.equal(attended[0]?.detail, 'stage local: up `npm start`, uat `npm run uat`, no down');
+  assert.match(attended[1]?.detail ?? '', /no Docker context found: up, uat and down get no DOCKER_HOST/);
+  const autonomous = await testEnvChecks(ctx, local, true);
+  assert.equal(autonomous[1]?.level, 'warn');
+  assert.match(autonomous[1]?.detail ?? '', /no Docker of its own yet \(FR 0016\)/);
+  assert.deepEqual(await testEnvChecks(ctx, parseProfile(profileText('')), false), [{ area: 'test env', level: 'ok', detail: 'none: no instance and no uat (test_env)' }]);
 });
 
 test('sessions: which role and which FR in ready/ runs with what, and why; a refused choice is a warning', () => {

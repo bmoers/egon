@@ -122,7 +122,8 @@ function xml(text: string): string {
 
 /**
  * The LaunchDaemon (§2.6): egon run as the core user, kept alive, at most one start in five
- * minutes. Its marker carries the level of what install sets up (§2.11), for every user to read.
+ * minutes. ExitTimeOut 90: launchd's KILL comes after the 10 s for an instance's group and the
+ * 60 s `down` has on SIGTERM (ADR-004 §2.2), with 20 to spare. Its marker carries the level of what install sets up (§2.11), for every user to read.
  */
 export function plistText(p: Project, path: string, level: number): string {
   const s = (v: string) => `<string>${xml(v)}</string>`;
@@ -140,6 +141,7 @@ export function plistText(p: Project, path: string, level: number): string {
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>300</integer>
+  <key>ExitTimeOut</key><integer>90</integer>
   <key>Umask</key>${s('027')}
   <key>StandardOutPath</key>${s(join(p.logs, 'run.log'))}
   <key>StandardErrorPath</key>${s(join(p.logs, 'run.log'))}

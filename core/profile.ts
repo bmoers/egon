@@ -27,15 +27,27 @@ export const COMMAND_NAMES = [
   'pr',
   'up',
   'down',
-  'env_url',
   'uat',
   'post_merge',
   'report',
 ] as const;
 export type CommandName = (typeof COMMAND_NAMES)[number];
 
-/** Commands that only make sense with a test environment (Phase 4). */
-const TEST_ENV_COMMANDS: readonly CommandName[] = ['up', 'down', 'env_url', 'uat'];
+/** The test stages a project may have, in this order (ADR-004 §2.2). */
+export const TEST_STAGES = ['local', 'remote'] as const;
+export type TestStage = (typeof TEST_STAGES)[number];
+
+/** Whether the profile has this test stage. */
+export function hasStage(profile: Pick<Profile, 'testEnv'>, stage: TestStage): boolean {
+  return profile.testEnv.includes(stage);
+}
+
+/**
+ * Keys of the stage `remote`, which FR 0015 builds: known, so a profile that names them is told
+ * why, and refused until then. Not in KEY_TREE, so the template need not name them yet.
+ */
+const REMOTE_KEYS = { top: ['deploy_environment', 'deploy_url', 'uat_secrets'], limits: ['deploy_minutes'] } as const;
+const REMOTE_LATER = 'comes with the test stage remote (FR 0015), which is not built yet';
 
 /** The keys of the profile as a tree; a leaf is null. The parser and PROFILE_KEYS read it. */
 type KeyTree = { readonly [key: string]: KeyTree | null };
@@ -120,7 +132,8 @@ export interface Profile {
   readonly paths: { readonly features: string; readonly specs: string; readonly builds: 'off'; readonly reviews: 'off' };
   /** The areas of a monorepo (ADR-003 §2.3); empty: the status folders have no subfolders. */
   readonly areas: readonly string[];
-  readonly testEnv: 'none';
+  /** The test stages (ADR-004 §2.2); empty for `none`. */
+  readonly testEnv: readonly TestStage[];
   readonly commands: Readonly<Record<CommandName, string>>;
   readonly lockfiles: readonly string[];
   readonly weakeningPatterns: readonly string[];
@@ -261,11 +274,33 @@ export class Fields {
   }
 }
 
+/**
+ * `test_env`: `none`, or a list of the stages in the order local, remote (ADR-004 §2.2). The
+ * stage remote is refused until FR 0015 builds it.
+ */
+function parseTestEnv(f: Fields, value: YamlValue | undefined): TestStage[] {
+  if (value === undefined || value === '' || value === 'none') return [];
+  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+    f.problem('test_env', 'must be none or a list of local and remote, such as [local]');
+    return [];
+  }
+  const stages: TestStage[] = [];
+  for (const item of value as string[]) {
+    if (!(TEST_STAGES as readonly string[]).includes(item)) f.problem('test_env', `'${item}' is not a stage: local or remote`);
+    else if (stages.includes(item as TestStage)) f.problem('test_env', `'${item}' is named twice`);
+    else stages.push(item as TestStage);
+  }
+  if (stages.join() === 'remote,local') f.problem('test_env', 'must name the stages in the order local, remote');
+  if (stages.includes('remote')) f.problem('test_env', `remote ${REMOTE_LATER}`);
+  return stages;
+}
+
 export function parseProfile(text: string, source: string = PROFILE_PATH): Profile {
   const { frontmatter, body } = splitFrontmatter(text, source);
   const raw = parseYaml(frontmatter, source);
   const f = new Fields(source);
-  const top = f.map(raw, '', keysUnder(''));
+  const top = f.map(raw, '', [...keysUnder(''), ...REMOTE_KEYS.top]);
+  for (const key of REMOTE_KEYS.top) if (top[key] !== undefined) f.problem(key, REMOTE_LATER);
 
   const base = f.string(top['base'], 'base', 'main');
   if (!BRANCH_NAME.test(base)) f.problem('base', 'is not a valid branch name');
@@ -295,19 +330,28 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
     else if (areas.indexOf(area) !== index) f.problem('areas', `'${area}' is named twice`);
   });
 
-  const testEnv = f.string(top['test_env'], 'test_env', 'none');
-  if (testEnv !== 'none') {
-    f.problem('test_env', `${testEnv} is not built yet: only none (local and remote come in Phase 4)`);
-  }
+  const testEnv = parseTestEnv(f, top['test_env']);
 
-  const rawCommands = f.map(top['commands'], 'commands', keysUnder('commands'));
+  const rawCommands = f.map(top['commands'], 'commands', [...keysUnder('commands'), 'env_url']);
+  // The template before FR 0014 wrote `env_url: ""`; only a value is a mistake.
+  if (rawCommands['env_url'] !== undefined && rawCommands['env_url'] !== '') {
+    f.problem('commands.env_url', 'is gone: the URL of a test system now comes from its stage (ADR-004 §2.2)');
+  }
   const commands = {} as Record<CommandName, string>;
   for (const name of COMMAND_NAMES) {
     commands[name] = f.string(rawCommands[name], `commands.${name}`, '').trim();
   }
-  for (const name of TEST_ENV_COMMANDS) {
-    if (commands[name] !== '') f.problem(`commands.${name}`, 'needs test_env local or remote (Phase 4)');
+  const local = testEnv.includes('local');
+  if (local) {
+    for (const name of ['up', 'uat'] as const) {
+      if (commands[name] === '') f.problem(`commands.${name}`, 'is needed with the test stage local (ADR-004 §2.2)');
+    }
+  } else {
+    for (const name of ['up', 'down'] as const) {
+      if (commands[name] !== '') f.problem(`commands.${name}`, 'needs local in test_env (ADR-004 §2.2)');
+    }
   }
+  if (testEnv.length === 0 && commands.uat !== '') f.problem('commands.uat', 'needs local or remote in test_env (ADR-004 §2.2)');
 
   const lockfiles = f.stringList(top['lockfiles'], 'lockfiles');
   for (const entry of lockfiles) {
@@ -372,7 +416,8 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
     return DEFAULT_COMPACT_WINDOW;
   })(rawSessions['compact_window']);
 
-  const rawLimits = f.map(top['limits'], 'limits', keysUnder('limits'));
+  const rawLimits = f.map(top['limits'], 'limits', [...keysUnder('limits'), ...REMOTE_KEYS.limits]);
+  for (const key of REMOTE_KEYS.limits) if (rawLimits[key] !== undefined) f.problem(`limits.${key}`, REMOTE_LATER);
   const limits: Limits = {
     fixRounds: f.positiveInt(rawLimits['fix_rounds'], 'limits.fix_rounds', DEFAULT_LIMITS.fixRounds),
     sessionMinutes: f.positiveInt(rawLimits['session_minutes'], 'limits.session_minutes', DEFAULT_LIMITS.sessionMinutes),
@@ -394,7 +439,7 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
     base,
     paths: { features, specs, builds: 'off', reviews: 'off' },
     areas,
-    testEnv: 'none',
+    testEnv,
     commands,
     lockfiles,
     weakeningPatterns,

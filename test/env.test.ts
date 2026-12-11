@@ -146,7 +146,18 @@ test('places: empty at every start; author from the env of a session, else the m
   assert.deepEqual(readdirSync(places.cloudsdkConfigDir), []);
   assert.ok(existsSync(places.cloudsdkConfigDir));
   // Docker: a config that names the core's helper, which knows no registry.
-  assert.deepEqual(JSON.parse(readFileSync(join(places.dockerConfigDir, 'config.json'), 'utf8')), { auths: {}, credsStore: DOCKER_HELPER });
+  assert.deepEqual(JSON.parse(readFileSync(join(places.dockerConfigDir, 'config.json'), 'utf8')), {
+    auths: {},
+    credsStore: DOCKER_HELPER,
+    cliPluginsExtraDirs: ['/opt/homebrew/lib/docker/cli-plugins', '/usr/local/lib/docker/cli-plugins'],
+  });
+  // With a home, the person's plugin folder too (FR 0014 R6): docker compose is found.
+  const withHome = prepareIsolatedPlaces(r, '', '/Users/someone');
+  assert.deepEqual(JSON.parse(readFileSync(join(withHome.dockerConfigDir, 'config.json'), 'utf8')).cliPluginsExtraDirs, [
+    '/Users/someone/.docker/cli-plugins',
+    '/opt/homebrew/lib/docker/cli-plugins',
+    '/usr/local/lib/docker/cli-plugins',
+  ]);
   const get = await run(join(places.binDir, `docker-credential-${DOCKER_HELPER}`), ['get'], { input: 'https://index.docker.io/v1/\n' });
   assert.equal(get.code, 1);
   assert.equal(get.stdout, 'credentials not found in native keychain\n');
