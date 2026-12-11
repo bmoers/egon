@@ -1,8 +1,12 @@
 # ADR-007: Design in egon
 
 **Status:** Accepted (Boris, 2026-12-10); not built yet, from phase 4. It replaces the proposal of
-2026-11-30, which had Figma as the source of drafts and a session `design` instead of `build`\
-**Date:** 2026-11-30, changed 2026-12-10\
+2026-11-30, which had Figma as the source of drafts and a session `design` instead of `build`.
+Changed 2026-12-11 (Boris): the build's images come from `uat` (§2.4), with the test stages of
+ADR-004 §2.2; after an independent review the same day: `egon render` without a network, a
+manifest against images that went stale, the form of a screen's README (§2.1, §2.3), and where
+the build's images lie (§2.4)\
+**Date:** 2026-11-30, changed 2026-12-10 and 2026-12-11\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project with a UI\
@@ -29,8 +33,9 @@ provenance (since 2026-12-02)
   - Specs have `/egon:specs`: a skill that writes, with a person, what a project lacks, and a
     pull request a person merges (ADR-011 §2.6). A project without a design system needs the
     same: it gets one with a person, not from the loop.
-- Rendering a UI in build and review needs the app running: `test_env: local` (ADR-004 §2.2),
-  which is not built; the core refuses every `test_env` but `none`, and every FR with `design`.
+- Rendering a UI in build and review needs the app running: the stage `local` of `test_env`
+  (ADR-004 §2.2), which is not built; the core refuses every `test_env` but `none`, and every FR
+  with `design`.
 
 ## 2. Decision
 
@@ -49,22 +54,42 @@ docs/design/
     components.css       the components, from the tokens only
     preview.html         every component in every state, from the two files above
     preview/*.png        rendered from preview.html
+    MANIFEST.json        the sha256 of what the images were rendered from
   screens/<id>/          the screens of the FR <id>
     *.html               one file per screen and state, static, from the system's classes only
     *.png                rendered from them, per viewport and theme
-    README.md            which file shows which scenario of the FR
+    README.md            which file shows which scenario of the FR, as a table
+    MANIFEST.json        the sha256 of what the images were rendered from
 ```
 
 - **HTML and CSS, whatever the project's stack.** They are what can be reused: the build takes
   the tokens and the components into the project's stack, and a screen's markup is its pattern. A
   project whose components live in its code (`packages/ui`) keeps them there; the system's CSS is
   what they follow.
-- **Every image is rendered from its HTML,** never drawn on its own: an image and its markup
-  cannot drift apart, and the images can be made again at any time. A person checks the design by
-  looking at the images; GitHub shows them in a pull request.
-- **Rendering:** the core renders with the project's Playwright (`page.screenshot`, Playwright's
-  documentation, class Page, read 2026-12-10), loaded from the project. egon brings no dependency
-  of its own (ADR-002); `egon doctor` names a missing Playwright or browser.
+- **Every image is rendered from its HTML,** never drawn on its own, and the images can be made
+  again at any time. A person checks the design by looking at the images; GitHub shows them in a
+  pull request.
+- **A manifest keeps an image and its markup together** (review, 2026-12-11): rendering alone
+  does not, since a screen edited afterwards keeps its old image, and the review would compare
+  against it. `egon render` writes `MANIFEST.json` into the folder: the sha256 of every HTML
+  file and of the system's CSS its images were rendered from. `egon validate` fails on a file
+  whose hash differs and names `egon render`. A changed `tokens.css` or `components.css` so
+  asks for the screens in `draft/` and `ready/` to be rendered again.
+- **Rendering:** `egon render`, a command for a person, renders with the project's Playwright
+  (`page.screenshot`, the context's `viewport` and `colorScheme`; Playwright's documentation,
+  class Page and Emulation, read 2026-12-10 and 2026-12-11), loaded from the project. egon
+  brings no dependency of its own (ADR-002). It renders with the network off and loads only
+  files below `paths.design` (review): a screen is static, and an image goes into the
+  repository, where it must show neither a file of the machine nor what a server sent that day.
+  A file that asks for anything else is refused by name.
+- **`egon doctor` names a missing Playwright or browser as a warning, attended only.** It looks
+  for the package in the project's `node_modules` and never loads it. The core user of an
+  autonomous project renders nothing and has no `node_modules`; a check there would keep its
+  daemon from loading (ADR-010 §2.2).
+- **The README of `screens/<id>/` is a table the core reads,** `| File | Scenario |`, one row
+  per HTML file with the ID of its scenario (`R1.2`). A file's name has lower-case letters,
+  digits and `-` and no other dot than the one before `html`: an image is named
+  `<name>.<width>x<height>.<theme>.png`.
 - **Viewports and themes** come from the profile, the same for every screen:
   `design: { viewports: ["1280x800", "390x844"], themes: [light, dark] }`. A theme is the
   `prefers-color-scheme` a page is rendered with. Default: those two viewports and `light`. An
@@ -102,7 +127,8 @@ makes.
   scenario of the FR.
 - `egon validate` checks, for an FR with `design`: the folder exists (for `ready/`, on
   `origin/<base>`), every scenario the README names exists in the FR, every HTML file belongs to
-  one, and every HTML file has its images for every viewport and theme.
+  one, every HTML file has its images for every viewport and theme, and the manifest matches
+  the files (§2.1).
 
 ### 2.4 Build: `build`, with the design in its brief
 
@@ -111,34 +137,42 @@ No session of its own: an FR with `design` is built by `build`, as every FR (cha
 - The brief names the system and the FR's screens. The session builds the UI in the project's
   stack from the system's tokens and components, takes the markup of the screens as the pattern,
   and writes a test for every scenario first (ADR-004 §2.4), with the project's Playwright against
-  `test_env: local`.
+  the instance `uat` opens (`EGON_ENV_URL`, ADR-004 §2.2).
 - A component, a token or a screen the system lacks is stop condition 10 (ADR-005). The way on is
   `/egon:design <id>` with a person.
-- It renders every screen the README names, in the same viewports and themes, into the run state
-  for the review; nothing of it goes into the repository.
+- Its tests save a screenshot of every screen the README names, in the same viewports and themes,
+  into `EGON_SHOTS` under the screen's name (ADR-004 §2.8): only the tests know how to reach a
+  screen's state. They stay where the agent wrote them, in the git directory of the FR's working
+  copy, one folder per round, and the review session reads them there; the core checks their
+  names and copies nothing into its run state (ADR-004 §2.8, review). Nothing of it goes into
+  the repository. The review runs before the push, so the images come from the stage `local`:
+  an FR with `design` needs `local` in `test_env` (changed 2026-12-11).
 
 ### 2.5 Review
 
-The review session also gets the images of `screens/<id>/` and the build's renderings, side by
-side, and looks at them.
+The review session also gets the images of `screens/<id>/` and the images the build's `uat`
+saved, side by side, and looks at them.
 
-| Check                    | Against                                        | On deviation      |
-| ------------------------ | ---------------------------------------------- | ----------------- |
-| Screens                  | the images in `screens/<id>/`                  | finding `fix`     |
-| The design system        | the tokens and components of `system/`         | finding `fix`     |
-| Part missing from it     | —                                              | stop condition 10 |
+| Check                | Against                                | On deviation      |
+| -------------------- | -------------------------------------- | ----------------- |
+| Screens              | the images in `screens/<id>/`          | finding `fix`     |
+| The design system    | the tokens and components of `system/` | finding `fix`     |
+| Part missing from it | —                                      | stop condition 10 |
 
 - **No pixel diff as the measure:** fonts and anti-aliasing differ between machines. The model
   judges what a person would see: layout, hierarchy, spacing, colour, the states. A project may
   add a pixel comparison of its own to `verify` (Playwright's `toHaveScreenshot`).
 - **What a command can check belongs in `verify`,** not in the review's judgment: accessibility
   with axe, a lint rule against colours and spacing outside the tokens.
+- **A follow-up review** (ADR-004 §2.7) looks at every pair again: the round's images are new,
+  and which screen a changed file shows the core cannot tell.
 
 ### 2.6 The order of building
 
-1. `test_env: local` (ADR-004 §2.2): `up`, `down`, `env_url`.
-2. `paths.design` and `design` in the profile, `/egon:design` and `egon design`, `egon ready`
-   with the screens, `egon validate` and `egon doctor`.
+1. The stage `local` of `test_env` (ADR-004 §2.2): `up`, `uat`, `down`, `EGON_PORT`, and
+   `EGON_SHOTS` for the images.
+2. `paths.design` and `design` in the profile, `egon render`, `/egon:design` and `egon design`,
+   `egon ready` with the screens, `egon validate` and `egon doctor`.
 3. `build` and `review` with the design; the core takes FRs with `design`.
 
 ## 3. Alternatives
@@ -164,7 +198,7 @@ side, and looks at them.
 
 - ADR-003 gets the front matter field `design: true` and the folder `docs/design/` as above.
 - ADR-002: the designer is `/egon:design`, attended; there is no session `design`.
-- ADR-004: `test_env: local` comes before the design.
+- ADR-004: the stage `local` comes before the design; `uat` saves the build's images (§2.8).
 - ADR-005: stop condition 10 stays as it is.
-- Projects with a UI need Playwright with a browser, and `test_env: local`.
+- Projects with a UI need Playwright with a browser, and `local` in `test_env`.
 - Open: whether the review looks at every viewport and theme, or a sample, for the cost.

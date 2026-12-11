@@ -7,7 +7,15 @@
 2026-12-02, §2.4 no. 1 aligned with ADR-002 §2.3 no. 8 (a red base is no `Failed` FR);
 2026-12-03, the cost of the review (§2.6, §2.7): `/code-review` on the exact range, the level
 `polish`, `/security-review` only for more than documentation, a follow-up review after a fix
-round\
+round;
+2026-12-11, the test stages `local` and `remote` in one project, the contract of `up` and
+`uat`, the URL from GitHub's deployment (§2.1, §2.2, §2.4, §2.8; Boris);
+2026-12-11, after an independent review of that draft: the URL checked against the profile, the
+secrets of `uat` for `remote` only and replaced in every output, `EGON_INSTANCE`, where `down`
+runs, a deployment that came between judged by its URL, the data as the project's (§2.2, §2.7,
+§2.8; Boris);
+2026-12-11, on a second read: the wildcard of `deploy_url`, base64 inside a longer text, the
+grace period of the group and the Bash time limit as numbers (§2.2; Boris)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -26,6 +34,17 @@ of the first client project
 - Boris (2026-11-30): The test infrastructure is local or remote, depending on the project.
   Locally, egon starts it itself; remotely, the CI deploys it. When egon runs in Docker, the CI
   always provides the test environment, never egon.
+- Boris (2026-12-11), the setup to aim for: egon builds and tests the change locally before it
+  pushes; the CI/CD builds the app and deploys it to the test system; egon tests the change
+  there, logs in, tests the UI, and writes the result into the pull request; a person or
+  `merge: auto` merges. A project may have only the remote stage. Locally, the tests run the way
+  the CI builds, with Docker where the project uses it, and without a registry login; the CI/CD
+  keeps the test system on the newest images. A test system may run several instances in
+  parallel, one per pull request.
+- Boris (2026-12-11, after the review): a test system holds test data only, nothing that
+  matters. Other pull requests may deploy to it too, a person's or Dependabot's. A person can
+  always merge by hand. The seed of a test system is the project's matter, for example in a
+  bucket of its own, never egon's. Nobody needs to look at the local instance.
 
 ## 2. Decision
 
@@ -34,39 +53,206 @@ of the first client project
 egon knows no test frameworks, only commands from the profile (ADR-003) and their exit
 codes:
 
-| Command      | Purpose                                                                                                           | Required      |
-| ------------ | ----------------------------------------------------------------------------------------------------------------- | ------------- |
-| `setup`      | tools and dependencies in the worktree                                                                            | no            |
-| `verify`     | all deterministic gates: style, types, tests, coverage, licenses, secrets, SAST                                   | yes           |
-| `pr`         | checks with PR data, before the push and before the merge; `EGON_PR_TITLE`, `EGON_BASE_SHA`, `EGON_PR_AUTHOR` set | no            |
-| `up`         | `local`: start an instance of the worktree                                                                        | no            |
-| `env_url`    | `remote`: wait for the CI's deployment, print the URL                                                             | with `remote` |
-| `uat`        | acceptance tests against the instance, headless; URL in `EGON_ENV_URL`                                            | no            |
-| `down`       | `local`: tear the instance down, always, also after errors                                                        | no            |
-| `post_merge` | check after the merge (ADR-006)                                                                                   | no            |
-| `report`     | report after each merged FR from the owner (ADR-003)                                                              | no            |
+| Command      | Purpose                                                                                                           | Required                 |
+| ------------ | ----------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| `setup`      | tools and dependencies in the worktree                                                                            | no                       |
+| `verify`     | all deterministic gates: style, types, tests, coverage, licenses, secrets, SAST                                   | yes                      |
+| `pr`         | checks with PR data, before the push and before the merge; `EGON_PR_TITLE`, `EGON_BASE_SHA`, `EGON_PR_AUTHOR` set | no                       |
+| `up`         | `local`: start an instance of the worktree on `EGON_PORT`; the core keeps it running and ends it (§2.2)           | no                       |
+| `uat`        | acceptance tests against the instance, headless; URL in `EGON_ENV_URL`; one command for both stages               | with `local` or `remote` |
+| `down`       | `local`: clean up after the instance, always, also after errors; idempotent (§2.2)                                | no                       |
+| `post_merge` | check after the merge (ADR-006)                                                                                   | no                       |
+| `report`     | report after each merged FR from the owner (ADR-003)                                                              | no                       |
 
 - Every command runs in the FR's worktree with `EGON_FR` and `EGON_WORKTREE`, under the
   time limit `limits.command_minutes`, in an env built anew without access to GitHub, Git
-  hosts and cloud logins (ADR-002 2.5): what `verify` runs is code from the FR.
+  hosts and cloud logins (ADR-002 2.5): what `verify` runs is code from the FR. `up` is the one
+  command without a limit of its own: it lives as long as its cycle (§2.2).
 - **Sessions call the commands through `egon exec <name>`;** only this way are environment
   and time limit right.
 - The profile names the commands even when an FR has yet to build them. If `verify` is missing
   after the build, that is a finding. **The core never reads commands from an FR.**
 
-### 2.2 Test environment: `test_env`
+### 2.2 Test stages: `test_env`
 
-| `test_env` | Who provides it                              | When in the flow          | Allowed in        |
-| ---------- | -------------------------------------------- | ------------------------- | ----------------- |
-| `none`     | nobody; `verify` is enough                   | —                         | any runtime       |
-| `local`    | egon with `up`/`down`, e.g. `docker compose` | in build, before the push | native only       |
-| `remote`   | the project's CI after the push              | in review, after the push | native and Docker |
+Changed 2026-12-11 (Boris): a project may have both stages, one after the other; before, it had
+one of `local` and `remote`, and the URL came from a command `env_url`, which is gone. Changed
+again the same day after an independent review of the draft; what it changed says "review".
 
-- Phase 1 builds only `none`; `local` and `remote` come in phase 4.
-- With `remote`, egon never triggers a deployment itself. It pushes, `env_url` waits for the
-  CI's result and prints the URL; if none comes, that is `Failed`, not a fix.
-- In Docker, the core refuses `test_env: local`. That is a rule of the design, not a
-  setting.
+`test_env` is `none`, or a list of the stages a project has, in this order:
+
+| `test_env`        | Before the push               | After the push                                         |
+| ----------------- | ----------------------------- | ------------------------------------------------------ |
+| `none`            | `verify`                      | the CI's checks                                        |
+| `[local]`         | `verify`; `up`, `uat`, `down` | the CI's checks                                        |
+| `[remote]`        | `verify`                      | the CI's checks; the deployment; `uat` against its URL |
+| `[local, remote]` | `verify`; `up`, `uat`, `down` | the CI's checks; the deployment; `uat` against its URL |
+
+**`local`: an instance of the worktree, before the push.** Attended and autonomous alike.
+
+- The core starts `up` in the FR's worktree as a process group of its own and keeps it running;
+  `up` need not detach, so `docker compose up --build` and a dev server work alike. An `up` that
+  ends with 0 before the instance answers has detached, and the core goes on waiting; one that
+  ends with another code is red, with the end of its output.
+- It sets `EGON_PORT`, a free port on `127.0.0.1` for the entry point that `uat` opens. Services
+  behind it talk inside the instance, in Docker's network, without a port on the host. The
+  instance is there for `uat`, not for a person to look at (Boris, 2026-12-11), so loopback is
+  enough: `/egon:setup` proposes the mapping `127.0.0.1:${EGON_PORT}:<port>`, because Docker
+  publishes a port without a host address on every interface (Docker Docs, "Port publishing and
+  mapping", read 2026-12-11). The core does not check where `up` binds.
+- It sets `EGON_INSTANCE`, `egon-<project>-<id>`, the name of what the instance starts
+  (`docker compose -p "$EGON_INSTANCE"`), so two runs never share it. `<project>` is the name of
+  ADR-010 §2.1, attended derived from the repository the same way. The FR's ID alone is not
+  enough (review): it is unique in a repository, while one Docker serves every project of a Mac
+  (ADR-010 §2.12) or of a person, and two projects' FR 0014 would be one Compose project.
+- The core waits until `http://127.0.0.1:$EGON_PORT` answers with a status below 500, within
+  `limits.command_minutes`; a 5xx is a proxy whose backend is still starting. Then it runs `uat`
+  with `EGON_ENV_URL` set to that URL, under the same limit, counted anew. `up` lives through
+  both and has no limit of its own (§2.1).
+- Then it ends the process group (TERM, after 10 seconds KILL) and runs `down`, always:
+  after a red `uat`, an error, a time limit and a stop too (ADR-005).
+- **`down` is idempotent, and the core runs it wherever an instance may be left** (review):
+  after every cycle; at the start of a run, for an FR that is open (a crash or a power cut
+  leaves `up` and its containers); after every session of a project with `local` (Claude Code
+  may have stopped a session's `egon exec uat` halfway); before `finish` and `block` remove the
+  worktree (ADR-005). A red `down` is a notice and never a fix round; the result of `uat`
+  stands. Open: a worktree that is gone, after a crash in the middle of `finish`, leaves `down`
+  nowhere to run, and its instance stays; the nightly prune (ADR-010 §2.12) leaves running
+  containers alone, so nothing removes it yet.
+- On SIGINT and SIGTERM the core ends the group and runs `down` with a limit of 60 seconds
+  before it ends itself. Under launchd the LaunchDaemon has an `ExitTimeOut` above that
+  (ADR-010 §2.6); what a KILL leaves, the next start's `down` removes.
+- The instance is built from the worktree, without a registry login (Boris, 2026-12-11): base
+  images come from public registries. An image only a login reaches is not pulled locally; what
+  needs one belongs to the remote stage. The same holds for data (§2.8).
+- A session runs the same cycle through `egon exec uat`: `up`, wait, `uat`, `down`, each time
+  against its current worktree. A session never starts `up` on its own: `egon exec up` and
+  `egon exec down` are refused, and so is `egon exec uat` in a project without `local`, which
+  has no instance before the push.
+- A cycle with an image build takes longer than Claude Code lets a Bash command run: two minutes
+  by default, ten at most, and with background tasks off, as the core sets it (ADR-002 §2.5), a
+  command that reaches its limit is stopped (Claude Code Docs, "Tools reference", read
+  2026-12-11). So with `local` the core gives every session `BASH_MAX_TIMEOUT_MS` for a whole
+  cycle: twice `limits.command_minutes` for the wait and `uat`, and five minutes more for the end
+  of the group and `down`. The skill `build` passes that as the timeout of `egon exec uat`
+  (review; checked live 2026-12-11, CLAUDE.md). That rule lives in a prompt on purpose: it
+  protects nothing, and a cycle Claude Code stops all the same is cleaned up by the `down` after
+  the session. That `down` is the one that counts: at its limit Claude Code ends the command's
+  whole tree about a second after TERM, so `egon exec uat` has no time for a `down` of its own.
+  `BASH_DEFAULT_TIMEOUT_MS` stays as it is, or any hanging command could run that long.
+- Docker attended is the person's own: the session runs as them anyway (ADR-002 §2.5, H1). But
+  profile commands and sessions run with egon's own `DOCKER_CONFIG` (ADR-002 §2.5), where the
+  person's Docker context is missing: the Docker CLI takes its socket from the current context
+  and otherwise tries `/var/run/docker.sock`, which Docker Desktop makes only as an option, and
+  Colima's socket lies in the home (their docs, read 2026-12-11). So the core reads the endpoint
+  of the person's current context once, in the person's own environment, and passes it as
+  `DOCKER_HOST`; egon's `config.json` names the folders of the CLI plugins, or `docker compose`
+  is not found (review; checked live 2026-12-11 with Colima, CLAUDE.md). The core sets
+  `DOCKER_HOST` whenever the context has an endpoint: a Mac's default socket may lead to another
+  Docker than the person's.
+- Autonomous, the agent needs a Docker of its own that reaches none of the Mac's files
+  (ADR-010 §2.12), and gets its `DOCKER_HOST` from there.
+- An egon in a container (not built, ADR-002) refuses `local`; that is a rule of the design.
+
+**`remote`: the test system the CI/CD deploys to, after the push.**
+
+- The CI/CD deploys; egon never triggers a deployment. The deploy job references a GitHub
+  environment with its URL (`environment: { name, url }`). GitHub Actions then records a
+  deployment, and its deployment statuses carry the state and `environment_url` (GitHub Docs,
+  "Workflow syntax for GitHub Actions", `jobs.<job_id>.environment`, and "Managing environments
+  for deployment", read 2026-12-11). A job whose environment says `deployment: false` records
+  none. A deploy outside Actions records the same through the REST API.
+- `templates/deploy-test.yml` is the skeleton of such a job: the environment, its URL from the
+  deploy step, `concurrency` per pull request. The deploy itself is the project's: nothing
+  project-specific goes into egon. `/egon:setup` shows the skeleton, and a person puts it into
+  the workflow; egon never writes `.github/`. The skeleton says in comments what the docs hold
+  for such a job: an environment with a rule for branches must allow `refs/pull/*/merge`, the
+  ref of a run on `pull_request` (GitHub Docs, "Deployments and environments"); and every pull
+  request of an FR must deploy, so no filter by paths.
+- **The deploy job runs code of the FR with the secrets of the test environment** (review;
+  accepted by Boris, 2026-12-11). A workflow on `pull_request` runs in the context of the PR's
+  merge commit, before a person has seen the branch: its scripts, package hooks and Dockerfiles
+  run in the job that holds the deploy token. It is the one place where code a session wrote
+  has a cloud login. So the token of the test environment reaches the test system only: never
+  production, never one token for both. The skeleton shows the stricter form as an option, a
+  build job without the environment and a deploy job with it. The workflows themselves stay
+  under CODEOWNERS (ADR-006 §2.2) and outside an FR's `touches` unless it names them.
+- The profile names the environment, `deploy_environment` (default `test`). After the push the
+  CI's checks come first: a red check is a fix round as always, and a failed deploy job is one.
+  Once they are complete, the core looks in the environment for the newest deployment of the
+  PR's commit and waits, within `limits.deploy_minutes`, until its latest status is `success`.
+- **The URL is checked before anything goes to it** (review). The profile says where a test
+  system may be, `deploy_url`, a list of origins: `https` only, no path, as in
+  `https://test.example.com` or `https://pr-*.test.example.com`; with `remote` it is required.
+  `*` stands for characters within one label, never a dot. A label of `*` alone needs three fixed
+  labels after it (`https://*.test.example.com`), one with a fixed part two
+  (`https://pr-*.example.com`): `https://*.example.com` would match `https://www.example.com`,
+  and `https://*.vercel.app` every host of a shared suffix (Boris, 2026-12-11). A deployment
+  whose `environment_url` has another origin is `Failed`, and `uat` does not run. The URL comes
+  out of the deploy step, which code of the branch can steer, by intent or by a fallback gone
+  wrong; `uat` writes, and it must never run against production or someone else's host
+  (ADR-006 §2.7).
+- The core then waits until the URL answers with a status below 500, as it does locally. A test
+  system that does not answer is `Failed`, not a fix round: the FR cannot fix it.
+- Then it runs `uat` with `EGON_ENV_URL` set to the URL. One test system for every pull request
+  or one instance per pull request: the URL is in the deployment, and the core needs to know
+  neither.
+- Open, checked live before it is built: which commit the deployment of a workflow on
+  `pull_request` carries, the PR's head or GitHub's merge commit (the docs say only that
+  `GITHUB_SHA` is the merge commit); and whether GitHub sets an earlier deployment of the
+  environment to `inactive` once a later one succeeds, as `auto_inactive` of the REST API does
+  by default (GitHub Docs, "REST API endpoints for deployment statuses").
+- **A deployment that came between** (changed after the review). Other pull requests deploy to
+  the test system too, a person's or Dependabot's (Boris, 2026-12-11). After `uat` the core
+  reads the environment's deployments again. A newer one of another commit with the same
+  `environment_url` has taken the instance: the result does not count, and the FR is `Failed`,
+  naming that deployment and the way on. A person runs the deploy job again
+  (`gh run rerun <run> --failed`; egon never does, ADR-006 §2.7), then `egon resume <id>`, and
+  the core takes the newest deployment of the commit. Its own deployment `inactive` before
+  `uat` counts the same. A newer deployment with another URL is another instance and changes
+  nothing: with one instance per pull request they all share the environment's name, and a
+  first draft that compared commits only would have failed every FR beside another open pull
+  request.
+- A deployment outside Actions with the state `failure` or `error` counts like a red check: a
+  fix round (§2.7). No deployment of the commit, or none with a URL, within the limit:
+  `Failed`; that is the CI's matter, not the FR's.
+- The core writes the result as a comment on the PR, as it does the review's: green or red, the
+  URL, the commit, the end of the log. Red: a fix round. Green: the merge gate goes on
+  (ADR-006).
+- **Only a code PR waits for it, and only egon's merge** (review; Boris, 2026-12-11). A blocking
+  PR and a PR with egon's own FRs have nothing to test. A person can always merge by hand: the
+  test system may be down, or `uat` wrong. The core then goes on with `post_merge` and `finish`
+  as after any merge by hand (ADR-002 §2.3 no. 7). The result is a comment, not a commit
+  status, so the app writes none.
+
+**Secrets for `uat`** (Boris, 2026-12-11: egon logs in to the test system; changed the same day
+after the review). The profile names them, `uat_secrets`, names of environment variables;
+`validate` refuses a name that overrides a value of the core or brings back a credential, as it
+does for `env_pass` (ADR-003). Their values are stored with `egon secret uat <NAME>`, attended
+in the Keychain, autonomous as files of the core user like its other secrets
+(`egon host secret uat <NAME>`, ADR-010 §2.3). A value has at least eight characters.
+
+- **Only the core reads them, and only for `uat` of the stage `remote`:** it puts them into the
+  env of that one command. No session gets them, and no other command. Locally the instance
+  comes from the worktree with the accounts its seed makes, which are no secret. Autonomous, the
+  command runs through sudo, where nobody but root reads its environment (ADR-010 §2.5). A
+  first draft gave them to `uat` in both stages and let the agent read their files.
+- `uat` itself is code of the FR with a network: what it gets, a session that wrote it can send
+  anywhere. So these are accounts of a test system with test data only, never of production
+  (Boris, 2026-12-11).
+- **Replaced by their names** (review). In everything the core takes from `uat` (the log, a
+  brief, a notice, the comment on the PR) it replaces every value by `[<NAME>]`, in its plain,
+  URL-encoded and base64 form, at the one place where it reads the output, as
+  `core/wrap/http.ts` does for the Telegram token. Base64 also inside a longer text: a Basic
+  auth header holds `base64("user:password")`, and the value's code there depends on its offset,
+  so the core replaces the stable middle of its code for each of the three offsets (Boris,
+  2026-12-11). The line stays readable:
+  `fill('[TEST_PASSWORD]')`. No model summarizes or anonymizes test output (Boris, 2026-12-11):
+  it would read text the FR's code wrote, together with the secret, and a rule would live in a
+  prompt. What the replacement does not catch, a hash or a screenshot, is why only test
+  accounts qualify.
+- The accounts must exist in the test system: its seed is the project's (§2.8), and the deploy
+  job takes the same values from GitHub's secrets. Two places; `/egon:setup` says so.
 
 ### 2.3 Before every start of a session
 
@@ -94,8 +280,8 @@ the run. A change is `Failed` (ADR-005 2.3); no further session starts (Boris, 2
    it built the FR, and the core puts it into the PR description (ADR-011 §2.4).
 3. Core: `verify`, `scope`, `weakening`. Whether `verify` is green, the core determines
    itself: command, exit code, commit, clean working tree. `tests_commit` is the branch's
-   first commit; the core checks that it carries the type `test`. With `test_env: local`,
-   also `up`, `uat`, `down`.
+   first commit; the core checks that it carries the type `test`. With `local` in
+   `test_env`, also the cycle `up`, `uat`, `down` (§2.2).
 4. Core, `finalize`: FR to `done/`, `## Implementation notes` with `metrics`, the specs its
    requirements name and their index (ADR-011 §2.5), one commit.
 5. Session `review` on exactly this commit. It returns its result, the mapping of the
@@ -107,12 +293,14 @@ the run. A change is `Failed` (ADR-005 2.3); no further session starts (Boris, 2
    fix round; the output of `pr` also goes to the next review session, because the title
    comes from it. Green: core, `publish`: push, PR, result as a comment. The core checks the
    title's form and passes it as an argument.
-7. CI, with `test_env: remote` also UAT against `env_url`. Red: fix round.
+7. CI; with `remote` in `test_env` also the deployment and `uat` against its URL, the result
+   as a comment on the PR (§2.2). Red: fix round.
 8. Core: `merge-gate`, `merge`, `post_merge`, `finish` (ADR-005, ADR-006).
 
 This resolves the contradiction in the client project: **the review belongs to the PR and its
 result is there; it is run locally, before the first push.** The CI in the repository runs only
-the deterministic gates, without secrets and without a model.
+the deterministic gates, without secrets and without a model. With `remote` in `test_env` the
+deploy job is the exception: it holds the secrets of the test environment (§2.2).
 
 ### 2.5 Against weakening
 
@@ -217,6 +405,9 @@ The result goes to the PR as a comment and, when switched on, to `<reviews>/<id>
     command with the FR's number.
   - From the CI, the brief holds: the check's name and result, the link, and at most the
     last 200 lines of the failed step, marked as a quote.
+  - From `uat` and from a deployment, the same: at most the last 200 lines of the output, a
+    deployment status's description and log URL, each marked as a quote, with the secrets of
+    `uat` replaced by their names (§2.2).
   - PR comments reach no brief. The core takes the review result from its own file, not
     from the PR.
   - Answers from channels go into a session only from the registered sender ID
@@ -231,6 +422,24 @@ The result goes to the PR as a comment and, when switched on, to `<reviews>/<id>
   `test_env: none`.
 - With a UI: Playwright headless against the instance. Login without a mailbox, no captchas:
   the project has to make that testable, not egon.
+- `uat` is one command for both stages; `EGON_ENV_URL` differs, and only the remote one gets the
+  secrets of `uat` (§2.2).
+- **The data is the project's** (Boris, 2026-12-11). egon brings no seed and knows none.
+  Locally, `up` seeds the instance from the worktree, small enough for the scenarios: a profile
+  command has no cloud login (ADR-002 §2.5) and reads no private bucket. What needs much data,
+  a filled database or a vector index, belongs to the stage `remote`: the project's CI/CD
+  brings the seed, for example from a bucket of the project, and keeps a shared test system
+  seeded instead of seeding it with every deployment.
+- On a shared test system the data stays from one pull request to the next: `uat` expects no
+  empty system and makes what it needs under a name with `EGON_FR`.
+- With a design (ADR-007 §2.4), `uat` also saves a screenshot of every screen the design names
+  into `EGON_SHOTS`, under the screen's name, per viewport and theme. Only the tests know how to
+  reach a screen's state; the review puts these images beside the design's. The folder lies
+  where the agent writes, in the git directory of the FR's working copy (ADR-010 §2.4), never
+  in the core's run state, and the review session reads the images there. The core looks at
+  their names only, takes plain files and follows no link; it never copies or opens one as
+  itself (review): a link to a secret of the core, copied into the run state, would be the
+  agent's to read.
 
 ## 3. Consequences
 
@@ -243,3 +452,12 @@ The result goes to the PR as a comment and, when switched on, to `<reviews>/<id>
   `/security-review` run in `claude -p` from the skill `review`, through the `Skill` tool;
   `/code-review` with `high fr/<id>` as a forked run.
 - Open: whether the review also needs a second opinion from another model.
+- A project with `remote` needs a deploy job that records a GitHub deployment with its URL
+  (`templates/deploy-test.yml`), `deploy_url` in its profile, a deploy token that reaches the
+  test system only, a seed of its own with the accounts of `uat_secrets`, and egon's GitHub App
+  reads deployments (ADR-006 §2.3).
+- Local tests with Docker run autonomously only on the agent's own Docker (ADR-010 §2.12).
+- Open until checked live: the commit of a deployment on `pull_request` and `inactive` (§2.2,
+  FR 0015). Checked on 2026-12-11: the Bash time limit of a session and Docker's endpoint and
+  plugins under egon's own `DOCKER_CONFIG` (§2.2, FR 0014, CLAUDE.md).
+- Open: an instance whose worktree is gone (§2.2).

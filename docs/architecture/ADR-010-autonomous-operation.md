@@ -1,6 +1,8 @@
 # ADR-010: Autonomous operation
 
-**Status:** Accepted (Boris, 2026-12-03); §2.10 added (Boris, 2026-12-07); §2.11 added (Boris, 2026-12-08)\
+**Status:** Accepted (Boris, 2026-12-03); §2.10 added (Boris, 2026-12-07); §2.11 added (Boris,
+2026-12-08); §2.12 and the secrets of `uat` in §2.3 added (Boris, 2026-12-11) and changed the
+same day after an independent review; §2.12 open until a proof of concept and a probe\
 **Date:** 2026-12-02\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -46,7 +48,8 @@ Every project that runs autonomously gets a pair of macOS users of its own:
 - `<project>` is derived from the repository (`owner-name`, lower case, at most 20 characters;
   a collision is refused and asks for a name).
 - Projects do not see each other: `/var/egon/<project>/` belongs to root and the project's group
-  with mode 0750; another user cannot enter it (checked, D3).
+  with mode 0750; another user cannot enter it (checked, D3). What lies in Docker is another
+  matter until each project has a daemon of its own (2.12).
 - The core starts every session and every profile command as the agent user, through
   `sudo -n -u _egon_<project>_agent`, with a sudoers rule that allows exactly that and nothing
   as root (2.5).
@@ -84,7 +87,7 @@ and the core user would hold the secrets of every project.
 | `egon host start [<project>]`          | starts it again (`enable`, `bootstrap`), only once `egon doctor` passes as the core user, as `install` loads it; `install` leaves a stopped daemon stopped, `absent` clears the stop                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `egon host absent [<project>] [--yes]` | stops and removes the LaunchDaemon, the sudoers file, both users with their processes, the group and `/var/egon/<project>/`, after a list of what goes and a confirmation; unpushed work in the repository and the clones is named first                                                                                                                                                                                                                                                                                                                                                                     |
 | `egon host do <command>`               | runs a command of egon as the project's core user, in its repository; a command that writes (`resume`, `update`, `cleanup`) stops the daemon first, which holds the run's lock, and starts it again after; `watch` follows the sessions, its output as it comes, until Ctrl-C; `run` is the daemon's                                                                                                                                                                                                                                                                                                         |
-| `egon host secret <name>`              | puts `claude-token`, `app-key` or `telegram-token` from stdin into its file in `secrets/` (0600, the core user's); the value is never an argument                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `egon host secret <name>`              | puts `claude-token`, `app-key`, `telegram-token` or `uat <NAME>` from stdin into its file in `secrets/` (0600, the core user's); the value is never an argument                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 As built (Boris, 2026-12-03): `install` and `absent` list first and act only with `--yes`, as
 `egon cleanup` does. The core's repository is a clone of the person's checkout at its
@@ -156,6 +159,15 @@ one. `egon host install` creates `secrets/` and says which file goes where; the 
 pipes each value into `sudo egon host secret <name>` (from the Keychain, or the app's key file:
 the same key as the machine's other projects, one key per machine, ADR-006 §2.4). The agent user can read none
 of them (checked, D2; `doctor` checks it by trying, as the agent).
+
+The secrets of `uat` (ADR-004 §2.2, Boris, 2026-12-11) are the core's like the others:
+`secrets/uat/<NAME>`, a file with mode 0600 in a folder with 0700, which
+`egon host secret uat <NAME>` makes and fills from stdin; `<NAME>` is the name of an environment
+variable. The core alone reads them and puts them into the env of the remote `uat`, which runs
+through sudo, where nobody but root reads it (2.5). The agent reads none of them, and `doctor`
+checks these files too. A first draft let the agent read them (0640 for the group, for a
+session's `egon exec uat`): that contradicted the rule above, which reads a secret only from a
+folder without rights for the group, and gave every session the values (review, 2026-12-11).
 
 ### 2.4 The agent's own clones, no shared repository
 
@@ -254,6 +266,10 @@ own directory under `.git/worktrees/`. Hence:
   10 s after its start (L8).
 - `launchctl bootout` returns at once; launchd sends TERM, the core passes it to its sessions
   (2.5), and nothing of a session is left (L6).
+- With `local` in `test_env` the core runs `down` on TERM, with a limit of 60 seconds
+  (ADR-004 §2.2). launchd sends KILL after `ExitTimeOut`, which is "system-defined" unless set
+  (`man launchd.plist`), so the plist sets 90 seconds (2026-12-11): 10 for the end of the
+  instance's group, 60 for `down`, 20 to spare. A changed plist raises the level (2.11).
 - `claude -p` as the agent, started by the core under launchd with the token from the core's
   file, without any login session, Keychain or `~/.claude`: answered in 2 s (L3).
 - It runs from boot, without anyone logged in.
@@ -310,7 +326,8 @@ own directory under `.git/worktrees/`. Hence:
 ### 2.8 Several projects on one Mac
 
 - Each project is a pair of users, a daemon and a directory; they share nothing but the Mac, the
-  app's key (one per machine), Homebrew's binaries and the Claude subscription.
+  app's key (one per machine), Homebrew's binaries, the Claude subscription and, where their
+  local tests use Docker, the Mac's one Docker VM (2.12).
 - The subscription's limits are shared: several sessions at once may hit them. A limit across
   the Mac's projects is a later step, when it shows up.
 
@@ -399,6 +416,84 @@ project's shortcut and the job of the tools. The person must hear when a release
   to v0.20.0; the core's doctor then kept the daemon from loading anew. A pin lowered on GitHub
   on purpose the daemon follows itself.
 
+### 2.12 Docker for the agent
+
+Boris (2026-12-11): the local tests run the way the CI builds, with Docker where the project uses
+it (ADR-004 §2.2), autonomous too. Open until a proof of concept and a probe on the Mac mini,
+before it is built. Changed the same day after an independent review of the draft.
+
+- On a Mac, Docker runs in a Linux VM of one user (Docker Desktop, Colima), and its socket lies
+  in that user's home: `~/.docker/run/docker.sock` for Docker Desktop, with `/var/run/docker.sock`
+  as an option; `~/.colima/<profile>/docker.sock` for Colima, moved with `COLIMA_HOME`. Whoever
+  reaches the socket commands the VM and everything it mounts; Docker's own documentation says
+  that its group "grants root-level privileges to the user" (Linux post-installation steps).
+  Both share the person's files with the VM by default: Docker Desktop `/Users`, `/Volumes`,
+  `/private`, `/tmp` and `/var/folders`, Colima the home, writable (their docs, read
+  2026-12-11). So the agent never gets the person's Docker, and a person's Docker never gets the
+  agent's users in its group.
+- **One Docker VM for egon per Mac, for all its projects,** that mounts nothing of the Mac. In
+  Colima that is `--mount=none` or `mounts: null`; `mounts: []` is the default and mounts the
+  home. A container then reaches no file of the Mac: the agent builds images from its clone (the
+  build context goes through the socket) and starts containers whose ports the core reaches on
+  `127.0.0.1`. A bind mount of the worktree, as a Compose file for development has it, finds an
+  empty folder in the VM; `up` builds what it runs into the image, as the CI does.
+- **The aim: a rootless Docker daemon per project in that VM** (Boris, 2026-12-11; a proof of
+  concept decides). Each project gets a Linux user in the VM with a daemon of its own, and its
+  agent reaches that daemon's socket and no other. Images, volumes, containers and the build
+  cache are then the project's own, and a container is not root in the VM. Docker documents the
+  parts: `dockerd-rootless-setuptool.sh install` per user, the socket in `/run/user/<uid>/`,
+  `uidmap` with ranges in `/etc/subuid` and `/etc/subgid`, `loginctl enable-linger` for a start
+  at boot ("Rootless mode", read 2026-12-11). Lima's own Docker template is rootless, with one
+  socket forwarded to the host. Nobody documents several daemons in one VM, and Colima documents
+  no rootless Docker, so the VM may be Lima's own instead of Colima's.
+- **The fallback: one daemon for all** (accepted by Boris, 2026-12-11, should the proof of
+  concept fail; a VM per project stays too much). The agents are then in a group that may use
+  its socket, and more remains than the first draft said: through the daemon, one project's
+  agent reads another's images, volumes, containers and build cache (`docker save`,
+  `docker cp`, `docker exec`), so its code and its test data, can stop its containers, and can
+  leave an image under a tag that a later build takes without pulling. It reads no file of the
+  Mac. This softens 2.1 and 2.8 for what lies in Docker. A project that cannot bear it uses
+  `local` without Docker, or `remote` only.
+- **Either way** each project gets its `DOCKER_HOST` from what `install` set up, never from a
+  path fixed in the code, so going from one daemon to one per project changes the setup only;
+  and an instance's name carries the project (`EGON_INSTANCE`, ADR-004 §2.2), or two projects'
+  FRs with one ID would be one Compose project.
+- **A published port stays on the Mac.** Docker publishes a port without a host address on every
+  interface, and Colima forwards such a port to every interface of the Mac (its
+  `environment/vm/lima/yaml.go`, read 2026-12-11; Lima alone forwards to `127.0.0.1`). The
+  daemon in egon's VM binds published ports to loopback by default (`"ip": "127.0.0.1"` in its
+  `daemon.json`), whatever a Compose file says.
+- **The VM never fills the disk** (Boris, 2026-12-11). `down` removes an instance after its
+  cycle (ADR-004 §2.2). A job every night, in the manner of 2.10, prunes in every daemon what
+  costs nothing to make again: stopped containers, images without a tag, and every unused
+  volume, named ones too (`docker volume prune --all`; `docker system prune` leaves named
+  volumes, Docker Docs, "Prune unused Docker objects"). Unused images and the build cache go
+  only when less than a tenth of the VM's disk is free (`docker image prune --all`,
+  `docker builder prune`); the build cache also has a cap (`builder.gc` in the daemon's
+  `daemon.json`, Docker Docs, "Build garbage collection"). By space, not after every cycle: the
+  layer cache is what keeps the next cycle short, a seeded database among it. Not by age either
+  (Boris, 2026-12-11, on a second read): `until` compares an image's creation time, not its last
+  use (Docker CLI reference, `image prune`, read 2026-12-11), and a base image from a registry
+  was made upstream, mostly weeks before; as `down` removes every container after its cycle, it
+  would go every night, and the day's first cycle would pull it again. It never touches a
+  running container. `egon doctor` warns at the same tenth, and the report of the night says
+  what failed (2.10).
+- Not chosen: a VM per project (each holds memory of its own; Boris: overkill); the person's
+  Docker with the agents in its group (the VM mounts the person's files).
+- **To check, the proof of concept first** (FR 0016):
+  - rootless: several daemons in one VM, each started at boot; a way from each project's agent
+    on the Mac to its daemon's socket and to no other; a port a container publishes there
+    reaches `127.0.0.1` on the Mac; `docker compose up --build` of a small web app with a
+    database runs as it does rootful;
+  - then, with a probe like `test/live/host-probe.sh`: who owns and starts the VM under launchd
+    without a login session (Lima's autostart with `--condition=boot` installs a LaunchDaemon
+    for a named user, Lima Docs, "Autostart"); where a socket lies and with which rights, so
+    that the agents reach it while every home stays closed (documented nowhere); that a
+    container sees no file of the Mac; that two projects' instances do not collide; who runs
+    the nightly prune.
+- Then `egon host install` sets it up and `egon doctor` checks it. Until then an autonomous
+  project uses `local` without Docker (a dev server as a plain process) or `remote` only.
+
 ## 3. Consequences
 
 - The residual gap H1 closes for these projects: a session runs as a user without the owner's
@@ -419,3 +514,5 @@ project's shortcut and the job of the tools. The person must hear when a release
 - A release that changes what `install` sets up as root raises the level (2.11); the person is
   told to run `egon host install --yes` once, by `egon update`, the daemon and `egon host`.
 - ADR-002 §2.5 keeps its table; this ADR is how its line "autonomous" is built.
+- Local tests with Docker need the Mac's one VM for egon (2.12); the person's own Docker stays
+  theirs.

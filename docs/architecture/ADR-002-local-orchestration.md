@@ -7,7 +7,8 @@
 2026-12-01, isolation of the sessions and an env without GitHub access after the live probes
 (`test/live/probes.ts`);
 2026-12-01, the name `egon` (2.6);
-2026-12-02, `run` watches instead of ending when there is nothing to do (2.3 no. 6)\
+2026-12-02, `run` watches instead of ending when there is nothing to do (2.3 no. 6);
+2026-12-11, Docker for the test stage `local` (2.5, 4; ADR-004 §2.2, ADR-010 §2.12)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon\
@@ -60,12 +61,12 @@ Decided since:
 
 The four roles from the earlier project's ADR:
 
-| Role     | Who                                                         | When                                         |
-| -------- | ----------------------------------------------------------- | -------------------------------------------- |
-| Planner  | the conversation of a human with Claude; in egon `pick`     | before `ready/`; `pick` when choosing the FR |
-| Designer | `/egon:design`, with a person (ADR-007)                     | Plan, before `ready/`                        |
-| Builder  | session `build`: tests first, then code                     | Build, and every fix round                   |
-| Reviewer | session `review`: fresh, without the builder's context      | Review, after every build                    |
+| Role     | Who                                                     | When                                         |
+| -------- | ------------------------------------------------------- | -------------------------------------------- |
+| Planner  | the conversation of a human with Claude; in egon `pick` | before `ready/`; `pick` when choosing the FR |
+| Designer | `/egon:design`, with a person (ADR-007)                 | Plan, before `ready/`                        |
+| Builder  | session `build`: tests first, then code                 | Build, and every fix round                   |
+| Reviewer | session `review`: fresh, without the builder's context  | Review, after every build                    |
 
 Independent means: the reviewer sees the FR, the diff and the check results, not the
 builder's conversation.
@@ -170,6 +171,8 @@ Decided by Boris (2026-11-30): native first, Docker later.
   core's own (it knows no registry; first on `PATH`). Without it Docker finds the machine's
   helper (`desktop`, `osxkeychain`) on its own, even with an empty `DOCKER_CONFIG`; checked
   live: with it, the stored registry login is out of reach, and public images still load.
+  With `local` in `test_env` the core adds `DOCKER_HOST`: the person's Docker context is not in
+  this `DOCKER_CONFIG`, and the agent has a Docker of its own (ADR-004 §2.2, ADR-010 §2.12).
   After the security review: `~/.npmrc` with a token, `~/.docker` and `~/.azure` would
   otherwise lie open through `HOME`; `HOME` itself stays. `env_pass` checks names regardless
   of case (npm also reads `npm_config_userconfig`). Because the global git configuration is
@@ -178,7 +181,8 @@ Decided by Boris (2026-11-30): native first, Docker later.
   `core.hooksPath` still run. Sessions also get the Claude values (token,
   `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY`,
   `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`, and `CLAUDE_CODE_AUTO_COMPACT_WINDOW` from
-  `sessions.compact_window`, ADR-003). Private packages come later, through
+  `sessions.compact_window`, ADR-003; with `local` in `test_env` also `BASH_MAX_TIMEOUT_MS`,
+  ADR-004 §2.2). Private packages come later, through
   a separate read-only way, never through the user's login. Checked live (probe 7, Claude
   Code 2.1.333), in the session and as a profile command: `gh auth status` fails,
   `git credential fill` for github.com returns nothing (also with Apple's `/usr/bin/git`, also
@@ -227,8 +231,8 @@ Decided by Boris (2026-11-30): native first, Docker later.
   "Autonomous" means a dedicated user, not necessarily a dedicated machine.
 - **Docker, later:** an image as a thin shell around the same core, for Linux or cloud hosts.
   **In a container egon never provisions a test environment itself**; there it works only
-  with `test_env: remote` (ADR-004). A clone of its own in a volume, never a mount of a
-  human's working checkout.
+  with the stage `remote` of `test_env` (ADR-004 §2.2). A clone of its own in a volume, never a
+  mount of a human's working checkout.
 
 ### 2.6 Name
 
@@ -277,8 +281,9 @@ in `claude plugin validate`, hence `egon` instead of `egon.works`.
   the running version matches the pinned one and that there is no install in the user scope.
   `/egon:setup` adds `.egon/` and `.claude/egon.local.md` to `<git common dir>/info/exclude`,
   not to the project's `.gitignore`.
-- The Mac mini needs: Node, `gh`, Claude Code, Docker (Desktop or Colima) for projects with a
-  local test environment, the user `egon`, the clone confirmed as trusted, the plugin
+- The Mac mini needs: Node, `gh`, Claude Code, for projects whose local test stage uses Docker
+  the Mac's one Docker VM of egon and never a person's Docker (ADR-010 §2.12, changed
+  2026-12-11), the user `egon`, the clone confirmed as trusted, the plugin
   installed in the clone, at least one channel (ADR-008). `egon doctor` checks this, reports
   a missing Claude token as an error and warns 14 days before it expires, computed from
   `claude_token_created`, because `claude -p` with a token returns no

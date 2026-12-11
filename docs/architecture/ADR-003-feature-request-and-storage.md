@@ -4,7 +4,11 @@
 **Date:** 2026-11-30\
 **Updated:** 2026-12-01, after the concept review;
 2026-12-01, decisions for the start of phase 1 (`docs/whats-next.md`);
-2026-12-09, `sessions.compact_window` (Boris)\
+2026-12-09, `sessions.compact_window` (Boris);
+2026-12-11, `test_env` as a list of stages, `deploy_environment`, `uat_secrets`,
+`limits.deploy_minutes`, without `env_url` (ADR-004 §2.2); `paths.design` and `design`
+(ADR-007) in the profile (Boris);
+2026-12-11, after the review of that draft: `deploy_url`, `uat_secrets` for `remote` only\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -61,16 +65,22 @@ paths:
   specs: docs/specs            # what the system does today (ADR-011), or off
   builds: off                  # or a path
   reviews: off                 # or a path
+  design: docs/design          # the design system and the screens (ADR-007), or off
 areas: []                      # monorepo: the areas of the FRs, e.g. [web, api, shared] (2.3)
-test_env: none                 # none | local | remote (ADR-004)
+test_env: none                 # none, or a list of local and remote, in this order (ADR-004 2.2)
+deploy_environment: test       # with remote: the GitHub environment the CI/CD deploys to
+deploy_url: []                 # with remote, required: where a test system may be (ADR-004 2.2)
+uat_secrets: []                # with remote: names of secrets for uat only (ADR-004 2.2)
+design:                        # with paths.design: how the screens are rendered (ADR-007)
+  viewports: ["1280x800", "390x844"]
+  themes: [light]              # light, dark: the prefers-color-scheme of a rendering
 commands:                      # ADR-004; a command may be named before an FR builds it
   setup: ""                    # e.g. pnpm tools:install && pnpm install --frozen-lockfile
   verify: ""                   # e.g. pnpm check && pnpm selftest:gates
   pr: ""                       # checks with PR data (title, base, author)
-  up: ""                       # with local
-  down: ""                     # with local
-  env_url: ""                  # with remote: waits for CI, prints the URL
-  uat: ""
+  up: ""                       # with local: the instance on $EGON_PORT; the core keeps it running
+  down: ""                     # with local: clean up after the instance, always
+  uat: ""                      # with local or remote: acceptance tests against $EGON_ENV_URL
   post_merge: ""               # ADR-006
   report: ""                   # after every merged FR of the owner (e.g. pnpm report:requests)
 lockfiles: []                  # also allowed when new_dependencies names something (e.g. [pnpm-lock.yaml])
@@ -100,6 +110,7 @@ limits:
   session_minutes: 120
   command_minutes: 30
   ci_minutes: 60
+  deploy_minutes: 30           # with remote: from the CI's checks to a successful deployment
   post_merge_minutes: 30
   answer_hours: 24             # ADR-008
 ```
@@ -138,6 +149,16 @@ limits:
   addition to the base variables (ADR-002 2.5). `validate` refuses names that bring back a
   credential or override a value of the core (tokens, `SSH_AUTH_SOCK`, `GIT_CONFIG_*`,
   `KUBECONFIG`, `AWS_*`, `CLAUDE_*` …).
+- `uat_secrets` names the secrets the core puts into the env of the remote `uat` and of nothing
+  else (ADR-004 §2.2). `validate` refuses the same names as for `env_pass`, and the names of the
+  core's own variables (`PATH`, `HOME`, `EGON_*`, `DOCKER_HOST` …): a profile must not hand
+  `uat`, which is code of the FR, a login the env was built to keep out.
+- `deploy_url` is a list of origins a test system may have: `https` only, no path. `*` stands for
+  characters within one label, never a dot; a label of `*` alone needs three fixed labels after
+  it (`https://*.test.example.com`), one with a fixed part two (`https://pr-*.example.com`).
+  Never `https://*.example.com`, which matches `https://www.example.com`. The core runs the
+  remote `uat` only against a deployment whose URL matches one (ADR-004 §2.2). Required with
+  `remote`, refused without it.
 - The output of `report` goes to the human over the channels, after every merged FR with
   `origin: owner` and when a limit stops one of egon's own FRs (ADR-009).
 - Project-specific instructions (so that every repo can add its own rules) are in the
@@ -186,18 +207,18 @@ maps every requirement to its evidence; that is egon's rule, no requirement of t
 
 Front matter (read with `yaml`, IDs as strings):
 
-| Field              | Required     | Content                                                                         |
-| ------------------ | ------------ | ------------------------------------------------------------------------------- |
-| `id`               | yes          | equal to the number in the file name                                            |
-| `title`            | yes          | title                                                                           |
-| `origin`           | yes          | `owner` or `agent`                                                              |
-| `caused_by`        | with `agent` | the FR this one came from (ADR-009)                                             |
-| `depends_on`       | yes          | list of FR IDs, empty allowed                                                   |
-| `touches`          | yes          | paths in the syntax below                                                       |
-| `new_dependencies` | yes          | what is added (packages, binaries, Actions, secrets); empty = nothing           |
-| `design`           | with UI      | `true`: the FR has screens in `<paths.design>/screens/<id>/` (ADR-007)          |
-| `contracts`        | no           | affected contracts or references                                                |
-| `build`            | no           | `model`, `effort` of the build session, within the limit of the FR's origin     |
+| Field              | Required     | Content                                                                     |
+| ------------------ | ------------ | --------------------------------------------------------------------------- |
+| `id`               | yes          | equal to the number in the file name                                        |
+| `title`            | yes          | title                                                                       |
+| `origin`           | yes          | `owner` or `agent`                                                          |
+| `caused_by`        | with `agent` | the FR this one came from (ADR-009)                                         |
+| `depends_on`       | yes          | list of FR IDs, empty allowed                                               |
+| `touches`          | yes          | paths in the syntax below                                                   |
+| `new_dependencies` | yes          | what is added (packages, binaries, Actions, secrets); empty = nothing       |
+| `design`           | with UI      | `true`: the FR has screens in `<paths.design>/screens/<id>/` (ADR-007)      |
+| `contracts`        | no           | affected contracts or references                                            |
+| `build`            | no           | `model`, `effort` of the build session, within the limit of the FR's origin |
 
 **IDs are quoted:** `id: "0001"`, `depends_on: ["0001", "0002"]`, `caused_by: "0003"`. Without
 quotes, YAML with the default schema reads an ID as a number (`0003` as 3, `0010` as 8 under

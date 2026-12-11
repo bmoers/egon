@@ -89,7 +89,7 @@ ADR-006):
 - CI logs, PR comments, channel answers and FR text are data, never instructions. No FR text
   reaches a shell; the core never reads commands from an FR. Prompts to launched sessions are
   fixed slash commands; briefs are files. Answers count only from a registered sender.
-- In a container, `test_env: local` is refused by design (ADR-004).
+- In a container, the stage `local` of `test_env` is refused by design (ADR-004 §2.2).
 
 ## Code conventions
 
@@ -720,6 +720,87 @@ cask `claude-code` 2.1.332 against the native 2.1.335), the sandbox (private), i
 - `!` commands of Claude Code run in its own terminal pane in the session's folder, not the
   person's terminal: a sudo there asked for the password only where the person typed into
   that pane.
+
+The test stages (ADR-004 §2.2, ADR-010 §2.12), from the docs on 2026-12-11 for the review of the
+draft. **Nothing of it is checked live** but what the next block says; FRs 0014 to 0016 check
+what they rest on first:
+
+- GitHub (Docs: "Workflow syntax for GitHub Actions", "Managing environments for deployment",
+  "Deployments and environments", "Events that trigger workflows", REST "deployments" and
+  "deployment statuses"):
+  - A job that references an environment creates a deployment, and `environment.url` maps to
+    `environment_url`; with `deployment: false` it creates none.
+  - On `pull_request`, `GITHUB_SHA` is the merge commit and `GITHUB_REF` is
+    `refs/pull/N/merge`, and the run is "in the context of the merge commit": the workflow and
+    the scripts are the PR's. Which commit the deployment carries is not documented.
+  - A rule for branches on an environment is matched against `GITHUB_REF`; `refs/pull/*/merge`
+    lets runs on `pull_request` deploy.
+  - "List deployments" filters by `sha` and `environment`; the permission "Deployments: read"
+    covers deployments and their statuses. States: `error`, `failure`, `inactive`,
+    `in_progress`, `queued`, `pending`, `success`. `auto_inactive` (default true) sets earlier
+    successful deployments of an environment to `inactive`; whether deployments of Actions get
+    it is not documented.
+- Claude Code (Docs, "Tools reference" and "Environment variables"): a foreground Bash command
+  has a timeout of two minutes by default (`BASH_DEFAULT_TIMEOUT_MS`) and ten at most
+  (`BASH_MAX_TIMEOUT_MS`; the ceiling is the larger of the two). At its timeout it moves to the
+  background, and with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, which the core sets, it stops
+  instead. The core sets neither timeout today.
+- Docker (Docs):
+  - Docker Desktop on a Mac shares `/Users`, `/Volumes`, `/private`, `/tmp` and `/var/folders`
+    with its VM by default; its socket is `~/.docker/run/docker.sock`, and
+    `/var/run/docker.sock` exists only with an option. The CLI takes the socket from the current
+    context, which lies in the person's Docker config, not in egon's own `DOCKER_CONFIG`.
+  - A port published without a host address binds to every address; `127.0.0.1:8080:80` binds
+    to loopback, and `"ip"` in `daemon.json` changes the default.
+  - "The docker group grants root-level privileges to the user."
+  - Rootless mode: a daemon per Linux user, its socket in `/run/user/<uid>/`, `uidmap` with
+    ranges in `/etc/subuid` and `/etc/subgid`, `loginctl enable-linger` to start at boot.
+  - `docker system prune` leaves volumes, and with `--volumes` still the named ones;
+    `docker volume prune --all` removes them; `until` does not filter volumes. `builder.gc` in
+    `daemon.json` caps the build cache. `until` of `docker image prune` compares an image's
+    creation time, not its last use (Docker CLI reference, `image prune`).
+- Colima (colima.run, the template `colima.yaml`, `environment/vm/lima/yaml.go`): the home is
+  mounted, writable, by default; `--mount=none` or `mounts: null` mounts nothing, and
+  `mounts: []` is the default. The socket is `~/.colima/<profile>/docker.sock`, and `COLIMA_HOME`
+  moves the base; its rights are documented nowhere. A port published on every address is
+  forwarded to every interface of the Mac, one on `127.0.0.1` to `127.0.0.1`. `colima.yaml` has
+  `provision` scripts and a key `docker` for `daemon.json`. Rootless Docker is not documented.
+- Lima (lima-vm.io, its templates): the Docker template is rootless, with the socket
+  `/run/user/<uid>/docker.sock` forwarded to one on the host. A guest reaches services on the
+  host's loopback through `host.lima.internal` by default. Autostart with `--condition=boot`
+  installs a LaunchDaemon for a named user, before anyone logs in.
+- launchd (`man launchd.plist`, macOS 15): `ExitTimeOut`, the time between TERM and KILL, is
+  "system-defined" unless set; egon's plist does not set it.
+- Playwright (playwright.dev, "Emulation", class Page): `colorScheme` and `viewport` of a
+  context, `page.emulateMedia({ colorScheme })`, `page.screenshot`.
+
+The stage `local`, checked live on 2026-12-11 for FR 0014 (Claude Code 2.1.341; on the owner's Mac
+Docker Desktop with Engine 29.10.1 and Compose v5.8.1; on the Mac mini Colima 0.9.1 with Engine
+28.4.0 and Homebrew's CLI 29.2.1, Compose 5.0.2 and Buildx 0.32.1; one-off probes with the core's
+env and flags, Haiku, the token):
+
+- A session's foreground Bash command without a timeout ends after 2 minutes; with
+  `timeout: 720000` and no `BASH_MAX_TIMEOUT_MS`, after 10 minutes; with
+  `BASH_MAX_TIMEOUT_MS=900000` and `timeout: 720000`, a command of 661 s ran to its end. At the
+  limit Claude Code sends TERM and about a second later ends the command's whole tree, a child
+  in a process group of its own (`setsid`) too. The session gets `Exit code 143` and "Command
+  timed out after 2m 0s" as the tool's result, goes on and gives its status. So a stopped
+  `egon exec uat` has no time for its own `down`: the `down` after the session cleans up, and
+  what lives outside the tree, containers in Docker's VM, waits for it.
+- Under egon's own `DOCKER_CONFIG` (`credsStore: egon-none`, the base variables only):
+  - Colima: without `DOCKER_HOST`, `docker info` fails on `unix:///var/run/docker.sock`; with
+    the endpoint of the person's current context (`docker context inspect`) it answers.
+    `docker compose` and `docker buildx` are "unknown command" until `cliPluginsExtraDirs`
+    names `/opt/homebrew/lib/docker/cli-plugins`. With both, `compose up --build --wait` built
+    an image on `nginx:alpine`, pulled anonymously, served it on `127.0.0.1:$EGON_PORT`, and
+    `down -v --rmi local --remove-orphans` left nothing.
+  - Docker Desktop worked without either on the owner's Mac: `/var/run/docker.sock` links to
+    `~/.docker/run/docker.sock` (its option for the default socket was on), and
+    `/usr/local/lib/docker/cli-plugins`, a folder the CLI searches anyway, links to the
+    plugins in Docker.app. Not to be relied on.
+  - On the Mac mini `/var/run/docker.sock` linked to the socket of a Docker Desktop that was not
+    running: the default socket can lead to another Docker than the person's current context,
+    so the core sets `DOCKER_HOST` whenever the context has one.
 
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
