@@ -70,6 +70,8 @@ class FakeMac {
   readonly acls = new Map<string, string>();
   /** The users egon-vm.sh set up in the VM. */
   readonly vmUsers = new Set<string>();
+  /** How often the VM's ssh still refuses while Lima says Running (it boots). */
+  sshRefusals = 0;
 
   readonly coreHomeOf: (user: string) => string | undefined;
 
@@ -171,6 +173,10 @@ class FakeMac {
       return result();
     }
     if (verb === 'list') return result(this.loaded.has('system/works.egon.vm') ? 'Running\n' : 'Stopped\n');
+    if (verb === 'shell' && args.at(-1) === 'true') {
+      if (this.loaded.has('system/works.egon.vm') && this.sshRefusals > 0) return (this.sshRefusals--, result('', 255, 'ssh: connect to host 127.0.0.1 port 54224: Connection refused'));
+      return result('', this.loaded.has('system/works.egon.vm') ? 0 : 255);
+    }
     if (verb === 'shell') {
       // The script comes on stdin, never as a file in the VM.
       assert.match(options.input ?? '', /^# egon-vm [0-9]+$/m);
@@ -1005,6 +1011,8 @@ test("install with instance sets up egon's Docker VM, sized from every project i
   const w = await world(t, MINE, DOCKER_PROFILE);
   w.setUid(0);
   const vm = join(w.hostRoot, '_vm');
+  // Lima says Running while the VM still boots and its ssh refuses (Mac mini, 2026-12-12).
+  w.mac.sshRefusals = 1;
   const plan = await w.host('install');
   assert.match(plan.out, /^would make: _egon_vm, the owner of egon's Docker VM: user \(ID 453\) and group \(ID 453\), hidden, no login$/m);
   assert.match(plan.out, /^would make: the VM egon: Lima's rootless docker template, no mounts, 1 CPU, 2GiB memory, 20GiB disk/m);
@@ -1019,6 +1027,7 @@ test("install with instance sets up egon's Docker VM, sized from every project i
   const sock = join(vm, 'sock', 'o-r', 'docker.sock');
   assert.deepEqual(yaml(), { mounts: null, cpus: 1, memory: '2GiB', disk: '20GiB', portForwards: [{ guestSocket: '/run/egon/o-r/docker.sock', hostSocket: sock }], provision: 'no user mode', probes: [] });
   assert.match(w.mac.acls.get(join(vm, 'sock', 'o-r')) ?? '', /^group:_egon_o-r allow read,write,append,file_inherit,only_inherit$/);
+  assert.equal(w.mac.sshRefusals, 0, 'install waited until the VM took a command');
   const setup = w.mac.ran('limactl').find((c) => c.args.includes('setup'));
   assert.deepEqual(setup?.args.slice(-4), ['setup', 'egon-o-r', '10451', '2560MB']);
   assert.ok(existsSync(sock));

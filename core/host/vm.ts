@@ -203,6 +203,23 @@ async function vmStatus(ctx: Ctx, sys: HostSystem, l: VmLayout): Promise<string>
   return (await lima(ctx, sys, l, ['list', '--format', '{{.Status}}', VM_NAME], 60_000)).trim();
 }
 
+/**
+ * Whether the VM takes a command: Lima says Running as soon as its host agent is up, while the
+ * VM may still boot and its ssh refuse (live on the Mac mini, 2026-12-12: "Connection refused").
+ */
+async function vmReady(ctx: Ctx, sys: HostSystem, l: VmLayout): Promise<boolean> {
+  if ((await vmStatus(ctx, sys, l)) !== 'Running') return false;
+  const limactl = onPath(sys, 'limactl');
+  if (!limactl) return false;
+  const r = await sys.runner(limactl, ['shell', '--workdir', '/', VM_NAME, '--', 'true'], {
+    cwd: l.home,
+    env: { PATH: sys.path, HOME: l.home, LIMA_HOME: l.lima },
+    timeoutMs: 60_000,
+    asUser: { user: VM_OWNER, sudo: ctx.config.bins.sudo },
+  });
+  return r.code === 0;
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function waitFor(l: VmLayout, what: string, seconds: number, check: () => Promise<boolean> | boolean): Promise<void> {
@@ -407,13 +424,13 @@ export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, inst
   // The project's daemon in the VM: there when the VM says so (its way answers as Lima's user);
   // the socket on the Mac proves nothing, Lima makes it at every start.
   const sock = join(sockDir, 'docker.sock');
-  const there = now !== undefined && (await vmStatus(ctx, sys, l)) === 'Running' && /^ok /m.test(await inVm(ctx, sys, l, ['check', vmUser(p.project)]));
+  const there = now !== undefined && (await vmReady(ctx, sys, l)) && /^ok /m.test(await inVm(ctx, sys, l, ['check', vmUser(p.project)]));
   items.push({
     what: `${vmUser(p.project)} in the VM with a rootless Docker daemon, its socket at ${sock}`,
     state: there ? 'keep' : 'make',
     ...(there ? { why: 'it answers; set up again, which changes nothing that is right' } : {}),
     apply: async () => {
-      await waitFor(l, 'the VM', 900, async () => (await vmStatus(ctx, sys, l)) === 'Running');
+      await waitFor(l, 'the VM', 900, () => vmReady(ctx, sys, l));
       const gid = await o.gid();
       await inVm(ctx, sys, l, ['setup', vmUser(p.project), String(vmUid(gid)), buildCacheCap(instance)]);
       if (!/^ok /m.test(await inVm(ctx, sys, l, ['check', vmUser(p.project)]))) throw new Failure(`${vmUser(p.project)}'s daemon does not answer through /run/egon/${p.project}/docker.sock in the VM after its setup`);
@@ -470,7 +487,7 @@ export async function vmAbsentItems(ctx: Ctx, sys: HostSystem, p: Project): Prom
         apply: async () => {
           // Left in a stopped VM, its daemon would start at every boot and hold its ID.
           await startVm(sys);
-          await waitFor(l, 'the VM', 900, async () => (await vmStatus(ctx, sys, l)) === 'Running');
+          await waitFor(l, 'the VM', 900, () => vmReady(ctx, sys, l));
           await inVm(ctx, sys, l, ['remove', vmUser(p.project)]);
         },
       });
