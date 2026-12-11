@@ -102,7 +102,9 @@ You need:
 - **Node 22.18 or later** and the **GitHub CLI** `gh`, logged in. The core is TypeScript that
   Node runs directly: no build step, no `npm install`.
 - **A repository on GitHub** with a base branch. For `merge: auto`, the base must be protected
-  and have at least one required check.
+  and have at least one required check. Where it cannot be (a private repository on GitHub
+  Free), `merge: auto-unprotected` lets egon merge by its own gate alone, with the checks named
+  in `required_checks`.
 
 On a new Mac, in a terminal of your own:
 

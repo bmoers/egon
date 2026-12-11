@@ -5,7 +5,7 @@
 **Updated:** 2026-12-01, after the concept review;
 2026-12-01, decisions for the start of phase 1 (`docs/whats-next.md`);
 2026-12-11, the app reads deployments (2.3; ADR-004 §2.2); the remote `uat` in the merge gate
-and in catching up (2.1)\
+and in catching up (2.1); 2026-12-11, merging on a base without protection (2.1)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -36,10 +36,12 @@ Boris (2026-11-30): That egon merges itself is essential. GitHub's auto-merge is
 long as egon merges when all gates hold. Whether it does is decided by the user with a profile
 value:
 
-| `merge`          | Behavior                                                                                        |
-| ---------------- | ----------------------------------------------------------------------------------------------- |
-| `auto` (default) | the core merges itself after the merge gate: code PRs, blocking PRs, PRs with its own FRs       |
-| `manual`         | it halts before the merge (Waiting for Approval) and reports; the human merges. For calibrating |
+| `merge`                       | Behavior                                                                                                    |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `auto` (default)              | the core merges itself after the merge gate: code PRs, blocking PRs, PRs with its own FRs                   |
+| `manual`                      | it halts before the merge (Waiting for Approval) and reports; the human merges. For calibrating             |
+| `auto-unprotected`            | like `auto`, on a base without protection too; a PR that touches a path of CODEOWNERS waits for a person    |
+| `auto-unprotected-codeowners` | like `auto-unprotected`, and it merges PRs that touch a path of CODEOWNERS too, the agent configuration not |
 
 `auto` applies when attended too (Boris, 2026-12-01): the gate is the check results; only the
 core merges.
@@ -47,6 +49,38 @@ core merges.
 **`merge: auto` requires that `main` is protected and has at least one required check.**
 Otherwise `egon merge` refuses and reports (Waiting for Approval). The first FR of a project,
 the one that builds the CI, is therefore always merged by a human.
+
+**Without protection: `auto-unprotected` and `auto-unprotected-codeowners`** (Boris,
+2026-12-11). A private repository on GitHub Free cannot protect its base: protected
+branches need GitHub Pro there (section 1). For such a project the person may let egon merge all the same, by a value they set on
+purpose, not by a switch that stays on unnoticed. The core then enforces itself what the
+rules of `main` would:
+
+- **The profile names the checks.** `required_checks` lists at least one check by name (as it
+  shows on the PR). The gate wants each of them on the head, completed and green, besides
+  "all check runs and statuses green" above. Without the list, `run` refuses the value and
+  `doctor` reports it as an error: a repository without CI would otherwise look green, and its
+  first FR would be merged untested.
+- **Strict stays.** The gate already wants the head to contain `origin/<base>`, and catching up
+  runs as above. What protection adds and the core cannot: `--match-head-commit` binds the head,
+  not the base. A push to the base between gate and merge lands a combination nobody tested;
+  `post_merge` on the base finds it afterwards (stop 9, ADR-005).
+- **CODEOWNERS.** Without protection GitHub requires no code owner's review. The core reads
+  CODEOWNERS from `origin/<base>` (GitHub's places and order: `.github/`, root, `docs/`) and
+  matches the PR's paths against its patterns. With `auto-unprotected` a match waits (Waiting
+  for Approval) and a person merges. With `auto-unprotected-codeowners` the core merges it.
+- **The agent configuration always waits.** A PR that touches `.claude/`, `CLAUDE.md`,
+  `AGENTS.md`, `.mcp.json` or `.github/workflows/` waits for a person with both values, with or
+  without CODEOWNERS: that configuration is changed by a human only (ADR-005), and without
+  protection nothing at GitHub holds that.
+- **A protected base needs neither.** If the base is protected with at least one required
+  check, both values behave like `auto`: GitHub's rules and its code owner review apply, and
+  `required_checks` is checked as well. The values never weaken a protection that is there.
+- **Visible.** `doctor` warns, not errs ("`main` has no protection; egon merges by its own gate
+  alone"); the PR description and the notice of the merge say so.
+
+The rest of the gate does not change: an owner checklist waits, `--match-head-commit`, never
+`--admin`.
 
 **An FR with an owner checklist is merged by a human, with `merge: auto` too** (Boris,
 2026-12-02). The checklist may name steps for before the merge (a secret, a setting), and the
@@ -144,10 +178,11 @@ owner's approval is in the PR, and `(#<number>)` in the title leads there. That 
 
 Who is the last barrier depends on the identity:
 
-| Identity                | Barrier on red checks                                                                                                               |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| GitHub App              | GitHub, through the rules of `main`; the merge gate as well                                                                         |
-| User's login (attended) | GitHub too: the owner's bypass takes effect only with `--admin` (checked live), which the core never passes; the merge gate as well |
+| Identity                                              | Barrier on red checks                                                                                                               |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| GitHub App                                            | GitHub, through the rules of `main`; the merge gate as well                                                                         |
+| User's login (attended)                               | GitHub too: the owner's bypass takes effect only with `--admin` (checked live), which the core never passes; the merge gate as well |
+| Either, base without protection (`auto-unprotected*`) | the merge gate alone: a fault in the gate merges red code, and nothing at GitHub stops it                                           |
 
 ### 2.2 Rules on `main` (the project's task, a checklist in egon)
 

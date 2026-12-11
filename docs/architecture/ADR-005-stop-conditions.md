@@ -3,7 +3,7 @@
 **Status:** Accepted\
 **Date:** 2026-11-30\
 **Updated:** 2026-12-01, after the concept review;
-2026-12-11, the test stages of ADR-004 §2.2 in 2.3 and 2.4\
+2026-12-11, the test stages of ADR-004 §2.2 in 2.3 and 2.4; merging without protection in 2.3\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -80,6 +80,7 @@ at this FR.
 | A session asks a question                                                                                          | Waiting for Input; the question goes over the channels, the answer resumes the session (ADR-008) |
 | The PR waits for a code owner's review                                                                             | Waiting for Approval; after the approval the merge gate again, then the merge                    |
 | `merge: manual`, or `main` without protection (ADR-006)                                                            | Waiting for Approval; the human merges                                                           |
+| `auto-unprotected*` on a base without protection: a path of the agent configuration, or of CODEOWNERS (ADR-006)    | Waiting for Approval; the human merges (CODEOWNERS paths not with `auto-unprotected-codeowners`) |
 | Session crashed, tool missing, network down                                                                        | Failed; restart once, then report                                                                |
 | Session or command over the time limit                                                                             | Failed; the core stops its own session and reports                                               |
 | The account's usage limit reached                                                                                  | wait until the reset, report once; no restart, no fix                                            |
