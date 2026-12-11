@@ -11,7 +11,7 @@ requests (FRs) as files from your repository, builds them test-first, has a fres
 them, and merges them through the rules of your `main`. It stops only on a stop condition, and
 then tells you why and what it needs to go on.
 
-Status: v0.28.0, attended on your own Mac or autonomous on a dedicated one. What this version
+Status: v0.28.1, attended on your own Mac or autonomous on a dedicated one. What this version
 does and does not do is in [What's next](docs/whats-next.md).
 
 ## From idea to merged PR
@@ -135,7 +135,7 @@ is its own marketplace, `egon`. `/egon:setup` walks you through it; by hand:
    {
      "enabledPlugins": { "egon@egon": true },
      "extraKnownMarketplaces": {
-       "egon": { "source": { "source": "github", "repo": "bmoers/egon", "ref": "v0.28.0" } }
+       "egon": { "source": { "source": "github", "repo": "bmoers/egon", "ref": "v0.28.1" } }
      }
    }
    ```
@@ -151,7 +151,7 @@ is its own marketplace, `egon`. `/egon:setup` walks you through it; by hand:
    settings declare ("Plugin "egon" not found in marketplace "egon"").
 
    ```sh
-   claude plugin marketplace add bmoers/egon@v0.28.0 --scope project
+   claude plugin marketplace add bmoers/egon@v0.28.1 --scope project
    claude plugin install egon@egon --scope project
    ```
 
