@@ -2,8 +2,8 @@
 
 **Status:** Accepted (Boris, 2026-12-03); §2.10 added (Boris, 2026-12-07); §2.11 added (Boris,
 2026-12-08); §2.12 and the secrets of `uat` in §2.3 added (Boris, 2026-12-11) and changed the
-same day after an independent review; §2.12's way decided after a proof of concept (Boris,
-2026-12-11), its operation open until a probe\
+same day after an independent review; §2.12's way decided after a proof of concept and its
+operation checked by a probe (Boris, 2026-12-11)\
 **Date:** 2026-12-02\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -421,8 +421,8 @@ project's shortcut and the job of the tools. The person must hear when a release
 
 Boris (2026-12-11): the local tests run the way the CI builds, with Docker where the project uses
 it (ADR-004 §2.2), autonomous too. Changed the same day after an independent review of the draft;
-the way decided the same evening after a proof of concept on the Mac mini (CLAUDE.md); how it
-runs under launchd is open until a probe, before it is built.
+the way decided the same evening after a proof of concept on the Mac mini, and how it runs
+under launchd checked by a probe (`test/live/docker-probe.sh`; both in CLAUDE.md).
 
 - On a Mac, Docker runs in a Linux VM of one user (Docker Desktop, Colima), and its socket lies
   in that user's home: `~/.docker/run/docker.sock` for Docker Desktop, with `/var/run/docker.sock`
@@ -491,13 +491,20 @@ runs under launchd is open until a probe, before it is built.
   containers or volumes; a container finds no `/Users`; a published port answers on
   `127.0.0.1` of the Mac and not on its other addresses; `docker compose up --build` of a small
   web app runs. Not checked: a database with a named volume.
-- **To check with a probe before it is built** (FR 0016, like `test/live/host-probe.sh`): who
-  owns and starts the VM under launchd without a login session (`limactl autostart
-  --condition=boot` installs a LaunchDaemon for a named user, but only from Lima 2.2 on; the
-  Mac mini had 2.0.3; else a LaunchDaemon of egon's own); the rights of each socket on the Mac,
-  so that only its project's agent reaches it while every home stays closed (a folder of the
-  project's group, which macOS gives a new file, and a `Umask` that leaves the group its rights,
-  documented nowhere); a database with a named volume; who runs the nightly prune.
+- **How it runs, checked by a probe** (`test/live/docker-probe.sh`, 2026-12-11, CLAUDE.md):
+  - **A hidden user of egon's owns the VM, one per Mac** (`LIMA_HOME` in its home), and a
+    LaunchDaemon of egon's own keeps it running without anyone's login: `UserName` of that
+    user, `limactl start --foreground`. It works with Lima 2.0.3; `limactl autostart
+    --condition=boot` (Lima 2.2) is not needed, and egon runs with older setups (Boris,
+    2026-12-11). `limactl` refuses root, so everything of the VM runs as its owner.
+  - **The socket of each project on the Mac** lies in a folder of its own, the owner's, with the
+    project's group: macOS gives the socket that group, and an inheritable ACL on the folder
+    (`file_inherit`) gives the group read and write on it, also on the socket Lima makes again
+    after a restart. Lima makes it 0600 whatever the `Umask`. The project's agent reaches its
+    daemon, nobody else does, and nobody but the owner reads the VM's files.
+  - A database with a named volume runs, and its data outlives the container; root reaches every
+    project's daemon, so the nightly prune runs as root (2.10).
+  - Not tried: a reboot of the Mac (a restart of the daemon was).
 - Then `egon host install` sets it up and `egon doctor` checks it. Until then an autonomous
   project uses `local` without Docker (a dev server as a plain process) or `remote` only.
 

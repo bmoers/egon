@@ -881,7 +881,35 @@ running Colima, which stayed untouched):
 - `docker compose -p … up --build -d --wait` of the sandbox's page: 5 s the first time, 1 s after
   the reboot; the VM used about 0.6 GiB with both daemons idle.
 - `limactl autostart` (with `--condition=boot` for a LaunchDaemon) exists from Lima 2.2 on;
-  2.0.3 has only `start-at-login` (Lima Docs, "Autostart").
+  2.0.3 has only `start-at-login` (Lima Docs, "Autostart"). A second Mac had Colima 0.10.3 with
+  Lima 2.3.0; Colima depends on Lima, so raising Lima on the Mac mini would mean Colima too.
+
+The probe for operation, `sudo test/live/docker-probe.sh` on the Mac mini, 2026-12-11 (the same
+versions), fourth run all `ok`; a hidden owner of the VM, two project groups with an agent user
+each, Colima beside it untouched:
+
+- `limactl` refuses to run as root ("panic: must not run as the root user"), even for
+  `--version`. Run as another user through sudo, it keeps the caller's working folder: `limactl
+  copy` failed in rsync's `getcwd` until the call changed into the owner's home first.
+- A LaunchDaemon with `UserName` of the owner and `limactl start --foreground <vm>` (with
+  `LIMA_HOME`, `HOME`, `PATH`) keeps the VM running without anyone's login; Lima 2.0.3 suffices.
+  After `launchctl kickstart -k` the VM, both rootless daemons (`enable-linger`) and the sockets
+  came back within the wait. A reboot of the Mac was not tried.
+- Lima's `hostSocket` is made with mode 0600 whatever the daemon's `Umask` (007 had no effect).
+  macOS gives the socket the group of its folder. An inheritable ACL on the project's folder,
+  `chmod +a "group:<project group> allow read,write,append,file_inherit,only_inherit"`, is
+  inherited by every socket Lima makes there, also after a restart, and `connect` honours it:
+  the project's agent reached its daemon, the other project's agent, the person and anyone
+  outside the group got "permission denied".
+- A project user's drop-in folder for `docker.service` must be made by that user: folders root
+  makes above it keep `dockerd-rootless-setuptool.sh` from writing its unit ("Permission
+  denied"). `apt-get` in the VM needs `DEBIAN_FRONTEND=noninteractive` to stay quiet.
+- Through the sockets: a container's output came back; a container found no `/Users` and no
+  `/var/egon`; `postgres:16-alpine` with a named volume answered, and a table outlived the
+  container; the same container name in both projects collided nowhere; the second project saw
+  none of the first's images or volumes; a published port answered on `127.0.0.1` of the Mac,
+  not on its LAN address; root reached a project's daemon (`docker system prune -f`), as the
+  nightly job would. The VM used about 0.55 of 4 GiB.
 
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
