@@ -140,6 +140,14 @@ test('test env: the stages and their commands; attended with local, the Docker e
   const up = await testEnvChecks(ctx, docker, self);
   assert.equal(up[1]?.level, 'ok', up[1]?.detail);
   assert.match(up[1]?.detail ?? '', /this project's own Docker daemon in egon's VM \(Docker 29\.10\.2\), 1 CPU, 1GiB, 10GiB/);
+  // The night: a low disk and this project's failed prune, each said on its own (review, 2026-12-11).
+  Object.assign(ctx.config, { hostRoot: root });
+  mkdirSync(join(root, '_vm', 'state'), { recursive: true });
+  writeFileSync(join(root, '_vm', 'state', 'status.json'), JSON.stringify({ format: 1, at: '2026-12-12T04:15:00Z', disk: { total: 1000, free: 50 }, failed: [{ project: 'p', step: 'volumes' }] }));
+  const night = await testEnvChecks(ctx, docker, self);
+  assert.deepEqual(night.slice(2).map((c) => c.level), ['warn', 'warn']);
+  assert.match(night[2]?.detail ?? '', /^5 % of the VM's disk free after the prune of 2026-12-12 04:15 UTC$/);
+  assert.match(night[3]?.detail ?? '', /failed for this project \(volumes\)/);
   assert.deepEqual(await testEnvChecks(ctx, parseProfile(profileText('')), undefined), [{ area: 'test env', level: 'ok', detail: 'none: no instance and no uat (test_env)' }]);
   const remote = await testEnvChecks(ctx, parseProfile(profileText('test_env: [remote]\ndeploy_url: ["https://pr-*.test.example.com"]\nuat_secrets: [TEST_PASSWORD]\ncommands:\n  uat: npm run uat')), undefined);
   assert.equal(remote[0]?.detail, 'stage remote: uat `npm run uat`');

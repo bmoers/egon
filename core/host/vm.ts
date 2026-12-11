@@ -113,8 +113,12 @@ export function parseLimaYaml(text: string): VmNow | undefined {
   return { cpus: Number(raw['cpus']), memoryMiB: mib(raw['memory']), diskMiB: mib(raw['disk']), forwards };
 }
 
-function readVmNow(l: VmLayout): VmNow | undefined {
-  return existsSync(l.limaYaml) ? parseLimaYaml(readFileSync(l.limaYaml, 'utf8')) : undefined;
+/** lima.yaml, read as the VM's owner: it lies in the owner's home, where root never follows a link. */
+async function readVmNow(ctx: Ctx, sys: HostSystem, l: VmLayout): Promise<VmNow | undefined> {
+  if (!existsSync(l.limaYaml)) return undefined;
+  const r = await sys.runner('/bin/cat', [l.limaYaml], { env: { PATH: '/usr/bin:/bin' }, timeoutMs: 30_000, asUser: { user: VM_OWNER, sudo: ctx.config.bins.sudo } });
+  if (r.code !== 0) throw new Failure(`reading ${l.limaYaml} as ${VM_OWNER}: ${r.stderr.trim()}`);
+  return parseLimaYaml(r.stdout);
 }
 
 /** What install recorded, every project of the Mac in the VM. */
@@ -148,18 +152,34 @@ function brokenItems(l: VmLayout): InstallItem[] {
   return vmRecords(l).broken.map((path) => ({ what: path, state: 'refuse' as const, why: "it is no record of egon's that it can read; the VM's size and forwards come from every record: fix it, or remove it with its project" }));
 }
 
-/** The forwards of these projects, each daemon's own socket into its folder on the Mac. */
-export function vmForwards(l: VmLayout, projects: readonly VmProject[]): string[] {
-  return [...projects].sort((a, b) => a.project.localeCompare(b.project)).map((p) => forward(`/run/user/${p.uid}/docker.sock`, join(l.sock, p.project, 'docker.sock')));
+/**
+ * The forwards of these projects: root's socket of each in the VM (egon-vm.sh), never the
+ * daemon's own in /run/user/, which the project controls (review, 2026-12-11), into its folder
+ * on the Mac.
+ */
+export function vmForwards(l: VmLayout, projects: readonly Pick<VmProject, 'project'>[]): string[] {
+  return [...projects].sort((a, b) => a.project.localeCompare(b.project)).map((p) => forward(`/run/egon/${p.project}/docker.sock`, join(l.sock, p.project, 'docker.sock')));
 }
 
-/** The yq expressions that give the VM this size and these forwards (limactl create and edit). */
+/**
+ * The yq expressions that give the VM this size and these forwards (limactl create and edit),
+ * and leave out what Lima's docker template does for its own user: a rootless daemon set up at
+ * every boot, and the probe that waits for it. Lima's user is sudo's in the VM; a daemon of its
+ * own would be one more socket to aim a link at.
+ */
 export function vmSets(size: VmSize, forwards: readonly string[]): string[] {
   const list = forwards.map((f) => {
     const [guest, host] = f.split(' -> ');
     return { guestSocket: guest, hostSocket: host };
   });
-  return [`.cpus = ${size.cpus}`, `.memory = "${formatSize(size.memoryMiB)}"`, `.disk = "${formatSize(size.diskMiB)}"`, `.portForwards = ${JSON.stringify(list)}`];
+  return [
+    `.cpus = ${size.cpus}`,
+    `.memory = "${formatSize(size.memoryMiB)}"`,
+    `.disk = "${formatSize(size.diskMiB)}"`,
+    `.portForwards = ${JSON.stringify(list)}`,
+    '.provision |= map(select(.mode != "user"))',
+    '.probes = []',
+  ];
 }
 
 /** limactl as the VM's owner, in its home (rsync in `limactl copy` needs a folder it may read). */
@@ -247,8 +267,8 @@ export interface VmInstallOptions {
   readonly gid: () => Promise<number>;
   /** The group ID install will give the project, for the plan before it exists. */
   readonly plannedGid?: number;
-  /** A free ID for the VM's owner, should install make it. */
-  readonly ownerId?: number;
+  /** The IDs of the VM's owner, should install make its user or its group: the group's kept where it is egon's. */
+  readonly ownerIds?: { readonly uid: number; readonly gid: number };
   /** Whether the owner's user exists, and whether it carries egon's marker. */
   readonly owner: VmOwnerState;
   readonly folder: (path: string, owner: string, mode: number) => InstallItem;
@@ -270,22 +290,25 @@ export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, inst
   // The VM's owner: a hidden user and group of their own, without login (as the project's users);
   // each made where it is missing, so a half-made owner is finished, never refused.
   if (o.owner.user === 'missing' || o.owner.group === 'missing') {
-    if (o.ownerId === undefined) return [{ what: `user ${VM_OWNER}`, state: 'refuse', why: 'no ID free from 450 to 499' }];
-    const id = String(o.ownerId);
+    if (o.ownerIds === undefined) return [{ what: `user ${VM_OWNER}`, state: 'refuse', why: 'no ID free from 450 to 499' }];
+    const uid = String(o.ownerIds.uid);
+    const gid = String(o.ownerIds.gid);
     const { user, group } = o.owner;
     items.push({
-      what: `${[user === 'missing' ? 'user' : '', group === 'missing' ? 'group' : ''].filter((w) => w !== '').join(' and ')} ${VM_OWNER}, hidden, no login (ID ${id}): the owner of egon's Docker VM`,
+      what: `${VM_OWNER}, the owner of egon's Docker VM: ${[user === 'missing' ? `user (ID ${uid})` : '', group === 'missing' ? `group (ID ${gid})` : ''].filter((w) => w !== '').join(' and ')}, hidden, no login`,
       state: 'make',
       apply: async () => {
         if (group === 'missing') {
           await sh(sys, 'dscl', ['.', '-create', `/Groups/${VM_OWNER}`]);
-          for (const [k, v] of [['Comment', VM_MARKER], ['PrimaryGroupID', id], ['RealName', "egon's Docker VM"], ['Password', '*']] as const) await sh(sys, 'dscl', ['.', '-create', `/Groups/${VM_OWNER}`, k, v]);
+          for (const [k, v] of [['Comment', VM_MARKER], ['PrimaryGroupID', gid], ['RealName', "egon's Docker VM"], ['Password', '*']] as const) await sh(sys, 'dscl', ['.', '-create', `/Groups/${VM_OWNER}`, k, v]);
+          // A user of egon's from a half-made owner: its group now.
+          if (user === 'ours') await sh(sys, 'dscl', ['.', '-create', `/Users/${VM_OWNER}`, 'PrimaryGroupID', gid]);
         }
         if (user === 'missing') await sh(sys, 'dscl', ['.', '-create', `/Users/${VM_OWNER}`]);
         for (const [k, v] of [
           ['Comment', VM_MARKER],
-          ['UniqueID', id],
-          ['PrimaryGroupID', id],
+          ['UniqueID', uid],
+          ['PrimaryGroupID', gid],
           ['UserShell', '/usr/bin/false'],
           ['NFSHomeDirectory', l.home],
           ['RealName', "egon's Docker VM"],
@@ -305,7 +328,15 @@ export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, inst
   const sockDir = join(l.sock, p.project);
   items.push(o.folder(l.root, 'root:wheel', 0o755));
   items.push(o.folder(l.home, owner, 0o700));
-  items.push(o.folder(l.lima, owner, 0o700));
+  // LIMA_HOME in the owner's home: made by the owner, so a link there reaches nothing of root's.
+  items.push({
+    what: `${l.lima} (${VM_OWNER}'s, made by ${VM_OWNER})`,
+    state: existsSync(l.lima) ? 'keep' : 'make',
+    apply: async () => {
+      const r = await sys.runner('/bin/mkdir', ['-p', '-m', '700', l.lima], { env: { PATH: '/usr/bin:/bin' }, timeoutMs: 30_000, asUser: { user: VM_OWNER, sudo: ctx.config.bins.sudo } });
+      if (r.code !== 0) throw new Failure(`mkdir ${l.lima} as ${VM_OWNER}: ${r.stderr.trim()}`);
+    },
+  });
   items.push(o.folder(l.state, owner, 0o755));
   items.push(o.folder(l.projects, 'root:wheel', 0o755));
   items.push(o.folder(l.sock, 'root:wheel', 0o755));
@@ -332,14 +363,14 @@ export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, inst
 
   // The VM: made with its size and forwards, or changed with a restart (a forward takes effect
   // only at a start; Lima grows a disk and never shrinks it).
-  const now = readVmNow(l);
+  const now = await readVmNow(ctx, sys, l);
   const all = [...others, ...(planned ? [planned] : [])];
   const want = (projects: readonly VmProject[], current?: VmNow): { size: VmSize; forwards: string[] } => {
     const size = vmSize(projects);
     return { size: { ...size, diskMiB: Math.max(size.diskMiB, current && Number.isFinite(current.diskMiB) ? current.diskMiB : 0) }, forwards: vmForwards(l, projects) };
   };
   const target = want(all, now);
-  const atApply = async () => want([...others, recordOf(await o.gid())], readVmNow(l));
+  const atApply = async () => want([...others, recordOf(await o.gid())], await readVmNow(ctx, sys, l));
   if (!now) {
     items.push({
       what: `the VM ${VM_NAME}: Lima's rootless docker template, no mounts, ${sizeLine(target.size)} (downloads an image the first time)`,
@@ -368,19 +399,24 @@ export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, inst
 
   // The VM's daemon: written anew where it differs, loaded where it is not.
   const limactl = onPath(sys, 'limactl') ?? '/opt/homebrew/bin/limactl';
-  items.push(...daemonItems(sys, VM_LABEL, vmPlistText(l, limactl, sys.path, level), `${plistPath(sys, VM_LABEL)}: limactl start --foreground ${VM_NAME} as ${VM_OWNER}, kept running`, await jobLoaded(sys, VM_LABEL), () => stopVm(ctx, sys, l)));
+  const vmPlist = vmPlistText(l, limactl, sys.path, level);
+  const vmLoaded = await jobLoaded(sys, VM_LABEL);
+  const rewrite = vmLoaded && existsSync(plistPath(sys, VM_LABEL)) && readFileSync(plistPath(sys, VM_LABEL), 'utf8') !== vmPlist;
+  items.push(...daemonItems(sys, VM_LABEL, vmPlist, `${plistPath(sys, VM_LABEL)}: limactl start --foreground ${VM_NAME} as ${VM_OWNER}, kept running${rewrite ? '; written anew, so the VM restarts and the instances that are up in it end' : ''}`, vmLoaded, () => stopVm(ctx, sys, l)));
 
-  // The project's daemon in the VM, and its socket on the Mac.
+  // The project's daemon in the VM: there when the VM says so (its way answers as Lima's user);
+  // the socket on the Mac proves nothing, Lima makes it at every start.
   const sock = join(sockDir, 'docker.sock');
+  const there = now !== undefined && (await vmStatus(ctx, sys, l)) === 'Running' && /^ok /m.test(await inVm(ctx, sys, l, ['check', vmUser(p.project)]));
   items.push({
     what: `${vmUser(p.project)} in the VM with a rootless Docker daemon, its socket at ${sock}`,
-    state: existsSync(sock) ? 'keep' : 'make',
-    why: existsSync(sock) ? 'there; set up again, which changes nothing that is right' : undefined,
+    state: there ? 'keep' : 'make',
+    ...(there ? { why: 'it answers; set up again, which changes nothing that is right' } : {}),
     apply: async () => {
       await waitFor(l, 'the VM', 900, async () => (await vmStatus(ctx, sys, l)) === 'Running');
       const gid = await o.gid();
       await inVm(ctx, sys, l, ['setup', vmUser(p.project), String(vmUid(gid)), buildCacheCap(instance)]);
-      await waitFor(l, `the socket ${sock}`, 180, () => existsSync(sock));
+      if (!/^ok /m.test(await inVm(ctx, sys, l, ['check', vmUser(p.project)]))) throw new Failure(`${vmUser(p.project)}'s daemon does not answer through /run/egon/${p.project}/docker.sock in the VM after its setup`);
     },
   });
 
@@ -424,7 +460,7 @@ export async function vmAbsentItems(ctx: Ctx, sys: HostSystem, p: Project): Prom
   const items: InstallItem[] = brokenItems(l);
   if (items.length > 0) return items;
   const others = readVmProjects(l).filter((v) => v.project !== p.project);
-  const now = readVmNow(l);
+  const now = await readVmNow(ctx, sys, l);
 
   if (others.length > 0) {
     if (now) {
@@ -491,8 +527,9 @@ export type OwnerPart = 'ours' | 'missing' | 'foreign';
 export interface VmOwnerState {
   readonly user: OwnerPart;
   readonly group: OwnerPart;
-  /** The group's ID, where egon made it: the user's then too. */
+  /** The group's ID, where egon made it, and whether no user has that number. */
   readonly gid?: number;
+  readonly gidFreeAsUid?: boolean;
 }
 
 /** The VM's owner on this Mac, user and group each: egon's, missing, or a name someone else has. */
@@ -505,7 +542,13 @@ export async function vmOwnerState(sys: HostSystem): Promise<VmOwnerState> {
   };
   const group = await part('Groups', used.groups.has(VM_OWNER));
   const gid = group === 'ours' ? Number((await sh(sys, 'dscl', ['.', '-read', `/Groups/${VM_OWNER}`, 'PrimaryGroupID'])).replace(/^PrimaryGroupID:\s*/, '').trim()) : undefined;
-  return { user: await part('Users', used.users.has(VM_OWNER)), group, ...(gid !== undefined && Number.isInteger(gid) ? { gid } : {}) };
+  // Whether a user may get the group's number as its own: no user has it yet.
+  const uids = new Set((await sh(sys, 'dscl', ['.', '-list', '/Users', 'UniqueID'])).split('\n').map((line) => line.trim().split(/\s+/)[1]));
+  return {
+    user: await part('Users', used.users.has(VM_OWNER)),
+    group,
+    ...(gid !== undefined && Number.isInteger(gid) ? { gid, gidFreeAsUid: !uids.has(String(gid)) } : {}),
+  };
 }
 
 /** egon's Docker VM as `egon host list` shows it, from what every user may read; undefined without one. */

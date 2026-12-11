@@ -584,12 +584,16 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
     const plannedGid = used.groups.has(p.group) ? await gidOf() : ids?.[0];
     // The owner's ID: free, and none install is about to give the project.
     const taken = new Set<number>([...used.ids, ...(ids ?? [])]);
-    const ownerId = owner.gid ?? (owner.user === 'missing' || owner.group === 'missing' ? Array.from({ length: 50 }, (_, n) => 450 + n).find((n) => !taken.has(n)) : undefined);
+    const free = Array.from({ length: 50 }, (_, n) => 450 + n).filter((n) => !taken.has(n));
+    // The group's number for the user where egon made the group and no user has it; else free ones.
+    const gidOwner = owner.gid ?? free[0];
+    const uidOwner = owner.gid !== undefined ? (owner.gidFreeAsUid ? owner.gid : free[0]) : free[0];
+    const ownerIds = gidOwner !== undefined && uidOwner !== undefined ? { uid: uidOwner, gid: gidOwner } : undefined;
     items.push(
       ...(await vmInstallItems(ctx, sys, p, pre.instance, {
         gid: gidOf,
         ...(plannedGid === undefined ? {} : { plannedGid }),
-        ...(ownerId === undefined ? {} : { ownerId }),
+        ...(ownerIds === undefined ? {} : { ownerIds }),
         owner,
         folder: (path, o, mode) => folder(path, o, mode, sys),
       })),

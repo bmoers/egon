@@ -68,6 +68,8 @@ class FakeMac {
   visudoAll: RunResult | undefined;
   /** Folders with an ACL from chmod +a, and what it says. */
   readonly acls = new Map<string, string>();
+  /** The users egon-vm.sh set up in the VM. */
+  readonly vmUsers = new Set<string>();
 
   readonly coreHomeOf: (user: string) => string | undefined;
 
@@ -144,6 +146,9 @@ class FakeMac {
     if (command === 'chmod' && args[0] === '+a') return (this.acls.set(args[2] ?? '', args[1] ?? ''), result());
     if (command === 'ls' && args[0] === '-led') return result(`drwxr-x---  2 _egon_vm  g  64 ${args[1]}\n${this.acls.has(args[1] ?? '') ? ` 0: ${this.acls.get(args[1] ?? '')}\n` : ''}`);
     if (command.endsWith('/limactl')) return this.lima(args, options);
+    // As the VM's owner, in its home: what root never does there itself.
+    if (command === '/bin/cat' && options.asUser) return result(readFileSync(args[0] ?? '', 'utf8'));
+    if (command === '/bin/mkdir' && options.asUser) return (mkdirSync(args.at(-1) ?? '', { recursive: true }), result());
     // chown, visudo, plutil, dscacheutil, dseditgroup, pkill: recorded, fine.
     return result();
   };
@@ -159,6 +164,7 @@ class FakeMac {
         if (args[i - 1] !== '--set') return;
         const m = /^\.(\w+) = (.*)$/.exec(a);
         if (m?.[1]) (vm as Record<string, unknown>)[m[1]] = JSON.parse(m[2] ?? 'null');
+        else if (a === '.provision |= map(select(.mode != "user"))') (vm as Record<string, unknown>)['provision'] = 'no user mode';
       });
       mkdirSync(dirname(yaml), { recursive: true });
       writeFileSync(yaml, JSON.stringify(vm));
@@ -171,7 +177,10 @@ class FakeMac {
       const [mode, user, uid] = args.slice(args.indexOf('-s') + 2);
       // Lima forwards the daemon's socket once it is up: a stand-in file where the forward points.
       const forwards = (read()['portForwards'] ?? []) as { guestSocket: string; hostSocket: string }[];
-      for (const f of forwards) if (mode === 'setup' && f.guestSocket === `/run/user/${uid}/docker.sock`) writeFileSync(f.hostSocket, '');
+      for (const f of forwards) if (mode === 'setup' && f.guestSocket === `/run/egon/${(user ?? '').replace(/^egon-/, '')}/docker.sock`) writeFileSync(f.hostSocket, '');
+      if (mode === 'setup') this.vmUsers.add(user ?? '');
+      if (mode === 'remove') this.vmUsers.delete(user ?? '');
+      if (mode === 'check') return result(this.vmUsers.has(user ?? '') ? `ok ${user}\n` : `missing ${user}\n`);
       return result(mode === 'setup' ? `ok ${user} ${uid}\n` : `gone ${user}\n`);
     }
     return result();
@@ -997,7 +1006,7 @@ test("install with instance sets up egon's Docker VM, sized from every project i
   w.setUid(0);
   const vm = join(w.hostRoot, '_vm');
   const plan = await w.host('install');
-  assert.match(plan.out, /^would make: user and group _egon_vm, hidden, no login \(ID 453\): the owner of egon's Docker VM$/m);
+  assert.match(plan.out, /^would make: _egon_vm, the owner of egon's Docker VM: user \(ID 453\) and group \(ID 453\), hidden, no login$/m);
   assert.match(plan.out, /^would make: the VM egon: Lima's rootless docker template, no mounts, 1 CPU, 2GiB memory, 20GiB disk/m);
   const r = await w.host('install', '--yes');
   assert.equal(r.code, EXIT.ok, r.err);
@@ -1008,7 +1017,7 @@ test("install with instance sets up egon's Docker VM, sized from every project i
   assert.ok(create?.args.includes('--mount-none') && create.args.at(-1) === 'template://docker');
   const yaml = () => JSON.parse(readFileSync(join(vm, 'home', 'lima', 'egon', 'lima.yaml'), 'utf8')) as Record<string, unknown>;
   const sock = join(vm, 'sock', 'o-r', 'docker.sock');
-  assert.deepEqual(yaml(), { mounts: null, cpus: 1, memory: '2GiB', disk: '20GiB', portForwards: [{ guestSocket: '/run/user/10451/docker.sock', hostSocket: sock }] });
+  assert.deepEqual(yaml(), { mounts: null, cpus: 1, memory: '2GiB', disk: '20GiB', portForwards: [{ guestSocket: '/run/egon/o-r/docker.sock', hostSocket: sock }], provision: 'no user mode', probes: [] });
   assert.match(w.mac.acls.get(join(vm, 'sock', 'o-r')) ?? '', /^group:_egon_o-r allow read,write,append,file_inherit,only_inherit$/);
   const setup = w.mac.ran('limactl').find((c) => c.args.includes('setup'));
   assert.deepEqual(setup?.args.slice(-4), ['setup', 'egon-o-r', '10451', '2560MB']);
@@ -1017,7 +1026,8 @@ test("install with instance sets up egon's Docker VM, sized from every project i
   assert.match(readFileSync(join(w.system.launchDaemons, 'works.egon.vm.plist'), 'utf8'), /<string>start<\/string><string>--foreground<\/string><string>--tty=false<\/string><string>egon<\/string>/);
   assert.deepEqual(JSON.parse(readFileSync(join(vm, 'projects', 'o-r.json'), 'utf8')), { project: 'o-r', uid: 10451, instance: { cpus: 1, memoryMiB: 1024, diskMiB: 10240 } });
 
-  // Install again: nothing to change, no restart.
+  // Install again: nothing to change, no restart; the daemon is there because the VM says so.
+  assert.match((await w.host('install')).out, /^keep: egon-o-r in the VM with a rootless Docker daemon, its socket at .* \(it answers; set up again/m);
   const again = await w.host('install', '--yes');
   assert.equal(again.code, EXIT.ok, again.err);
   assert.equal(w.mac.ran('limactl').filter((c) => c.args[0] === 'edit').length, 0);
@@ -1037,7 +1047,7 @@ test("install with instance sets up egon's Docker VM, sized from every project i
   assert.equal(gone.code, EXIT.ok, gone.err);
   assert.ok(w.mac.ran('limactl').some((c) => c.args.includes('remove') && c.args.includes('egon-o-r')));
   assert.deepEqual([yaml()['cpus'], yaml()['memory'], yaml()['disk']], [2, '3GiB', '30GiB']);
-  assert.deepEqual(yaml()['portForwards'], [{ guestSocket: '/run/user/10460/docker.sock', hostSocket: join(vm, 'sock', 'x-y', 'docker.sock') }]);
+  assert.deepEqual(yaml()['portForwards'], [{ guestSocket: '/run/egon/x-y/docker.sock', hostSocket: join(vm, 'sock', 'x-y', 'docker.sock') }]);
   assert.ok(!existsSync(join(vm, 'projects', 'o-r.json')) && !existsSync(join(vm, 'sock', 'o-r')));
   assert.ok(w.mac.users.has('_egon_vm'), 'the VM stays for the other project');
 });
@@ -1059,7 +1069,7 @@ test("install finishes a half-made owner of the VM, and refuses a record of the 
   w.setUid(0);
   w.mac.groups.set('_egon_vm', new Map([['PrimaryGroupID', '460'], ['Comment', 'egon:vm']]));
   const half = await w.host('install');
-  assert.match(half.out, /^would make: user _egon_vm, hidden, no login \(ID 460\): the owner of egon's Docker VM$/m);
+  assert.match(half.out, /^would make: _egon_vm, the owner of egon's Docker VM: user \(ID 460\), hidden, no login$/m);
   mkdirSync(join(w.hostRoot, '_vm', 'projects'), { recursive: true });
   writeFileSync(join(w.hostRoot, '_vm', 'projects', 'x-y.json'), '{');
   const broken = await w.host('install', '--yes');

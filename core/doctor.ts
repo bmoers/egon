@@ -892,9 +892,11 @@ async function vmChecks(ctx: Ctx, p: Profile, agent: Agent): Promise<Check[]> {
     // The project's folder holds its work folder (agent.ts, hostLayout).
     const mine = night.failed.filter((f) => f.project === basename(dirname(agent.workDir)));
     const free = night.disk ? `${Math.round((night.disk.free / night.disk.total) * 100)} % of the VM's disk free` : "the VM's disk not read";
-    if (night.disk && vmLow(night)) checks.push({ area: 'test env', level: 'warn', detail: `${free} after the prune of ${night.at.slice(0, 16).replace('T', ' ')} UTC`, fix: `less than a tenth: the night pruned unused images and the build cache too; more disk for the VM: a larger instance.disk in the profile, then ${install}` });
-    else if (mine.length > 0) checks.push({ area: 'test env', level: 'warn', detail: `the prune of ${night.at.slice(0, 16).replace('T', ' ')} UTC failed for this project (${mine.map((f) => f.step).join(', ')})`, fix: `${l.log} has its output` });
-    else checks.push({ area: 'test env', level: 'ok', detail: `the prune of ${night.at.slice(0, 16).replace('T', ' ')} UTC: ${free}` });
+    // Each on its own: a failed prune is often why the disk ran low.
+    const low = night.disk !== undefined && vmLow(night);
+    if (low) checks.push({ area: 'test env', level: 'warn', detail: `${free} after the prune of ${night.at.slice(0, 16).replace('T', ' ')} UTC`, fix: `less than a tenth: the night pruned unused images and the build cache too; more disk for the VM: a larger instance.disk in the profile, then ${install}` });
+    if (mine.length > 0) checks.push({ area: 'test env', level: 'warn', detail: `the prune of ${night.at.slice(0, 16).replace('T', ' ')} UTC failed for this project (${mine.map((f) => f.step).join(', ')})`, fix: `${l.log} has its output` });
+    if (!low && mine.length === 0) checks.push({ area: 'test env', level: 'ok', detail: `the prune of ${night.at.slice(0, 16).replace('T', ' ')} UTC: ${free}` });
   }
   return checks;
 }

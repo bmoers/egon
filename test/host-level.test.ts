@@ -23,7 +23,7 @@ const ROOT = loadConfig({}).pluginRoot;
  * What install writes as root at this level. Whatever of it changes, a Mac set up before needs
  * `egon host install --yes` once: raise templates/host-level by one and put the new sha256 here.
  */
-const FINGERPRINT = { level: 5, sha256: 'edc9cc4082ab46dfbcae4b1b4ad378af1a565a97ddbf0033117d0f6b5e8aa4a9' };
+const FINGERPRINT = { level: 5, sha256: 'cc8827df5d282e8dd8b0d95def4ac211c7e6923d96b5dcb02742787d83f66a40' };
 
 test('the level of egon host install: what install writes as root changed, so the level goes up (ADR-010 §2.11)', () => {
   const sys = { launchDaemons: '/Library/LaunchDaemons', sudoersDir: '/etc/sudoers.d' } as HostSystem;

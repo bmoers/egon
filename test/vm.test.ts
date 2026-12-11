@@ -32,10 +32,12 @@ test("lima.yaml as Lima writes it: its size and forwards, compared with what ins
   const l = vmLayout('/var/egon');
   const projects = [{ project: 'b-c', uid: 10452, instance: { cpus: 1, memoryMiB: 1024, diskMiB: 10240 } }, { project: 'a-b', uid: 10451, instance: { cpus: 1, memoryMiB: 1024, diskMiB: 10240 } }];
   const forwards = vmForwards(l, projects);
-  assert.deepEqual(forwards, ['/run/user/10451/docker.sock -> /var/egon/_vm/sock/a-b/docker.sock', '/run/user/10452/docker.sock -> /var/egon/_vm/sock/b-c/docker.sock']);
+  // Root's socket in the VM, never the daemon's own in /run/user/ (review, 2026-12-11).
+  assert.deepEqual(forwards, ['/run/egon/a-b/docker.sock -> /var/egon/_vm/sock/a-b/docker.sock', '/run/egon/b-c/docker.sock -> /var/egon/_vm/sock/b-c/docker.sock']);
   const sets = vmSets({ cpus: 1, memoryMiB: 3072, diskMiB: 30720 }, forwards);
   assert.deepEqual(sets.slice(0, 3), ['.cpus = 1', '.memory = "3GiB"', '.disk = "30GiB"']);
-  assert.match(sets[3] ?? '', /^\.portForwards = \[\{"guestSocket":"\/run\/user\/10451\/docker\.sock","hostSocket":"\/var\/egon\/_vm\/sock\/a-b\/docker\.sock"\}/);
+  assert.match(sets[3] ?? '', /^\.portForwards = \[\{"guestSocket":"\/run\/egon\/a-b\/docker\.sock","hostSocket":"\/var\/egon\/_vm\/sock\/a-b\/docker\.sock"\}/);
+  assert.deepEqual(sets.slice(4), ['.provision |= map(select(.mode != "user"))', '.probes = []'], "no daemon of Lima's own user");
   const yaml = [
     '# ===================================================================== #',
     '# BASIC CONFIGURATION',
@@ -45,9 +47,9 @@ test("lima.yaml as Lima writes it: its size and forwards, compared with what ins
     'disk: "30GiB"',
     'mounts: null',
     'portForwards:',
-    '- guestSocket: "/run/user/10451/docker.sock"',
+    '- guestSocket: "/run/egon/a-b/docker.sock"',
     '  hostSocket: "/var/egon/_vm/sock/a-b/docker.sock"',
-    '- guestSocket: /run/user/10452/docker.sock',
+    '- guestSocket: /run/egon/b-c/docker.sock',
     '  hostSocket: /var/egon/_vm/sock/b-c/docker.sock',
     '',
   ].join('\n');
