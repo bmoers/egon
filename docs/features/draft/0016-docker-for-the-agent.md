@@ -16,7 +16,7 @@ touches:
   - README.md
   - docs/whats-next.md
 new_dependencies:
-  - "colima or lima (Homebrew), as the proof of concept decides, for the Mac's one Docker VM"
+  - "lima (Homebrew), 2.2 or later for its start at boot, for the Mac's one Docker VM"
   - "docker, docker-compose and docker-buildx (Homebrew), the CLI and its plugins for the agent"
 ---
 
@@ -57,6 +57,11 @@ What the docs say (read 2026-12-11), each to be confirmed by the proof of concep
 
 Colima is on the Mac mini already (`/etc/sudoers.d/colima`, CLAUDE.md). We build this by hand
 (Boris with Claude), not with a run of egon; the proof of concept is the first step.
+
+**The proof of concept ran on 2026-12-11** (CLAUDE.md) and held: a Lima VM of its own without
+mounts, a rootless daemon per project user, each daemon's own socket forwarded by Lima to the Mac
+with an ACL for Lima's forwarding user, no proxy in between. ADR-010 §2.12 names that way now;
+the probe is next.
 
 ## Scope
 

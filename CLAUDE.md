@@ -856,6 +856,33 @@ deploy job after `templates/deploy-test.yml` that deploys each PR with the Netli
 - The Netlify token reaches the owner's whole account, against ADR-004 §2.2: accepted for this
   probe only (Boris).
 
+Docker for the agent, the proof of concept for FR 0016, on the Mac mini on 2026-12-11 (macOS
+15.4.1, arm64, 24 GB; Lima 2.0.3, Docker 29.10.2 in the VM; as the person's user, beside their
+running Colima, which stayed untouched):
+
+- `limactl create --mount-none --cpus=4 --memory=6 --disk=50 template://docker`: Lima's
+  rootless Docker template; `mounts: null`, only Lima's own provisioning disk (`cidata`, read
+  only) is mounted, and neither the VM nor a container finds `/Users`.
+- Two Linux users with a rootless `dockerd` each (`dockerd-rootless-setuptool.sh install`,
+  `loginctl enable-linger`), each with its own `DockerRootDir` in its home, both up again after
+  `limactl stop` and `start`. The second user reached none of the first's images, containers
+  or volumes, not even an image by name. A container is uid 0 in the user's own namespace.
+- A second socket per user from the rootless `dockerd` itself failed: it chowns the socket to a
+  group its user namespace does not map ("chown …: operation not permitted").
+  `systemd-socket-proxyd` in between connected, but lost the output of a container: `docker
+  run --rm alpine echo hello` ended with 0 and printed nothing, also inside the VM; `compose up
+  -d` worked, needing no stream back. Without a proxy, Lima's `portForwards` (`guestSocket`
+  `/run/user/<uid>/docker.sock`, `hostSocket` on the Mac) with an ACL for Lima's forwarding
+  user, set by the user's `docker.service` after every start (`ExecStartPost`, `setfacl`; the
+  package `acl` had to be installed), streamed fine and came back after a reboot of the VM.
+- The forwarded sockets on the Mac had 0600 and belonged to the VM's owner.
+- A port published as `127.0.0.1:<port>` or without a host address answered on `127.0.0.1` of
+  the Mac (`limactl` listens there) and not on its LAN address.
+- `docker compose -p … up --build -d --wait` of the sandbox's page: 5 s the first time, 1 s after
+  the reboot; the VM used about 0.6 GiB with both daemons idle.
+- `limactl autostart` (with `--condition=boot` for a LaunchDaemon) exists from Lima 2.2 on;
+  2.0.3 has only `start-at-login` (Lima Docs, "Autostart").
+
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
 - **Headless runs** (`claude -p`) do not load plugins from project settings: use
