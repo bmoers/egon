@@ -721,6 +721,58 @@ cask `claude-code` 2.1.332 against the native 2.1.335), the sandbox (private), i
   person's terminal: a sudo there asked for the password only where the person typed into
   that pane.
 
+The test stages (ADR-004 §2.2, ADR-010 §2.12), from the docs on 2026-12-11 for the review of the
+draft. **Nothing of it is checked live;** FRs 0014 to 0016 check what they rest on first:
+
+- GitHub (Docs: "Workflow syntax for GitHub Actions", "Managing environments for deployment",
+  "Deployments and environments", "Events that trigger workflows", REST "deployments" and
+  "deployment statuses"):
+  - A job that references an environment creates a deployment, and `environment.url` maps to
+    `environment_url`; with `deployment: false` it creates none.
+  - On `pull_request`, `GITHUB_SHA` is the merge commit and `GITHUB_REF` is
+    `refs/pull/N/merge`, and the run is "in the context of the merge commit": the workflow and
+    the scripts are the PR's. Which commit the deployment carries is not documented.
+  - A rule for branches on an environment is matched against `GITHUB_REF`; `refs/pull/*/merge`
+    lets runs on `pull_request` deploy.
+  - "List deployments" filters by `sha` and `environment`; the permission "Deployments: read"
+    covers deployments and their statuses. States: `error`, `failure`, `inactive`,
+    `in_progress`, `queued`, `pending`, `success`. `auto_inactive` (default true) sets earlier
+    successful deployments of an environment to `inactive`; whether deployments of Actions get
+    it is not documented.
+- Claude Code (Docs, "Tools reference" and "Environment variables"): a foreground Bash command
+  has a timeout of two minutes by default (`BASH_DEFAULT_TIMEOUT_MS`) and ten at most
+  (`BASH_MAX_TIMEOUT_MS`; the ceiling is the larger of the two). At its timeout it moves to the
+  background, and with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, which the core sets, it stops
+  instead. The core sets neither timeout today.
+- Docker (Docs):
+  - Docker Desktop on a Mac shares `/Users`, `/Volumes`, `/private`, `/tmp` and `/var/folders`
+    with its VM by default; its socket is `~/.docker/run/docker.sock`, and
+    `/var/run/docker.sock` exists only with an option. The CLI takes the socket from the current
+    context, which lies in the person's Docker config, not in egon's own `DOCKER_CONFIG`.
+  - A port published without a host address binds to every address; `127.0.0.1:8080:80` binds
+    to loopback, and `"ip"` in `daemon.json` changes the default.
+  - "The docker group grants root-level privileges to the user."
+  - Rootless mode: a daemon per Linux user, its socket in `/run/user/<uid>/`, `uidmap` with
+    ranges in `/etc/subuid` and `/etc/subgid`, `loginctl enable-linger` to start at boot.
+  - `docker system prune` leaves volumes, and with `--volumes` still the named ones;
+    `docker volume prune --all` removes them; `until` does not filter volumes. `builder.gc` in
+    `daemon.json` caps the build cache. `until` of `docker image prune` compares an image's
+    creation time, not its last use (Docker CLI reference, `image prune`).
+- Colima (colima.run, the template `colima.yaml`, `environment/vm/lima/yaml.go`): the home is
+  mounted, writable, by default; `--mount=none` or `mounts: null` mounts nothing, and
+  `mounts: []` is the default. The socket is `~/.colima/<profile>/docker.sock`, and `COLIMA_HOME`
+  moves the base; its rights are documented nowhere. A port published on every address is
+  forwarded to every interface of the Mac, one on `127.0.0.1` to `127.0.0.1`. `colima.yaml` has
+  `provision` scripts and a key `docker` for `daemon.json`. Rootless Docker is not documented.
+- Lima (lima-vm.io, its templates): the Docker template is rootless, with the socket
+  `/run/user/<uid>/docker.sock` forwarded to one on the host. A guest reaches services on the
+  host's loopback through `host.lima.internal` by default. Autostart with `--condition=boot`
+  installs a LaunchDaemon for a named user, before anyone logs in.
+- launchd (`man launchd.plist`, macOS 15): `ExitTimeOut`, the time between TERM and KILL, is
+  "system-defined" unless set; egon's plist does not set it.
+- Playwright (playwright.dev, "Emulation", class Page): `colorScheme` and `viewport` of a
+  context, `page.emulateMedia({ colorScheme })`, `page.screenshot`.
+
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
 - **Headless runs** (`claude -p`) do not load plugins from project settings: use

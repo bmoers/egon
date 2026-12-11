@@ -7,7 +7,8 @@
 2026-12-09, `sessions.compact_window` (Boris);
 2026-12-11, `test_env` as a list of stages, `deploy_environment`, `uat_secrets`,
 `limits.deploy_minutes`, without `env_url` (ADR-004 §2.2); `paths.design` and `design`
-(ADR-007) in the profile (Boris)\
+(ADR-007) in the profile (Boris);
+2026-12-11, after the review of that draft: `deploy_url`, `uat_secrets` for `remote` only\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -68,7 +69,8 @@ paths:
 areas: []                      # monorepo: the areas of the FRs, e.g. [web, api, shared] (2.3)
 test_env: none                 # none, or a list of local and remote, in this order (ADR-004 2.2)
 deploy_environment: test       # with remote: the GitHub environment the CI/CD deploys to
-uat_secrets: []                # secrets for uat only, accounts of a test system (ADR-004 2.2)
+deploy_url: []                 # with remote, required: where a test system may be (ADR-004 2.2)
+uat_secrets: []                # with remote: names of secrets for uat only (ADR-004 2.2)
 design:                        # with paths.design: how the screens are rendered (ADR-007)
   viewports: ["1280x800", "390x844"]
   themes: [light]              # light, dark: the prefers-color-scheme of a rendering
@@ -108,7 +110,7 @@ limits:
   session_minutes: 120
   command_minutes: 30
   ci_minutes: 60
-  deploy_minutes: 30           # with remote: from the push to a successful deployment
+  deploy_minutes: 30           # with remote: from the CI's checks to a successful deployment
   post_merge_minutes: 30
   answer_hours: 24             # ADR-008
 ```
@@ -147,6 +149,16 @@ limits:
   addition to the base variables (ADR-002 2.5). `validate` refuses names that bring back a
   credential or override a value of the core (tokens, `SSH_AUTH_SOCK`, `GIT_CONFIG_*`,
   `KUBECONFIG`, `AWS_*`, `CLAUDE_*` …).
+- `uat_secrets` names the secrets the core puts into the env of the remote `uat` and of nothing
+  else (ADR-004 §2.2). `validate` refuses the same names as for `env_pass`, and the names of the
+  core's own variables (`PATH`, `HOME`, `EGON_*`, `DOCKER_HOST` …): a profile must not hand
+  `uat`, which is code of the FR, a login the env was built to keep out.
+- `deploy_url` is a list of origins a test system may have: `https` only, no path. `*` stands for
+  characters within one label, never a dot; a label of `*` alone needs three fixed labels after
+  it (`https://*.test.example.com`), one with a fixed part two (`https://pr-*.example.com`).
+  Never `https://*.example.com`, which matches `https://www.example.com`. The core runs the
+  remote `uat` only against a deployment whose URL matches one (ADR-004 §2.2). Required with
+  `remote`, refused without it.
 - The output of `report` goes to the human over the channels, after every merged FR with
   `origin: owner` and when a limit stops one of egon's own FRs (ADR-009).
 - Project-specific instructions (so that every repo can add its own rules) are in the

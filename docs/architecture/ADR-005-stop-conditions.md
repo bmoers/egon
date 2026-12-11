@@ -2,7 +2,8 @@
 
 **Status:** Accepted\
 **Date:** 2026-11-30\
-**Updated:** 2026-12-01, after the concept review\
+**Updated:** 2026-12-01, after the concept review;
+2026-12-11, the test stages of ADR-004 §2.2 in 2.3 and 2.4\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -74,23 +75,27 @@ at this FR.
 
 ### 2.3 Not a stop, but a status
 
-| Case                                                                   | Status                                                                                           |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| A session asks a question                                              | Waiting for Input; the question goes over the channels, the answer resumes the session (ADR-008) |
-| The PR waits for a code owner's review                                 | Waiting for Approval; after the approval the merge gate again, then the merge                    |
-| `merge: manual`, or `main` without protection (ADR-006)                | Waiting for Approval; the human merges                                                           |
-| Session crashed, tool missing, network down                            | Failed; restart once, then report                                                                |
-| Session or command over the time limit                                 | Failed; the core stops its own session and reports                                               |
-| The account's usage limit reached                                      | wait until the reset, report once; no restart, no fix                                            |
-| A check ends without a result (cancelled, time limit, startup failure) | Failed; report, no fix round; the human restarts it                                              |
-| `env_url` gets no deployment from the CI                               | Failed; report, no fix attempt                                                                   |
-| The run state is missing for a started FR                              | Failed; report, set nothing to zero (ADR-001)                                                    |
+| Case                                                                                                               | Status                                                                                           |
+| ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| A session asks a question                                                                                          | Waiting for Input; the question goes over the channels, the answer resumes the session (ADR-008) |
+| The PR waits for a code owner's review                                                                             | Waiting for Approval; after the approval the merge gate again, then the merge                    |
+| `merge: manual`, or `main` without protection (ADR-006)                                                            | Waiting for Approval; the human merges                                                           |
+| Session crashed, tool missing, network down                                                                        | Failed; restart once, then report                                                                |
+| Session or command over the time limit                                                                             | Failed; the core stops its own session and reports                                               |
+| The account's usage limit reached                                                                                  | wait until the reset, report once; no restart, no fix                                            |
+| A check ends without a result (cancelled, time limit, startup failure)                                             | Failed; report, no fix round; the human restarts it                                              |
+| `remote`: no deployment of the commit in time, its URL outside `deploy_url`, or a test system that does not answer | Failed; report, no fix round (ADR-004 §2.2)                                                      |
+| `remote`: another deployment took the instance during `uat`                                                        | Failed; the notice names the deploy job to run again, then `egon resume <id>` (ADR-004 §2.2)     |
+| `local`: `down` is red                                                                                             | a notice; the result of `uat` stands, and the next `down` tries again (ADR-004 §2.2)             |
+| The run state is missing for a started FR                                                                          | Failed; report, set nothing to zero (ADR-001)                                                    |
 
 ### 2.4 After the merge: `finish`
 
-Tear down the instance (with `local` in `test_env`), remove the worktree (never with uncommitted
-changes), delete the local and the remote branch. Then the core reports what the FR's
-`## Owner checklist` names for after the merge, if anything (ADR-003).
+Run `down` once more (with `local` in `test_env`; no instance outlives its cycle, but one may be
+left, ADR-004 §2.2), remove the worktree (never with uncommitted changes), delete the local and
+the remote branch. `block` runs `down` the same way before it removes the worktree. Then the
+core reports what the FR's `## Owner checklist` names for after the merge, if anything
+(ADR-003).
 
 ## 3. Consequences
 

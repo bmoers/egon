@@ -11,102 +11,209 @@ touches:
   - core/i18n.ts
   - templates/
   - test/
+  - docs/architecture/ADR-010-autonomous-operation.md
   - CLAUDE.md
   - README.md
   - docs/whats-next.md
-new_dependencies: ["colima (Homebrew), on a Mac with an autonomous project that uses Docker"]
+new_dependencies:
+  - "colima or lima (Homebrew), as the proof of concept decides, for the Mac's one Docker VM"
+  - "docker, docker-compose and docker-buildx (Homebrew), the CLI and its plugins for the agent"
 ---
 
 ## Goal
 
 An autonomous project whose `up` uses Docker runs its local tests on the Mac mini as it does
-attended, while the agent reaches no file of the Mac and none of a person's Docker.
+attended, while the agent reaches no file of the Mac and none of a person's Docker, and the VM
+never fills the disk.
 
 ## Context
 
-ADR-010 §2.12 (added 2026-12-11, open until checked live) is the measure: one Docker VM for egon
-per Mac, a Colima profile `egon` that mounts nothing of the Mac; the agent users in a group that
-may use its socket; never a person's Docker. ADR-004 §2.2: the stage `local`, no registry login.
-ADR-010 §2.11: what `install` sets up as root has a level.
+ADR-010 §2.12 (added 2026-12-11, changed the same day after an independent review, open until
+checked) is the measure: one Docker VM for egon per Mac that mounts nothing of the Mac; the aim
+is a rootless Docker daemon per project in it, and one daemon for all is the fallback that Boris
+accepted; `DOCKER_HOST` per project from what `install` set up; published ports on loopback; a
+prune every night; never a person's Docker. ADR-004 §2.2: the stage `local`, no registry login,
+`EGON_INSTANCE`. ADR-010 §2.10: the job of the tools, as the pattern of a nightly job; §2.11:
+what `install` sets up as root has a level.
 
-The open points of §2.12 come first, checked live on the Mac mini by a probe like
-`test/live/host-probe.sh`: who owns and starts the VM under launchd without a login session,
-where its socket lies so that the agents reach it while every home stays closed, that a container
-sees no file of the Mac, and that two projects' runs with `docker compose -p egon-<id>` don't
-collide. Colima is on the Mac mini already (`/etc/sudoers.d/colima`, CLAUDE.md).
+What the docs say (read 2026-12-11), each to be confirmed by the proof of concept:
+
+- Docker, "Rootless mode": a daemon per Linux user (`dockerd-rootless-setuptool.sh install`), its
+  socket in `/run/user/<uid>/`, `uidmap` with ranges in `/etc/subuid` and `/etc/subgid`,
+  `loginctl enable-linger` to start at boot. Known limits: a slower user-mode network, no
+  source address behind a published port, limits on CPU and memory only with cgroup v2 and
+  systemd.
+- Lima: its Docker template is rootless, with one socket forwarded to the host; its autostart
+  with `--condition=boot` installs a LaunchDaemon for a named user, without a login session.
+  Several daemons in one VM are documented nowhere.
+- Colima: documents no rootless Docker. It mounts the home, writable, by default; without mounts
+  is `--mount=none` or `mounts: null` (`mounts: []` is the default). Its socket lies in
+  `~/.colima/<profile>/`, moved with `COLIMA_HOME`; the socket's rights are documented nowhere.
+  It forwards a port published on every address to every interface of the Mac. `colima.yaml`
+  has `provision` scripts and a key `docker` for `daemon.json`.
+- Docker: `docker system prune` leaves named volumes; `docker volume prune --all` removes them;
+  `builder.gc` in `daemon.json` caps the build cache; `until` of `docker image prune` compares an
+  image's creation time, not its last use.
+
+Colima is on the Mac mini already (`/etc/sudoers.d/colima`, CLAUDE.md). We build this by hand
+(Boris with Claude), not with a run of egon; the proof of concept is the first step.
 
 ## Scope
 
-- The probe and its results in CLAUDE.md, before anything is built.
-- `egon host install`: the VM, its launchd job, the group, the agents in it; the host level.
-- `DOCKER_HOST` for the agent's sessions and profile commands; `DOCKER_CONFIG` stays egon's own.
+- The proof of concept for a rootless daemon per project, then the probe, and their results in
+  CLAUDE.md and in ADR-010 §2.12, before anything is built.
+- `egon host install`: the VM without mounts, its start at boot, a daemon per project or the
+  group of the one daemon, loopback for published ports, the cap of the build cache; the host
+  level.
+- `DOCKER_HOST` for the agent's sessions and profile commands, per project; `DOCKER_CONFIG`
+  stays egon's own.
+- The prune every night, and its report.
 - `egon doctor` and `egon host absent`.
 
 ## Out of scope
 
 - A person's Docker, attended or not.
 - Images that need a registry login (ADR-004 §2.2).
+- A VM per project (ADR-010 §2.12).
 
 ## Requirements
 
-### R1: Checked live first
+### R1: Proved and checked live first
 
-The probe answers each open point of ADR-010 §2.12 on the Mac mini, and CLAUDE.md records what it
-found. Where a point fails, the FR stops (see Stop conditions).
+A proof of concept on the Mac mini answers whether a rootless Docker daemon per project runs in
+one VM: several daemons, each started at boot; a way from each project's agent on the Mac to its
+daemon's socket and to no other; a port a container publishes there reaches `127.0.0.1` on the
+Mac; `docker compose up --build` of a small web app with a database runs as it does rootful.
+Then a probe like `test/live/host-probe.sh` answers the open points of ADR-010 §2.12: who owns
+and starts the VM under launchd without a login session, where a socket lies and with which
+rights while every home stays closed, that a container sees no file of the Mac, that two
+projects' instances do not collide, and who runs the nightly prune. CLAUDE.md records what was
+found, and ADR-010 §2.12 says which way is built: a daemon per project, or one for all.
 
-#### R1.1: The probe's record
+#### R1.1: The record
 
-- **WHEN** the probe has run on the Mac mini
-- **THEN** CLAUDE.md names, for each open point of §2.12, what was checked and what came out
+- **WHEN** the proof of concept and the probe have run on the Mac mini
+- **THEN** CLAUDE.md names, for each point, what was checked and what came out, and ADR-010
+  §2.12 names the way that is built and no longer says "open"
 
 ### R2: install sets up the VM
 
-`egon host install` sets up, once per Mac, the Colima profile `egon` without mounts and a launchd
-job that keeps it running; a group whose members may use its socket; and every agent of a project
-whose profile has `local` in `test_env` in that group. The host level goes up by one.
+`egon host install` sets up, once per Mac, the VM of egon without mounts and its start at boot.
+The Docker daemon in it binds published ports to loopback by default and has a cap for the build
+cache. For every project whose profile has `local` in `test_env` it sets up what the proof of
+concept chose: a Linux user with a daemon of its own and the way to its socket, or the agent's
+membership in the group of the one daemon. It records the project's `DOCKER_HOST`. The host
+level goes up by one.
 
 #### R2.1: The VM is there
 
 - **WHEN** `egon host install --yes` ran for a project with `local`
-- **THEN** the VM `egon` runs, its agent is in the group, and the VM has no mount
+- **THEN** the VM runs and has no mount, and the project's `DOCKER_HOST` is recorded
+
+#### R2.2: A second project
+
+- **WHEN** `egon host install --yes` ran for a second project with `local`
+- **THEN** it uses the same VM, and its `DOCKER_HOST` is its own where the proof of concept
+  chose a daemon per project
 
 ### R3: The agent's commands reach it
 
-Sessions and profile commands of the agent get `DOCKER_HOST` at the VM's socket. `DOCKER_CONFIG`
-stays egon's own, so no registry login is reachable.
+Sessions and profile commands of the agent get the project's `DOCKER_HOST`. `DOCKER_CONFIG`
+stays egon's own, so no registry login is reachable, and names the folders of the CLI plugins.
 
 #### R3.1: docker as the agent
 
-- **WHEN** a profile command of the agent runs `docker info`
-- **THEN** it answers from the VM `egon`
+- **WHEN** a profile command of the agent runs `docker info` and `docker compose version`
+- **THEN** both answer, the first from the VM of egon
 
 #### R3.2: No file of the Mac
 
 - **WHEN** the agent runs a container that lists `/Users` and `/var/egon`
 - **THEN** it finds neither
 
-### R4: doctor and absent
+#### R3.3: A published port stays on the Mac
 
-`egon doctor`, autonomous, checks the VM, the socket as the agent and the missing mounts, each
-with its fix. `egon host absent` removes the VM once no project of the Mac uses it.
+- **WHEN** the agent runs a container with a port published without a host address
+- **THEN** the port answers on `127.0.0.1` of the Mac and on no other of its addresses
 
-#### R4.1: doctor finds a stopped VM
+#### R3.4: Another project's Docker
 
-- **WHEN** the VM `egon` is stopped
+- **WHEN** the proof of concept chose a daemon per project, and the agent of one project lists
+  images and volumes
+- **THEN** it sees none of another project
+
+### R4: The VM never fills the disk
+
+A job every night, set up by `install` in the manner of the job of the tools (ADR-010 §2.10),
+prunes in every daemon stopped containers, images without a tag and every unused volume, named
+ones too. Unused images and the build cache go only when less than a tenth of the VM's disk is
+free; not by age, since `until` counts from an image's creation. It writes a report the daemons
+read, and a failure goes to the person over the channels as the tools' does. It never touches a
+running container.
+
+#### R4.1: The night's prune
+
+- **WHEN** the job runs with more than a tenth of the disk free, and a daemon holds an unused
+  named volume, an image without a tag, and an unused tagged base image made upstream a month
+  before
+- **THEN** the volume and the image without a tag are gone, and the base image stays
+
+#### R4.2: Low on space
+
+- **WHEN** the job runs with less than a tenth of the disk free
+- **THEN** unused images and the build cache are gone too, and an image a running container uses
+  stays
+
+#### R4.3: A failure is said
+
+- **WHEN** the job fails for a daemon
+- **THEN** its report names the daemon and the step, and the project's daemon says so once over
+  its channels
+
+### R5: doctor and absent
+
+`egon doctor`, autonomous and with `local`, checks the VM, the project's socket as the agent, the
+missing mounts and the free space of the VM's disk, each with its fix; low space is a warning.
+`egon host absent` removes a project's daemon and Linux user where it has one, and the VM and the
+nightly job once no project of the Mac uses them.
+
+#### R5.1: doctor finds a stopped VM
+
+- **WHEN** the VM is stopped
 - **THEN** `egon doctor` as the core reports an error that names it and how to start it
+
+#### R5.2: doctor warns on a full disk
+
+- **WHEN** the VM's disk has less than a tenth free
+- **THEN** `egon doctor` reports a warning that names the prune
 
 ## Stop conditions
 
-- The probe shows that a point of ADR-010 §2.12 does not hold (the VM can't run without a login
-  session, the socket can't be reached with every home closed, a container sees a file of the
-  Mac): stop and ask; §2.12 changes first.
+- The proof of concept shows that neither way holds (the VM cannot run without a login session,
+  no socket can be reached with every home closed, a container sees a file of the Mac): stop
+  and ask; ADR-010 §2.12 changes first.
+- The proof of concept for a daemon per project fails, or costs more than it is worth: stop and
+  ask before the fallback is built; Boris decides.
 
 ## Owner checklist
 
-- Before the merge: the probe's results read, and one autonomous run in the sandbox with
-  `docker compose up --build` as `up`.
+- Before the merge: the results of the proof of concept and of the probe read, and the way
+  chosen in ADR-010 §2.12.
+- Before the merge: one autonomous run in the sandbox with `docker compose up --build` as `up`,
+  and one night of the prune.
 
 ## Review record
 
 - Decided with Boris on 2026-12-11 (ADR-010 §2.12): one VM for egon, not one per project; never the
   person's Docker; open until checked live.
+- An independent review on 2026-12-11, and what Boris decided on it:
+  - A rootless daemon per project is the aim and gets a proof of concept; one daemon for all is
+    the fallback, with what it lets one project's agent read of another written down.
+  - The VM is pruned every night, so the layer cache keeps a cycle short.
+  - `DOCKER_HOST` per project from `install`; published ports on loopback; `--mount=none`.
+  - The name of an instance carries the project (`EGON_INSTANCE`, FR 0014).
+- On a second read the same day (Boris): the prune by space, not by age. `until` counts from an
+  image's creation, so a base image made upstream would go every night and be pulled again each
+  morning; images and the build cache go when less than a tenth is free, where doctor warns.
+- `touches` names `CLAUDE.md`, which `core/fr.ts` reports as agent configuration: kept on purpose
+  (Boris, 2026-12-11), since a person builds this FR and records the proof of concept there.

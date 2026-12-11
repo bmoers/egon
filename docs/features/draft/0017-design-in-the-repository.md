@@ -24,17 +24,24 @@ checks the images, and the screens go to `ready/` in the same pull request as th
 
 ## Context
 
-ADR-007 §2.1 to §2.3 (accepted 2026-12-10, changed 2026-12-11) is the measure, the second step of
-its order (§2.6): `paths.design` and `design` in the profile, `/egon:design` and `egon design`,
-`egon ready` with the screens, `egon validate` and `egon doctor`. ADR-003 has the profile and the
-front matter field `design: true`. FR 0018 builds and reviews with the design.
+ADR-007 §2.1 to §2.3 (accepted 2026-12-10, changed 2026-12-11, and again the same day after an
+independent review) is the measure, the second step of its order (§2.6): `paths.design` and
+`design` in the profile, `egon render`, `/egon:design` and `egon design`, `egon ready` with the
+screens, `egon validate` and `egon doctor`. ADR-003 has the profile and the front matter field
+`design: true`. FR 0018 builds and reviews with the design.
 
 - The folder: `<design>/system/` (`README.md`, `tokens.css`, `components.css`, `preview.html`,
-  `preview/*.png`) and `<design>/screens/<id>/` (`*.html`, `*.png`, `README.md`).
-- Every image is rendered from its HTML with the project's Playwright (`page.screenshot`), loaded
-  from the project; egon brings no dependency of its own (ADR-002). Viewports and themes from the
-  profile; a theme is the `prefers-color-scheme` of a rendering. An image's name says screen,
-  state, viewport and theme.
+  `preview/*.png`, `MANIFEST.json`) and `<design>/screens/<id>/` (`*.html`, `*.png`, `README.md`,
+  `MANIFEST.json`).
+- Every image is rendered from its HTML with the project's Playwright (`page.screenshot`, the
+  context's `viewport` and `colorScheme`), loaded from the project; egon brings no dependency of
+  its own (ADR-002). Viewports and themes from the profile; a theme is the
+  `prefers-color-scheme` of a rendering. An image's name says screen, state, viewport and theme.
+- Rendering runs with the network off and loads only files below `paths.design`; the manifest
+  holds the sha256 of what the images were rendered from, so an edited screen with an old image
+  is found.
+- The README of `screens/<id>/` is a table the core reads, `| File | Scenario |`, one row per
+  HTML file with the ID of its scenario. A file's name has lower-case letters, digits and `-`.
 - `egon specs` (ADR-011 §2.6) is the pattern for `egon design`: a branch, one commit, the PR a
   person merges, and `egon doctor --fix` puts the committed version back after the merge.
 - Today `core/fr.ts` refuses an FR with `design` in `ready/`.
@@ -45,7 +52,8 @@ egon keeps no specs of itself: the requirements carry no `Spec:` line (ADR-011 �
 
 - The profile: `paths.design` (default `docs/design`, or `off`), `design.viewports`,
   `design.themes`.
-- `egon render`: the images of `system/` or of `screens/<id>/`, with the project's Playwright.
+- `egon render`: the images of `system/` or of `screens/<id>/`, with the project's Playwright,
+  without a network, and the manifest.
 - The skill `/egon:design`: without an ID the system, with an ID the screens of an FR in
   `draft/`; `/egon:new` names it at the end for an FR with a UI.
 - `egon design`: the pull request of the system.
@@ -72,10 +80,15 @@ egon keeps no specs of itself: the requirements carry no `Spec:` line (ADR-011 �
 
 ### R2: Rendering
 
-`egon render system` renders `preview.html`, and `egon render <id>` every HTML file of
-`screens/<id>/`, once per viewport and theme, with the project's Playwright and Chromium, into
-PNG files next to them: `<name>.<width>x<height>.<theme>.png`. It replaces images it made before
-and removes those of an HTML file that is gone.
+`egon render system` renders `preview.html` into `system/preview/`, and `egon render <id>` every
+HTML file of `screens/<id>/` into PNG files next to it, once per viewport and theme, with the
+project's Playwright and Chromium: `<name>.<width>x<height>.<theme>.png`. It replaces images it
+made before and removes those of an HTML file that is gone. It renders with the network off and
+loads only files below `paths.design`; an HTML file that asks for anything else is refused by
+name, and no image of it is written. It writes `MANIFEST.json` into the folder: the sha256 of
+every HTML file and of the system's CSS the images were rendered from. A person runs it, or the
+skill `/egon:design` in the person's own session; in a session the core started (`pick`,
+`build`, `review`) it is refused.
 
 #### R2.1: One image per viewport and theme
 
@@ -87,6 +100,24 @@ and removes those of an HTML file that is gone.
 
 - **WHEN** the project has no npm package `playwright` or `@playwright/test`, or no Chromium for it
 - **THEN** `egon render` refuses and names what is missing and how to install it
+
+#### R2.3: A screen that reaches outside
+
+- **WHEN** an HTML file of `screens/0042/` loads `https://fonts.example.com/a.css` or
+  `file:///etc/hosts`
+- **THEN** `egon render 0042` refuses that file, names what it asked for, and writes no image of
+  it
+
+#### R2.4: The manifest
+
+- **WHEN** `egon render 0042` ran
+- **THEN** `screens/0042/MANIFEST.json` holds the sha256 of every HTML file there and of
+  `system/tokens.css` and `system/components.css`
+
+#### R2.5: A name with a dot
+
+- **WHEN** `screens/0042/` has `list.empty.html`
+- **THEN** `egon render 0042` refuses it and names the form of a file's name
 
 ### R3: The skill /egon:design
 
@@ -128,9 +159,11 @@ and the changes to `system/` into the same pull request.
 ### R6: validate and doctor
 
 `egon validate` checks an FR with `design: true` as ADR-007 §2.3 says: the folder exists (for
-`ready/`, on `origin/<base>`), every scenario the README names exists in the FR, every HTML file
-belongs to one, and every HTML file has its images for every viewport and theme. `egon doctor`
-with `paths.design` on checks Playwright and its browser.
+`ready/`, on `origin/<base>`), every scenario the README's table names exists in the FR, every
+HTML file belongs to one, every HTML file has its images for every viewport and theme, and the
+manifest matches the files. `egon doctor` with `paths.design` on looks, attended only, for
+Playwright and its browser in the project's `node_modules`, without loading the package; a
+missing one is a warning. As the core user of an autonomous project it checks neither.
 
 #### R6.1: An image is missing
 
@@ -139,8 +172,20 @@ with `paths.design` on checks Playwright and its browser.
 
 #### R6.2: A scenario that doesn't exist
 
-- **WHEN** the README of `screens/<id>/` maps an HTML file to `R3.2` and the FR has no `R3.2`
+- **WHEN** the README's table of `screens/<id>/` has the row `| list-empty.html | R3.2 |` and the
+  FR has no `R3.2`
 - **THEN** `egon validate` reports it
+
+#### R6.3: An image that went stale
+
+- **WHEN** `list-empty.html` changed after `egon render` wrote the manifest
+- **THEN** `egon validate` reports the file and names `egon render`
+
+#### R6.4: doctor, autonomous
+
+- **WHEN** `egon doctor` runs as the core user of an autonomous project with `paths.design` on
+  and no `node_modules`
+- **THEN** it reports no problem about Playwright
 
 ## Stop conditions
 
@@ -155,4 +200,9 @@ with `paths.design` on checks Playwright and its browser.
 
 - ADR-007 decided with Boris on 2026-12-10, changed on 2026-12-11; the order of §2.6 puts the stage
   `local` (FR 0014) first.
-- The rendering command is named here (`egon render`); ADR-007 leaves its name open.
+- The rendering command is `egon render` (ADR-007 §2.1 names it since the review).
+- An independent review on 2026-12-11: rendering without a network and only from
+  `paths.design`; a manifest, since `validate` checked only that an image exists; the README as
+  a table, so R6.2 is decidable; doctor's look for Playwright as a warning that never loads
+  project code and never keeps an autonomous daemon from loading.
+- It depends on FR 0014 by the order of ADR-007 §2.6, not because it needs the stage `local`.
