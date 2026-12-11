@@ -3,7 +3,8 @@
 **Status:** Accepted\
 **Date:** 2026-11-30\
 **Updated:** 2026-12-01, after the concept review;
-2026-12-01, decisions for the start of phase 1 (`docs/whats-next.md`)\
+2026-12-01, decisions for the start of phase 1 (`docs/whats-next.md`);
+2026-12-11, the app reads deployments (2.3; ADR-004 §2.2)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -204,8 +205,10 @@ login when attended, the app when autonomous), `identity: app` means the app, at
 - **GitHub App**, as Copilot uses one. Commits and PRs as `<name>[bot]`, permissions only on
   the repos where it is installed, tokens valid for one hour. The app belongs to the user's
   account and later moves into an organization without changes. **Permissions:** write
-  Contents, Pull requests and Workflows; read Checks, Commit statuses and Metadata; no webhook,
-  no admin. Whether reading the CI logs also needs "Actions: read" is checked by `egon doctor`
+  Contents, Pull requests and Workflows; read Checks, Commit statuses, Deployments and
+  Metadata; no webhook, no admin. Deployments (Boris, 2026-12-11): the state and URL of the
+  test system the CI/CD deployed a commit to (ADR-004 §2.2); an app made before asks its owner
+  to add the permission, and the installation to accept it. Whether reading the CI logs also needs "Actions: read" is checked by `egon doctor`
   with a probe token. With "Workflows" the app can change workflows; CODEOWNERS protects
   against that. With "Contents" it can create tags; the project's tag rule protects against
   that. It is not in CODEOWNERS and cannot approve guardrail PRs itself.

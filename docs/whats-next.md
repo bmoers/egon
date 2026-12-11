@@ -202,7 +202,8 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
 - **macOS only:** the Keychain and the notifications are macOS; no Linux, no Docker image.
 - **Autonomous only in the sandbox:** the sandbox ran under launchd on two Macs; no real
   project has run autonomously yet.
-- `test_env` is `none` only; `local`, `remote`, `up`, `down`, `env_url` and `uat` are refused.
+- `test_env` is `none` only; `local`, `remote`, `up`, `down` and `uat` are refused. The stages are
+  decided (ADR-004 §2.2, 2026-12-11) and drafted as FRs 0014 to 0016.
   The paths `builds` and `reviews` are `off` only.
 - No FRs written by egon itself (ADR-009 is not written), no design (ADR-007 is accepted,
   not built), no parallel builds, no adapter for the `command` channel.
@@ -427,9 +428,16 @@ clones of its own and the core fetches from them. People's homes must be closed 
 
 ### Phase 4: extensions
 
-- `test_env: local` and `remote`, `up`, `down`, `env_url`, `uat`.
+- The test stages (ADR-004 §2.2, Boris, 2026-12-11), drafted in `docs/features/draft/`:
+  FR 0014, `local`: an instance of the worktree before the push, `up` kept running by the core on
+  `EGON_PORT`, `uat` against it, `down` always, no registry login. FR 0015, `remote`: the CI/CD
+  deploys, egon takes the URL from GitHub's deployment of the commit, runs `uat` against it and
+  writes the result into the PR; the merge waits for green; the app reads Deployments. FR 0016:
+  Docker for the agent on one VM of egon per Mac without mounts (ADR-010 §2.12), after a live
+  check on the Mac mini.
 - Design (ADR-007): `/egon:design`, the design system and an FR's screens as HTML with rendered
-  images, `build` and `review` with them; after `test_env: local`.
+  images (FR 0017), `build` and `review` with them, the build's images from `uat` (FR 0018);
+  after the stage `local`.
 - Build in parallel, merge serially (ADR-002 §2.3).
 - A manifest flow for the GitHub App, if the checklist gets in the way.
 - A Docker image with its own ADR, when a Linux or cloud host comes up.

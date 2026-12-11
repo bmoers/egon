@@ -1,8 +1,10 @@
 # ADR-007: Design in egon
 
 **Status:** Accepted (Boris, 2026-12-10); not built yet, from phase 4. It replaces the proposal of
-2026-11-30, which had Figma as the source of drafts and a session `design` instead of `build`\
-**Date:** 2026-11-30, changed 2026-12-10\
+2026-11-30, which had Figma as the source of drafts and a session `design` instead of `build`.
+Changed 2026-12-11 (Boris): the build's images come from `uat` (§2.4), with the test stages of
+ADR-004 §2.2\
+**Date:** 2026-11-30, changed 2026-12-10 and 2026-12-11\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project with a UI\
@@ -29,8 +31,9 @@ provenance (since 2026-12-02)
   - Specs have `/egon:specs`: a skill that writes, with a person, what a project lacks, and a
     pull request a person merges (ADR-011 §2.6). A project without a design system needs the
     same: it gets one with a person, not from the loop.
-- Rendering a UI in build and review needs the app running: `test_env: local` (ADR-004 §2.2),
-  which is not built; the core refuses every `test_env` but `none`, and every FR with `design`.
+- Rendering a UI in build and review needs the app running: the stage `local` of `test_env`
+  (ADR-004 §2.2), which is not built; the core refuses every `test_env` but `none`, and every FR
+  with `design`.
 
 ## 2. Decision
 
@@ -111,22 +114,25 @@ No session of its own: an FR with `design` is built by `build`, as every FR (cha
 - The brief names the system and the FR's screens. The session builds the UI in the project's
   stack from the system's tokens and components, takes the markup of the screens as the pattern,
   and writes a test for every scenario first (ADR-004 §2.4), with the project's Playwright against
-  `test_env: local`.
+  the instance `uat` opens (`EGON_ENV_URL`, ADR-004 §2.2).
 - A component, a token or a screen the system lacks is stop condition 10 (ADR-005). The way on is
   `/egon:design <id>` with a person.
-- It renders every screen the README names, in the same viewports and themes, into the run state
-  for the review; nothing of it goes into the repository.
+- Its tests save a screenshot of every screen the README names, in the same viewports and themes,
+  into `EGON_SHOTS` under the screen's name (ADR-004 §2.8): only the tests know how to reach a
+  screen's state. The core keeps them in the run state for the review; nothing of it goes into
+  the repository. The review runs before the push, so the images come from the stage `local`:
+  an FR with `design` needs `local` in `test_env` (changed 2026-12-11).
 
 ### 2.5 Review
 
-The review session also gets the images of `screens/<id>/` and the build's renderings, side by
-side, and looks at them.
+The review session also gets the images of `screens/<id>/` and the images the build's `uat`
+saved, side by side, and looks at them.
 
-| Check                    | Against                                        | On deviation      |
-| ------------------------ | ---------------------------------------------- | ----------------- |
-| Screens                  | the images in `screens/<id>/`                  | finding `fix`     |
-| The design system        | the tokens and components of `system/`         | finding `fix`     |
-| Part missing from it     | —                                              | stop condition 10 |
+| Check                | Against                                | On deviation      |
+| -------------------- | -------------------------------------- | ----------------- |
+| Screens              | the images in `screens/<id>/`          | finding `fix`     |
+| The design system    | the tokens and components of `system/` | finding `fix`     |
+| Part missing from it | —                                      | stop condition 10 |
 
 - **No pixel diff as the measure:** fonts and anti-aliasing differ between machines. The model
   judges what a person would see: layout, hierarchy, spacing, colour, the states. A project may
@@ -136,7 +142,8 @@ side, and looks at them.
 
 ### 2.6 The order of building
 
-1. `test_env: local` (ADR-004 §2.2): `up`, `down`, `env_url`.
+1. The stage `local` of `test_env` (ADR-004 §2.2): `up`, `uat`, `down`, `EGON_PORT`, and
+   `EGON_SHOTS` for the images.
 2. `paths.design` and `design` in the profile, `/egon:design` and `egon design`, `egon ready`
    with the screens, `egon validate` and `egon doctor`.
 3. `build` and `review` with the design; the core takes FRs with `design`.
@@ -164,7 +171,7 @@ side, and looks at them.
 
 - ADR-003 gets the front matter field `design: true` and the folder `docs/design/` as above.
 - ADR-002: the designer is `/egon:design`, attended; there is no session `design`.
-- ADR-004: `test_env: local` comes before the design.
+- ADR-004: the stage `local` comes before the design; `uat` saves the build's images (§2.8).
 - ADR-005: stop condition 10 stays as it is.
-- Projects with a UI need Playwright with a browser, and `test_env: local`.
+- Projects with a UI need Playwright with a browser, and `local` in `test_env`.
 - Open: whether the review looks at every viewport and theme, or a sample, for the cost.

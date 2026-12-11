@@ -1,6 +1,6 @@
 # ADR-010: Autonomous operation
 
-**Status:** Accepted (Boris, 2026-12-03); §2.10 added (Boris, 2026-12-07); §2.11 added (Boris, 2026-12-08)\
+**Status:** Accepted (Boris, 2026-12-03); §2.10 added (Boris, 2026-12-07); §2.11 added (Boris, 2026-12-08); §2.12 and the secrets of `uat` in §2.3 added (Boris, 2026-12-11), §2.12 open until checked live\
 **Date:** 2026-12-02\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -156,6 +156,11 @@ one. `egon host install` creates `secrets/` and says which file goes where; the 
 pipes each value into `sudo egon host secret <name>` (from the Keychain, or the app's key file:
 the same key as the machine's other projects, one key per machine, ADR-006 §2.4). The agent user can read none
 of them (checked, D2; `doctor` checks it by trying, as the agent).
+
+The secrets of `uat` (ADR-004 §2.2, Boris, 2026-12-11) are the one kind the agent reads: accounts
+of a test system, never of production. They lie apart, in `secrets/uat/`, owned by the core user
+with mode 0640 for the project's group, so the core's `uat` and a session's `egon exec uat` both
+have them. `egon host secret uat <NAME>` takes each from stdin, as the others.
 
 ### 2.4 The agent's own clones, no shared repository
 
@@ -399,6 +404,33 @@ project's shortcut and the job of the tools. The person must hear when a release
   to v0.20.0; the core's doctor then kept the daemon from loading anew. A pin lowered on GitHub
   on purpose the daemon follows itself.
 
+### 2.12 Docker for the agent
+
+Boris (2026-12-11): the local tests run the way the CI builds, with Docker where the project uses
+it (ADR-004 §2.2), autonomous too. Open until checked live on the Mac mini, before it is built.
+
+- On a Mac, Docker runs in a Linux VM of one user (Docker Desktop, Colima), and its socket lies
+  in that user's home. Whoever reaches the socket commands the VM and everything it mounts;
+  Docker's own documentation warns that its group grants root-level privileges (Linux,
+  post-installation steps). Both mount the person's home into the VM by default (to be checked
+  with the probe). So the agent never gets the person's Docker, and a person's Docker never gets
+  the agent's users in its group.
+- **One Docker VM for egon per Mac, for all its projects,** that mounts nothing of the Mac: a
+  Colima profile `egon`. The agent users of the projects are in a group that may use its socket.
+  A container then reaches no file of the Mac: the agent builds images from its clone (the build
+  context goes through the socket) and starts containers whose ports the core reaches on
+  `127.0.0.1`.
+- What remains: the agents of two projects on one Mac see each other's containers and could stop
+  them, as they share the network; they read no file of each other.
+- Not chosen: a VM per project (each holds memory of its own; Boris: overkill); the person's
+  Docker with the agents in its group (the VM mounts the person's home).
+- **To check live** (a probe like `test/live/host-probe.sh`): who owns and starts the VM under
+  launchd without a login session; where its socket lies, so that the agents reach it while
+  every home stays closed; that a container sees no file of the Mac; that two projects' runs
+  with `docker compose -p egon-<id>` do not collide. Then `egon host install` sets it up and
+  `egon doctor` checks it. Until then an autonomous project uses `local` without Docker (a dev
+  server as a plain process) or `remote` only.
+
 ## 3. Consequences
 
 - The residual gap H1 closes for these projects: a session runs as a user without the owner's
@@ -419,3 +451,5 @@ project's shortcut and the job of the tools. The person must hear when a release
 - A release that changes what `install` sets up as root raises the level (2.11); the person is
   told to run `egon host install --yes` once, by `egon update`, the daemon and `egon host`.
 - ADR-002 §2.5 keeps its table; this ADR is how its line "autonomous" is built.
+- Local tests with Docker need the Mac's one VM for egon (2.12); the person's own Docker stays
+  theirs.

@@ -60,12 +60,12 @@ Decided since:
 
 The four roles from the earlier project's ADR:
 
-| Role     | Who                                                         | When                                         |
-| -------- | ----------------------------------------------------------- | -------------------------------------------- |
-| Planner  | the conversation of a human with Claude; in egon `pick`     | before `ready/`; `pick` when choosing the FR |
-| Designer | `/egon:design`, with a person (ADR-007)                     | Plan, before `ready/`                        |
-| Builder  | session `build`: tests first, then code                     | Build, and every fix round                   |
-| Reviewer | session `review`: fresh, without the builder's context      | Review, after every build                    |
+| Role     | Who                                                     | When                                         |
+| -------- | ------------------------------------------------------- | -------------------------------------------- |
+| Planner  | the conversation of a human with Claude; in egon `pick` | before `ready/`; `pick` when choosing the FR |
+| Designer | `/egon:design`, with a person (ADR-007)                 | Plan, before `ready/`                        |
+| Builder  | session `build`: tests first, then code                 | Build, and every fix round                   |
+| Reviewer | session `review`: fresh, without the builder's context  | Review, after every build                    |
 
 Independent means: the reviewer sees the FR, the diff and the check results, not the
 builder's conversation.
@@ -227,8 +227,8 @@ Decided by Boris (2026-11-30): native first, Docker later.
   "Autonomous" means a dedicated user, not necessarily a dedicated machine.
 - **Docker, later:** an image as a thin shell around the same core, for Linux or cloud hosts.
   **In a container egon never provisions a test environment itself**; there it works only
-  with `test_env: remote` (ADR-004). A clone of its own in a volume, never a mount of a
-  human's working checkout.
+  with the stage `remote` of `test_env` (ADR-004 §2.2). A clone of its own in a volume, never a
+  mount of a human's working checkout.
 
 ### 2.6 Name
 

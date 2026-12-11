@@ -1,0 +1,158 @@
+---
+id: "0017"
+title: /egon:design makes the design system and an FR's screens as HTML with rendered images
+origin: owner
+depends_on: ["0014"]
+touches:
+  - core/
+  - skills/design/SKILL.md
+  - skills/new/SKILL.md
+  - skills/ready/SKILL.md
+  - skills/setup/SKILL.md
+  - templates/
+  - test/
+  - README.md
+  - docs/whats-next.md
+new_dependencies: []
+---
+
+## Goal
+
+A person makes a project's design system with Claude, and the screens of an FR before it goes to
+`ready/`. Both lie in the repository as HTML and CSS with images rendered from them, the person
+checks the images, and the screens go to `ready/` in the same pull request as the FR.
+
+## Context
+
+ADR-007 §2.1 to §2.3 (accepted 2026-12-10, changed 2026-12-11) is the measure, the second step of
+its order (§2.6): `paths.design` and `design` in the profile, `/egon:design` and `egon design`,
+`egon ready` with the screens, `egon validate` and `egon doctor`. ADR-003 has the profile and the
+front matter field `design: true`. FR 0018 builds and reviews with the design.
+
+- The folder: `<design>/system/` (`README.md`, `tokens.css`, `components.css`, `preview.html`,
+  `preview/*.png`) and `<design>/screens/<id>/` (`*.html`, `*.png`, `README.md`).
+- Every image is rendered from its HTML with the project's Playwright (`page.screenshot`), loaded
+  from the project; egon brings no dependency of its own (ADR-002). Viewports and themes from the
+  profile; a theme is the `prefers-color-scheme` of a rendering. An image's name says screen,
+  state, viewport and theme.
+- `egon specs` (ADR-011 §2.6) is the pattern for `egon design`: a branch, one commit, the PR a
+  person merges, and `egon doctor --fix` puts the committed version back after the merge.
+- Today `core/fr.ts` refuses an FR with `design` in `ready/`.
+
+egon keeps no specs of itself: the requirements carry no `Spec:` line (ADR-011 §2.2).
+
+## Scope
+
+- The profile: `paths.design` (default `docs/design`, or `off`), `design.viewports`,
+  `design.themes`.
+- `egon render`: the images of `system/` or of `screens/<id>/`, with the project's Playwright.
+- The skill `/egon:design`: without an ID the system, with an ID the screens of an FR in
+  `draft/`; `/egon:new` names it at the end for an FR with a UI.
+- `egon design`: the pull request of the system.
+- `egon ready <id>`: takes `screens/<id>/` and the changes to `system/` along.
+- `egon validate` for an FR with `design: true`; `egon doctor` for Playwright and its browser.
+
+## Out of scope
+
+- Building and reviewing with the design, and the core taking such an FR: FR 0018.
+- A Playwright of egon's own, or for a project without Node: the project brings the npm package.
+
+## Requirements
+
+### R1: The profile
+
+`paths.design` is a path or `off`, default `docs/design`. `design.viewports` is a list of
+`<width>x<height>`, default `["1280x800", "390x844"]`; `design.themes` a list of `light` and
+`dark`, default `[light]`.
+
+#### R1.1: The defaults
+
+- **WHEN** the profile names neither `paths.design` nor `design`
+- **THEN** the design lies in `docs/design`, with the two viewports and `light`
+
+### R2: Rendering
+
+`egon render system` renders `preview.html`, and `egon render <id>` every HTML file of
+`screens/<id>/`, once per viewport and theme, with the project's Playwright and Chromium, into
+PNG files next to them: `<name>.<width>x<height>.<theme>.png`. It replaces images it made before
+and removes those of an HTML file that is gone.
+
+#### R2.1: One image per viewport and theme
+
+- **WHEN** `screens/0042/` has `list-empty.html`, and the profile has two viewports and the themes
+  `light` and `dark`
+- **THEN** `egon render 0042` writes four images, among them `list-empty.390x844.dark.png`
+
+#### R2.2: No Playwright
+
+- **WHEN** the project has no npm package `playwright` or `@playwright/test`, or no Chromium for it
+- **THEN** `egon render` refuses and names what is missing and how to install it
+
+### R3: The skill /egon:design
+
+`/egon:design` follows ADR-007 §2.2. It recommends the person's strongest model at the start.
+Without an ID, it makes `system/` from a design system the project has, the project's CSS and
+components, or a new one in conversation, renders the preview, and the person checks the images.
+With an ID of an FR in `draft/`, it makes every screen and state from the system's classes, adds a
+missing part to the system with the person, writes the README of `screens/<id>/`, renders the
+images and sets `design: true` in the FR. `/egon:new` names `/egon:design <id>` at the end when the
+FR has a UI.
+
+#### R3.1: The skill's steps
+
+- **WHEN** the tests read `skills/design/SKILL.md`
+- **THEN** it has `disable-model-invocation: true`, allows the core through
+  `${CLAUDE_PLUGIN_ROOT}`, and names both ways, `egon render` and `egon design`
+
+### R4: egon design
+
+`egon design` opens the pull request of the changes to `system/`, as `egon specs` does: one branch,
+one commit, pushed by the core, a PR a person merges, never egon. After the merge,
+`egon doctor --fix` puts back the committed version in the checkout.
+
+#### R4.1: The pull request
+
+- **WHEN** `system/` has changes in the checkout and `egon design` runs
+- **THEN** a PR with exactly those files is open, and the checkout is unchanged
+
+### R5: egon ready takes the screens
+
+`egon ready <id>` for an FR with `design: true` moves the FR to `ready/` and takes `screens/<id>/`
+and the changes to `system/` into the same pull request.
+
+#### R5.1: One pull request
+
+- **WHEN** an FR in `draft/` has `design: true` and `screens/<id>/` with its images
+- **THEN** the PR of `egon ready <id>` holds the FR, `screens/<id>/` and the changes to `system/`
+
+### R6: validate and doctor
+
+`egon validate` checks an FR with `design: true` as ADR-007 §2.3 says: the folder exists (for
+`ready/`, on `origin/<base>`), every scenario the README names exists in the FR, every HTML file
+belongs to one, and every HTML file has its images for every viewport and theme. `egon doctor`
+with `paths.design` on checks Playwright and its browser.
+
+#### R6.1: An image is missing
+
+- **WHEN** an HTML file of `screens/<id>/` lacks its image for one theme
+- **THEN** `egon validate` reports the file, the viewport and the theme
+
+#### R6.2: A scenario that doesn't exist
+
+- **WHEN** the README of `screens/<id>/` maps an HTML file to `R3.2` and the FR has no `R3.2`
+- **THEN** `egon validate` reports it
+
+## Stop conditions
+
+- A requirement here contradicts ADR-007: stop and name it; the ADR is changed first.
+
+## Owner checklist
+
+- Before the merge: `/egon:design` once in the sandbox, without and with an ID, and the images
+  read in the pull request.
+
+## Review record
+
+- ADR-007 decided with Boris on 2026-12-10, changed on 2026-12-11; the order of §2.6 puts the stage
+  `local` (FR 0014) first.
+- The rendering command is named here (`egon render`); ADR-007 leaves its name open.
