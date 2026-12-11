@@ -86,7 +86,8 @@ commands:                      # ADR-004; a command may be named before an FR bu
 lockfiles: []                  # also allowed when new_dependencies names something (e.g. [pnpm-lock.yaml])
 weakening_patterns: []         # patterns that switch off a gate (biome-ignore, @ts-expect-error, …), ADR-004
 env_pass: []                   # machine variables for profile commands and sessions (NODE_OPTIONS, …), ADR-002 2.5
-merge: auto                    # auto | manual (ADR-006)
+merge: auto                    # auto | manual | auto-unprotected | auto-unprotected-codeowners (ADR-006)
+required_checks: []            # with auto-unprotected*: the checks the gate wants green, at least one (ADR-006)
 identity: user                 # user | app (ADR-006)
 language: en                   # language of everything egon writes to the repo and on GitHub
 permission_mode: auto          # auto | acceptEdits | dontAsk | bypassPermissions
@@ -118,7 +119,8 @@ limits:
 - `identity: user` means no preset: attended uses the user's login, autonomous uses the app.
   `identity: app` means the app, attended too.
 - `merge: auto` is the default; for a project's first FRs, one sets `manual` by hand. Without
-  a protected `main`, the core does not merge by itself anyway (ADR-006).
+  a protected `main`, the core does not merge by itself anyway, unless the profile says
+  `auto-unprotected` or `auto-unprotected-codeowners` and names `required_checks` (ADR-006).
 - `permission_mode` applies to all sessions. From loose to strict: `bypassPermissions`,
   `auto`, `acceptEdits`, `dontAsk`. `egon.local.md` may only set a stricter value. The core
   refuses `bypassPermissions` in attended operation, from either file. Deny rules apply in
