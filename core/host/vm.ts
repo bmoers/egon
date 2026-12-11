@@ -1,0 +1,524 @@
+// egon's Docker VM as `egon host` sets it up and takes it away (ADR-010 §2.12): one Lima VM per
+// Mac from Lima's rootless docker template, without mounts, owned by a hidden user of egon's and
+// kept running by a LaunchDaemon of egon's; per project with `instance` a Linux user with a
+// rootless daemon, whose socket Lima forwards into a folder of the project's group. limactl
+// refuses root, so everything of the VM runs as its owner. Checked by test/live/docker-probe.sh.
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Ctx } from '../context.ts';
+import { Failure } from '../errors.ts';
+import { parseYaml, isMap } from '../yaml.ts';
+import { formatSize, type Instance } from '../profile.ts';
+import {
+  buildCacheCap,
+  sizeLine,
+  VM_LABEL,
+  VM_MARKER,
+  VM_NAME,
+  VM_NIGHT_AT,
+  VM_NIGHT_LABEL,
+  VM_OWNER,
+  readVmStatus,
+  vmLayout,
+  vmSize,
+  vmUid,
+  vmUser,
+  type VmLayout,
+  type VmProject,
+  type VmSize,
+} from '../vm.ts';
+import type { InstallItem } from './install.ts';
+import { levelMarker, releaseHostLevel } from './level.ts';
+import { accounts, onPath, sh, shRun, writeSafely, type HostSystem, type Project } from './system.ts';
+
+/** Seconds launchd waits for the VM to shut down before KILL. */
+const VM_EXIT_S = 120;
+
+function xml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+const plistPath = (sys: HostSystem, label: string) => join(sys.launchDaemons, `${label}.plist`);
+
+/** The VM's daemon: `limactl start --foreground` as the owner, kept alive, without a login (probe, 2026-12-11). */
+export function vmPlistText(l: VmLayout, limactl: string, path: string, level: number): string {
+  const s = (v: string) => `<string>${xml(v)}</string>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- ${VM_MARKER} (${levelMarker(level)}; egon host absent of the last project with instance removes it) -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>${s(VM_LABEL)}
+  <key>ProgramArguments</key><array>${s(limactl)}${s('start')}${s('--foreground')}${s('--tty=false')}${s(VM_NAME)}</array>
+  <key>UserName</key>${s(VM_OWNER)}
+  <key>GroupName</key>${s(VM_OWNER)}
+  <key>WorkingDirectory</key>${s(l.home)}
+  <key>EnvironmentVariables</key><dict><key>PATH</key>${s(path)}<key>HOME</key>${s(l.home)}<key>LIMA_HOME</key>${s(l.lima)}</dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>ExitTimeOut</key><integer>${VM_EXIT_S}</integer>
+  <key>Umask</key>${s('077')}
+  <key>StandardOutPath</key>${s(join(l.state, 'vm.log'))}
+  <key>StandardErrorPath</key>${s(join(l.state, 'vm.log'))}
+</dict>
+</plist>
+`;
+}
+
+/** The night's prune, as the owner, on Homebrew's node. */
+export function vmNightPlistText(l: VmLayout, node: string, path: string, level: number): string {
+  const s = (v: string) => `<string>${xml(v)}</string>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- ${VM_MARKER} (${levelMarker(level)}; egon host absent of the last project with instance removes it) -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>${s(VM_NIGHT_LABEL)}
+  <key>ProgramArguments</key><array>${s(node)}${s(l.night)}${s(l.root)}</array>
+  <key>UserName</key>${s(VM_OWNER)}
+  <key>GroupName</key>${s(VM_OWNER)}
+  <key>WorkingDirectory</key>${s(l.home)}
+  <key>EnvironmentVariables</key><dict><key>PATH</key>${s(path)}<key>HOME</key>${s(l.home)}<key>LIMA_HOME</key>${s(l.lima)}</dict>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>${VM_NIGHT_AT.hour}</integer><key>Minute</key><integer>${VM_NIGHT_AT.minute}</integer></dict>
+  <key>Umask</key>${s('022')}
+  <key>StandardOutPath</key>${s(join(l.state, 'night-launchd.log'))}
+  <key>StandardErrorPath</key>${s(join(l.state, 'night-launchd.log'))}
+</dict>
+</plist>
+`;
+}
+
+/** The size and forwards the VM has now, from its lima.yaml; undefined before it exists. */
+export interface VmNow extends VmSize {
+  readonly forwards: readonly string[];
+}
+
+/** `4GiB`, `1536MiB`, `4` (GiB, as limactl's flags write it) in MiB; NaN for anything else. */
+function mib(value: unknown): number {
+  const m = typeof value === 'string' || typeof value === 'number' ? /^([0-9]+(?:\.[0-9]+)?)\s*(GiB|MiB|G|M)?$/.exec(String(value)) : null;
+  if (!m) return Number.NaN;
+  return Math.round(Number(m[1]) * (m[2] === 'MiB' || m[2] === 'M' ? 1 : 1024));
+}
+
+/** A forward as egon writes and compares it: `<guest socket> -> <host socket>`. */
+const forward = (guest: string, host: string) => `${guest} -> ${host}`;
+
+export function parseLimaYaml(text: string): VmNow | undefined {
+  const raw = parseYaml(text, 'lima.yaml');
+  if (!isMap(raw)) return undefined;
+  const forwards = Array.isArray(raw['portForwards'])
+    ? raw['portForwards'].flatMap((f) => (isMap(f) && typeof f['guestSocket'] === 'string' && typeof f['hostSocket'] === 'string' ? [forward(f['guestSocket'], f['hostSocket'])] : []))
+    : [];
+  return { cpus: Number(raw['cpus']), memoryMiB: mib(raw['memory']), diskMiB: mib(raw['disk']), forwards };
+}
+
+function readVmNow(l: VmLayout): VmNow | undefined {
+  return existsSync(l.limaYaml) ? parseLimaYaml(readFileSync(l.limaYaml, 'utf8')) : undefined;
+}
+
+/** What install recorded, every project of the Mac in the VM. */
+export function readVmProjects(l: VmLayout): VmProject[] {
+  return vmRecords(l).projects;
+}
+
+/** The records, and the files under projects/ that are none: install and absent refuse while one is there. */
+export function vmRecords(l: VmLayout): { projects: VmProject[]; broken: string[] } {
+  if (!existsSync(l.projects)) return { projects: [], broken: [] };
+  const out: VmProject[] = [];
+  const broken: string[] = [];
+  for (const name of readdirSync(l.projects).filter((n) => n.endsWith('.json')).sort()) {
+    try {
+      const raw: unknown = JSON.parse(readFileSync(join(l.projects, name), 'utf8'));
+      const r = raw as Partial<VmProject> & { instance?: Partial<Instance> };
+      const i = r.instance;
+      if (typeof r.project === 'string' && `${r.project}.json` === name && typeof r.uid === 'number' && i && typeof i.cpus === 'number' && typeof i.memoryMiB === 'number' && typeof i.diskMiB === 'number') {
+        out.push({ project: r.project, uid: r.uid, instance: { cpus: i.cpus, memoryMiB: i.memoryMiB, diskMiB: i.diskMiB } });
+      } else broken.push(join(l.projects, name));
+    } catch {
+      // root's own file, written whole: unreadable only by hand. Sized without it, the VM would
+      // lose that project's forward, or be deleted as if the last project left it.
+      broken.push(join(l.projects, name));
+    }
+  }
+  return { projects: out, broken };
+}
+
+function brokenItems(l: VmLayout): InstallItem[] {
+  return vmRecords(l).broken.map((path) => ({ what: path, state: 'refuse' as const, why: "it is no record of egon's that it can read; the VM's size and forwards come from every record: fix it, or remove it with its project" }));
+}
+
+/** The forwards of these projects, each daemon's own socket into its folder on the Mac. */
+export function vmForwards(l: VmLayout, projects: readonly VmProject[]): string[] {
+  return [...projects].sort((a, b) => a.project.localeCompare(b.project)).map((p) => forward(`/run/user/${p.uid}/docker.sock`, join(l.sock, p.project, 'docker.sock')));
+}
+
+/** The yq expressions that give the VM this size and these forwards (limactl create and edit). */
+export function vmSets(size: VmSize, forwards: readonly string[]): string[] {
+  const list = forwards.map((f) => {
+    const [guest, host] = f.split(' -> ');
+    return { guestSocket: guest, hostSocket: host };
+  });
+  return [`.cpus = ${size.cpus}`, `.memory = "${formatSize(size.memoryMiB)}"`, `.disk = "${formatSize(size.diskMiB)}"`, `.portForwards = ${JSON.stringify(list)}`];
+}
+
+/** limactl as the VM's owner, in its home (rsync in `limactl copy` needs a folder it may read). */
+async function lima(ctx: Ctx, sys: HostSystem, l: VmLayout, args: readonly string[], timeoutMs = 600_000, input?: string): Promise<string> {
+  const limactl = onPath(sys, 'limactl');
+  if (!limactl) throw new Failure(`limactl is not on ${sys.path}: brew install lima`);
+  const r = await sys.runner(limactl, args, {
+    cwd: l.home,
+    env: { PATH: sys.path, HOME: l.home, LIMA_HOME: l.lima },
+    timeoutMs,
+    asUser: { user: VM_OWNER, sudo: ctx.config.bins.sudo },
+    ...(input === undefined ? {} : { input }),
+  });
+  if (r.code !== 0) throw new Failure(`limactl ${args.join(' ')} as ${VM_OWNER} failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ')}`);
+  return r.stdout;
+}
+
+/** The VM's status as limactl says it: Running, Stopped, or '' when there is none. */
+async function vmStatus(ctx: Ctx, sys: HostSystem, l: VmLayout): Promise<string> {
+  if (!existsSync(l.limaYaml)) return '';
+  return (await lima(ctx, sys, l, ['list', '--format', '{{.Status}}', VM_NAME], 60_000)).trim();
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitFor(l: VmLayout, what: string, seconds: number, check: () => Promise<boolean> | boolean): Promise<void> {
+  for (let i = 0; i < seconds; i += 2) {
+    if (await check()) return;
+    await sleep(2_000);
+  }
+  if (!(await check())) throw new Failure(`${what} did not come within ${seconds} s; see ${VM_LABEL}'s log in ${l.state}`);
+}
+
+async function jobLoaded(sys: HostSystem, label: string): Promise<boolean> {
+  return (await shRun(sys, 'launchctl', ['print', `system/${label}`])).code === 0;
+}
+
+/** Stops the VM: its daemon out of launchd, then until limactl says Stopped. */
+async function stopVm(ctx: Ctx, sys: HostSystem, l: VmLayout): Promise<void> {
+  if (await jobLoaded(sys, VM_LABEL)) await sh(sys, 'launchctl', ['bootout', `system/${VM_LABEL}`]);
+  try {
+    await waitFor(l, 'the stop of the VM', VM_EXIT_S + 30, async () => (await vmStatus(ctx, sys, l)) !== 'Running');
+  } catch {
+    await lima(ctx, sys, l, ['stop', '--force', VM_NAME]);
+  }
+}
+
+/** Starts the VM again through its daemon, where its plist is there and launchd does not have it. */
+async function startVm(sys: HostSystem): Promise<void> {
+  const path = plistPath(sys, VM_LABEL);
+  if (existsSync(path) && !(await jobLoaded(sys, VM_LABEL))) await sh(sys, 'launchctl', ['bootstrap', 'system', path]);
+}
+
+/**
+ * Runs egon-vm.sh in the VM as root, the script on stdin: a fixed path in the VM's /tmp could be
+ * a project user's file first (review, 2026-12-11).
+ */
+async function inVm(ctx: Ctx, sys: HostSystem, l: VmLayout, args: readonly string[]): Promise<string> {
+  return lima(ctx, sys, l, ['shell', '--workdir', '/', VM_NAME, '--', 'sudo', 'sh', '-s', '--', ...args], 900_000, readFileSync(l.script, 'utf8'));
+}
+
+/** The number a copy of a template carries (`# egon-vm 1`, `// egon-vm-night 1`); 0 for none. */
+function scriptNumber(text: string, name: string): number {
+  const m = new RegExp(`^(?:#|//) ${name} ([0-9]+)$`, 'm').exec(text);
+  return m ? Number(m[1]) : 0;
+}
+
+/** A template copied to root's file; a newer release's copy stays. */
+function scriptItem(ctx: Ctx, sys: HostSystem, template: string, name: string, path: string, mode: number, what: string): InstallItem {
+  const text = readFileSync(join(ctx.config.pluginRoot, 'templates', template), 'utf8');
+  const there = existsSync(path) ? readFileSync(path, 'utf8') : undefined;
+  if (there === text) return { what, state: 'keep' };
+  if (there !== undefined && scriptNumber(there, name) > scriptNumber(text, name)) return { what, state: 'keep', why: `a newer release's, ${name} ${scriptNumber(there, name)}` };
+  return { what, state: 'make', apply: async () => writeSafely(sys, path, text, mode, 'root:wheel') };
+}
+
+/** Whether a folder carries the ACL that gives the project's group the socket Lima makes in it. */
+async function hasAcl(sys: HostSystem, dir: string, group: string): Promise<boolean> {
+  const r = await shRun(sys, 'ls', ['-led', dir]);
+  return r.code === 0 && new RegExp(`group:${group} allow [^\\n]*file_inherit`).test(r.stdout);
+}
+
+export interface VmInstallOptions {
+  /** The project's group ID: there now, or once install made it. */
+  readonly gid: () => Promise<number>;
+  /** The group ID install will give the project, for the plan before it exists. */
+  readonly plannedGid?: number;
+  /** A free ID for the VM's owner, should install make it. */
+  readonly ownerId?: number;
+  /** Whether the owner's user exists, and whether it carries egon's marker. */
+  readonly owner: VmOwnerState;
+  readonly folder: (path: string, owner: string, mode: number) => InstallItem;
+}
+
+/** What install sets up for a project with `instance`: the VM, the project's daemon, the night (§2.12). */
+export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, instance: Instance, o: VmInstallOptions): Promise<InstallItem[]> {
+  const l = vmLayout(ctx.config.hostRoot);
+  const items: InstallItem[] = [];
+  const brew = onPath(sys, 'brew');
+  const level = releaseHostLevel(ctx.config.pluginRoot);
+  const broken = brokenItems(l);
+  if (broken.length > 0) return broken;
+  for (const [kind, state] of [['user', o.owner.user], ['group', o.owner.group]] as const) {
+    if (state === 'foreign') items.push({ what: `${kind} ${VM_OWNER}`, state: 'refuse', why: "it exists without egon's marker; egon never touches it" });
+  }
+  if (items.length > 0) return items;
+
+  // The VM's owner: a hidden user and group of their own, without login (as the project's users);
+  // each made where it is missing, so a half-made owner is finished, never refused.
+  if (o.owner.user === 'missing' || o.owner.group === 'missing') {
+    if (o.ownerId === undefined) return [{ what: `user ${VM_OWNER}`, state: 'refuse', why: 'no ID free from 450 to 499' }];
+    const id = String(o.ownerId);
+    const { user, group } = o.owner;
+    items.push({
+      what: `${[user === 'missing' ? 'user' : '', group === 'missing' ? 'group' : ''].filter((w) => w !== '').join(' and ')} ${VM_OWNER}, hidden, no login (ID ${id}): the owner of egon's Docker VM`,
+      state: 'make',
+      apply: async () => {
+        if (group === 'missing') {
+          await sh(sys, 'dscl', ['.', '-create', `/Groups/${VM_OWNER}`]);
+          for (const [k, v] of [['Comment', VM_MARKER], ['PrimaryGroupID', id], ['RealName', "egon's Docker VM"], ['Password', '*']] as const) await sh(sys, 'dscl', ['.', '-create', `/Groups/${VM_OWNER}`, k, v]);
+        }
+        if (user === 'missing') await sh(sys, 'dscl', ['.', '-create', `/Users/${VM_OWNER}`]);
+        for (const [k, v] of [
+          ['Comment', VM_MARKER],
+          ['UniqueID', id],
+          ['PrimaryGroupID', id],
+          ['UserShell', '/usr/bin/false'],
+          ['NFSHomeDirectory', l.home],
+          ['RealName', "egon's Docker VM"],
+          ['Password', '*'],
+          ['IsHidden', '1'],
+        ] as const) {
+          if (user === 'missing') await sh(sys, 'dscl', ['.', '-create', `/Users/${VM_OWNER}`, k, v]);
+        }
+        await sh(sys, 'dscacheutil', ['-flushcache']);
+      },
+    });
+  } else items.push({ what: `user ${VM_OWNER}`, state: 'keep' });
+
+  // Its folders: nobody but the owner reads the VM's files; each project's socket in a folder of
+  // its group, whose inheritable ACL gives the group the socket Lima makes 0600 (probe).
+  const owner = `${VM_OWNER}:${VM_OWNER}`;
+  const sockDir = join(l.sock, p.project);
+  items.push(o.folder(l.root, 'root:wheel', 0o755));
+  items.push(o.folder(l.home, owner, 0o700));
+  items.push(o.folder(l.lima, owner, 0o700));
+  items.push(o.folder(l.state, owner, 0o755));
+  items.push(o.folder(l.projects, 'root:wheel', 0o755));
+  items.push(o.folder(l.sock, 'root:wheel', 0o755));
+  items.push(o.folder(sockDir, `${VM_OWNER}:${p.group}`, 0o750));
+  const acl = `${sockDir}: the ACL that gives ${p.group} the socket in it`;
+  if (existsSync(sockDir) && (await hasAcl(sys, sockDir, p.group))) items.push({ what: acl, state: 'keep' });
+  else items.push({ what: acl, state: 'make', apply: async () => void (await sh(sys, 'chmod', ['+a', `group:${p.group} allow read,write,append,file_inherit,only_inherit`, sockDir])) });
+  items.push(scriptItem(ctx, sys, 'egon-vm.sh', 'egon-vm', l.script, 0o644, `${l.script}, what runs in the VM (root's)`));
+  items.push(scriptItem(ctx, sys, 'egon-vm-night.mjs', 'egon-vm-night', l.night, 0o755, `${l.night}, the night's prune (root's)`));
+
+  // What install records of the project; the VM's size and forwards come from all records.
+  const recordPath = join(l.projects, `${p.project}.json`);
+  const others = readVmProjects(l).filter((v) => v.project !== p.project);
+  const recordOf = (gid: number): VmProject => ({ project: p.project, uid: vmUid(gid), instance });
+  const mine = readVmProjects(l).find((v) => v.project === p.project);
+  const planned = o.plannedGid !== undefined ? recordOf(o.plannedGid) : mine;
+  const recordText = (r: VmProject) => `${JSON.stringify(r, null, 2)}\n`;
+  const sameRecord = mine !== undefined && planned !== undefined && JSON.stringify(mine) === JSON.stringify(planned);
+  items.push({
+    what: `${recordPath}: ${p.project} in the VM as ${vmUser(p.project)}, ${sizeLine({ ...instance })}`,
+    state: sameRecord ? 'keep' : 'make',
+    apply: async () => writeSafely(sys, recordPath, recordText(recordOf(await o.gid())), 0o644, 'root:wheel'),
+  });
+
+  // The VM: made with its size and forwards, or changed with a restart (a forward takes effect
+  // only at a start; Lima grows a disk and never shrinks it).
+  const now = readVmNow(l);
+  const all = [...others, ...(planned ? [planned] : [])];
+  const want = (projects: readonly VmProject[], current?: VmNow): { size: VmSize; forwards: string[] } => {
+    const size = vmSize(projects);
+    return { size: { ...size, diskMiB: Math.max(size.diskMiB, current && Number.isFinite(current.diskMiB) ? current.diskMiB : 0) }, forwards: vmForwards(l, projects) };
+  };
+  const target = want(all, now);
+  const atApply = async () => want([...others, recordOf(await o.gid())], readVmNow(l));
+  if (!now) {
+    items.push({
+      what: `the VM ${VM_NAME}: Lima's rootless docker template, no mounts, ${sizeLine(target.size)} (downloads an image the first time)`,
+      state: 'make',
+      apply: async () => {
+        const t = await atApply();
+        await lima(ctx, sys, l, ['create', '--tty=false', `--name=${VM_NAME}`, '--mount-none', ...vmSets(t.size, t.forwards).flatMap((e) => ['--set', e]), 'template://docker'], 1_800_000);
+      },
+    });
+  } else {
+    const differs = now.cpus !== target.size.cpus || now.memoryMiB !== target.size.memoryMiB || now.diskMiB !== target.size.diskMiB || now.forwards.join('\n') !== target.forwards.join('\n');
+    if (!differs) items.push({ what: `the VM ${VM_NAME}, ${sizeLine(now)}`, state: 'keep' });
+    else {
+      items.push({
+        what: `the VM ${VM_NAME} restarted: ${sizeLine(now)} → ${sizeLine(target.size)}${now.forwards.length !== target.forwards.length ? `, ${target.forwards.length} project socket(s)` : ''}; the instances that are up in it end`,
+        state: 'make',
+        apply: async () => {
+          const t = await atApply();
+          await stopVm(ctx, sys, l);
+          await lima(ctx, sys, l, ['edit', '--tty=false', VM_NAME, ...vmSets(t.size, t.forwards).flatMap((e) => ['--set', e])]);
+          await startVm(sys);
+        },
+      });
+    }
+  }
+
+  // The VM's daemon: written anew where it differs, loaded where it is not.
+  const limactl = onPath(sys, 'limactl') ?? '/opt/homebrew/bin/limactl';
+  items.push(...daemonItems(sys, VM_LABEL, vmPlistText(l, limactl, sys.path, level), `${plistPath(sys, VM_LABEL)}: limactl start --foreground ${VM_NAME} as ${VM_OWNER}, kept running`, await jobLoaded(sys, VM_LABEL), () => stopVm(ctx, sys, l)));
+
+  // The project's daemon in the VM, and its socket on the Mac.
+  const sock = join(sockDir, 'docker.sock');
+  items.push({
+    what: `${vmUser(p.project)} in the VM with a rootless Docker daemon, its socket at ${sock}`,
+    state: existsSync(sock) ? 'keep' : 'make',
+    why: existsSync(sock) ? 'there; set up again, which changes nothing that is right' : undefined,
+    apply: async () => {
+      await waitFor(l, 'the VM', 900, async () => (await vmStatus(ctx, sys, l)) === 'Running');
+      const gid = await o.gid();
+      await inVm(ctx, sys, l, ['setup', vmUser(p.project), String(vmUid(gid)), buildCacheCap(instance)]);
+      await waitFor(l, `the socket ${sock}`, 180, () => existsSync(sock));
+    },
+  });
+
+  // The night's prune, as the owner, on Homebrew's node (§2.12).
+  if (brew) {
+    const night = vmNightPlistText(l, join(brew, '..', 'node'), sys.path, level);
+    items.push(...daemonItems(sys, VM_NIGHT_LABEL, night, `${plistPath(sys, VM_NIGHT_LABEL)}: every night at ${String(VM_NIGHT_AT.hour).padStart(2, '0')}:${String(VM_NIGHT_AT.minute).padStart(2, '0')} the prune in every project's daemon`, await jobLoaded(sys, VM_NIGHT_LABEL)));
+  }
+  return items;
+}
+
+/** A LaunchDaemon of egon's VM: the plist written where it differs, then loaded. */
+function daemonItems(sys: HostSystem, label: string, text: string, what: string, isLoaded: boolean, stop?: () => Promise<void>): InstallItem[] {
+  const path = plistPath(sys, label);
+  const same = existsSync(path) && readFileSync(path, 'utf8') === text;
+  if (same && isLoaded) return [{ what, state: 'keep' }];
+  return [
+    {
+      what,
+      state: 'make',
+      apply: async () => {
+        if (!same) {
+          // The VM's daemon: bootout only sends TERM; a new start must wait for the old VM's end.
+          if (stop) await stop();
+          else if (await jobLoaded(sys, label)) await sh(sys, 'launchctl', ['bootout', `system/${label}`]);
+          await writeSafely(sys, path, text, 0o644, 'root:wheel');
+          await sh(sys, 'plutil', ['-lint', path]);
+        }
+        if (!(await jobLoaded(sys, label))) await sh(sys, 'launchctl', ['bootstrap', 'system', path]);
+      },
+    },
+  ];
+}
+
+/** What absent of a project takes away of the VM; the VM itself with the last project in it (§2.12). */
+export async function vmAbsentItems(ctx: Ctx, sys: HostSystem, p: Project): Promise<InstallItem[]> {
+  const l = vmLayout(ctx.config.hostRoot);
+  const recordPath = join(l.projects, `${p.project}.json`);
+  const sockDir = join(l.sock, p.project);
+  if (!existsSync(recordPath) && !existsSync(sockDir)) return [];
+  const items: InstallItem[] = brokenItems(l);
+  if (items.length > 0) return items;
+  const others = readVmProjects(l).filter((v) => v.project !== p.project);
+  const now = readVmNow(l);
+
+  if (others.length > 0) {
+    if (now) {
+      items.push({
+        what: `${vmUser(p.project)} in the VM, with its daemon, images, volumes and build cache`,
+        state: 'make',
+        apply: async () => {
+          // Left in a stopped VM, its daemon would start at every boot and hold its ID.
+          await startVm(sys);
+          await waitFor(l, 'the VM', 900, async () => (await vmStatus(ctx, sys, l)) === 'Running');
+          await inVm(ctx, sys, l, ['remove', vmUser(p.project)]);
+        },
+      });
+    }
+    items.push({ what: recordPath, state: 'make', apply: async () => rmSync(recordPath, { force: true }) });
+    items.push({ what: sockDir, state: 'make', apply: async () => rmSync(sockDir, { recursive: true, force: true }) });
+    if (now) {
+      const size = vmSize(others);
+      const target = { ...size, diskMiB: Math.max(size.diskMiB, Number.isFinite(now.diskMiB) ? now.diskMiB : 0) };
+      items.push({
+        what: `the VM ${VM_NAME} restarted: ${sizeLine(now)} → ${sizeLine(target)} (the disk stays); the instances that are up in it end`,
+        state: 'make',
+        apply: async () => {
+          await stopVm(ctx, sys, l);
+          await lima(ctx, sys, l, ['edit', '--tty=false', VM_NAME, ...vmSets(target, vmForwards(l, others)).flatMap((e) => ['--set', e])]);
+          await startVm(sys);
+        },
+      });
+    }
+    return items;
+  }
+
+  // The last project in the VM: the VM, its daemons, its owner and its folder go.
+  for (const label of [VM_NIGHT_LABEL, VM_LABEL]) {
+    if (await jobLoaded(sys, label)) items.push({ what: `the daemon ${label}`, state: 'make', apply: async () => void (await sh(sys, 'launchctl', ['bootout', `system/${label}`])) });
+  }
+  if (now) {
+    items.push({
+      what: `the VM ${VM_NAME} with everything in it`,
+      state: 'make',
+      apply: async () => {
+        await stopVm(ctx, sys, l);
+        await lima(ctx, sys, l, ['delete', '--force', VM_NAME]);
+      },
+    });
+  }
+  for (const label of [VM_NIGHT_LABEL, VM_LABEL]) {
+    const path = plistPath(sys, label);
+    if (!existsSync(path)) continue;
+    if (readFileSync(path, 'utf8').includes(VM_MARKER)) items.push({ what: path, state: 'make', apply: async () => rmSync(path, { force: true }) });
+    else items.push({ what: path, state: 'refuse', why: 'it carries no marker of egon; egon leaves it' });
+  }
+  const comment = async (kind: 'Users' | 'Groups') => (await shRun(sys, 'dscl', ['.', '-read', `/${kind}/${VM_OWNER}`, 'Comment'])).stdout.trim();
+  if ((await comment('Users')).endsWith(VM_MARKER)) {
+    items.push({ what: `the processes of ${VM_OWNER}`, state: 'make', apply: async () => void (await shRun(sys, 'pkill', ['-KILL', '-u', VM_OWNER])) });
+    items.push({ what: `user ${VM_OWNER}`, state: 'make', apply: async () => void (await sh(sys, 'dscl', ['.', '-delete', `/Users/${VM_OWNER}`])) });
+  }
+  if ((await comment('Groups')).endsWith(VM_MARKER)) items.push({ what: `group ${VM_OWNER}`, state: 'make', apply: async () => void (await sh(sys, 'dscl', ['.', '-delete', `/Groups/${VM_OWNER}`])) });
+  if (existsSync(l.root)) items.push({ what: `${l.root} with the VM's disk and its reports`, state: 'make', apply: async () => rmSync(l.root, { recursive: true, force: true }) });
+  return items;
+}
+
+export type OwnerPart = 'ours' | 'missing' | 'foreign';
+export interface VmOwnerState {
+  readonly user: OwnerPart;
+  readonly group: OwnerPart;
+  /** The group's ID, where egon made it: the user's then too. */
+  readonly gid?: number;
+}
+
+/** The VM's owner on this Mac, user and group each: egon's, missing, or a name someone else has. */
+export async function vmOwnerState(sys: HostSystem): Promise<VmOwnerState> {
+  const used = await accounts(sys);
+  const part = async (kind: 'Users' | 'Groups', there: boolean): Promise<OwnerPart> => {
+    if (!there) return 'missing';
+    const r = await shRun(sys, 'dscl', ['.', '-read', `/${kind}/${VM_OWNER}`, 'Comment']);
+    return r.code === 0 && r.stdout.trim().endsWith(VM_MARKER) ? 'ours' : 'foreign';
+  };
+  const group = await part('Groups', used.groups.has(VM_OWNER));
+  const gid = group === 'ours' ? Number((await sh(sys, 'dscl', ['.', '-read', `/Groups/${VM_OWNER}`, 'PrimaryGroupID'])).replace(/^PrimaryGroupID:\s*/, '').trim()) : undefined;
+  return { user: await part('Users', used.users.has(VM_OWNER)), group, ...(gid !== undefined && Number.isInteger(gid) ? { gid } : {}) };
+}
+
+/** egon's Docker VM as `egon host list` shows it, from what every user may read; undefined without one. */
+export async function vmListLine(ctx: Ctx, sys: HostSystem): Promise<string | undefined> {
+  const l = vmLayout(ctx.config.hostRoot);
+  const projects = readVmProjects(l);
+  if (projects.length === 0 && !existsSync(plistPath(sys, VM_LABEL))) return undefined;
+  const parts = [`vm: ${VM_LABEL} ${(await jobLoaded(sys, VM_LABEL)) ? 'loaded' : 'not loaded'}, sized for ${projects.map((p) => p.project).join(', ') || 'no project'}: ${sizeLine(vmSize(projects))}`];
+  const night = readVmStatus(l.status);
+  if (!night) parts.push('no night yet');
+  else {
+    const free = night.disk ? `, ${Math.round((night.disk.free / night.disk.total) * 100)} % of the disk free` : '';
+    parts.push(`last night ${night.at.slice(0, 16).replace('T', ' ')} UTC: ${night.failed.length > 0 ? `failed for ${night.failed.map((f) => `${f.project} (${f.step})`).join(', ')}, see ${l.log}` : 'ok'}${free}`);
+  }
+  return parts.join('; ');
+}

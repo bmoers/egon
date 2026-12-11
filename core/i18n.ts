@@ -42,6 +42,9 @@ export interface Messages {
   readonly toolsFailedAt: (at: string, list: string, log: string) => string;
   readonly toolsMajor: (tool: string, version: string, running: string, owner: string) => string;
   readonly toolsNext: string;
+  /** egon's Docker VM after its night (ADR-010 §2.12). */
+  readonly vmPruneFailed: (steps: string, log: string) => string;
+  readonly vmLow: (percent: number) => string;
   readonly claudeChecked: (version: string) => string;
   readonly claudeCheckFailed: (version: string, detail: string) => string;
   readonly claudeCheckNext: string;
@@ -495,6 +498,8 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     toolsMajor: (tool, version, running, owner) =>
       `${tool} ${version} is out, and egon's tools stay on ${tool} ${running} until a person takes it: once every project on this Mac accepts it (engines in package.json, for one), as ${owner}: brew upgrade ${tool}`,
     toolsNext: 'egon host list shows the tools and their last night',
+    vmPruneFailed: (steps, log) => `the nightly prune of egon's Docker VM failed for this project (${steps}); its output is in ${log}`,
+    vmLow: (percent) => `egon's Docker VM has ${percent} % of its disk free after the night's prune, which took unused images and the build cache too; a larger instance.disk in the profile and egon host install --yes give it more`,
     claudeChecked: (v) => `claude ${v} passed egon's check of a new Claude Code`,
     claudeCheckFailed: (v, detail) => `claude ${v} failed egon's check of a new Claude Code, so no FR goes on: ${detail}`,
     claudeCheckNext: 'egon tries it again every 30 minutes; meanwhile a person may take another claude, as the owner of Homebrew: brew upgrade --cask claude-code',
@@ -556,9 +561,11 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
           ...(news.major ? [`${news.major.tool} ${news.major.version} is out; egon stays on ${news.major.tool} ${news.major.running} until a person takes it on this Mac.`] : []),
           ...(news.check ? [`claude ${news.check.version} failed egon's check of a new Claude Code; no FR goes on until it passes.`] : []),
           ...(news.host ? [`egon host install --yes has to run once more on this Mac, after egon update in the project's checkout (set up at level ${news.host.level}, this egon needs ${news.host.need}).`] : []),
+          ...(news.vm && news.vm.failed.length > 0 ? [`The nightly prune of egon's Docker VM failed for this project: ${news.vm.failed.join(', ')}.`] : []),
+          ...(news.vm?.freePercent !== undefined ? [`egon's Docker VM has ${news.vm.freePercent} % of its disk free after the night's prune.`] : []),
         ];
         if (parts.length === 0) return undefined;
-        const look = news.failed.length > 0 || news.major || news.check || news.host;
+        const look = news.failed.length > 0 || news.major || news.check || news.host || news.vm;
         return [...parts, ...(look ? [`Details on ${machine}: egon host list.`] : [])].join(' ');
       },
       started: (fr, title, machine) => `egon is working on FR ${fr} on ${machine}${title ? `: ${title}` : '.'}`,
@@ -628,6 +635,8 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     toolsMajor: (tool, version, running, owner) =>
       `${tool} ${version} ist erschienen, und egons Werkzeuge bleiben bei ${tool} ${running}, bis eine Person es übernimmt: sobald jedes Projekt auf diesem Mac es annimmt (etwa engines in package.json), als ${owner}: brew upgrade ${tool}`,
     toolsNext: 'egon host list zeigt die Werkzeuge und ihre letzte Nacht',
+    vmPruneFailed: (steps, log) => `das nächtliche Aufräumen von egons Docker-VM schlug für dieses Projekt fehl (${steps}); die Ausgabe steht in ${log}`,
+    vmLow: (percent) => `egons Docker-VM hat nach dem Aufräumen der Nacht noch ${percent} % ihrer Platte frei, und es nahm auch ungenutzte Images und den Build-Cache; ein größeres instance.disk im Profil und egon host install --yes geben ihr mehr`,
     claudeChecked: (v) => `claude ${v} hat egons Prüfung eines neuen Claude Code bestanden`,
     claudeCheckFailed: (v, detail) => `claude ${v} hat egons Prüfung eines neuen Claude Code nicht bestanden, deshalb geht kein FR weiter: ${detail}`,
     claudeCheckNext: 'egon versucht es alle 30 Minuten wieder; bis dahin kann eine Person ein anderes claude nehmen, als Besitzer von Homebrew: brew upgrade --cask claude-code',
@@ -689,9 +698,11 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
           ...(news.major ? [`${news.major.tool} ${news.major.version} ist erschienen; egon bleibt bei ${news.major.tool} ${news.major.running}, bis eine Person es auf diesem Mac übernimmt.`] : []),
           ...(news.check ? [`claude ${news.check.version} hat egons Prüfung eines neuen Claude Code nicht bestanden; kein FR geht weiter, bis sie besteht.`] : []),
           ...(news.host ? [`egon host install --yes muss auf diesem Mac noch einmal laufen, nach egon update im Checkout des Projekts (eingerichtet auf Stufe ${news.host.level}, dieses egon braucht ${news.host.need}).`] : []),
+          ...(news.vm && news.vm.failed.length > 0 ? [`Das nächtliche Aufräumen von egons Docker-VM schlug für dieses Projekt fehl: ${news.vm.failed.join(', ')}.`] : []),
+          ...(news.vm?.freePercent !== undefined ? [`egons Docker-VM hat nach dem Aufräumen der Nacht noch ${news.vm.freePercent} % ihrer Platte frei.`] : []),
         ];
         if (parts.length === 0) return undefined;
-        const look = news.failed.length > 0 || news.major || news.check || news.host;
+        const look = news.failed.length > 0 || news.major || news.check || news.host || news.vm;
         return [...parts, ...(look ? [`Details auf ${machine}: egon host list.`] : [])].join(' ');
       },
       started: (fr, title, machine) => `egon arbeitet auf ${machine} an FR ${fr}${title ? `: ${title}` : '.'}`,

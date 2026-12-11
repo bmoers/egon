@@ -6,6 +6,9 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { TOOLS_LABEL } from '../tools.ts';
 
+/** The labels of egon's own LaunchDaemons beside the projects': no project may have these names. */
+export const RESERVED_LABELS: readonly string[] = ['tools', 'vm', 'vm-night'];
+
 /** What the marker of a plist says: `egon host install, level 2`. */
 export function levelMarker(level: number): string {
   return `egon host install, level ${level}`;
@@ -52,7 +55,7 @@ export function macLevels(launchDaemons: string): MacLevels {
   }
   const projects = names
     .map((n) => /^works\.egon\.([a-z0-9][a-z0-9-]*)\.plist$/.exec(n)?.[1])
-    .filter((p): p is string => p !== undefined && p !== 'tools')
+    .filter((p): p is string => p !== undefined && !RESERVED_LABELS.includes(p))
     .sort()
     .map((project) => ({ project, level: plistLevel(join(launchDaemons, `works.egon.${project}.plist`)) }));
   return { projects, tools: plistLevel(join(launchDaemons, `${TOOLS_LABEL}.plist`)) };

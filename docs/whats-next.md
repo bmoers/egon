@@ -203,7 +203,8 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
 - **Autonomous only in the sandbox:** the sandbox ran under launchd on two Macs; no real
   project has run autonomously yet.
 - `test_env` has the stages `local` (FR 0014) and `remote` (FR 0015); an autonomous project's
-  `up` runs without Docker until FR 0016 (ADR-004 §2.2, ADR-010 §2.12).
+  `up` runs in egon's Docker VM when its profile has `instance` (FR 0016, ADR-010 §2.12), checked
+  by the probe and in tests, not yet in an autonomous run with Docker.
   The paths `builds` and `reviews` are `off` only.
 - `merge: auto-unprotected` and `auto-unprotected-codeowners` (ADR-006 §2.1, 2026-12-11): decided,
   drafted as FR 0019, not built; the core refuses them until it is merged.
@@ -439,9 +440,10 @@ clones of its own and the core fetches from them. People's homes must be closed 
     commit, checks it against `deploy_url`, runs `uat` against it with the secrets of `uat`,
     which only the core reads and which it replaces in every output, and writes the result into
     the PR; egon's merge waits for green, a person's never; the app reads Deployments.
-  - FR 0016: Docker for the agent on one VM of egon per Mac without mounts (ADR-010 §2.12),
-    pruned every night; first a proof of concept for a rootless daemon per project, with one
-    daemon for all as the fallback.
+  - FR 0016, built: Docker for the agent on one Lima VM of egon per Mac without mounts, owned by
+    a hidden user and kept running by egon's LaunchDaemon, a rootless daemon per project with
+    `instance` whose socket only its group reaches, the VM sized from the projects' `instance`,
+    pruned every night as its owner (ADR-010 §2.12); the proof of concept and the probe held.
   - Checked live first, each in its FR: the VM (0016). Done on 2026-12-11, as ADR-004 §2.2
     assumed (CLAUDE.md): for 0014 the Bash time limit of a session and Docker under egon's own
     `DOCKER_CONFIG`; for 0015 the commit of a deployment on `pull_request` (the PR's head) and

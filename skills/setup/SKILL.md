@@ -202,8 +202,11 @@ Ask first how egon is to run for this repository on this Mac:
 
        Say that `up` builds what it runs into the image, without a bind mount of the
        worktree; that the local seed is small and comes from the worktree (ADR-004 §2.8);
-       that no registry login is used locally; and that an autonomous project runs `up`
-       without Docker until FR 0016.
+       that no registry login is used locally. When `up` uses Docker, set `instance` with
+       what one instance needs (`cpus`, `memory`, `disk`; ask, and propose the defaults 1,
+       `1GiB`, `10GiB` for a web app, more with a database): autonomous, `egon host install`
+       gives the project a Docker daemon of its own in egon's VM only then, and sizes the VM
+       from it (ADR-010 §2.12). Without Docker, leave it out.
      - Settings egon does not build yet (`paths.builds`, `paths.reviews`): say so, and keep
        the default.
 

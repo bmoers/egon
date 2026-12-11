@@ -13,6 +13,10 @@ test_env: none                 # none, or a list of local and remote, in this or
 deploy_environment: test       # remote: the GitHub environment the CI/CD deploys to
 deploy_url: []                 # remote, required: origins of a test system, https://pr-*.x.com
 uat_secrets: []                # remote: names of secrets only the remote uat gets
+instance:                      # local, up in Docker: what one instance needs; none: no Docker
+  cpus:                        # e.g. 1 (the default once one value is set)
+  memory:                      # e.g. 1GiB, at least 256MiB
+  disk:                        # e.g. 10GiB, at least 1GiB
 commands:                      # run through `egon exec`, never from an FR (ADR-004)
   setup: ""                    # tools and dependencies in the worktree
   verify: ""                   # all deterministic gates; required before the first FR

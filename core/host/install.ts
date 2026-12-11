@@ -11,12 +11,13 @@ import type { Ctx } from '../context.ts';
 import { Failure, step } from '../errors.ts';
 import { originRepoName } from '../github/client.ts';
 import { loadLocal, LOCAL_PATH, type LocalSettings } from '../local.ts';
-import { parseProfile, PROFILE_PATH } from '../profile.ts';
+import { parseProfile, PROFILE_PATH, type Instance } from '../profile.ts';
 import { readAtRef, type Repo } from '../repo.ts';
 import { claudeConfigDir, compareTags, installedVersion, readPin, runningRelease, type Pin } from '../steps/update.ts';
 import { yourTurn } from '../text.ts';
-import { levelMarker, releaseHostLevel } from './level.ts';
+import { levelMarker, releaseHostLevel, RESERVED_LABELS } from './level.ts';
 import { toolsInstallItems } from './tools.ts';
+import { vmAbsentItems, vmInstallItems, vmOwnerState } from './vm.ts';
 import type { RunResult } from '../wrap/proc.ts';
 import {
   accounts,
@@ -160,12 +161,15 @@ function secretHow(name: SecretName, mine: LocalSettings, account: { user: strin
   return `security find-generic-password -s egon-telegram-token -a "${account.repo}" -w | ${put}`;
 }
 
-/** The base branch as this checkout knows it: origin's HEAD, then the profile there. */
-async function baseOf(ctx: Ctx, repo: Repo): Promise<string> {
+/** The base branch as this checkout knows it (origin's HEAD, then the profile there), and the profile's instance. */
+async function baseOf(ctx: Ctx, repo: Repo): Promise<{ base: string; instance?: Instance }> {
   const head = (await ctx.git.run(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], { cwd: repo.main })).stdout.trim().replace(/^origin\//, '') || 'main';
   const bytes = await readAtRef(ctx, repo, `origin/${head}`, PROFILE_PATH);
-  if (!bytes) return head;
-  return parseProfile(bytes.toString('utf8'), `origin/${head}:${PROFILE_PATH}`).base;
+  if (!bytes) return { base: head };
+  const profile = parseProfile(bytes.toString('utf8'), `origin/${head}:${PROFILE_PATH}`);
+  // The core reads the profile from origin/<base>: the instance too, where base is another branch.
+  const there = profile.base === head ? profile : await readAtRef(ctx, repo, `origin/${profile.base}`, PROFILE_PATH).then((b) => (b ? parseProfile(b.toString('utf8'), `origin/${profile.base}:${PROFILE_PATH}`) : undefined));
+  return { base: profile.base, ...(there?.instance ? { instance: there.instance } : {}) };
 }
 
 function folder(path: string, owner: string, mode: number, sys: HostSystem): InstallItem {
@@ -201,6 +205,8 @@ export interface Prerequisites {
   readonly base: string;
   readonly mine: LocalSettings;
   readonly pin?: Pin;
+  /** The profile's `instance` on origin/<base>: up runs in Docker, in egon's VM (§2.12). */
+  readonly instance?: Instance;
 }
 
 /**
@@ -213,6 +219,14 @@ const TOOLS = [
   ['node', ['node'], false],
   ['claude', ['--cask', 'claude-code'], false],
   ['git', ['git'], true],
+] as const;
+
+/** With `instance`: egon's VM and the CLI the agent drives it with, Homebrew's (§2.12). */
+const DOCKER_TOOLS = [
+  ['limactl', ['lima'], true],
+  ['docker', ['docker'], true],
+  ['docker-compose', ['docker-compose'], true],
+  ['docker-buildx', ['docker-buildx'], true],
 ] as const;
 
 /**
@@ -240,11 +254,12 @@ export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Prom
   // The tools from outside every home (§2.7): Homebrew refuses root, as-brew-user is its way
   // from an administrative script; it runs as the owner of the prefix, with a clean environment.
   const brew = onPath(sys, 'brew');
-  for (const [tool, formula, homebrewOnly] of TOOLS) {
+  const { base, instance } = await baseOf(ctx, repo);
+  for (const [tool, formula, homebrewOnly] of [...TOOLS, ...(instance ? DOCKER_TOOLS : [])]) {
     const present = () => (homebrewOnly ? brew !== undefined && existsSync(join(dirname(brew), tool)) : onPath(sys, tool) !== undefined);
     if (present()) continue;
     const fix = `brew install ${formula.join(' ')}`;
-    const why = homebrewOnly ? `only Apple's ${tool} is on ${sys.path}, and it refuses the agent's clone of the core's repository (dubious ownership); Homebrew's does not` : `not on ${sys.path}`;
+    const why = tool === 'git' ? `only Apple's ${tool} is on ${sys.path}, and it refuses the agent's clone of the core's repository (dubious ownership); Homebrew's does not` : homebrewOnly ? `not Homebrew's, which the profile's instance needs (ADR-010 §2.12)` : `not on ${sys.path}`;
     if (!brew) {
       // The daemon's PATH is Apple silicon's Homebrew; one in /usr/local (Intel) is not looked at.
       need(tool, `${why}, and neither is Homebrew there (egon takes it from /opt/homebrew, Apple silicon's)`, `install Homebrew (https://brew.sh), then ${fix}`);
@@ -304,7 +319,6 @@ export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Prom
   if (!mine.app) need('app_id and app_key', 'autonomous operation acts as the GitHub App (ADR-006)', 'set it up attended first; /egon:setup guides through it');
   if (!mine.telegram?.userId && !mine.telegram?.chatId) need('channels.telegram', 'autonomous operation needs Telegram (ADR-010 §2.6)', 'egon telegram link, then user_id in .claude/egon.local.md');
   if (!mine.claudeToken) need('claude_token', 'no long-lived token in .claude/egon.local.md', 'claude setup-token, then egon secret claude-token, in your own terminal; it notes the token in .claude/egon.local.md');
-  const base = await baseOf(ctx, repo);
   const settings = await readAtRef(ctx, repo, `origin/${base}`, SETTINGS);
   const pin: Pin | undefined = settings ? readPin(settings.toString('utf8')) : undefined;
   if (!pin) need(SETTINGS, `origin/${base} pins no release of egon`, 'pin one first (README, Installation)');
@@ -316,7 +330,7 @@ export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Prom
   if (pin && running !== undefined && pin.ref !== `v${running}`) {
     need(`egon v${running}`, `origin/${base} pins ${pin.ref}, and install sets up the Mac as the egon it runs`, 'egon update installs the pinned release here, then install again');
   }
-  return { missing, fixes, repoName, base, mine, ...(pin ? { pin } : {}) };
+  return { missing, fixes, repoName, base, mine, ...(pin ? { pin } : {}), ...(instance ? { instance } : {}) };
 }
 
 /** The files sudo reads from its folder: includedir skips names with a dot or ending in ~. */
@@ -380,6 +394,7 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
   const known = markedProject(marked, repoName);
   const wanted = options.name ?? known ?? projectName(repoName);
   if (known && options.name && options.name !== known) refuse(`--name ${options.name}`, `${repoName} is project ${known} on this Mac already`);
+  if (RESERVED_LABELS.includes(wanted)) refuse(`project ${wanted}`, `${wanted} names a LaunchDaemon of egon's own: pick another with --name`);
   if (!PROJECT.test(wanted)) {
     refuse(`project ${wanted}`, 'a project name is lower case letters, digits and -, at most 20 characters: pick one with --name');
     return { checkout: repo.main, items, secrets: [] };
@@ -561,6 +576,25 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
 
   // The nightly job of the Mac's tools (§2.10), one for all projects: the same items each time.
   items.push(...(await toolsInstallItems(ctx, sys, (path, owner, mode) => folder(path, owner, mode, sys))));
+
+  // egon's Docker VM (§2.12), for a project whose up runs in Docker; one that no longer does
+  // leaves it, as absent would take it out.
+  if (pre.instance) {
+    const owner = await vmOwnerState(sys);
+    const plannedGid = used.groups.has(p.group) ? await gidOf() : ids?.[0];
+    // The owner's ID: free, and none install is about to give the project.
+    const taken = new Set<number>([...used.ids, ...(ids ?? [])]);
+    const ownerId = owner.gid ?? (owner.user === 'missing' || owner.group === 'missing' ? Array.from({ length: 50 }, (_, n) => 450 + n).find((n) => !taken.has(n)) : undefined);
+    items.push(
+      ...(await vmInstallItems(ctx, sys, p, pre.instance, {
+        gid: gidOf,
+        ...(plannedGid === undefined ? {} : { plannedGid }),
+        ...(ownerId === undefined ? {} : { ownerId }),
+        owner,
+        folder: (path, o, mode) => folder(path, o, mode, sys),
+      })),
+    );
+  } else items.push(...(await vmAbsentItems(ctx, sys, p)));
 
   const user = ctx.config.env['SUDO_USER'] ?? ctx.config.env['USER'] ?? '';
   const secrets = SECRET_NAMES.map((n) => {

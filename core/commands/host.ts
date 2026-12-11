@@ -18,6 +18,7 @@ import { applyInstall, coreDoctor, inCheckout, installAgain, installPlan, marked
 import { defaultSystem, loaded, markedAccounts, project, sh, stopped, EGON_HOST, writeSecretAs, type HostSystem, type Project } from '../host/system.ts';
 import { behindOn, macBehindLine, macLevels, releaseHostLevel } from '../host/level.ts';
 import { toolsListLine } from '../host/tools.ts';
+import { vmListLine } from '../host/vm.ts';
 import { MESSAGES } from '../i18n.ts';
 import { locateRepo } from '../repo.ts';
 import { WRITING_COMMANDS } from '../sessions.ts';
@@ -209,6 +210,8 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
             ctx.out.print(parts.join('; '));
           }
           ctx.out.print(await toolsListLine(ctx, sys));
+          const vm = await vmListLine(ctx, sys);
+          if (vm) ctx.out.print(vm);
           return EXIT.ok;
         }
 

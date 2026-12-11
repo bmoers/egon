@@ -55,6 +55,7 @@ const KEY_TREE: KeyTree = {
   deploy_environment: null,
   deploy_url: null,
   uat_secrets: null,
+  instance: leaves(['cpus', 'memory', 'disk']),
   commands: leaves(COMMAND_NAMES),
   lockfiles: null,
   weakening_patterns: null,
@@ -140,6 +141,8 @@ export interface Profile {
   readonly deployUrl: readonly string[];
   /** With remote: names of the secrets only the remote `uat` gets (ADR-004 §2.2). */
   readonly uatSecrets: readonly string[];
+  /** With local: `up` runs in Docker, and what one instance needs there; absent for a plain process. */
+  readonly instance?: Instance;
   readonly commands: Readonly<Record<CommandName, string>>;
   readonly lockfiles: readonly string[];
   readonly weakeningPatterns: readonly string[];
@@ -210,6 +213,45 @@ const DEFAULT_LIMITS: Limits = {
   postMergeMinutes: 30,
   answerHours: 24,
 };
+
+/** What one instance of the project needs in Docker (ADR-003 §2.2, ADR-010 §2.12), in MiB. */
+export interface Instance {
+  readonly cpus: number;
+  readonly memoryMiB: number;
+  readonly diskMiB: number;
+}
+
+export const DEFAULT_INSTANCE: Instance = { cpus: 1, memoryMiB: 1024, diskMiB: 10 * 1024 };
+const MIN_INSTANCE: Instance = { cpus: 1, memoryMiB: 256, diskMiB: 1024 };
+const SIZE = /^([1-9][0-9]{0,6})(MiB|GiB)$/;
+
+/** A size as the profile and Lima write it: `1GiB` where it is whole, else `1536MiB`. */
+export function formatSize(mib: number): string {
+  return mib % 1024 === 0 ? `${mib / 1024}GiB` : `${mib}MiB`;
+}
+
+function parseInstance(f: Fields, value: YamlValue | undefined): Instance | undefined {
+  if (value === undefined || value === '') return undefined;
+  const raw = f.map(value, 'instance', keysUnder('instance'));
+  // Without any value, as the template names it, it is no instance: up needs no Docker.
+  if (Object.values(raw).every((v) => v === '' || v === undefined)) return undefined;
+  const size = (key: 'memory' | 'disk', fallback: number, min: number): number => {
+    const v = raw[key];
+    if (v === undefined || v === '') return fallback;
+    const m = typeof v === 'string' ? SIZE.exec(v) : null;
+    const mib = m ? Number(m[1]) * (m[2] === 'GiB' ? 1024 : 1) : 0;
+    if (mib >= min) return mib;
+    f.problem(`instance.${key}`, `must be a size of at least ${formatSize(min)}, in MiB or GiB, such as ${formatSize(fallback)}`);
+    return fallback;
+  };
+  const cpus = f.positiveInt(raw['cpus'], 'instance.cpus', DEFAULT_INSTANCE.cpus);
+  if (cpus > 64) f.problem('instance.cpus', 'must be at most 64');
+  return {
+    cpus: Math.max(cpus, MIN_INSTANCE.cpus),
+    memoryMiB: size('memory', DEFAULT_INSTANCE.memoryMiB, MIN_INSTANCE.memoryMiB),
+    diskMiB: size('disk', DEFAULT_INSTANCE.diskMiB, MIN_INSTANCE.diskMiB),
+  };
+}
 
 /** The name of a secret of `uat`: an environment variable (ADR-004 §2.2). */
 export const UAT_SECRET_NAME = /^[A-Z_][A-Z0-9_]*$/;
@@ -389,6 +431,10 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
     if (uatSecrets.length > 0) f.problem('uat_secrets', 'needs remote in test_env: only the remote uat gets them (ADR-004 §2.2)');
   }
 
+  // `up` in Docker (ADR-010 §2.12): only a project with local has an instance.
+  const instance = parseInstance(f, top['instance']);
+  if (instance && !local) f.problem('instance', 'needs local in test_env (ADR-004 §2.2)');
+
   const lockfiles = f.stringList(top['lockfiles'], 'lockfiles');
   for (const entry of lockfiles) {
     const problem = touchesEntryProblem(entry) ?? (entry.endsWith('/') ? 'must be a file' : undefined);
@@ -479,6 +525,7 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
     deployEnvironment,
     deployUrl,
     uatSecrets,
+    ...(instance ? { instance } : {}),
     commands,
     lockfiles,
     weakeningPatterns,
