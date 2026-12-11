@@ -78,3 +78,19 @@ test('T2 (FR 0010): the profile template names every key the parser accepts, at 
   // The check bites: a key that is only a word in a comment does not count.
   assert.equal(named.has('sessions.build.temperature'), false);
 });
+
+// FR 0015 R8.1
+test('the skeleton of the deploy job is valid YAML: an environment with its URL, concurrency, no deployment: false', () => {
+  const text = readFileSync(join(loadConfig({}).pluginRoot, 'templates', 'deploy-test.yml'), 'utf8');
+  const doc = parseYaml(text, 'templates/deploy-test.yml') as Record<string, unknown>;
+  assert.equal(doc['on'], 'pull_request');
+  assert.deepEqual(doc['permissions'], { contents: 'read' });
+  const job = (doc['jobs'] as Record<string, Record<string, unknown>>)['deploy'] ?? {};
+  const environment = job['environment'] as Record<string, unknown>;
+  assert.equal(environment['name'], 'test');
+  assert.equal(environment['url'], '${{ steps.deploy.outputs.url }}');
+  assert.equal(environment['deployment'], undefined);
+  assert.ok(doc['concurrency'], 'concurrency per pull request');
+  assert.match(text, /reaches the test system only, never production/);
+  assert.match(text, /refs\/pull\/\*\/merge/);
+});

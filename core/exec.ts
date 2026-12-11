@@ -47,6 +47,11 @@ export interface ExecControl {
   readonly killGraceMs?: number;
   /** false: the cycle ends the agent's processes once, after `down`, not after each command. */
   readonly sweep?: boolean;
+  /**
+   * Applied to the output before anything keeps it, the log included: the remote `uat` gets the
+   * secrets of uat, and their values never leave it (redact.ts, ADR-004 §2.2).
+   */
+  readonly redact?: (text: string) => string;
 }
 
 export async function execProfileCommand(
@@ -95,9 +100,10 @@ export async function execProfileCommand(
   mkdirSync(dir, { recursive: true });
   const log = join(dir, `${name}-${stamp}.log`);
   const ended = describeEnd(result);
+  const output = (control.redact ?? ((text: string) => text))(result.stdout + result.stderr);
   writeFileSync(
     log,
-    `$ ${command}\n# fr ${frc.id}, commit ${sha}${clean ? '' : ' (uncommitted changes)'}, ${started.toISOString()}\n\n${result.stdout}${result.stderr}\n# ${ended}\n`,
+    `$ ${command}\n# fr ${frc.id}, commit ${sha}${clean ? '' : ' (uncommitted changes)'}, ${started.toISOString()}\n\n${output}\n# ${ended}\n`,
     { mode: inSession ? 0o600 : stateModes(frc.repo).file },
   );
   const ok = result.code === 0 && !result.timedOut;
@@ -120,7 +126,7 @@ export async function execProfileCommand(
     exitCode: result.code,
     timedOut: result.timedOut,
     ok,
-    output: result.stdout + result.stderr,
+    output,
     log,
     sha,
     clean,

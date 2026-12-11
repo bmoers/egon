@@ -47,6 +47,7 @@ import { finish } from './steps/finish.ts';
 import { merge } from './steps/merge.ts';
 import { postMerge } from './steps/post-merge.ts';
 import { publish } from './steps/publish.ts';
+import { remoteUat } from './steps/remote-uat.ts';
 import { reserve } from './steps/reserve.ts';
 import { loadFrSet } from './store.ts';
 import { resetWork, workMergeOpen } from './work.ts';
@@ -76,6 +77,8 @@ export interface RunDeps {
   readonly newId: () => string;
   readonly connect: (profile: Profile) => Promise<GitHub>;
   readonly readToken: () => Promise<string>;
+  /** Where the secrets of uat are, attended (ADR-004 §2.2); the login Keychain unless a test gives one. */
+  readonly keychain?: Keychain;
   /**
    * The version of egon when it runs as an installed release (FR 0013): the run refuses when the
    * base pins another one. Undefined from a working tree, where a person develops egon.
@@ -877,6 +880,17 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   }
   if (ci.verdict === 'no_result' || ci.verdict === 'timeout') {
     return fail(run, id, `CI on ${sha.slice(0, 7)} ended without a result (${ci.verdict}); a person starts it again`);
+  }
+
+  // 11b. The stage remote: uat against the test system the CI/CD deployed exactly this commit to
+  // (ADR-004 §2.2). Red is a fix round; what the FR cannot fix is Failed.
+  if (hasStage(frc.profile, 'remote') && state.uatRemote?.sha !== sha) {
+    const r = await remoteUat(ctx, frc, gh, { sha, prNumber: state.pr.number, sleep: run.deps.sleep, pollSeconds: run.deps.pollSeconds, ...(run.deps.keychain ? { keychain: run.deps.keychain } : {}) });
+    if (r.kind === 'failed') return fail(run, id, r.message);
+    if (r.kind === 'deploy-red') return fixRound(run, frc, state, { findings: [], scope: [], quoted: [r.quoted] });
+    updateFrState(repo, id, (s) => ({ ...s, uatRemote: { sha, ok: r.ok, url: r.url, deployment: r.deployment.id, at: ctx.now().toISOString() } }));
+    if (!r.ok && r.quoted) return fixRound(run, frc, state, { findings: [], scope: [], quoted: [r.quoted] });
+    return 'again';
   }
 
   // 12. Gate and merge.

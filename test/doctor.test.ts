@@ -5,7 +5,7 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig } from '../core/config.ts';
 import { main } from '../core/cli.ts';
-import { codeownersGaps, doctor, formatChecks, repairRunState, sessionChecks, testEnvChecks, type Check } from '../core/doctor.ts';
+import { codeownersGaps, doctor, formatChecks, repairRunState, sessionChecks, testEnvChecks, uatSecretChecks, type Check } from '../core/doctor.ts';
 import { EXIT } from '../core/errors.ts';
 import { buildFrSet } from '../core/store.ts';
 import { parseProfile } from '../core/profile.ts';
@@ -88,6 +88,27 @@ test('keychain: locked where nothing may ask (over SSH) is an error with its fix
   assert.deepEqual(asked.calls, [], 'the keychain is not asked');
 });
 
+// FR 0015 R2.2
+test('test env: a secret of uat that is not stored is an error that names it and the command', async (t) => {
+  const stored = new Map([['egon-uat-secret o/r/TEST_USER', Buffer.from('tester@example.test').toString('base64')]]);
+  const { runner } = fakeRunner(async (call) => {
+    const value = stored.get(`${call.args[call.args.indexOf('-s') + 1]} ${call.args[call.args.indexOf('-a') + 1]}`);
+    return value === undefined ? result('', 44) : result(`${value}\n`);
+  });
+  const store = { kind: 'keychain' as const, repo: { owner: 'o', name: 'r' }, keychain: new Keychain({}, runner) };
+  const checks = await uatSecretChecks(store, ['TEST_USER', 'TEST_PASSWORD']);
+  assert.deepEqual(checks.map((c) => c.level), ['error']);
+  assert.equal(checks[0]?.detail, 'the secret TEST_PASSWORD of uat is not stored (the Keychain (egon-uat-secret))');
+  assert.match(checks[0]?.fix ?? '', /egon secret uat TEST_PASSWORD/);
+  const dir = tempDir(t);
+  const files = await uatSecretChecks({ kind: 'files', dir }, ['TEST_PASSWORD']);
+  assert.match(files[0]?.fix ?? '', /egon host secret uat TEST_PASSWORD/);
+  stored.set('egon-uat-secret o/r/TEST_PASSWORD', Buffer.from('a long password').toString('base64'));
+  const ok = await uatSecretChecks(store, ['TEST_USER', 'TEST_PASSWORD']);
+  assert.deepEqual(ok.map((c) => c.level), ['ok']);
+  assert.doesNotMatch(ok[0]?.detail ?? '', /a long password|tester@/);
+});
+
 // FR 0014 R8.1
 test('test env: the stages and their commands; attended with local, the Docker endpoint the commands get', async (t) => {
   const ctx = testCtx();
@@ -101,6 +122,10 @@ test('test env: the stages and their commands; attended with local, the Docker e
   assert.equal(autonomous[1]?.level, 'warn');
   assert.match(autonomous[1]?.detail ?? '', /no Docker of its own yet \(FR 0016\)/);
   assert.deepEqual(await testEnvChecks(ctx, parseProfile(profileText('')), false), [{ area: 'test env', level: 'ok', detail: 'none: no instance and no uat (test_env)' }]);
+  const remote = await testEnvChecks(ctx, parseProfile(profileText('test_env: [remote]\ndeploy_url: ["https://pr-*.test.example.com"]\nuat_secrets: [TEST_PASSWORD]\ncommands:\n  uat: npm run uat')), false);
+  assert.equal(remote[0]?.detail, 'stage remote: uat `npm run uat`');
+  assert.equal(remote[1]?.detail, "remote: the deployment of a PR's head in the environment test, within 30 min, at a URL of https://pr-*.test.example.com; uat gets TEST_PASSWORD");
+  assert.equal(remote.length, 2, 'no Docker line without local');
 });
 
 test('sessions: which role and which FR in ready/ runs with what, and why; a refused choice is a warning', () => {

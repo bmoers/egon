@@ -189,6 +189,20 @@ test('gate: code owner pending, conflict, draft, wrong head, bad title, no revie
   assert.equal((await gate()).verdict, 'ok');
 });
 
+// FR 0015 R6.1
+test('gate: with the stage remote, a code PR waits for a green uat of its head', async (t) => {
+  const remote = parseProfile(profileText('test_env: [remote]\ndeploy_url: ["https://test.example.com"]\ncommands:\n  setup: "true"\n  verify: test -f src/a.ts\n  uat: "true"'));
+  const w = await published(t);
+  const gate = (state = w.input.state) => mergeGate(w.ctx, w.r, w.gh, { ...w.input, profile: remote, state, requiredChecks: [] });
+  const missing = await gate();
+  assert.equal(missing.verdict, 'refused');
+  assert.match(missing.reasons.map((r) => r.message).join('\n'), /no green uat on the test system for [0-9a-f]{7} \(test_env remote\)/);
+  const red = await gate({ ...w.input.state!, uatRemote: { sha: w.head, ok: false, url: 'https://test.example.com', deployment: 1, at: 'x' } });
+  assert.match(red.reasons.map((r) => r.message).join('\n'), /: it failed against https:\/\/test\.example\.com/);
+  const green = await gate({ ...w.input.state!, uatRemote: { sha: w.head, ok: true, url: 'https://test.example.com', deployment: 1, at: 'x' } });
+  assert.equal(green.verdict, 'ok', green.reasons.map((r) => r.message).join('; '));
+});
+
 test('gate: a base that moved on is "behind"; a path outside touches is refused', async (t) => {
   const w = await published(t);
   const gate = () => mergeGate(w.ctx, w.r, w.gh, { ...w.input, requiredChecks: [] });

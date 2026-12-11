@@ -347,3 +347,48 @@ says that the accounts are stored twice, in GitHub's secrets and with `egon secr
   host of a shared suffix; base64 inside a longer text, for a Basic auth header.
 - `touches` names `CLAUDE.md`, which `core/fr.ts` reports as agent configuration: kept on purpose
   (Boris, 2026-12-11), since a person builds this FR and records the live check there.
+
+## Implementation notes
+
+Built by hand on request (Boris, 2026-12-11), not by a run of egon; checked with `npm test`, the
+type check, `claude plugin validate .` and `/code-review` (medium). The live check of the
+deployment's commit and of `inactive` ran first (CLAUDE.md, 2026-12-11).
+
+- **The profile** (`core/profile.ts`, `core/deploy-url.ts`): `remote` alone or after `local`,
+  `deploy_environment`, `deploy_url` (an origin; `*` within one label, three fixed labels after a
+  label of `*` alone, two after one with a fixed part; no `:443`), `uat_secrets`,
+  `limits.deploy_minutes`.
+- **The secrets of uat** (`core/uat-secrets.ts`): attended in the Keychain, service
+  `egon-uat-secret`, account `<owner>/<repo>/<NAME>`, the value as base64 since the Keychain
+  wrapper stores plain values only; autonomous `secrets/uat/<NAME>`, read with `readSecretFile`.
+  A value has at least eight characters, no line break and no blank at either end, so both ways
+  give `uat` the same value. `egon host secret uat` gives an existing `secrets/uat/` the core
+  user's owner and 0700 too.
+- **Replaced by name** (`core/redact.ts`): plain, URL-encoded (also with `+`), base64 and its URL
+  form, and the stable middle of the base64 for each of the three offsets. `execProfileCommand`
+  takes a `redact` that is applied before the log is written and the output returned.
+- **The step** (`core/steps/remote-uat.ts`, `core/github/deployments.ts`), step 11b of the run,
+  after green CI: the newest deployment of the head; `success` with a URL goes on, `failure` or
+  `error` is a fix round with the status as a quote, anything else waits within
+  `limits.deploy_minutes`. Then `deploy_url`, the wait for an answer below 500 within
+  `limits.command_minutes`, `uat` with the secrets, the check for a deployment that came
+  between, the comment (the last 200 lines, at most 50,000 characters), and `uatRemote` in the
+  run state. A new deployment of the same commit at the same URL takes nothing.
+- **The gate** wants a green `uatRemote` of the head for a code PR with `remote`.
+- **The app:** `deployments: read` is in `APP_PERMISSIONS`, so the setup's form asks for it;
+  `egon doctor` names it missing only with `remote`.
+- **`/code-review` (medium)** found six problems, each fixed with a test: a comment over
+  GitHub's limit, blanks lost from a file's value, a locked Keychain as an unexpected error, a
+  re-run of the same commit counted as taking the instance, an existing `secrets/uat/` with
+  other rights, and `:443` in `deploy_url`. It also assumed that another pull request's
+  deployment sets ours `inactive`; the live check found it does not (another URL).
+- **Accepted, not changed:** attended, the secrets of uat are in the env of `uat`, a process of
+  the person's own user, which other processes of that user can read (`ps eww`): the known gap of
+  attended operation (ADR-002 §2.5).
+- **R6.2 and R6.3** need no code: a blocking PR goes through `driveBlock`, and a merge by hand
+  through the existing path; neither reads `uatRemote`.
+- **The owner checklist's sandbox run** uses Netlify with a token of the owner's existing
+  account, which reaches more than the test system: against ADR-004 §2.2 for this probe only,
+  by Boris's decision (2026-12-11), since a team of its own costs extra.
+
+Outside `touches`: none.

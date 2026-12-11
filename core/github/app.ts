@@ -19,8 +19,14 @@ export const APP_PERMISSIONS: Readonly<Record<string, 'read' | 'write'>> = {
   workflows: 'write',
   checks: 'read',
   statuses: 'read',
+  // The state and URL of the test system the CI/CD deployed a commit to (ADR-004 §2.2, ADR-006
+  // §2.3). Asked of the installation only in a project with the stage remote (missingPermissions).
+  deployments: 'read',
   metadata: 'read',
 };
+
+/** What only a project with the stage remote needs; a project without it must not fail on it. */
+const REMOTE_ONLY = ['deployments'];
 
 const b64url = (data: Buffer | string) => Buffer.from(data).toString('base64url');
 
@@ -149,8 +155,9 @@ export function appFormUrl(repo: RepoName, ownerType: 'User' | 'Organization', n
 }
 
 /** Permissions the token lacks, against APP_PERMISSIONS ("write" covers "read"). */
-export function missingPermissions(granted: Readonly<Record<string, string>>): string[] {
+export function missingPermissions(granted: Readonly<Record<string, string>>, remote = false): string[] {
   return Object.entries(APP_PERMISSIONS)
+    .filter(([name]) => remote || !REMOTE_ONLY.includes(name))
     .filter(([name, level]) => !(granted[name] === level || (level === 'read' && granted[name] === 'write')))
     .map(([name, level]) => `${name}: ${level}`);
 }
