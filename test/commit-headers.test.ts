@@ -26,7 +26,8 @@ test('what would mislead the release or break a rule of egon is named', () => {
   assert.match(problem('feat(Core): areas'), /not type\(scope\): subject/);
   assert.match(problem('feat: Areas for monorepos'), /the subject starts with a capital letter/);
   assert.match(problem('fix: the duration leaves out pauses.'), /the subject ends with a period/);
-  assert.match(problem(`fix(core): ${'x'.repeat(90)}`), /is 101 characters, at most 100/);
+  // A long header is no problem (2026-12-12): its length decides nothing for a release.
+  assert.equal(problem(`fix(core): ${'x'.repeat(120)}`), '');
   assert.match(problem('fix: skip it [skip ci]'), /a CI skip marker/);
   assert.match(problem('docs: notes [CI SKIP]'), /a CI skip marker/);
 });

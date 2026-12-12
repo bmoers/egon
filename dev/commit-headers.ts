@@ -2,13 +2,13 @@
 // title, which a squash merge makes the commit on main. The type decides the release
 // (.releaserc.json), so a wrong one makes a wrong release (Boris, 2026-12-02). The rules of the
 // core's own commit check (core/checks/commits.ts), plus how egon writes them: a lower-case
-// scope and subject, no period, at most 100 characters (CLAUDE.md, Commits).
+// scope and subject, no period (CLAUDE.md, Commits). No length limit (Boris, 2026-12-12): it
+// decided nothing for a release, a squash merge adds ` (#<n>)` anyway, and a pushed commit too
+// long for it could only be cut by a force push.
 //   node dev/commit-headers.ts <base sha> <head sha>       the title comes in PR_TITLE
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { hasSkipMarker, isConventionalHeader } from '../core/checks/commits.ts';
-
-const MAX = 100;
 
 /** What is wrong with one header; empty when nothing is. */
 export function headerProblems(header: string): string[] {
@@ -22,7 +22,6 @@ export function headerProblems(header: string): string[] {
   const colon = header.indexOf(': ');
   if (colon !== -1 && /^[A-Z]/.test(header.slice(colon + 2))) problems.push('the subject starts with a capital letter');
   if (header.endsWith('.')) problems.push('the subject ends with a period');
-  if (header.length > MAX) problems.push(`is ${header.length} characters, at most ${MAX}`);
   if (hasSkipMarker(header)) problems.push('a CI skip marker');
   return problems;
 }
