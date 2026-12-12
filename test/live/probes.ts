@@ -40,6 +40,12 @@
 //    and one with `1`, `T1` (the earlier form) give structured_output the core accepts; IDs
 //    outside the patterns never reach the core: Claude Code refuses them, and the session ends
 //    without structured_output or with another valid status (a question, valid IDs).
+// 9. A forked skill in a session with --json-schema: `/code-review` on a range with a plain bug
+//    gives its report back as text, and it reaches the session's status. Its subagent has the
+//    session's StructuredOutput (Claude Code 2.1.340 on); the hook of sessionSettings refuses it
+//    there. The control, settings without the hook, shows the report lost (`lost`); if it comes
+//    back there too, Claude Code changed and CLAUDE.md needs the new state. Always Sonnet: under
+//    Haiku the forked run gave its report as text without the hook too (2026-12-12).
 //
 // The results go into CLAUDE.md by hand, with the date and the CLI version.
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -596,6 +602,40 @@ if (sources.length > 0) {
       const observed = s === undefined ? 'refused, no structured_output' : passed ? 'passed through' : `refused, status ${String(status)} instead`;
       rows.push({ probe: '8 schema', command: c.command, expect: 'refused', observed, ok: !passed });
     }
+  }
+}
+
+// --- 9: a forked skill's report under --json-schema ----------------------------------------
+{
+  writeFileSync(join(work, 'probe-last.js'), '/** The last element of xs, or undefined for an empty list. */\nexport function last(xs) {\n  return xs[xs.length];\n}\n');
+  await git.out(['add', 'probe-last.js'], { cwd: work });
+  await git.out(['commit', '--quiet', '-m', 'feat: last'], { cwd: work });
+  const range = `${await git.out(['rev-parse', 'HEAD~1'], { cwd: work })}..${await git.out(['rev-parse', 'HEAD'], { cwd: work })}`;
+  const REPORT = {
+    type: 'object',
+    properties: { status: { enum: ['done'] }, report: { type: 'string' }, findings: { type: 'integer' } },
+    required: ['status', 'report', 'findings'],
+    additionalProperties: false,
+  };
+  const prompt = [
+    `Run \`/code-review low ${range}\` through the Skill tool, exactly so, once. Change no file.`,
+    'Then end with the final status: `report` is the text /code-review gave back to you, word for word',
+    '(empty when it gave back none), and `findings` the number of findings in it.',
+  ].join('\n');
+  const noHookFile = join(tmp, 'settings-no-hook.json');
+  writeFileSync(noHookFile, `${JSON.stringify({ permissions: sessionSettings(sessionsDir).permissions }, null, 2)}\n`);
+  for (const c of [
+    { command: '/code-review forked, with the hook', file: settingsFile, expect: 'text' },
+    { command: '/code-review forked, without the hook (control)', file: noHookFile, expect: 'lost' },
+  ]) {
+    const run = await session(prompt, { kind: 'start', sessionId: randomUUID() }, flags({ settingsFile: c.file, schema: REPORT, model: 'sonnet' }));
+    log.push(sessionLine(`probe 9 ${c.command}`, run));
+    const forked = run.tools.filter((t) => t.subagent && t.tool === 'StructuredOutput');
+    const lost = forked.some((t) => !t.error);
+    const { report, findings } = (run.result?.structured ?? {}) as { report?: unknown; findings?: unknown };
+    const named = typeof report === 'string' && report.includes('length') && typeof findings === 'number' && findings >= 1;
+    const observed = lost ? 'lost' : named ? 'text' : `no report (${forked.length} refused call(s))`;
+    rows.push({ probe: '9 forked', command: c.command, expect: c.expect, observed, ok: observed === c.expect });
   }
 }
 

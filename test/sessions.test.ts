@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { commands } from '../core/cli.ts';
 import {
@@ -8,6 +9,8 @@ import {
   parseStream,
   sessionConfigDir,
   sessionSettings,
+  SUBAGENT_OUTPUT_HOOK,
+  SUBAGENT_OUTPUT_REFUSAL,
   unexpectedLoad,
   WRITING_COMMANDS,
   type SessionInit,
@@ -52,6 +55,28 @@ test('settings: deny rules for GitHub, the core\'s writing commands, and the con
   assert.deepEqual(deny.slice(-2), ['Read(//repo/.egon/claude/**)', 'Edit(//repo/.egon/claude/**)']);
   // Exactly the commands that write.
   assert.deepEqual([...WRITING_COMMANDS].sort(), commands.filter((c) => c.writes).map((c) => c.name).sort());
+});
+
+test('settings: a hook refuses StructuredOutput in a subagent, through the shell as Claude Code runs it', () => {
+  // A forked /code-review ended with StructuredOutput and its findings were lost (Claude Code
+  // 2.1.340 on; CLAUDE.md, 2026-12-12). The hook refuses only a call that carries agent_id.
+  const { hooks } = sessionSettings('/repo/.egon/claude', '/plugins/egon');
+  assert.deepEqual(hooks.PreToolUse.map((h) => h.matcher), ['StructuredOutput']);
+  const command = hooks.PreToolUse[0]?.hooks[0]?.command ?? '';
+  // The core's own node, not a lookup on the PATH that a version manager's shim may answer.
+  assert.equal(command, `'${process.execPath}' -e '${SUBAGENT_OUTPUT_HOOK}'`);
+  assert.ok(!SUBAGENT_OUTPUT_HOOK.includes("'"), 'no single quote inside the quoted script');
+  assert.equal(sessionSettings('/c', undefined, "/opt/my node/it's/node").hooks.PreToolUse[0]?.hooks[0]?.command.split(' -e ')[0], "'/opt/my node/it'\\''s/node'");
+  const env = { PATH: '/usr/bin:/bin' };
+  const hook = (input: Record<string, unknown>) => spawnSync('/bin/sh', ['-c', command], { input: JSON.stringify(input), env, encoding: 'utf8' });
+  const call = { session_id: 's', hook_event_name: 'PreToolUse', tool_name: 'StructuredOutput', tool_input: { report: "it's" } };
+  const sub = hook({ ...call, agent_id: 'a1', agent_type: 'general-purpose' });
+  assert.equal(sub.status, 2);
+  assert.equal(sub.stderr, SUBAGENT_OUTPUT_REFUSAL);
+  const own = hook(call);
+  assert.equal(own.status, 0);
+  assert.equal(own.stderr, '');
+  assert.equal(own.stdout, '');
 });
 
 test('build and review name a way to list tags that no deny rule blocks', () => {
@@ -115,6 +140,24 @@ test('stream: init, tool calls and the result', () => {
   assert.equal(out.result?.isError, false);
   assert.equal(out.result?.tokens, 116);
   assert.deepEqual(out.result?.denials, [{ tool: 'Bash', input: { command: 'git push' } }]);
+});
+
+test('stream: a call of a subagent or forked skill is marked by its parent_tool_use_id', () => {
+  const out = parseStream(
+    lines(
+      { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 's1', name: 'Skill', input: { skill: 'code-review' } }] } },
+      { type: 'assistant', parent_tool_use_id: 's1', message: { content: [{ type: 'tool_use', id: 'o1', name: 'StructuredOutput', input: { report: 'x' } }] } },
+      { type: 'user', parent_tool_use_id: 's1', message: { content: [{ type: 'tool_result', tool_use_id: 'o1', content: 'Structured output provided successfully' }] } },
+      { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 's1', content: 'Skill execution completed' }] } },
+    ),
+  );
+  assert.deepEqual(
+    out.tools.map((t) => [t.tool, t.subagent, t.error]),
+    [
+      ['Skill', false, false],
+      ['StructuredOutput', true, false],
+    ],
+  );
 });
 
 test('stream: a missing is_error is an error; garbage and a missing result are no result', () => {

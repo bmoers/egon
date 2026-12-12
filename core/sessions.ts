@@ -37,17 +37,51 @@ export function sessionConfigDir(repo: Repo): string {
 export const WRITING_COMMANDS = ['run', 'resume', 'update', 'sync', 'ready', 'specs', 'design', 'render', 'cleanup', 'host', 'app-key', 'secret', 'reserve', 'block', 'finish', 'verify', 'finalize', 'merge'] as const;
 
 /**
+ * What a subagent is told when it reaches for StructuredOutput. No single quote: the hook's
+ * command puts the script in single quotes for the shell.
+ */
+export const SUBAGENT_OUTPUT_REFUSAL = 'StructuredOutput is for the session itself, not for a subagent or a forked skill. Give your result back as plain text.';
+
+/**
+ * The hook's script, for `node -e`: it refuses a StructuredOutput call that comes from a
+ * subagent (its input carries `agent_id`, docs: hooks) with exit code 2, set as `exitCode` so the
+ * reason on stderr is written before node ends (a pipe is asynchronous on macOS). Since Claude Code
+ * 2.1.340 a forked skill such as `/code-review` has the session's StructuredOutput and may end
+ * with it; its result then never reaches the session, which gets only "Skill execution
+ * completed" (checked live, 2026-12-12, CLAUDE.md). The session's own call has no `agent_id`.
+ */
+export const SUBAGENT_OUTPUT_HOOK = `let d="";process.stdin.on("data",(c)=>{d+=c}).on("end",()=>{if(JSON.parse(d).agent_id){process.stderr.write(${JSON.stringify(SUBAGENT_OUTPUT_REFUSAL)});process.exitCode=2}})`;
+
+export interface SessionSettings {
+  readonly permissions: { readonly deny: string[] };
+  readonly hooks: {
+    readonly PreToolUse: readonly { readonly matcher: string; readonly hooks: readonly { readonly type: 'command'; readonly command: string }[] }[];
+  };
+}
+
+/**
  * The content of the file passed with `--settings`. The transcripts in `configDir` hold FR
  * text and code of every session: no session reads or edits them with the file tools. Rules
- * take an absolute path as `//path`; `configDir` must be a real path (no symlink in it).
+ * take an absolute path as `//path`; `configDir` must be a real path (no symlink in it). The
+ * hook keeps a subagent's result in text (SUBAGENT_OUTPUT_HOOK). It runs the core's own node: a
+ * lookup on the PATH would go through a version manager's shim in the session's worktree, which
+ * may pick the project's node or fail, and a hook that fails does not refuse.
  */
-export function sessionSettings(configDir: string, pluginRoot?: string): { permissions: { deny: string[] } } {
+export function sessionSettings(configDir: string, pluginRoot?: string, node = process.execPath): SessionSettings {
   const dir = `/${configDir.replace(/\/+$/, '')}/**`;
   const core = WRITING_COMMANDS.flatMap((name) => [
     ...(pluginRoot ? [`Bash(${pluginRoot.replace(/\/+$/, '')}/bin/egon ${name} *)`] : []),
     `Bash(egon ${name} *)`,
   ]);
-  return { permissions: { deny: [...DENY_RULES, ...core, `Read(${dir})`, `Edit(${dir})`] } };
+  return {
+    permissions: { deny: [...DENY_RULES, ...core, `Read(${dir})`, `Edit(${dir})`] },
+    hooks: { PreToolUse: [{ matcher: 'StructuredOutput', hooks: [{ type: 'command', command: `${shellWord(node)} -e '${SUBAGENT_OUTPUT_HOOK}'` }] }] },
+  };
+}
+
+/** One word for `sh`, in single quotes. */
+function shellWord(text: string): string {
+  return `'${text.replace(/'/g, `'\\''`)}'`;
 }
 
 export interface LaunchFlags {
@@ -163,6 +197,10 @@ export interface ToolCall {
   readonly target: string;
   readonly output: string;
   readonly error: boolean;
+  /** Made by a subagent or a forked skill: its event has a `parent_tool_use_id` (docs: headless). */
+  readonly subagent: boolean;
+  /** Its tool_result arrived. */
+  readonly answered: boolean;
 }
 
 export interface SessionOutput {
@@ -269,7 +307,7 @@ function mergeResults(before: SessionResult, now: SessionResult): SessionResult 
 export function parseStream(stdout: string): SessionOutput {
   let init: SessionInit | undefined;
   let result: SessionResult | undefined;
-  const calls = new Map<string, { tool: string; target: string; output: string; error: boolean }>();
+  const calls = new Map<string, { tool: string; target: string; output: string; error: boolean; subagent: boolean; answered: boolean }>();
   for (const line of stdout.split('\n')) {
     if (line.trim() === '') continue;
     let e: unknown;
@@ -291,7 +329,7 @@ export function parseStream(stdout: string): SessionOutput {
       if (item['type'] === 'tool_use') {
         const input = isObj(item['input']) ? item['input'] : {};
         const target = str(input['command']) || str(input['file_path']) || str(input['path']) || JSON.stringify(input);
-        calls.set(str(item['id']), { tool: str(item['name']), target, output: '', error: false });
+        calls.set(str(item['id']), { tool: str(item['name']), target, output: '', error: false, subagent: str(e['parent_tool_use_id']) !== '', answered: false });
       }
       if (item['type'] === 'tool_result') {
         const call = calls.get(str(item['tool_use_id']));
@@ -299,6 +337,7 @@ export function parseStream(stdout: string): SessionOutput {
         const text = typeof item['content'] === 'string' ? item['content'] : JSON.stringify(item['content']);
         call.output = text.slice(0, 400);
         call.error = item['is_error'] === true;
+        call.answered = true;
       }
     }
   }

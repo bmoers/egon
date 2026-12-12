@@ -37,6 +37,19 @@ function stream(structured: unknown, over: Record<string, unknown> = {}, initOve
 
 const DONE = { status: 'done', summary: 'slugify with tests' };
 
+/** A forked skill that ended with StructuredOutput, before the session's own result. */
+function forkedOutput(answer: 'refused' | 'accepted' | 'none'): string {
+  const ev = (parent: string | null, item: Record<string, unknown>, type = 'assistant') => JSON.stringify({ type, parent_tool_use_id: parent, message: { content: [item] } });
+  const refused = answer === 'refused';
+  return [
+    ev(null, { type: 'tool_use', id: 's1', name: 'Skill', input: { skill: 'code-review' } }),
+    ev('s1', { type: 'tool_use', id: 'o1', name: 'StructuredOutput', input: { status: 'done' } }),
+    ...(answer === 'none' ? [] : [ev('s1', { type: 'tool_result', tool_use_id: 'o1', is_error: refused, content: refused ? 'PreToolUse hook error: refused' : 'Structured output provided successfully' }, 'user')]),
+    ev(null, { type: 'tool_result', tool_use_id: 's1', content: 'Skill execution completed' }, 'user'),
+    '',
+  ].join('\n');
+}
+
 async function setup(t: TestContext, options: { answer?: (call: Call) => string | Promise<string>; profile?: string; fr?: string } = {}) {
   const w = await makeFrWorktree(t, { state: true, ...(options.profile ? { profile: options.profile } : {}), ...(options.fr ? { fr: options.fr } : {}) });
   const { runner, calls } = fakeRunner(async (call) => result(options.answer ? await options.answer(call) : stream(DONE)));
@@ -133,6 +146,7 @@ test('failed: no result, an error, a broken status, another session ID, the time
     [stream({ status: 'done' }), /status does not hold: build: summary is missing/],
     [stream({ status: 'stop', stop: { condition: '7', evidence: 'e', needed: 'n' } }), /condition 7 is found by the core/],
     [stream(DONE, { session_id: 'other' }), /reported ID other/],
+    [forkedOutput('accepted') + stream(DONE), /a subagent or forked skill ended with StructuredOutput 1 time\(s\), so its result never reached the session; the hook .* did not refuse it: managed settings that turn hooks off/],
     [stream(DONE), /longer than limits.session_minutes/, true],
   ];
   for (const [stdout, message, timeout] of cases) {
@@ -146,6 +160,19 @@ test('failed: no result, an error, a broken status, another session ID, the time
     assert.match(out.kind === 'failed' ? out.message : '', message);
     assert.equal(readFrState(s.w.r, '0001')?.sessions[0]?.outcome, 'failed');
   }
+});
+
+test('a forked skill whose StructuredOutput the hook refused, or that got no answer, does not fail the session', async (t) => {
+  for (const answer of ['refused', 'none'] as const) {
+    const n = await setup(t, { answer: () => forkedOutput(answer) + stream(DONE) });
+    const out = await runSession(n.ctx, n.start, { kind: 'build', repo: n.w.r, profile: n.frc.profile, frc: n.frc, round: 0, brief: n.brief, launch: { kind: 'start', sessionId: ID } });
+    assert.equal(out.kind === 'status' && out.status.status, 'done', answer);
+  }
+  const s = await setup(t, { answer: () => forkedOutput('refused') + stream(DONE) });
+  await runSession(s.ctx, s.start, { kind: 'build', repo: s.w.r, profile: s.frc.profile, frc: s.frc, round: 0, brief: s.brief, launch: { kind: 'start', sessionId: ID } });
+  // The settings the session got carry the hook.
+  const settings = JSON.parse(readFileSync(s.calls[0]?.args[s.calls[0].args.indexOf('--settings') + 1] ?? '', 'utf8'));
+  assert.equal(settings.hooks.PreToolUse[0].matcher, 'StructuredOutput');
 });
 
 test('before the start: a changed egon.local.md is Failed, changed agent config is stop 6', async (t) => {

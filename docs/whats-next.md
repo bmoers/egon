@@ -203,6 +203,10 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   in 23 s for 0.10 USD. With FR 0018, `egon run` built FR 0014 with three screens in the
   sandbox (#97, 2026-12-12): the build wrote the screenshots into `uat` itself, and the review
   called all six pairs `matches`, which they are.
+- A forked skill such as `/code-review` lost its report in a session with `--json-schema` from
+  Claude Code 2.1.340 on: its subagent ended with `StructuredOutput`, and the review took that as
+  no findings. Since 2026-12-12 a hook of the session settings refuses that call in a subagent,
+  and a session in which it still goes through fails (probe 9).
 
 ### Not yet
 
@@ -218,9 +222,6 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   drafted as FR 0019, not built; the core refuses them until it is merged.
 - No FRs written by egon itself (ADR-009 is not written), no parallel builds, no adapter for the
   `command` channel.
-- **`/code-review` can lose its findings** since Claude Code 2.1.340: its forked subagent ends
-  with `StructuredOutput` instead of a report, and the review takes that as no findings
-  (CLAUDE.md, FR 0018's owner checklist). Not fixed yet.
 - `telegram` in a group (ADR-008 §2.2) ran live with one person (sandbox #73, 2026-12-09): a
   button press reaches a bot in privacy mode, and an own answer through the prompt counts. Not
   run live: `/open`, a second person (the short message to someone not registered, whether the
