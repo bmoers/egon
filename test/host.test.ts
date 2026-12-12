@@ -190,7 +190,7 @@ class FakeMac {
     }
     if (verb === 'shell') {
       // The script comes on stdin, never as a file in the VM.
-      assert.match(options.input ?? '', /^# egon-vm [0-9]+$/m);
+      assert.match(options.input?.toString() ?? '', /^# egon-vm [0-9]+$/m);
       const [mode, user, uid] = args.slice(args.indexOf('-s') + 2);
       if (mode === 'setup' && this.setupDrops > 0) return (this.setupDrops--, result('', 255));
       if (mode === 'check' && this.checkDrops > 0) return (this.checkDrops--, result('', 255));

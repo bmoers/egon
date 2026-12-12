@@ -24,7 +24,7 @@ function memoryKeychain(locked = false) {
   const { runner, calls } = fakeRunner(async (call) => {
     if (call.args[0] === 'show-keychain-info') return locked ? result('', 36, 'security: SecKeychainCopySettings <NULL>: User interaction is not allowed.') : result('Keychain "<NULL>" no-timeout\n');
     if (call.args[0] === '-i') {
-      const m = /^add-generic-password -U -a (\S+) -s (\S+) -w (\S+)\n$/.exec(call.options.input ?? '');
+      const m = /^add-generic-password -U -a (\S+) -s (\S+) -w (\S+)\n$/.exec(call.options.input?.toString() ?? '');
       if (!m) return result('', 1, 'bad input');
       items.set(`${m[2]} ${m[1]}`, m[3] ?? '');
       return result('');

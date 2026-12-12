@@ -216,3 +216,16 @@ test("egon design takes the next branch name while a merged one is still on orig
   assert.match((await proposeDesign(w.ctx, w.r, w.profile, w.gh)).join('\n'), /opened /);
   assert.equal(w.fake.prs[1]?.head, 'docs/design-system-2');
 });
+
+// sandbox #93, 2026-12-12: the images came out of the pull request as UTF-8 text, broken
+test('an image goes into the pull request byte for byte', async (t) => {
+  const w = await world(t);
+  const { execFileSync } = await import('node:child_process');
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0xfe, 0x00, 0x80, 0xc3]);
+  const system = fullSystem();
+  for (const key of [...system.keys()]) if (key.endsWith('.png')) system.set(key, png);
+  for (const [n, b] of system) w.put({ [`docs/design/system/${n}`]: b });
+  await proposeDesign(w.ctx, w.r, w.profile, w.gh);
+  const shown = execFileSync('git', ['-C', w.repo.origin, 'show', `refs/heads/docs/design-system:docs/design/system/preview/${imageName('preview.html', { width: 1280, height: 800 }, 'light')}`]);
+  assert.deepEqual(shown, png);
+});
