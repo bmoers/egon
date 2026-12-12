@@ -258,6 +258,15 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
   if (!out.result) return failed(`the session ended without a result (exit ${result.code ?? result.signal}): ${result.stderr.trim().slice(0, 300)}`);
   if (out.result.isError) return failed(`the session reported an error (${out.result.subtype}): ${out.result.text.slice(0, 300)}`);
   if (out.result.sessionId !== sessionId) return failed(`the session reported ID ${out.result.sessionId}, not ${sessionId}`);
+  // A subagent's result that went into StructuredOutput never reached the session: a review
+  // would take a /code-review that found something as one that found nothing (CLAUDE.md,
+  // 2026-12-12). The hook of sessionSettings refuses it; should hooks be off, the session fails.
+  const lost = out.tools.filter((t) => t.subagent && t.tool === 'StructuredOutput' && t.answered && !t.error).length;
+  if (lost > 0) {
+    return failed(
+      `a subagent or forked skill ended with StructuredOutput ${lost} time(s), so its result never reached the session; the hook of the session settings did not refuse it: managed settings that turn hooks off (disableAllHooks, allowManagedHooksOnly), or its node (${process.execPath}) did not start`,
+    );
+  }
 
   const read = readStatus(kind, out.result.structured, req.expect);
   if (!read.ok) return failed(`the status does not hold: ${read.problems.join('; ')}`);

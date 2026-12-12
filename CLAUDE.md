@@ -179,8 +179,9 @@ Sessions, checked live on 2026-12-01 with Claude Code 2.1.333 by `test/live/prob
 against the sandbox (Haiku, auto mode with Sonnet, the token, otherwise `bypassPermissions`,
 so the deny rules are the only barrier; every session with the core's flags, controls leave
 some out on purpose; re-run after every Claude Code update that matters; re-run after the
-rename to egon, 2026-12-01: 63/63; with probe 8, 2026-12-08, Claude Code 2.1.337: 66/66. A control in the owner's full setup can end without
-`structured_output` under Haiku: that is a flake of the control, run the probes again):
+rename to egon, 2026-12-01: 63/63; with probe 8, 2026-12-08, Claude Code 2.1.337: 66/66; with
+probe 9, 2026-12-12, Claude Code 2.1.346: 68/68. A control in the owner's full setup can end
+without `structured_output` under Haiku: that is a flake of the control, run the probes again):
 
 - `claude -p "/<plugin>:<skill> 0001"` with `--plugin-dir` runs a skill that has
   `disable-model-invocation: true`, and `$ARGUMENTS` is `0001`. `--json-schema` works
@@ -1067,7 +1068,27 @@ the owner's Mac, Claude Code 2.1.346, Sonnet (FR 0014, three screens in two view
   report and wrote that `/code-review` found nothing; the `fix` (`?title=!!!` shows an empty slug
   box without an error) reached nobody. In the sandbox's transcripts every forked run up to
   Claude Code 2.1.337 ended with text; since 2.1.340, 5 of 7 with `StructuredOutput` (FRs 0008,
-  0009, 0010, 0012, 0014). Not fixed yet.
+  0009, 0010, 0012, 0014). Fixed with a hook, see the next block.
+
+A forked skill's report under `--json-schema`, checked live on 2026-12-12 with Claude Code 2.1.346
+(a one-off probe with the core's flags, env and the token, Sonnet at `medium`, a repository with
+one off-by-one; `/code-review low <range>` through the Skill tool, its report word for word into
+the status):
+
+- With `--json-schema` the forked run called `StructuredOutput` with the session's schema, 3 of
+  3 times; the session got "Skill execution completed" and gave an empty report and 0 findings.
+  Without `--json-schema` (1 run) the report came back as text. The docs say nothing about
+  subagents and `StructuredOutput`.
+- Hooks from settings files run in subagents too, and their input carries `agent_id` and
+  `agent_type` there (docs: hooks). With a `PreToolUse` hook on `StructuredOutput` in
+  `--settings` that ends with exit 2 when `agent_id` is set, the forked run tried
+  `StructuredOutput`, was refused and gave its report as text, 3 of 3; the session's own
+  `StructuredOutput` went through.
+- Since then `sessionSettings` carries that hook for every session (`node -e`, node from the
+  PATH as `bin/egon` finds it), and a session in which a subagent's `StructuredOutput` still went
+  through is Failed. Probe 9 checks both ways, always with Sonnet: under Haiku the forked run gave
+  its report as text without the hook too. With Sonnet, the probes' control lost the report
+  (empty, 0 findings) and the session with the hook named the bug (68/68, 2026-12-12).
 
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
