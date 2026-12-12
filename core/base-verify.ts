@@ -47,7 +47,7 @@ export async function verifyBase(ctx: Ctx, repo: Repo, profile: Profile, sha: st
 
   // As the agent, in the clone of the base (ADR-010 §2.4): what runs is the base's code.
   const agent = agentOf(ctx, repo);
-  const worktree = await prepareBaseWork(ctx, repo, agent, `origin/${profile.base}`, sha);
+  const worktree = await prepareBaseWork(ctx, repo, agent, `origin/${profile.base}`, sha, profile);
   const env = agentEnv(agent, commandEnv(ctx.config, profile.envPass, await isolation(ctx, repo), { EGON_WORKTREE: worktree }));
   const logPath = join(repo.stateDir, `base-verify-${sha.slice(0, 12)}.log`);
   stateDirOf(repo, repo.stateDir);

@@ -57,6 +57,10 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   so. doctor also names each workflow on such a base that runs a branch's code with a token that
   may write the contents, or with a default egon cannot read, and egon does not take an FR whose
   `touches` reach the CI there (FR 0020).
+- **The project's local env files** (FR 0021): `local_env` names files such as `.env`, which the
+  core copies into every clone (attended from the person's checkout, autonomous from what `egon
+  host env` stores); `env_allow` allows a cloud or registry name by name, never one of GitHub,
+  Claude or the core.
 - **Identity** `user` (the owner's `gh` login) or `app` (a GitHub App: JWT in memory,
   installation token per repository; `doctor` checks app, key fingerprint, installation,
   permissions and the CI logs).

@@ -142,7 +142,8 @@ Ask first how egon is to run for this repository on this Mac:
      time:
      1. the base and the paths: `base`, `paths`, `areas` (see the monorepo step below),
         `test_env`;
-     2. the commands: `commands.*`, `lockfiles`, `weakening_patterns`, `env_pass`;
+     2. the commands: `commands.*`, `lockfiles`, `weakening_patterns`, `env_pass`, `local_env`,
+        `env_allow`;
      3. merge and identity: `merge`, `identity`, `language`, `permission_mode`;
      4. the sessions and the review: `sessions.*`, `review.*`;
      5. the limits: `limits.*`.
@@ -180,6 +181,15 @@ Ask first how egon is to run for this repository on this Mac:
        that egon does not take an FR whose `touches` reach the CI on such a base: a person
        builds those.
        With `auto` or `manual`, `required_checks` stays empty.
+     - `local_env`: when the repository has a `.env` (or `.env.local`) that git ignores and its
+       compose file, scripts or code read, propose it, and say that egon copies it into every
+       clone and that sessions may read it: it should hold development values only. It must be
+       ignored by git, and a name like `GH_TOKEN` or `ANTHROPIC_API_KEY` in it keeps it out;
+       `egon doctor` names the line. Autonomous, `sudo egon host env` stores the copy.
+     - `env_allow`: only when the person says the tests need a cloud or a registry credential,
+       by name (`GOOGLE_APPLICATION_CREDENTIALS`, `NPM_TOKEN`, …). Say what it costs: a session
+       and the code it writes may use it within its rights, so an account of its own with a
+       budget or a small scope; doctor warns for each. Never propose one yourself.
      - `language`: the language of the repository's documentation and commit messages.
      - `paths.specs`: `docs/specs`, where the core keeps the specs of what the system does
        today (ADR-011); `openspec/specs` where the project keeps OpenSpec's specs; `off` only

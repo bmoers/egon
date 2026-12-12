@@ -233,6 +233,69 @@ export async function writeSecretAs(sys: HostSystem, asUser: { readonly user: st
   if (r.code !== 0) throw new Failure(`writing ${join(dir, name)} as ${asUser.user}: ${describeEnd(r)}: ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ')}`);
 }
 
+/**
+ * Writes a file of the core user's that the project's group reads (FR 0021): `<env>/<rel>`, mode
+ * 0640, in folders with 0750, which inherit the project's group from `<env>` (macOS gives a new
+ * file its folder's group). `<env>` must be there, made by root (`egon host env`). A link on the
+ * way below it is refused (exit 3) before anything is made past it.
+ */
+export async function writeSharedAs(sys: HostSystem, asUser: { readonly user: string; readonly sudo: string }, env: string, rel: string, value: string | Buffer): Promise<void> {
+  const r = await sys.runner('/bin/sh', ['-c', WRITE_SHARED, 'egon-env', env, rel], { env: { PATH: '/usr/bin:/bin' }, input: value, timeoutMs: 60_000, asUser });
+  if (r.code === 3) throw new UsageError(`${join(env, rel)} lies past a link or not in a folder of egon's; nothing stored`);
+  if (r.code !== 0) throw new Failure(`writing ${join(env, rel)} as ${asUser.user}: ${describeEnd(r)}: ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ')}`);
+}
+
+/**
+ * The fixed script of writeSharedAs: $1 the env folder, $2 the path below it. Each folder on the
+ * way is looked at before the next is made: `mkdir -p` would follow a link and make folders
+ * past it (code review of FR 0021).
+ */
+const WRITE_SHARED = `set -euf
+umask 027
+env=$1 rel=$2
+if [ -L "$env" ] || [ ! -d "$env" ]; then exit 3; fi
+chmod 750 "$env"
+dir=$env
+parent=$(dirname -- "$rel")
+if [ "$parent" != . ]; then
+  IFS=/
+  for part in $parent; do
+    dir=$dir/$part
+    if [ -L "$dir" ]; then exit 3; fi
+    [ -d "$dir" ] || mkdir -m 750 -- "$dir"
+  done
+  unset IFS
+fi
+tmp="$dir/.$(basename -- "$rel").egon-tmp"
+rm -f -- "$tmp"
+cat > "$tmp"
+chmod 640 "$tmp"
+mv -f -- "$tmp" "$env/$rel"
+`;
+
+/**
+ * Removes every entry of `<env>/files/` but the names in `keep`, as the core user (FR 0021): a
+ * key file no line points to any more goes. Never as root inside a folder another user owns.
+ */
+export async function pruneSharedAs(sys: HostSystem, asUser: { readonly user: string; readonly sudo: string }, env: string, keep: readonly string[]): Promise<void> {
+  const r = await sys.runner('/bin/sh', ['-c', PRUNE_SHARED, 'egon-env', env, ...keep], { env: { PATH: '/usr/bin:/bin' }, timeoutMs: 60_000, asUser });
+  if (r.code !== 0) throw new Failure(`cleaning ${join(env, 'files')} as ${asUser.user}: ${describeEnd(r)}: ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ')}`);
+}
+
+/** The fixed script of pruneSharedAs: $1 the env folder, then the names to keep. */
+const PRUNE_SHARED = `set -eu
+files=$1/files
+shift
+if [ -L "$files" ] || [ ! -d "$files" ]; then exit 0; fi
+cd -P -- "$files"
+for f in * .[!.]* ..?*; do
+  if [ ! -e "$f" ] && [ ! -L "$f" ]; then continue; fi
+  keep=0
+  for k in "$@"; do if [ "$f" = "$k" ]; then keep=1; fi; done
+  if [ "$keep" = 0 ]; then rm -rf -- "$f"; fi
+done
+`;
+
 /** The fixed script of writeSecretAs: $1 the folder, $2 the name, $3 1 to make the folder. */
 const WRITE_SECRET = `set -eu
 umask 077

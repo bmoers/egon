@@ -19,6 +19,8 @@ import type { Repo } from './repo.ts';
 import { appendEvent } from './runstate.ts';
 import type { PendingConflict } from './state.ts';
 import { strayFiles, systemFile, workInProgress } from './worktree.ts';
+import { ignoreProblem, placeLocalEnv } from './local-env.ts';
+import type { Profile } from './profile.ts';
 
 /** The FR's clone. */
 export function workPath(agent: Agent, id: string): string {
@@ -73,6 +75,8 @@ export async function prepareWork(ctx: Ctx, frc: FrContext): Promise<string> {
   if (made) await agentGitOut(ctx, agent, work, ['checkout', '--quiet', '-B', branch, `refs/remotes/origin/${branch}`]);
   const on = (await agentGit(ctx, agent, work, ['symbolic-ref', '--quiet', 'HEAD'])).stdout.trim();
   if (on !== `refs/heads/${branch}`) throw new Failure(`the clone ${work} is on ${on || 'a detached HEAD'}, not on ${branch}; a person looks`);
+  // The project's local env files, anew before every session and command (FR 0021).
+  await placeLocalEnv(ctx, frc.repo, agent, frc.profile, work);
 
   const core = await head(ctx, frc.worktree);
   const theirs = await fetchWork(ctx, frc);
@@ -182,12 +186,22 @@ export async function removeWork(ctx: Ctx, agent: Agent, path: string): Promise<
 }
 
 /** The clone of the base, at `sha` of `baseRef` (`origin/<base>`); returns its path. */
-export async function prepareBaseWork(ctx: Ctx, repo: Repo, agent: Agent, baseRef: string, sha: string): Promise<string> {
+export async function prepareBaseWork(ctx: Ctx, repo: Repo, agent: Agent, baseRef: string, sha: string, profile?: Pick<Profile, 'envAllow' | 'localEnv'>): Promise<string> {
   const path = baseWorkPath(agent);
   await ensureClone(ctx, repo, agent, path);
   await agentGitOut(ctx, agent, path, ['fetch', '--quiet', '--no-tags', 'origin', `+refs/remotes/${baseRef}:refs/remotes/${baseRef}`]);
   // --force: the clone is the agent's own; what setup or verify changed there goes.
   const r = await agentGit(ctx, agent, path, ['checkout', '--quiet', '--force', '--detach', sha]);
   if (r.code !== 0) throw new Failure(`cannot check out ${sha.slice(0, 7)} in ${path}: ${r.stderr.trim()}`);
+  if (profile) await placeLocalEnv(ctx, repo, agent, profile, path);
   return path;
+}
+
+/**
+ * What keeps the local env files out of a clone of the base at `sha`, before the run takes an FR
+ * (code review of FR 0021): else it reserved the FR, and its clone refused the files after.
+ */
+export async function baseCloneProblem(ctx: Ctx, repo: Repo, agent: Agent, baseRef: string, sha: string, profile: Pick<Profile, 'localEnv'>): Promise<string | undefined> {
+  if (profile.localEnv.length === 0) return undefined;
+  return ignoreProblem(ctx, agent, profile, await prepareBaseWork(ctx, repo, agent, baseRef, sha));
 }

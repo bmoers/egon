@@ -21,7 +21,8 @@ import { defaultSystem, loaded as daemonLoaded, markedAccounts, project, stopped
 import { frStates } from './run.ts';
 import type { Ctx } from './context.ts';
 import { EgonError, stepsText } from './errors.ts';
-import { gitIdentity } from './env.ts';
+import { envFileNames, gitIdentity, reservation } from './env.ts';
+import { readLocalEnv } from './local-env.ts';
 import { baseProtection, isProtectedForMerge, requiredChecksOf } from './github/ci.ts';
 import { readWorkflows } from './ci-token.ts';
 import { GitHub } from './github/client.ts';
@@ -289,6 +290,11 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     await guard('test env', async () => {
       for (const check of await testEnvChecks(ctx, p, l?.operation === 'autonomous' ? agentOf(ctx, r, l) : undefined)) add(check);
     });
+    if (p.localEnv.length > 0 || p.envAllow.length > 0) {
+      await guard('local env', async () => {
+        for (const check of await localEnvChecks(ctx, r, agentOf(ctx, r, l), p)) add(check);
+      });
+    }
     // Playwright for egon render (ADR-007 §2.1): attended only, since the core user of an
     // autonomous project renders nothing and has no node_modules; and only for a project that
     // keeps a design, else every project without a UI would be told to install it.
@@ -761,6 +767,39 @@ export async function ciTokenChecks(ctx: Ctx, r: Repo, gh: GitHub, base: string)
       area: 'ci token',
       level: 'ok',
       detail: running.length === 0 ? `no workflow on ${base} runs a branch's code` : `the workflows that run a branch's code read only: ${running.map((w) => w.file).join(', ')}`,
+    });
+  }
+  return checks;
+}
+
+/**
+ * FR 0021: the local env files as the run copies them (an error for what keeps one out of a
+ * clone), and a warning for each name the profile allows, which sessions and the code they
+ * write may use within its rights.
+ */
+export async function localEnvChecks(ctx: Ctx, r: Repo, agent: Agent, p: Pick<Profile, 'envAllow' | 'localEnv' | 'envPass'>): Promise<Check[]> {
+  const checks: Check[] = [];
+  const carried = new Set<string>(p.envPass.filter((n) => p.envAllow.some((a) => a.toUpperCase() === n.toUpperCase())));
+  for (const file of p.localEnv) {
+    const read = readLocalEnv(r, agent, p, file);
+    if ('problem' in read) {
+      checks.push({ area: 'local env', level: 'error', detail: read.problem, fix: agent.user ? `fix ${file} in your checkout, then sudo egon host env` : `fix ${file}: leave the name out, or allow it in env_allow if it is a cloud or registry name` });
+      continue;
+    }
+    for (const { name } of envFileNames(read.text)) if (p.envAllow.some((a) => a.toUpperCase() === name.toUpperCase())) carried.add(name);
+    // Attended the person's checkout tells; autonomous the agent's clones are checked by the run.
+    if (!agent.user && (await ctx.git.run(['check-ignore', '--quiet', '--', file], { cwd: r.main })).code !== 0) {
+      checks.push({ area: 'local env', level: 'error', detail: `${file} is not ignored by git: a copy in a clone could land in a commit`, fix: `add ${file} to .gitignore through a pull request` });
+      continue;
+    }
+    checks.push({ area: 'local env', level: 'ok', detail: `${file} goes into every clone (${envFileNames(read.text).length} name(s))` });
+  }
+  for (const name of [...carried].sort()) {
+    checks.push({
+      area: 'local env',
+      level: 'warn',
+      detail: `sessions and the code they write may use ${name}, a ${reservation(name)?.reason.includes('cloud') ? 'cloud' : 'registry'} credential the profile allows (env_allow)`,
+      fix: 'give it only what a session may do: a project, an account or a token of its own, with a budget or a scope as small as the tests need',
     });
   }
   return checks;

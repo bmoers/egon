@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { agentOf, hostProject, prepareAgent } from './agent.ts';
+import { localEnvProblem } from './local-env.ts';
 import { verifyBase } from './base-verify.ts';
 import { writeBrief, type QuotedText, type ReviewBriefMode } from './brief.ts';
 import { notifyAll, awaitAnswer, type Channel, type Notice } from './channels.ts';
@@ -51,7 +52,7 @@ import { remoteUat } from './steps/remote-uat.ts';
 import { reserve } from './steps/reserve.ts';
 import { designBrief, missingShots, prepareShots, ScreensMissing, screensOf, shotPairs } from './shots.ts';
 import { loadFrSet } from './store.ts';
-import { resetWork, workMergeOpen } from './work.ts';
+import { baseCloneProblem, resetWork, workMergeOpen } from './work.ts';
 import { projectLevel, releaseHostLevel } from './host/level.ts';
 import { daemonLabel, defaultSystem } from './host/system.ts';
 import { liveSession } from './live-session.ts';
@@ -465,6 +466,16 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
       }
     }
 
+    // The project's local env files (FR 0021): one that is missing or carries a name the profile
+    // does not allow keeps every clone from coming up, so the run says so and takes nothing.
+    const envProblem = localEnvProblem(repo, agentOf(ctx, repo), base);
+    if (envProblem) {
+      await notify({ event: 'failed', line: envProblem, next: autonomous ? m.localEnvNextHost : m.localEnvNext });
+      const ended = await settle('refused', envProblem);
+      if (ended) return ended;
+      continue;
+    }
+
     // The open FR first (ADR-002 §2.3: one at a time): a branch on origin, a blocking PR, or
     // run state that is not complete.
     const remote = await remoteFrBranches(ctx, repo);
@@ -518,6 +529,15 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     }
 
     const baseSha = await ctx.git.out(['rev-parse', ref], { cwd: repo.main });
+    // A local env file git would not ignore in a clone of the base: refused before an FR is
+    // reserved, as the files' own problems are above (FR 0021).
+    const notIgnored = await baseCloneProblem(ctx, repo, agentOf(ctx, repo), ref, baseSha, base);
+    if (notIgnored) {
+      await notify({ event: 'failed', line: notIgnored, next: m.localEnvIgnoreNext });
+      const ended = await settle('refused', notIgnored);
+      if (ended) return ended;
+      continue;
+    }
     const verified = await verifyBase(ctx, repo, base, baseSha);
     if (!verified.ok) {
       const line = m.baseRed(ref, baseSha.slice(0, 7), verified.ended);

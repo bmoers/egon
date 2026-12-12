@@ -129,7 +129,7 @@ test('uat_secrets: names of variables, none the core keeps, only with remote', (
   fails(remote('GH_TOKEN'), /uat_secrets GH_TOKEN would bring a GitHub or SSH credential back/);
   fails(remote('PATH'), /uat_secrets PATH is set by the core/);
   fails(remote('EGON_ENV_URL'), /uat_secrets EGON_ENV_URL is set by the core/);
-  fails(remote('DOCKER_HOST'), /uat_secrets DOCKER_HOST would bring a registry credential back/);
+  fails(remote('DOCKER_HOST'), /uat_secrets DOCKER_HOST is set by the core/);
   fails(remote('test-password'), /'test-password' is not a name of capital letters, digits and _/);
   fails('uat_secrets: [TEST_PASSWORD]', /uat_secrets needs remote in test_env/);
 });

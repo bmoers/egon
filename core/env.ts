@@ -90,25 +90,87 @@ function fixedValues(iso: Isolation): Record<string, string> {
 
 const CLAUDE_VALUES = ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'];
 
+/** Why a name is reserved, and whether the profile may allow it (`env_allow`, ADR-002 §2.5). */
+export interface Reservation {
+  readonly reason: string;
+  /** A cloud or registry name: the person may allow it by name. Never one of GitHub, git and SSH, Claude, or the core's own. */
+  readonly allowable: boolean;
+}
+
 /**
- * Names `env_pass` may not list: the core's own values, the Claude values, and variables that
- * bring a credential or a config with one back (tokens, agents, askpass, git config through
- * the env, Claude's other ways to log in).
+ * Names that bring a credential or a config with one back, or that the core sets: tokens,
+ * agents, askpass, git config through the env, Claude's ways to log in, cloud and registry
+ * logins. Tools read some names in either case (npm: npm_config_userconfig), so they are
+ * compared in one. `DOCKER_HOST` and `DOCKER_CONTEXT` choose the Docker the core chose for the
+ * stage local (ADR-004 §2.2).
  */
-export function reservedName(name: string): string | undefined {
+export function reservation(name: string): Reservation | undefined {
   const fixed = Object.keys(
     fixedValues({ places: { ghConfigDir: '', cloudsdkConfigDir: '', dockerConfigDir: '', azureConfigDir: '', binDir: '' }, author: { name: '', email: '' } }),
   );
-  // Tools read some names in either case (npm: npm_config_userconfig), so compare in one.
   name = name.toUpperCase();
-  if (fixed.includes(name) || CLAUDE_VALUES.includes(name)) return 'is set by the core';
-  if (/^EGON_/.test(name)) return 'is set by the core';
-  if (/^GIT_CONFIG_/.test(name) || /^GIT_(ASKPASS|SSH|SSH_VARIANT|PROXY_COMMAND)$/.test(name)) return 'would bring git config or credentials back';
-  if (/^(SSH_AUTH_SOCK|SSH_ASKPASS|GH_|GITHUB_|GH_ENTERPRISE_|GITHUB_ENTERPRISE_)/.test(name)) return 'would bring a GitHub or SSH credential back';
-  if (/^(ANTHROPIC_|CLAUDE_)/.test(name)) return 'would change how Claude Code logs in';
-  if (/^(AWS_|CLOUDSDK_|GOOGLE_APPLICATION_CREDENTIALS$|KUBECONFIG$|AZURE_)/.test(name)) return 'would bring a cloud credential back';
-  if (/^(NPM_CONFIG_|NPM_TOKEN$|NODE_AUTH_TOKEN$|DOCKER_|NETRC$)/.test(name)) return 'would bring a registry credential back';
+  const never = (reason: string): Reservation => ({ reason, allowable: false });
+  if (fixed.includes(name) || CLAUDE_VALUES.includes(name) || /^EGON_/.test(name) || name === 'DOCKER_HOST' || name === 'DOCKER_CONTEXT') return never('is set by the core');
+  if (/^GIT_CONFIG_/.test(name) || /^GIT_(ASKPASS|SSH|SSH_VARIANT|PROXY_COMMAND)$/.test(name)) return never('would bring git config or credentials back');
+  if (/^(SSH_AUTH_SOCK|SSH_ASKPASS|GH_|GITHUB_|GH_ENTERPRISE_|GITHUB_ENTERPRISE_)/.test(name)) return never('would bring a GitHub or SSH credential back');
+  if (/^(ANTHROPIC_|CLAUDE_)/.test(name)) return never('would change how Claude Code logs in');
+  if (/^(AWS_|CLOUDSDK_|GOOGLE_APPLICATION_CREDENTIALS$|KUBECONFIG$|AZURE_)/.test(name)) return { reason: 'would bring a cloud credential back', allowable: true };
+  if (/^(NPM_CONFIG_|NPM_TOKEN$|NODE_AUTH_TOKEN$|DOCKER_|NETRC$)/.test(name)) return { reason: 'would bring a registry credential back', allowable: true };
   return undefined;
+}
+
+/**
+ * Why `env_pass` or a local env file may not carry a name, or undefined when it may: reserved,
+ * and not allowed by name in `env_allow` (ADR-002 §2.5).
+ */
+export function reservedName(name: string, allow: readonly string[] = []): string | undefined {
+  const r = reservation(name);
+  if (!r) return undefined;
+  if (r.allowable && allow.some((a) => a.toUpperCase() === name.toUpperCase())) return undefined;
+  return r.allowable ? `${r.reason}; env_allow may allow it by name` : r.reason;
+}
+
+/** Why `env_allow` may not list a name, or undefined when it may. */
+export function allowProblem(name: string): string | undefined {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return `'${name}' is not a variable name`;
+  const r = reservation(name);
+  if (!r) return `${name} is not reserved; it needs no allowance`;
+  if (!r.allowable) return `${name} can never be allowed: it ${r.reason}`;
+  return undefined;
+}
+
+/**
+ * What ends a line of a local env file, for the check: `\r\n`, `\n`, a lone `\r`, and U+2028 and
+ * U+2029, which a JavaScript regex with the `m` flag (dotenv's) takes as line ends too. With
+ * `\n` alone, a file with CRLF passed with every name unseen (security review of FR 0021).
+ */
+export const ENV_LINE_BREAK = /(\r\n|[\r\n\u2028\u2029])/;
+
+/**
+ * A line of a local env file that sets a name: `NAME=value`, `export NAME=value`, and `NAME: value`,
+ * which dotenv and Compose read too (code review of FR 0021). Groups: the lead with `export`, the
+ * name, the separator with its blanks, the value. Only for a line split at `ENV_LINE_BREAK`.
+ */
+export const ENV_LINE = /^(\s*(?:export\s+)?)([A-Za-z_][A-Za-z0-9_.-]*)(\s*[=:]\s*)(.*)$/;
+
+/** The names a local env file sets, with their lines: only the start of a line counts, never its value. */
+export function envFileNames(text: string): { readonly name: string; readonly line: number }[] {
+  const names: { name: string; line: number }[] = [];
+  // split with the group keeps the breaks at the odd places: the lines are the even ones.
+  for (const [i, raw] of text.split(ENV_LINE_BREAK).entries()) {
+    if (i % 2 === 1) continue;
+    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*[=:]/.exec(raw);
+    if (m?.[1]) names.push({ name: m[1], line: i / 2 + 1 });
+  }
+  return names;
+}
+
+/** What keeps a local env file out of a clone: each reserved name it sets that is not allowed, by its line. */
+export function envFileProblems(file: string, text: string, allow: readonly string[]): string[] {
+  return envFileNames(text).flatMap(({ name, line }) => {
+    const why = reservedName(name, allow);
+    return why ? [`${file}:${line}: ${name} ${why}`] : [];
+  });
 }
 
 /** The environment of a profile command (ADR-004 §2.1). */

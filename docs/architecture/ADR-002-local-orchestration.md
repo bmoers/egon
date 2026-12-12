@@ -8,7 +8,9 @@
 (`test/live/probes.ts`);
 2026-12-01, the name `egon` (2.6);
 2026-12-02, `run` watches instead of ending when there is nothing to do (2.3 no. 6);
-2026-12-11, Docker for the test stage `local` (2.5, 4; ADR-004 §2.2, ADR-010 §2.12)\
+2026-12-11, Docker for the test stage `local` (2.5, 4; ADR-004 §2.2, ADR-010 §2.12);
+2026-12-12, names the profile allows by name (`env_allow`) and the project's local env files
+(2.5; ADR-004 §2.2; Boris)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon\
@@ -189,6 +191,17 @@ Decided by Boris (2026-11-30): native first, Docker later.
   through `bash -c`), `git` over SSH does not reach GitHub, `kubectl config current-context`
   and `gcloud auth list` find nothing, `npm` sees no token from `~/.npmrc`; the control with
   the owner's setup has access everywhere. Not checked live: `az` (not installed).
+- **Names the profile allows** (Boris, 2026-12-12, FR 0021): the check of names guards against
+  credentials tools pick up on their own; it is no boundary against the person, who could pass
+  a value under any other name. So a project that needs a cloud or a registry in its tests says
+  so by name, visibly, in the profile on the base: `env_allow` lists names of two groups, cloud
+  (`AWS_*`, `CLOUDSDK_*`, `GOOGLE_APPLICATION_CREDENTIALS`, `AZURE_*`) and registry
+  (`NPM_TOKEN`, `NODE_AUTH_TOKEN`, `NPM_CONFIG_*`, `DOCKER_*`, `NETRC`), and `env_pass` and the
+  local env files (ADR-004 §2.2) may then carry them. Never allowed: GitHub, git and SSH (a
+  session could push or merge past the core's gate), Anthropic and Claude (the sessions'
+  login), and every value the core sets itself (`CLOUDSDK_CONFIG`, `KUBECONFIG`,
+  `DOCKER_CONFIG`, `DOCKER_HOST`, `DOCKER_CONTEXT`, …). `doctor` warns for each allowed name:
+  what it reaches, a session and the code it writes may use within its rights.
 - **Claude login of the sessions** (Boris, 2026-12-01): the core passes every session the
   token from `claude setup-token` (valid for one year, subscription) from the Keychain as
   `CLAUDE_CODE_OAUTH_TOKEN`; stored by the person with `egon secret claude-token`, set up in

@@ -305,6 +305,18 @@ request. The accounts `uat` logs in with (`uat_secrets`, stored with `egon secre
 go to that `uat` alone, and every value is replaced by its name in what egon keeps. egon merges
 only after a green `uat`; you can always merge by hand.
 
+A clone holds what git tracks, so the `.env` your local setup reads is not in it. Name it in the
+profile, `local_env: [.env]`, and egon copies it into every clone before a session, `setup` and
+the cycle: from your checkout, attended, anew each time; autonomous from a copy that
+`sudo egon host env` stores for the agent, which you run again after a change. Sessions may read
+it: it holds the development values every developer of the project has. It must be ignored by
+git, and a name that would bring a credential back (`GH_TOKEN`, `ANTHROPIC_*`, a cloud or
+registry login) keeps it out of the clones. A cloud or registry name your tests need, you allow by
+name, `env_allow: [GOOGLE_APPLICATION_CREDENTIALS]`, best for an account of its own with a budget;
+`egon doctor` warns for each one, and `egon host env` brings its key file along. GitHub, git, SSH,
+Claude and what egon sets itself can never be allowed
+([ADR-002](docs/architecture/ADR-002-local-orchestration.md) §2.5, ADR-004 §2.2).
+
 ### Run
 
 In a terminal of your own, at the root of the repository, not inside Claude Code:

@@ -7,7 +7,7 @@
 // core user, in its repository; a command that writes stops the daemon first, because the daemon
 // holds the run's lock, and starts it again after. `secret` puts a secret from stdin into its
 // file, so its value is never an argument.
-import { existsSync, readFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Command } from '../cli.ts';
 import { EgonError, EXIT, runIt, step, UsageError, type ExitCode } from '../errors.ts';
@@ -15,18 +15,21 @@ import { privateKey } from '../github/app.ts';
 import { originRepoName } from '../github/client.ts';
 import { absentPlan } from '../host/absent.ts';
 import { applyInstall, coreDoctor, inCheckout, installAgain, installPlan, markedProject, SECRET_FILES, SECRET_NAMES, type InstallItem, type SecretName } from '../host/install.ts';
-import { defaultSystem, loaded, markedAccounts, project, sh, stopped, EGON_HOST, writeSecretAs, type HostSystem, type Project } from '../host/system.ts';
+import { chown, defaultSystem, loaded, markedAccounts, project, sh, stopped, EGON_HOST, pruneSharedAs, writeSecretAs, writeSharedAs, type HostSystem, type Project } from '../host/system.ts';
 import { behindOn, macBehindLine, macLevels, releaseHostLevel } from '../host/level.ts';
 import { toolsListLine } from '../host/tools.ts';
 import { vmListLine } from '../host/vm.ts';
 import { MESSAGES } from '../i18n.ts';
-import { locateRepo } from '../repo.ts';
+import { envFileNames, envFileProblems } from '../env.ts';
+import { hostEnvPlan } from '../local-env.ts';
+import { loadBaseProfile, locateRepo } from '../repo.ts';
 import { WRITING_COMMANDS } from '../sessions.ts';
 import { installedVersion } from '../steps/update.ts';
 import { readToolsStatus, toolsAttention, toolsLayout } from '../tools.ts';
 import { shellWord, yourTurn } from '../text.ts';
 import { uatNameProblem, uatSecretsDir, uatValueProblem } from '../uat-secrets.ts';
 import type { Ctx } from '../context.ts';
+import type { Profile } from '../profile.ts';
 
 export interface HostDeps {
   readonly system: HostSystem;
@@ -35,7 +38,7 @@ export interface HostDeps {
   readonly stdinIsTTY: () => boolean;
 }
 
-const USAGE = 'host install [--name <project>] [--yes] | list | stop [<project>] | start [<project>] | absent [<project>] [--yes] | do [--project <project>] <command> [args] | secret <name> [--project <project>]';
+const USAGE = 'host install [--name <project>] [--yes] | list | stop [<project>] | start [<project>] | absent [<project>] [--yes] | do [--project <project>] <command> [args] | secret <name> [--project <project>] | env';
 
 /** Commands `do` does not run: the daemon runs the queue, and watch never ends. */
 const NOT_THROUGH_DO = ['run', 'host'];
@@ -368,11 +371,106 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           return EXIT.ok;
         }
 
+        case 'env': {
+          noMore(0);
+          asRoot(sys, args);
+          return hostEnv(ctx, sys);
+        }
+
         default:
-          throw new UsageError(`egon host knows install, list, stop, start, absent, do and secret; usage: egon ${USAGE}`);
+          throw new UsageError(`egon host knows install, list, stop, start, absent, do, secret and env; usage: egon ${USAGE}`);
       }
     },
   };
+}
+
+/**
+ * The project's local env files for its autonomous runs (FR 0021, ADR-004 §2.2): each file of
+ * `local_env`, from the person's checkout, as `<root>/env/<file>`, the core user's and readable by
+ * the project's group, from where the core copies it into the agent's clones. A line of a name
+ * the profile allows whose value is an absolute path to a file (a key, such as
+ * GOOGLE_APPLICATION_CREDENTIALS's) brings that file to `<root>/env/files/<NAME>`, and the copy's
+ * value becomes that path: the agent cannot read the person's home. Only names are printed.
+ */
+async function hostEnv(ctx: Ctx, sys: HostSystem): Promise<ExitCode> {
+  if ((await ctx.git.run(['rev-parse', '--git-dir'], { cwd: ctx.config.cwd })).code !== 0) {
+    throw new UsageError("egon host env runs in the project's checkout, where its local env files are");
+  }
+  const p = await findProject(ctx, sys, undefined);
+  const repo = await locateRepo(ctx);
+  const { profile } = await loadBaseProfile(ctx, repo);
+  if (profile.localEnv.length === 0) throw new UsageError(`the profile on origin/${profile.base} names no local_env; nothing to store`);
+  await storeLocalEnv(ctx, sys, p, repo.main, profile);
+  return EXIT.ok;
+}
+
+/**
+ * What `egon host env` does as root once it knows the project (FR 0021, R3): each local env file
+ * of the checkout `main` into `<root>/env/`, the core user's, the project's group to read.
+ */
+export async function storeLocalEnv(ctx: Ctx, sys: HostSystem, p: Pick<Project, 'root' | 'coreUser' | 'group'>, main: string, profile: Pick<Profile, 'localEnv' | 'envAllow'>): Promise<void> {
+  const env = join(p.root, 'env');
+  const home = ctx.config.env['HOME'] ?? '';
+  const isFile = (path: string) => existsSync(path) && statSync(path).isFile();
+  // Root reads only what the person behind sudo owns, judged on the file it opened (security
+  // review of FR 0021): a session runs as the person when attended and could point a line of
+  // .env at a file of the core user's, which root would copy where the agent reads it.
+  const person = Number(ctx.config.env['SUDO_UID'] ?? Number.NaN);
+  if (!Number.isInteger(person) || person === 0) throw new UsageError('egon host env runs through sudo, by the person whose checkout it is: sudo egon host env');
+  const readOwn = (path: string): Buffer => {
+    const fd = openSync(path, 'r');
+    try {
+      const st = fstatSync(fd);
+      if (!st.isFile()) throw new UsageError(`${path} is not a file; nothing stored`);
+      if (st.uid !== person) throw new UsageError(`${path} is not yours: egon host env reads only files of the person behind sudo; nothing stored`);
+      return readFileSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+  };
+
+  // Every file read and checked first: a problem in the second must not leave the first stored.
+  const real = realpathSync(main);
+  const plans = profile.localEnv.map((file) => {
+    const path = join(main, file);
+    let text: string;
+    try {
+      const at = realpathSync(path);
+      if (!at.startsWith(`${real}/`)) throw new UsageError(`${path} leads out of ${main}; nothing stored`);
+      text = readOwn(at).toString('utf8');
+    } catch (error) {
+      if (error instanceof UsageError) throw error;
+      throw new UsageError(`local_env names ${file}, which cannot be read in ${main} (${(error as NodeJS.ErrnoException).code ?? (error as Error).message}); nothing stored`);
+    }
+    const problems = envFileProblems(file, text, profile.envAllow);
+    if (problems.length > 0) throw new UsageError(`${problems.join('; ')}; nothing stored`);
+    return { file, names: envFileNames(text).length, ...hostEnvPlan(text, profile.envAllow, home, env, isFile) };
+  });
+  const keys = new Map<string, string>();
+  for (const key of plans.flatMap((plan) => plan.keys)) {
+    const known = keys.get(key.name);
+    if (known !== undefined && known !== key.from) throw new UsageError(`${key.name} names two files, ${known} and ${key.from}; nothing stored`);
+    keys.set(key.name, key.from);
+  }
+  const contents = [...keys].map(([name, from]) => ({ name, bytes: readOwn(from) }));
+
+  // <root> is root's (ADR-010 §2.2): root makes env/ for the core user, the project's group reads it.
+  const st = lstatSync(env, { throwIfNoEntry: false });
+  if (st && !st.isDirectory()) throw new UsageError(`${env} is not a folder; nothing stored`);
+  if (!st) mkdirSync(env, { mode: 0o750 });
+  chmodSync(env, 0o750);
+  await chown(sys, `${p.coreUser}:${p.group}`, env);
+
+  const as = { user: p.coreUser, sudo: ctx.config.bins.sudo };
+  for (const key of contents) await writeSharedAs(sys, as, env, join('files', key.name), key.bytes);
+  // A key file no line points to any more goes: a credential the profile no longer allows stays nowhere.
+  await pruneSharedAs(sys, as, env, [...keys.keys()]);
+  const files = join(env, 'files');
+  for (const plan of plans) {
+    await writeSharedAs(sys, as, env, plan.file, plan.text);
+    const moved = plan.keys.map((k) => k.name);
+    ctx.out.print(`stored ${join(env, plan.file)} (${plan.names} name(s), not shown), for ${p.coreUser} and its agent${moved.length > 0 ? `; the file of ${moved.join(', ')} in ${files}` : ''}`);
+  }
 }
 
 /**

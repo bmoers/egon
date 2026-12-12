@@ -141,6 +141,40 @@ function asAgentShell(ctx: Ctx, agent: Agent, script: string, env: Readonly<Reco
   return ctx.runShell(script, { cwd: '/', env: { PATH: '/usr/bin:/bin', ...env }, timeoutMs: 60_000, ...asAgent(agent) });
 }
 
+/**
+ * Copies a file into a clone of the agent's, as the agent (FR 0021): from a file it may read (the
+ * person's own, attended; one of the project's group, autonomous) to a path below `clone`, with
+ * mode 0600. A link on the way below the clone is refused, and a link at the target is removed,
+ * never followed: the core never writes through a link a session left.
+ */
+export async function copyToAgent(ctx: Ctx, agent: Agent, from: string, clone: string, to: string): Promise<void> {
+  belowWorkDir(agent, to);
+  const rel = relative(clone, to);
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) throw new Failure(`${to} is not in ${clone}`);
+  // Each folder on the way is looked at before the next is made: `mkdir -p` would follow a link
+  // the session left and make folders past it (code review of FR 0021).
+  const script = [
+    'set -euf',
+    'cd -P -- "$EGON_CLONE"',
+    'dir=.',
+    'parent=$(/usr/bin/dirname -- "$EGON_REL")',
+    'if [ "$parent" != . ]; then',
+    '  IFS=/',
+    '  for part in $parent; do',
+    '    dir=$dir/$part',
+    '    if [ -L "$dir" ]; then echo "a link on the way to $EGON_REL" >&2; exit 3; fi',
+    '    [ -d "$dir" ] || /bin/mkdir -- "$dir"',
+    '  done',
+    '  unset IFS',
+    'fi',
+    '/bin/rm -f -- "$EGON_REL"',
+    'umask 077',
+    'exec /bin/cp -- "$EGON_FROM" "$EGON_REL"',
+  ].join('\n');
+  const r = await asAgentShell(ctx, agent, script, { EGON_FROM: from, EGON_CLONE: clone, EGON_REL: rel });
+  if (r.code !== 0) throw new Failure(`copying ${from} into ${to}: ${describeEnd(r)}: ${r.stderr.trim()}`);
+}
+
 /** `test <flag> <path>` as the agent: exit 0 when it can; how doctor proves what the agent may. */
 export function agentProbe(ctx: Ctx, agent: Agent, flag: '-r' | '-w', path: string): Promise<RunResult> {
   return asAgentShell(ctx, agent, `exec /bin/test ${flag} "$EGON_PATH"`, { EGON_PATH: path });
