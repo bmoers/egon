@@ -1,5 +1,5 @@
 #!/bin/sh
-# egon-vm 1
+# egon-vm 2
 #
 # Runs inside egon's Docker VM as root, read from stdin (`limactl shell egon -- sudo sh -s -- …`,
 # ADR-010 §2.12): never from a file in the VM, where a project's user could put one first.
@@ -177,6 +177,9 @@ EOF
 
 main() {
   [ "$(id -u)" = 0 ] || die "runs as root in the VM"
+  # One at a time: a run whose ssh session dropped may still go on when the next one starts.
+  exec 9>/run/egon-vm.lock
+  flock 9
   case ${1:-} in
     setup) [ $# = 4 ] || die "usage: setup <user> <uid> <cap>"; setup "$2" "$3" "$4" ;;
     remove) [ $# = 2 ] || die "usage: remove <user>"; remove "$2" ;;

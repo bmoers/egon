@@ -10,6 +10,7 @@ import { main } from '../core/cli.ts';
 import { hostCommand } from '../core/commands/host.ts';
 import { doctor, type Check } from '../core/doctor.ts';
 import { frBranches } from '../core/host/absent.ts';
+import { vmRetry } from '../core/host/vm.ts';
 import { EgonError, EXIT, type ErrorTurn } from '../core/errors.ts';
 import { parseLocal } from '../core/local.ts';
 import { yourTurn } from '../core/text.ts';
@@ -76,6 +77,10 @@ class FakeMac {
   macCpus = 8;
   /** How often the VM's ssh still refuses while Lima says Running (it boots). */
   sshRefusals = 0;
+  /** How often setup's ssh session drops with 255 (the first boot's provision). */
+  setupDrops = 0;
+  /** The same for check, right after setup. */
+  checkDrops = 0;
 
   readonly coreHomeOf: (user: string) => string | undefined;
 
@@ -187,6 +192,8 @@ class FakeMac {
       // The script comes on stdin, never as a file in the VM.
       assert.match(options.input ?? '', /^# egon-vm [0-9]+$/m);
       const [mode, user, uid] = args.slice(args.indexOf('-s') + 2);
+      if (mode === 'setup' && this.setupDrops > 0) return (this.setupDrops--, result('', 255));
+      if (mode === 'check' && this.checkDrops > 0) return (this.checkDrops--, result('', 255));
       // Lima forwards the daemon's socket once it is up: a stand-in file where the forward points.
       const forwards = (read()['portForwards'] ?? []) as { guestSocket: string; hostSocket: string }[];
       for (const f of forwards) if (mode === 'setup' && f.guestSocket === `/run/egon/${(user ?? '').replace(/^egon-/, '')}/docker.sock`) writeFileSync(f.hostSocket, '');
@@ -960,13 +967,13 @@ test('the level (ADR-010 §2.11): install writes it into both LaunchDaemons; a M
   w.setUid(0);
   await w.host('install', '--yes');
   const project = join(w.system.launchDaemons, 'works.egon.o-r.plist');
-  for (const plist of [project, join(w.system.launchDaemons, 'works.egon.tools.plist')]) assert.match(readFileSync(plist, 'utf8'), /^<!-- egon:\S+ \(egon host install, level 5; /m, plist);
+  for (const plist of [project, join(w.system.launchDaemons, 'works.egon.tools.plist')]) assert.match(readFileSync(plist, 'utf8'), /^<!-- egon:\S+ \(egon host install, level 6; /m, plist);
   assert.doesNotMatch((await w.host('list')).out, /^attention:/m);
 
   // As a release before levels left it.
-  writeFileSync(project, readFileSync(project, 'utf8').replace('egon host install, level 5;', 'egon host install;'));
+  writeFileSync(project, readFileSync(project, 'utf8').replace('egon host install, level 6;', 'egon host install;'));
   w.setUid(501);
-  assert.match((await w.host('list')).out, /^attention: this Mac is set up at level 1, and this egon needs level 5: egon host install --yes, in your own terminal in the checkout of o-r; it keeps everything else\n/);
+  assert.match((await w.host('list')).out, /^attention: this Mac is set up at level 1, and this egon needs level 6: egon host install --yes, in your own terminal in the checkout of o-r \(where it pins an older egon, egon update there first\); it keeps everything else\n/);
   w.setUid(0);
   const plan = await w.host('install');
   assert.doesNotMatch(plan.out, /^attention:/m, 'install is the way');
@@ -1019,6 +1026,11 @@ test("install with instance sets up egon's Docker VM, sized from every project i
   const vm = join(w.hostRoot, '_vm');
   // Lima says Running while the VM still boots and its ssh refuses (Mac mini, 2026-12-12).
   w.mac.sshRefusals = 1;
+  // ... and the first boot's provision drops the session of setup (Mac Studio, 2026-12-12).
+  w.mac.setupDrops = 1;
+  w.mac.checkDrops = 1;
+  vmRetry.pauseMs = 0;
+  t.after(() => (vmRetry.pauseMs = 10_000));
   const plan = await w.host('install');
   assert.match(plan.out, /^would make: _egon_vm, the owner of egon's Docker VM: user \(ID 453\) and group \(ID 453\), hidden, no login$/m);
   assert.match(plan.out, /^would make: the VM egon: Lima's rootless docker template, no mounts, 1 CPU, 2GiB memory, 20GiB disk/m);
@@ -1034,6 +1046,7 @@ test("install with instance sets up egon's Docker VM, sized from every project i
   assert.deepEqual(yaml(), { mounts: null, cpus: 1, memory: '2GiB', disk: '20GiB', portForwards: [{ guestSocket: '/run/egon/o-r/docker.sock', hostSocket: sock }], provision: 'no user mode', probes: [] });
   assert.match(w.mac.acls.get(join(vm, 'sock', 'o-r')) ?? '', /^group:_egon_o-r allow read,write,append,file_inherit,only_inherit$/);
   assert.equal(w.mac.sshRefusals, 0, 'install waited until the VM took a command');
+  assert.equal(w.mac.setupDrops + w.mac.checkDrops, 0, 'setup and check ran again after their sessions dropped');
   const setup = w.mac.ran('limactl').find((c) => c.args.includes('setup'));
   assert.deepEqual(setup?.args.slice(-4), ['setup', 'egon-o-r', '10451', '2560MB']);
   assert.ok(existsSync(sock));
