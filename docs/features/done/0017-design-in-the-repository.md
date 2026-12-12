@@ -239,6 +239,13 @@ first (CLAUDE.md, 2026-12-12).
   FR 0018. **doctor** reads Playwright's version and its browser revision from `node_modules`
   and the cache, attended and only with `system/` or `screens/`.
 - **The skill** `/egon:design`; `/egon:new`, `/egon:ready` and `/egon:setup` name it.
+- **Images byte for byte:** `stageExact` handed git the bytes as UTF-8 text, and the preview's
+  PNGs of the sandbox's first design pull request (#93) were broken on `main`; the git wrapper's
+  stdin takes bytes now (#94 put them right).
+- **`egon sync`** (Boris, 2026-12-12, after the owner checklist's first run needed
+  `egon doctor --fix` before `git pull`, in that order): fetch, put back what egon's merged pull
+  requests proposed from the checkout, fast-forward to `origin/<base>`, never more. `/egon:design`,
+  `/egon:new`, `/egon:ready` and `/egon:specs` run it first.
 - **`/code-review` (high)** found ten problems, each fixed with a test: system changes from a
   checkout behind the base, `.DS_Store` in a pull request, the branch of a merged design pull
   request, a system carried by `egon ready` unchecked, a manifest blind to a page's own CSS and

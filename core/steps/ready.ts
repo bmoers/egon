@@ -11,7 +11,7 @@ import { Failure, Refused, UsageError } from '../errors.ts';
 import { FR_FILE_NAME, frPathIn, readFr, SECTION, withoutSections } from '../fr.ts';
 import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
-import { fetchOrigin, readAtRef, type Repo } from '../repo.ts';
+import { changedOnBaseSince, fetchOrigin, readAtRef, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
 import { rememberMovedDraft, rememberProposedFiles, settleMovedDrafts } from '../drafts.ts';
 import { buildFrSet, designAsItWillLie, listFrPaths, loadDesignFiles, loadFrFiles, loadTree, withDesign } from '../store.ts';
@@ -100,21 +100,6 @@ export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, 
   const designChanged: string[] = [];
   if (withScreens) {
     const onBase = await loadDesignFiles(ctx, repo, base, profile, [id]);
-    // The system as it will lie: checked, and never a version this checkout is behind on, which
-    // would undo a design merged since (as egon specs refuses a spec, ADR-011 §2.6).
-    const systemPrefix = `${profile.paths.design}/${SYSTEM}/`;
-    const systemChanged = [...designFiles.keys()].filter((p) => p.startsWith(systemPrefix) && !onBase.get(p)?.equals(designFiles.get(p) ?? Buffer.alloc(0)));
-    if (systemChanged.length > 0) {
-      const behind: string[] = [];
-      for (const path of systemChanged) {
-        const head = await ctx.git.run(['rev-parse', '--verify', '--quiet', `HEAD:${path}`], { cwd: repo.main });
-        const there = await ctx.git.run(['rev-parse', '--verify', '--quiet', `${base}:${path}`], { cwd: repo.main });
-        if (head.stdout.trim() !== there.stdout.trim()) behind.push(path);
-      }
-      if (behind.length > 0) throw new Refused(`this checkout's commit is not ${base} for ${behind.join(', ')}: its changes there would undo what the base has since; git pull first, then egon ready ${id}`);
-      const sys = systemProblems(`${profile.paths.design}/${SYSTEM} (this checkout)`, folderOf(designFiles, profile.paths.design, SYSTEM), profile.design);
-      if (sys.length > 0) throw new Refused(`the design system FR ${id} changes would not pass:\n${sys.join('\n')}`);
-    }
     for (const [path, bytes] of designFiles) {
       if (!onBase.get(path)?.equals(bytes)) {
         changes.set(path, bytes);
@@ -127,6 +112,15 @@ export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, 
         changes.set(path, null);
         designChanged.push(path);
       }
+    }
+    // Never a version of the system or the screens the base changed since this checkout's commit:
+    // it would undo a design merged meanwhile.
+    const behind = await changedOnBaseSince(ctx, repo.main, base, designChanged);
+    if (behind.length > 0) throw new Refused(`${base} changed ${behind.join(', ')} since this checkout's commit, and this pull request would undo it: egon sync first, then egon ready ${id}`);
+    // The system as it will lie, where the FR changes it.
+    if (designChanged.some((p) => p.startsWith(`${profile.paths.design}/${SYSTEM}/`))) {
+      const sys = systemProblems(`${profile.paths.design}/${SYSTEM} (this checkout)`, folderOf(designFiles, profile.paths.design, SYSTEM), profile.design);
+      if (sys.length > 0) throw new Refused(`the design system FR ${id} changes would not pass:\n${sys.join('\n')}`);
     }
   }
   const body = [
@@ -154,7 +148,8 @@ export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, 
     rememberMovedDraft(repo, ctx.now(), { id, path: localPath, bytes, target, text });
     kept.push(`the draft in this checkout stays until the pull request is merged; egon removes it then, as long as it's unchanged (${localPath})`);
   }
-  if (proposed.existed) return [...settled, `the PR for FR ${id} is open: ${proposed.url}; merge it, and egon run takes the FR`, ...kept];
+  // An open pull request gets nothing pushed: what changed here since is not in it.
+  if (proposed.existed) return [...settled, `the PR for FR ${id} is open: ${proposed.url}${designChanged.length > 0 ? `; this checkout's screens and design as they are now are not in it: close it, and egon ready ${id} opens a new one with them` : '; merge it, and egon run takes the FR'}`, ...kept];
   appendEvent(repo, ctx.now(), { event: 'ready-proposed', fr: id, detail: proposed.url });
   return [...settled, `opened ${proposed.url}: FR ${id} to ready; a person merges it, and egon run takes the FR`, ...kept];
 }

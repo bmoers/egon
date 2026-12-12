@@ -65,7 +65,7 @@ export const validate: Command = {
       let set = buildFrSet(files, profile, await loadTree(ctx, repo, ref, profile.paths.specs));
       // Its screens as this checkout has them, over the base's design (ADR-007 §2.3).
       const fr = set.frs.find((f) => f.path === local);
-      if (fr?.meta.design === 'true') set = withDesign(set, profile, await designAsItWillLie(ctx, repo, ref, profile, fr.id), 'this checkout', [fr.status]);
+      if (fr?.meta.design === 'true') set = withDesign(set, profile, await designAsItWillLie(ctx, repo, ref, profile, fr.id, repo.top), 'this checkout', [fr.status]);
       const own = set.problems.get(local);
       return report(ctx, new Map(own ? [[local, own]] : []), 1, json);
     }

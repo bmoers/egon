@@ -201,7 +201,7 @@ test("egon ready refuses system changes from a checkout behind the base: they wo
   await w.repo.git.out(['reset', '--quiet', '--hard', 'HEAD~1'], { cwd: w.repo.work });
   w.put({ 'docs/design/system/README.md': 'my change', 'docs/features/draft/0003-a-small-feature.md': frText({ id: '0003', frontmatter: 'design: true', body: REQUIREMENTS_BODY }) });
   for (const [n, b] of screens({ 'list-empty.html': '<p/>' }, TABLE, DEFAULT_DESIGN, '0003')) w.put({ [`docs/design/screens/0003/${n}`]: b });
-  await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0003'), /this checkout's commit is not origin\/main for docs\/design\/system\/README\.md: .*git pull first/);
+  await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0003'), /origin\/main changed docs\/design\/system\/README\.md since this checkout's commit, and this pull request would undo it: egon sync first, then egon ready 0003/);
   assert.equal(w.fake.prs.length, 0);
 });
 
@@ -228,4 +228,22 @@ test('an image goes into the pull request byte for byte', async (t) => {
   await proposeDesign(w.ctx, w.r, w.profile, w.gh);
   const shown = execFileSync('git', ['-C', w.repo.origin, 'show', `refs/heads/docs/design-system:docs/design/system/preview/${imageName('preview.html', { width: 1280, height: 800 }, 'light')}`]);
   assert.deepEqual(shown, png);
+});
+
+// code review, 2026-12-12
+test("egon design refuses to undo a system merged since; a change only this checkout made goes", async (t) => {
+  const w = await world(t);
+  for (const [n, b] of fullSystem()) w.put({ [`docs/design/system/${n}`]: b });
+  await w.repo.commit('docs: the design system');
+  await w.repo.push();
+  w.put({ 'docs/design/system/README.md': 'merged since' });
+  await w.repo.commit('docs: a newer system');
+  await w.repo.push();
+  await w.repo.git.out(['reset', '--quiet', '--hard', 'HEAD~1'], { cwd: w.repo.work });
+  await assert.rejects(proposeDesign(w.ctx, w.r, w.profile, w.gh), /origin\/main changed docs\/design\/system\/README\.md since this checkout's commit, and this pull request would undo it: egon sync first, then egon design/);
+  // Back on the base, a change of the person's own, committed but not pushed, is theirs to propose.
+  await w.repo.git.out(['merge', '--quiet', '--ff-only', 'origin/main'], { cwd: w.repo.work });
+  w.put({ 'docs/design/system/README.md': 'my own words' });
+  await w.repo.git.out(['commit', '--quiet', '-am', 'docs: my README'], { cwd: w.repo.work });
+  assert.match((await proposeDesign(w.ctx, w.r, w.profile, w.gh)).join('\n'), /opened .*: the design system, 1 file\(s\)/);
 });

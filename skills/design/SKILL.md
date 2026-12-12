@@ -2,7 +2,7 @@
 name: design
 description: Makes the project's design system with the person, or the screens of an FR in draft/, as HTML and CSS in the repository with images rendered from them; the system goes to a pull request of its own, the screens go with the FR. Started by a person as /egon:design or /egon:design <id>.
 disable-model-invocation: true
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon render *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon design), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon validate *)
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon render *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon design), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon validate *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon sync)
 ---
 
 # Make the design
@@ -23,6 +23,11 @@ decides.
 
 ## Before the first step
 
+- **First, bring this checkout up to date:** run `${CLAUDE_PLUGIN_ROOT}/bin/egon sync`. It
+  fetches, puts back what egon's merged pull requests proposed from here, and fast-forwards to
+  `origin/<base>`; the person never runs `git pull` or `egon doctor --fix` for it. When it says
+  the checkout stays where it is, tell the person why in a sentence, and go on unless that keeps
+  this work from the base (then ask).
 - Read `.claude/egon.md`: `paths.design` (default `docs/design`), `design.viewports` and
   `design.themes`, `paths.features`, `language`. With `paths.design: off`, say that this project
   keeps no design and stop; `/egon:setup` turns it on.
@@ -58,8 +63,9 @@ decides.
 4. **The pull request:** say what comes next, a pull request `docs(design): the design system`
    with the files of `system/` that differ from the base; a person merges it. Ask, and on a yes
    run `${CLAUDE_PLUGIN_ROOT}/bin/egon design`. Report what it printed; when it refuses, help the
-   person fix what it names. The files stay in this checkout until it is merged; egon then puts
-   back the committed version (`egon doctor --fix`), so that `git pull` brings the merged one.
+   person fix what it names. The files stay in this checkout until it is merged. Then the person
+   needs to do nothing in the terminal: the next `/egon:design` (or `/egon:design <id>`) starts
+   with `egon sync`, which puts back the committed version and brings the merged one.
 
 ## With an ID: the screens of an FR
 

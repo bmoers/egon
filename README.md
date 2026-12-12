@@ -272,6 +272,11 @@ Playwright, in the profile's viewports and themes, without a network and from fi
 `docs/design/` only, and writes a manifest; `egon validate` refuses an image that went stale.
 egon builds and reviews an FR with design from FR 0018 on; until then it does not take one.
 
+After you merged a pull request egon opened from your checkout (an FR to `ready/`, specs, the
+design), you need not tidy up: every skill starts with `egon sync`, which puts back the files that
+pull request took, and fast-forwards your checkout to `main`. It never merges, rebases or
+overwrites a change of yours, and says why when it leaves the checkout where it is.
+
 ### Test against a running instance
 
 With `test_env: [local]` in `.claude/egon.md`, egon tests every FR against an instance of its

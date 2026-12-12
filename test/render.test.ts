@@ -199,3 +199,12 @@ test('render writes nowhere outside: a linked folder is refused, a linked manife
   await assert.rejects(render(fakeChromium(p.exe), p.top, 'docs/design', TWO_BY_TWO, { kind: 'screens', id: '0043' }), (e: unknown) => e instanceof Refused && /docs\/design\/screens\/0043 is a link/.test(e.message));
   assert.deepEqual(readdirSync(elsewhere), ['b.html']);
 });
+
+// code review, 2026-12-12
+test('the manifest names a served file by its normalised path, not as the page asked for it', async (t) => {
+  const p = project(t);
+  p.write({ 'docs/design/screens/0042/a.html': '<link rel="stylesheet" href="../../system//components.css">' });
+  await render(fakeChromium(p.exe), p.top, 'docs/design', TWO_BY_TWO, { kind: 'screens', id: '0042' });
+  const manifest = parseManifest(readFileSync(join(p.screens, 'MANIFEST.json'), 'utf8'));
+  assert.deepEqual(Object.keys(manifest?.files ?? {}), ['screens/0042/a.html', 'system/components.css', 'system/tokens.css']);
+});

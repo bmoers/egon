@@ -13,7 +13,7 @@ import { rememberProposedFiles, settleMovedDrafts } from '../drafts.ts';
 import { Refused, UsageError } from '../errors.ts';
 import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
-import { fetchOrigin, type Repo } from '../repo.ts';
+import { changedOnBaseSince, fetchOrigin, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
 import { checkoutDesignFiles, loadDesignFiles } from '../store.ts';
 import { freeBranch, openPull, propose } from './propose.ts';
@@ -43,6 +43,10 @@ export async function proposeDesign(ctx: Ctx, repo: Repo, profile: Profile, gh: 
   for (const [path, bytes] of mine) if (!onBase.get(path)?.equals(bytes)) changes.set(path, bytes);
   for (const path of onBase.keys()) if (path.startsWith(`${folder}/preview/`) && path.endsWith('.png') && !mine.has(path)) changes.set(path, null);
   if (changes.size === 0) return [...settled, `the design system in this checkout is the one on ${profile.base}: nothing to propose`];
+  // Never a version the base changed since this checkout's commit: it would undo a design merged
+  // meanwhile (code review, 2026-12-12).
+  const behind = await changedOnBaseSince(ctx, repo.main, base, changes.keys());
+  if (behind.length > 0) throw new Refused(`${base} changed ${behind.join(', ')} since this checkout's commit, and this pull request would undo it: egon sync first, then egon design`);
 
   const branch = await freeBranch(ctx, repo, gh, DESIGN_BRANCH);
   const open = await openPull(gh, branch);
@@ -58,5 +62,5 @@ export async function proposeDesign(ctx: Ctx, repo: Repo, profile: Profile, gh: 
   const files = [...changes].flatMap(([path, bytes]) => (bytes ? [{ path, bytes }] : []));
   if (!proposed.existed) rememberProposedFiles(repo, ctx.now(), 'design', 'system', branch, files);
   appendEvent(repo, ctx.now(), { event: 'design-proposed', detail: proposed.url });
-  return [...settled, `opened ${proposed.url}: the design system, ${changes.size} file(s); a person merges it, and egon doctor --fix then puts back this checkout's committed version`];
+  return [...settled, `opened ${proposed.url}: the design system, ${changes.size} file(s); a person merges it, and then egon sync (which every egon skill runs first) brings this checkout up to date`];
 }

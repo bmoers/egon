@@ -19,8 +19,9 @@ export const render: Command = {
     const repo = await locateRepo(ctx);
     const { profile } = await loadBaseProfile(ctx, repo);
     if (profile.paths.design === 'off') throw new Refused('the profile has paths.design: off, so this project keeps no design');
-    const { chromium } = projectChromium(repo.main);
-    const result = await renderDesign(chromium, repo.main, profile.paths.design, profile.design, target);
+    // Where the person is: a worktree of theirs renders into itself, as validate reads it there.
+    const { chromium } = projectChromium(repo.top);
+    const result = await renderDesign(chromium, repo.top, profile.paths.design, profile.design, target);
     for (const line of result.lines) ctx.out.print(line);
     return result.refused.length > 0 ? EXIT.refused : EXIT.ok;
   },

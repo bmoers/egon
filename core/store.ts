@@ -280,11 +280,11 @@ export async function checkoutDesignFiles(ctx: Ctx, main: string, design: string
 }
 
 /** The design's files at the base with this checkout's for the FR over them: as they will lie once its pull request is merged. */
-export async function designAsItWillLie(ctx: Ctx, repo: Repo, ref: string, profile: Profile, id: string): Promise<Map<string, Buffer>> {
+export async function designAsItWillLie(ctx: Ctx, repo: Repo, ref: string, profile: Profile, id: string, tree: string = repo.main): Promise<Map<string, Buffer>> {
   const files = await loadDesignFiles(ctx, repo, ref, profile, [id]);
   const design = profile.paths.design;
   // This checkout's screens of the FR replace the base's whole: a file it removed is gone.
   for (const path of [...files.keys()]) if (path.startsWith(`${design}/${SCREENS}/${id}/`)) files.delete(path);
-  for (const [path, bytes] of await checkoutDesignFiles(ctx, repo.main, design, id)) files.set(path, bytes);
+  for (const [path, bytes] of await checkoutDesignFiles(ctx, tree, design, id)) files.set(path, bytes);
   return files;
 }
