@@ -213,6 +213,13 @@ export interface FrState {
   readonly built?: readonly { readonly round: number; readonly summary: string }[];
   readonly pr?: { readonly number: number; readonly url: string };
   readonly failure?: { readonly at: string; readonly message: string };
+  /**
+   * The stop that blocked the FR (FR 0001): its condition, what it takes to continue, and the
+   * blocking PR; the card of a blocked FR shows it. It says something only while `status` is
+   * `blocked`: `finishBlock` moves the run state aside, and an FR back in ready/ starts a new
+   * one. Absent in run states from before.
+   */
+  readonly stop?: { readonly condition: string; readonly needed: string; readonly pr: { readonly number: number; readonly url: string } };
   readonly agentConfigBaseline?: AgentConfigBaseline;
   readonly sessions: readonly SessionRecord[];
   readonly questions: readonly QuestionRecord[];
