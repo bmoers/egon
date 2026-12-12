@@ -635,6 +635,50 @@ test('base protection: with auto-unprotected on a base without protection, a war
   assert.match(both[1]?.detail ?? '', /keeps approvals after a push: .*; egon does not merge by itself$/);
 });
 
+// FR 0020: on a base without protection, a branch's code must not get a token that may write it.
+const UNPROTECTED_PROFILE = profileText('merge: auto-unprotected\nrequired_checks: [ci]\ncommands:\n  verify: "true"');
+
+async function ciToken(t: TestContext, workflow: string, options: { profile?: string; protection?: { protected: boolean; requiredChecks: string[] }; defaults?: 'read' | 'write' | 'forbidden' | number } = {}) {
+  const s = await setup(t, { profile: options.profile ?? UNPROTECTED_PROFILE, files: { '.github/workflows/ci.yml': workflow } });
+  s.fake.protection = options.protection ?? { protected: false, requiredChecks: [] };
+  s.fake.workflowPermissions = options.defaults ?? 'forbidden';
+  return find(await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect }), 'ci token');
+}
+
+// R3.1, R3.4
+test('ci token: workflows that read, or the default read, are one ok', async (t) => {
+  const read = await ciToken(t, 'on: pull_request\npermissions: { contents: read }\njobs:\n  ci: { runs-on: x }\n');
+  assert.deepEqual(read.map((c) => [c.level, c.detail]), [['ok', "the workflows that run a branch's code read only: .github/workflows/ci.yml"]]);
+  const byDefault = await ciToken(t, 'on: pull_request\njobs:\n  ci: { runs-on: x }\n', { defaults: 'read' });
+  assert.deepEqual(byDefault.map((c) => c.level), ['ok']);
+});
+
+// R3.2, R3.3
+test('ci token: a job that writes, or that takes a default egon cannot read or that writes, is a warning', async (t) => {
+  const write = await ciToken(t, 'on: pull_request\njobs:\n  test: { permissions: { contents: write } }\n  lint: { permissions: { contents: read } }\n');
+  assert.deepEqual(write.map((c) => c.level), ['warn']);
+  assert.match(write[0]?.detail ?? '', /^\.github\/workflows\/ci\.yml runs a branch's code: job\(s\) test may write the contents with the CI's token; with no protection on main, such code could push to it past egon's gate$/);
+  assert.equal(write[0]?.fix, 'add "permissions: contents: read" at the top of .github/workflows/ci.yml; a job that must write goes into a workflow of its own that runs only on a push to main');
+  const unread = await ciToken(t, 'on: pull_request\njobs:\n  ci: { runs-on: x }\n');
+  assert.match(unread[0]?.detail ?? '', /job\(s\) ci take the repository's default, which egon's identity cannot read/);
+  const writes = await ciToken(t, 'on: [push]\njobs:\n  ci: { runs-on: x }\n', { defaults: 'write' });
+  assert.match(writes[0]?.detail ?? '', /job\(s\) ci take the repository's default, which is write/);
+  const broken = await ciToken(t, 'on: [pull_request\n');
+  assert.match(broken[0]?.detail ?? '', /^\.github\/workflows\/ci\.yml is not readable as YAML/);
+  // Another failure than 403 is named as such, not as a missing permission.
+  const failed = await ciToken(t, 'on: pull_request\njobs:\n  ci: { runs-on: x }\n', { defaults: 502 });
+  assert.match(failed[0]?.detail ?? '', /take the repository's default, which egon could not read \(HTTP 502\)/);
+});
+
+// R3.5
+test('ci token: no check with merge: auto, or on a base protected with a required check', async (t) => {
+  const writer = 'on: pull_request\njobs:\n  test: { permissions: write-all }\n';
+  assert.deepEqual(await ciToken(t, writer, { profile: profileText('commands:\n  verify: "true"') }), []);
+  assert.deepEqual(await ciToken(t, writer, { protection: { protected: true, requiredChecks: ['ci'] } }), []);
+  // A push to the base only: its code is the base's own, no check needed.
+  assert.deepEqual((await ciToken(t, 'on: { push: { branches: [main] } }\njobs:\n  r: { permissions: write-all }\n')).map((c) => [c.level, c.detail]), [['ok', "no workflow on main runs a branch's code"]]);
+});
+
 test('notifications: osascript chosen on purpose is no warning', async (t) => {
   const s = await setup(t, { local: '---\nclaude_token: keychain\nclaude_token_created: 2026-12-01\nchannels:\n  local:\n    notify: osascript\n---\n' });
   const checks = await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect });

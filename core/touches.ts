@@ -29,10 +29,17 @@ export function covers(entry: string, path: string): boolean {
 const AGENT_CONFIG_FILES = new Set(['claude.md', 'agents.md', '.mcp.json']);
 
 /**
- * True when a path belongs to the agent's configuration: any `.claude` directory, or a file
- * named CLAUDE.md, AGENTS.md or .mcp.json, at any depth. Case-insensitive, because macOS
- * file systems are, and Claude Code loads `claude.md` when it opens `CLAUDE.md` there.
+ * Where a repository's CI lies, at its root: the workflows GitHub runs, and the local actions
+ * they use (ADR-006 §2.1). On a base without protection, a PR that touches them waits for a
+ * person (FR 0019), and an FR whose `touches` reach them is not taken (FR 0020).
  */
+export const CI_FOLDERS = ['.github/workflows/', '.github/actions/'] as const;
+
+/** True when a `touches` entry lets an FR change the CI: it lies in it, or is a folder above it. */
+export function touchesCi(entry: string): boolean {
+  return CI_FOLDERS.some((folder) => entry.startsWith(folder) || (entry.endsWith('/') && folder.startsWith(entry)));
+}
+
 /**
  * A control character or a line separator in a path: no FR needs one, a person does not see it
  * as it is, and it can hide a file from a pattern (FR 0019). The gate refuses such a path.
@@ -46,6 +53,11 @@ export function visiblePath(path: string): string {
   return path.replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 }
 
+/**
+ * True when a path belongs to the agent's configuration: any `.claude` directory, or a file
+ * named CLAUDE.md, AGENTS.md or .mcp.json, at any depth. Case-insensitive, because macOS
+ * file systems are, and Claude Code loads `claude.md` when it opens `CLAUDE.md` there.
+ */
 export function isAgentConfig(path: string): boolean {
   const segments = path.replace(/\/$/, '').toLowerCase().split('/');
   const last = segments[segments.length - 1] ?? '';

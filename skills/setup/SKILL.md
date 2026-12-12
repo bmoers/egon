@@ -173,6 +173,12 @@ Ask first how egon is to run for this repository on this Mac:
        if they choose one, ask for the CI's job names for `required_checks` (`ci`, as a
        ruleset names a check, not `CI / ci (pull_request)` as a pull request shows it); each
        must run on pull requests and on pushes to the base, where `post_merge` waits for it.
+       Nothing at GitHub stops a push to such a base, so advise `permissions: contents: read`
+       at the top of each workflow that runs on pull requests or on pushes to branches: with a
+       token that may write, a test a build session wrote could push past egon's gate. Show
+       doctor's line `ci token`, which names every workflow that does not (FR 0020). Say too
+       that egon does not take an FR whose `touches` reach the CI on such a base: a person
+       builds those.
        With `auto` or `manual`, `required_checks` stays empty.
      - `language`: the language of the repository's documentation and commit messages.
      - `paths.specs`: `docs/specs`, where the core keeps the specs of what the system does

@@ -54,7 +54,9 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   `required_checks`, the agent configuration, `.github/workflows/` and `.github/actions/` wait
   for a person, with
   `auto-unprotected` the paths of CODEOWNERS on the base too; doctor, the PR and the notice say
-  so.
+  so. doctor also names each workflow on such a base that runs a branch's code with a token that
+  may write the contents, or with a default egon cannot read, and egon does not take an FR whose
+  `touches` reach the CI there (FR 0020).
 - **Identity** `user` (the owner's `gh` login) or `app` (a GitHub App: JWT in memory,
   installation token per repository; `doctor` checks app, key fingerprint, installation,
   permissions and the CI logs).

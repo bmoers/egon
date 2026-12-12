@@ -3,8 +3,8 @@
 // reads them.
 import { UsageError } from './errors.ts';
 import { splitFrontmatter } from './frontmatter.ts';
-import { AREA_NAME, buildLimitOf, EFFORTS, Fields, hasStage, MODEL_NAME, type Effort, type Profile } from './profile.ts';
-import { covers, isAgentConfig, touchesEntryProblem } from './touches.ts';
+import { AREA_NAME, buildLimitOf, EFFORTS, Fields, hasStage, isUnprotectedMerge, MODEL_NAME, type Effort, type Profile } from './profile.ts';
+import { covers, isAgentConfig, touchesCi, touchesEntryProblem } from './touches.ts';
 import { parseYamlDocument, type ParsedYaml, type YamlValue } from './yaml.ts';
 
 export const STATUSES = ['draft', 'ready', 'done', 'blocked'] as const;
@@ -631,6 +631,16 @@ export function checkFr(fr: Fr, profile: Profile): string[] {
   }
 
   if (fr.status === 'draft' || fr.status === 'ready') problems.push(...specLineProblems(fr, profile));
+
+  // A base without protection (ADR-006 §2.1, FR 0020): GitHub runs a branch's own workflows, so
+  // an FR that may change the CI would run its change, with whatever token it gives itself, as
+  // soon as egon pushes the branch; nothing at GitHub stops that code from pushing to the base.
+  if ((fr.status === 'draft' || fr.status === 'ready') && isUnprotectedMerge(profile.merge)) {
+    const ci = fr.meta.touches.filter(touchesCi);
+    if (ci.length > 0) {
+      problems.push(`${fr.path}: touches ${ci.join(', ')}, which lets it change the CI; with merge: ${profile.merge}, GitHub would run that change as soon as egon pushes the branch, so a person builds this FR (ADR-006 §2.1)`);
+    }
+  }
 
   // An FR with screens (ADR-007 §2.3): `design: true`, and a profile that keeps a design and has
   // the stage local, where `uat` saves the build's images before the review (§2.4). Its folder

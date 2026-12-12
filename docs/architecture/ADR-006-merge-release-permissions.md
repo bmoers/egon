@@ -6,7 +6,8 @@
 2026-12-01, decisions for the start of phase 1 (`docs/whats-next.md`);
 2026-12-11, the app reads deployments (2.3; ADR-004 §2.2); the remote `uat` in the merge gate
 and in catching up (2.1); 2026-12-11, merging on a base without protection (2.1); 2026-12-12,
-`.github/actions/` waits as `.github/workflows/` does (2.1)\
+`.github/actions/` waits as `.github/workflows/` does (2.1); 2026-12-12, an FR that may change the
+CI is not taken with the unprotected values (2.1)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -76,6 +77,12 @@ rules of `main` would:
   (ADR-005), and without protection nothing at GitHub holds that. `.github/actions/` holds a
   workflow's local actions (`uses: ./.github/actions/…`), through which a PR changes what its
   CI does as much as through a workflow (Boris, 2026-12-12, after the code review of FR 0019).
+- **An FR that may change the CI is not taken.** GitHub runs a branch's own workflow files, so
+  an FR whose `touches` reach `.github/workflows/` or `.github/actions/` would run its change,
+  with whatever token it gives itself, as soon as egon pushes the branch, and nothing at GitHub
+  stops that code from pushing to the base. With both values such an FR is refused (named by
+  `run`, `egon next` and `egon validate`), and a person builds it; the profile decides, not the
+  protection of the moment (Boris, 2026-12-12, FR 0020).
 - **A protected base needs neither.** If the base is protected with at least one required
   check, both values behave like `auto`: GitHub's rules and its code owner review apply, and
   `required_checks` is checked as well. The values never weaken a protection that is there.

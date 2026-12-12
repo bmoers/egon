@@ -80,6 +80,8 @@ export class FakeGitHub {
   readonly jobLogs = new Map<number, string>();
   protection: { protected: boolean; requiredChecks: string[] } = { protected: false, requiredChecks: [] };
   rules: { type: string; parameters?: unknown }[] | 'not-found' = [];
+  /** The repository's default token of workflows; 'forbidden' as GitHub answers an app (403), a number for another failure. */
+  workflowPermissions: 'read' | 'write' | 'forbidden' | number = 'forbidden';
   /** Review settings of the classic protection; undefined: none (404), 'forbidden': 403. */
   reviewProtection: { require_code_owner_reviews?: boolean; dismiss_stale_reviews?: boolean } | 'forbidden' | undefined;
   /** Status to answer for POST git/refs regardless of state, to simulate errors. */
@@ -268,6 +270,12 @@ export class FakeGitHub {
     }
     if (method === 'GET' && /^rules\/branches\/[^/]+$/.test(rest)) {
       return this.rules === 'not-found' ? this.#answer(404, { message: 'Not Found' }) : this.#answer(200, this.rules);
+    }
+    if (method === 'GET' && rest === 'actions/permissions/workflow') {
+      if (typeof this.workflowPermissions === 'number') return this.#answer(this.workflowPermissions, { message: 'Server Error' });
+      return this.workflowPermissions === 'forbidden'
+        ? this.#answer(403, { message: 'Resource not accessible by integration' })
+        : this.#answer(200, { default_workflow_permissions: this.workflowPermissions, can_approve_pull_request_reviews: false });
     }
     throw new Error(`fake gh: unsupported REST call ${method} ${full}`);
   }
