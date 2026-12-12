@@ -5,8 +5,10 @@
 Changed 2026-12-11 (Boris): the build's images come from `uat` (§2.4), with the test stages of
 ADR-004 §2.2; after an independent review the same day: `egon render` without a network, a
 manifest against images that went stale, the form of a screen's README (§2.1, §2.3), and where
-the build's images lie (§2.4)\
-**Date:** 2026-11-30, changed 2026-12-10 and 2026-12-11\
+the build's images lie (§2.4); §2.1 and §2.3 built by FR 0017, and after its code review a page
+loads from `system/` and its own folder only, and the manifest names every file it loaded
+(Boris, 2026-12-12)\
+**Date:** 2026-11-30, changed 2026-12-10, 2026-12-11 and 2026-12-12\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project with a UI\
@@ -79,9 +81,12 @@ docs/design/
   (`page.screenshot`, the context's `viewport` and `colorScheme`; Playwright's documentation,
   class Page and Emulation, read 2026-12-10 and 2026-12-11), loaded from the project. egon
   brings no dependency of its own (ADR-002). It renders with the network off and loads only
-  files below `paths.design` (review): a screen is static, and an image goes into the
-  repository, where it must show neither a file of the machine nor what a server sent that day.
-  A file that asks for anything else is refused by name.
+  files of `system/` and of the page's own folder, judged by their real path (review): a screen
+  is static, and an image goes into the repository, where it must show neither a file of the
+  machine, nor what a server sent that day, nor a file of another FR's screens. A file that asks
+  for anything else is refused by name. The manifest names every file a page loaded, and the
+  system's CSS (Boris, 2026-12-12, after FR 0017's code review: with files below `paths.design`
+  at large, a screen could follow another FR's CSS, which no manifest of its own would track).
 - **`egon doctor` names a missing Playwright or browser as a warning, attended only.** It looks
   for the package in the project's `node_modules` and never loads it. The core user of an
   autonomous project renders nothing and has no `node_modules`; a check there would keep its
