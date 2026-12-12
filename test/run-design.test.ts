@@ -62,8 +62,10 @@ async function designWorld(t: TestContext, uat: string): Promise<{ w: World; sho
 test('run: an FR with design is taken; uat saves its images in the clone, the review compares every pair', async (t) => {
   const { w, shots, brief, stateFiles } = await designWorld(t, save('1280x800 390x844'));
   let seen: string[] = [];
+  let clone = '';
   w.script = async (s) => {
     if (s.kind === 'review') {
+      clone = s.cwd;
       // The review session finds the build's images where the brief says, in its clone.
       seen = IMAGES.filter((i) => existsSync(join(s.cwd, '.git', 'egon', 'shots', '0', '0001', i)));
       return REVIEW;
@@ -83,11 +85,12 @@ test('run: an FR with design is taken; uat saves its images in the clone, the re
   // The screens uat was checked against, which the review then compares.
   assert.deepEqual(readFrState(w.r, '0001')?.uatLocal?.screens, [{ file: 'empty.html', scenario: 'R1.2', images: IMAGES }]);
 
-  assert.match(brief('build-0.md'), /## Design\n\n- Design system: `docs\/design\/system\/`\n- Screens: `docs\/design\/screens\/0001\/`/);
+  // Every path absolute, in the clone: the Read tool takes no other.
+  assert.ok(brief('build-0.md').includes(`## Design\n\n- Design system: \`${clone}/docs/design/system/\`\n- Screens: \`${clone}/docs/design/screens/0001/\``));
   assert.match(brief('build-0.md'), /  - `empty\.html` \(R1\.2\): `empty\.1280x800\.light\.png`, `empty\.390x844\.light\.png`/);
   const review = brief('review-0.md');
   for (const image of IMAGES) {
-    assert.ok(review.includes(`- \`${image}\` (R1.2): design \`docs/design/screens/0001/${image}\`, build \`.git/egon/shots/0/0001/${image}\``), image);
+    assert.ok(review.includes(`- \`${image}\` (R1.2): design \`${clone}/docs/design/screens/0001/${image}\`, build \`${clone}/.git/egon/shots/0/0001/${image}\``), image);
   }
   // Nothing of the images in the run state (R3.3); the review's verdicts reach the PR comment.
   assert.deepEqual(stateFiles().filter((p) => p.endsWith('.png')), []);
@@ -106,7 +109,7 @@ test('run: an image missing after a green uat is a fix round that names it; the 
   assert.match(shots()[0] ?? '', /\/shots\/0$/);
   assert.match(shots()[1] ?? '', /\/shots\/1$/);
   assert.match(brief('build-1.md'), /### uat \(stage local\): passed, but 1 image\(s\) of the screens are missing in EGON_SHOTS, as plain files\n\n> 0001\/empty\.390x844\.light\.png\n/);
-  assert.match(brief('review-1.md'), /build `\.git\/egon\/shots\/1\/0001\/empty\.390x844\.light\.png`/);
+  assert.match(brief('review-1.md'), /build `[^`]*\/\.egon\/work\/0001\/\.git\/egon\/shots\/1\/0001\/empty\.390x844\.light\.png`/);
 });
 
 // R3.2

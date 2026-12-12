@@ -104,24 +104,24 @@ const SCREENS = [
 test('the build brief of an FR with design names the system, the screens, viewports and themes, and every image', () => {
   const text = renderBrief({
     kind: 'build', id: '0042', frPath: 'p', worktree: '/w', base: 'main', baseSha: 'b', round: 0, fixRounds: 2,
-    commands: ['verify', 'uat'], findings: [], scope: [], quoted: [], design: designBrief(LOCAL_DESIGN, '0042', SCREENS),
+    commands: ['verify', 'uat'], findings: [], scope: [], quoted: [], design: designBrief(LOCAL_DESIGN, '0042', SCREENS, '/w'),
   });
-  assert.match(text, /## Design\n\n- Design system: `docs\/design\/system\/`\n- Screens: `docs\/design\/screens\/0042\/`, its `README\.md` maps each file to its scenario\n- Viewports: 1280x800, 390x844; themes: light, dark\n/);
+  assert.match(text, /## Design\n\n- Design system: `\/w\/docs\/design\/system\/`\n- Screens: `\/w\/docs\/design\/screens\/0042\/`, its `README\.md` maps each file to its scenario\n- Viewports: 1280x800, 390x844; themes: light, dark\n/);
   assert.match(text, /below `\$EGON_SHOTS\/0042\/`, when EGON_SHOTS is set:\n  - `list-empty\.html` \(R1\.2\): `list-empty\.1280x800\.light\.png`, `list-empty\.1280x800\.dark\.png`, `list-empty\.390x844\.light\.png`, `list-empty\.390x844\.dark\.png`\n  - `list-error\.html` \(R2\.1\)/);
-  assert.match(text, /- Your own `egon exec uat` saves them below `\.git\/egon\/shots\/exec\/0042\/`/);
+  assert.match(text, /- Your own `egon exec uat` saves them below `\/w\/\.git\/egon\/shots\/exec\/0042\/`/);
   // Without a design, no section.
   assert.doesNotMatch(renderBrief({ kind: 'build', id: '0042', frPath: 'p', worktree: '/w', base: 'main', baseSha: 'b', round: 0, fixRounds: 2, commands: [], findings: [], scope: [], quoted: [] }), /## Design/);
 });
 
 test('the review brief lists every pair with the build\'s images of the round, in a follow-up too', () => {
-  const pairs = shotPairs(LOCAL_DESIGN, '0042', 1, SCREENS);
+  const pairs = shotPairs(LOCAL_DESIGN, '0042', 1, SCREENS, '/w');
   assert.equal(pairs.length, 8);
   const full = { kind: 'full' as const, reason: 'r', level: 'low', levelReason: 'l', security: { run: true as const } };
   const last = { clean: false, title: 't', evidence: [], tests: [], findings: [], triaged: [], weakening: [] };
   for (const mode of [full, { kind: 'follow-up' as const, from: 'r', files: ['src/list.ts'], last }]) {
     const text = renderBrief({ kind: 'review', id: '0042', frPath: 'p', worktree: '/w', base: 'main', mode, head: 'h', mergeBase: 'm', testsCommit: 't', round: 1, pairs });
     assert.match(text, /## Screens\n\nEach pair: the design's image and the build's, saved by uat\. Give each a verdict in `screens`, by its image\.\n\n/);
-    assert.match(text, /- `list-empty\.1280x800\.light\.png` \(R1\.2\): design `docs\/design\/screens\/0042\/list-empty\.1280x800\.light\.png`, build `\.git\/egon\/shots\/1\/0042\/list-empty\.1280x800\.light\.png`/);
+    assert.match(text, /- `list-empty\.1280x800\.light\.png` \(R1\.2\): design `\/w\/docs\/design\/screens\/0042\/list-empty\.1280x800\.light\.png`, build `\/w\/\.git\/egon\/shots\/1\/0042\/list-empty\.1280x800\.light\.png`/);
     assert.equal(text.match(/^- `list-[a-z]+\.[0-9x]+\.(light|dark)\.png`/gm)?.length, 8);
   }
 });

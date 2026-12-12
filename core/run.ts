@@ -1066,7 +1066,7 @@ async function session(run: Run, frc: FrContext, kind: SessionKind, round: numbe
   // images uat saved and the core checked on this commit, in that round's folder.
   const checked = kind === 'review' ? state.uatLocal?.screens : undefined;
   const screens = checked ?? (await screensOf(ctx, frc));
-  const pairs = kind === 'review' && screens.length > 0 ? shotPairs(frc.profile, frc.id, state.uatLocal?.round ?? round, screens) : [];
+  const pairs = kind === 'review' && screens.length > 0 ? shotPairs(frc.profile, frc.id, state.uatLocal?.round ?? round, screens, frc.work) : [];
   const brief =
     kind === 'review'
       ? writeBrief(repo, {
@@ -1102,7 +1102,7 @@ async function session(run: Run, frc: FrContext, kind: SessionKind, round: numbe
           scope: state.next?.scope ?? [],
           quoted: state.next?.quoted ?? [],
           ...(state.next?.conflict && state.conflict ? { conflict: { ...state.next.conflict, lockfileCommand: frc.profile.commands.setup !== '' } } : {}),
-          ...(screens.length > 0 ? { design: designBrief(frc.profile, frc.id, screens) } : {}),
+          ...(screens.length > 0 ? { design: designBrief(frc.profile, frc.id, screens, frc.work) } : {}),
         });
   const out = await runSession(ctx, run.start, {
     kind,

@@ -93,23 +93,27 @@ export interface DesignBrief {
   readonly viewports: readonly string[];
   readonly themes: readonly string[];
   readonly list: readonly Screen[];
-  /** Where the session's own `egon exec uat` saves the images, relative to the clone. */
+  /** Where the session's own `egon exec uat` saves the images. */
   readonly exec: string;
 }
 
-export function designBrief(profile: Profile, id: string, screens: readonly Screen[]): DesignBrief {
+/**
+ * Every path is absolute, in the clone `work`: the Read tool takes absolute paths only, and a
+ * session that joined `.git/egon/…` itself looked in the person's checkout (sandbox, 2026-12-12).
+ */
+export function designBrief(profile: Profile, id: string, screens: readonly Screen[], work: string): DesignBrief {
   return {
     id,
-    system: `${profile.paths.design}/${SYSTEM}`,
-    screens: `${profile.paths.design}/${SCREENS}/${id}`,
+    system: join(work, profile.paths.design, SYSTEM),
+    screens: join(work, profile.paths.design, SCREENS, id),
     viewports: profile.design.viewports.map(viewportName),
     themes: [...profile.design.themes],
     list: screens,
-    exec: join(shotsPath('exec'), id),
+    exec: join(work, shotsPath('exec'), id),
   };
 }
 
-/** A pair the review compares (ADR-007 §2.5): both images by their path in the clone. */
+/** A pair the review compares (ADR-007 §2.5): both images by their absolute path in the clone. */
 export interface ShotPair {
   readonly image: string;
   readonly scenario: string;
@@ -118,8 +122,13 @@ export interface ShotPair {
 }
 
 /** Every pair of the FR, with the build's images of `round`. */
-export function shotPairs(profile: Profile, id: string, round: number, screens: readonly Screen[]): ShotPair[] {
+export function shotPairs(profile: Profile, id: string, round: number, screens: readonly Screen[], work: string): ShotPair[] {
   return screens.flatMap((s) =>
-    s.images.map((image) => ({ image, scenario: s.scenario, design: `${profile.paths.design}/${SCREENS}/${id}/${image}`, build: join(shotsPath(round), id, image) })),
+    s.images.map((image) => ({
+      image,
+      scenario: s.scenario,
+      design: join(work, profile.paths.design, SCREENS, id, image),
+      build: join(work, shotsPath(round), id, image),
+    })),
   );
 }
