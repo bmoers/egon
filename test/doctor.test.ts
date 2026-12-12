@@ -109,20 +109,47 @@ test('test env: a secret of uat that is not stored is an error that names it and
   assert.doesNotMatch(ok[0]?.detail ?? '', /a long password|tester@/);
 });
 
-// FR 0014 R8.1
+// FR 0014 R8.1, FR 0016 R5.1
 test('test env: the stages and their commands; attended with local, the Docker endpoint the commands get', async (t) => {
   const ctx = testCtx();
   Object.assign(ctx.config, { bins: { ...ctx.config.bins, docker: join(tempDir(t), 'no-docker') } });
   const local = parseProfile(profileText('test_env: [local]\ncommands:\n  up: npm start\n  uat: npm run uat'));
-  const attended = await testEnvChecks(ctx, local, false);
+  const attended = await testEnvChecks(ctx, local, undefined);
   assert.deepEqual(attended.map((c) => c.level), ['ok', 'ok']);
   assert.equal(attended[0]?.detail, 'stage local: up `npm start`, uat `npm run uat`, no down');
   assert.match(attended[1]?.detail ?? '', /no Docker context found: up, uat and down get no DOCKER_HOST/);
-  const autonomous = await testEnvChecks(ctx, local, true);
-  assert.equal(autonomous[1]?.level, 'warn');
-  assert.match(autonomous[1]?.detail ?? '', /no Docker of its own yet \(FR 0016\)/);
-  assert.deepEqual(await testEnvChecks(ctx, parseProfile(profileText('')), false), [{ area: 'test env', level: 'ok', detail: 'none: no instance and no uat (test_env)' }]);
-  const remote = await testEnvChecks(ctx, parseProfile(profileText('test_env: [remote]\ndeploy_url: ["https://pr-*.test.example.com"]\nuat_secrets: [TEST_PASSWORD]\ncommands:\n  uat: npm run uat')), false);
+  const root = tempDir(t);
+  const agent = { user: '_egon_p_agent', workDir: join(root, 'p', 'work'), home: join(root, 'p', 'home', 'agent'), claudeConfigDir: '', sudo: 'sudo', dockerHost: `unix://${join(root, '_vm', 'sock', 'p', 'docker.sock')}` };
+  const plain = await testEnvChecks(ctx, local, agent);
+  assert.equal(plain[1]?.level, 'ok');
+  assert.match(plain[1]?.detail ?? '', /no instance in the profile: up runs as a plain process/);
+  const docker = parseProfile(profileText('test_env: [local]\ninstance: { cpus: 1 }\ncommands:\n  up: docker compose up\n  uat: npm run uat'));
+  const stopped = await testEnvChecks(ctx, docker, agent);
+  assert.equal(stopped[1]?.level, 'error');
+  assert.match(stopped[1]?.detail ?? '', /docker\.sock of this project's Docker daemon in egon's VM is not there/);
+  assert.match(stopped[1]?.fix ?? '', /sudo launchctl kickstart system\/works\.egon\.vm starts the VM; when launchd does not have it \(Could not find service\): sudo launchctl bootstrap system/);
+  // The socket there: the daemon asked through it, with docker found on the core's own PATH
+  // (Homebrew's), not only in /usr/bin (review, 2026-12-11).
+  const bin = join(root, 'brew-bin');
+  mkdirSync(join(root, '_vm', 'sock', 'p'), { recursive: true });
+  writeFileSync(join(root, '_vm', 'sock', 'p', 'docker.sock'), '');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'docker'), '#!/bin/sh\n[ "$DOCKER_HOST" = "unix://' + join(root, '_vm', 'sock', 'p', 'docker.sock') + '" ] && echo 29.10.2\n', { mode: 0o755 });
+  Object.assign(ctx.config, { bins: { ...ctx.config.bins, docker: 'docker' }, env: { ...ctx.config.env, PATH: `${bin}:/usr/bin:/bin` } });
+  const { user: _user, ...self } = agent;
+  const up = await testEnvChecks(ctx, docker, self);
+  assert.equal(up[1]?.level, 'ok', up[1]?.detail);
+  assert.match(up[1]?.detail ?? '', /this project's own Docker daemon in egon's VM \(Docker 29\.10\.2\), 1 CPU, 1GiB, 10GiB/);
+  // The night: a low disk and this project's failed prune, each said on its own (review, 2026-12-11).
+  Object.assign(ctx.config, { hostRoot: root });
+  mkdirSync(join(root, '_vm', 'state'), { recursive: true });
+  writeFileSync(join(root, '_vm', 'state', 'status.json'), JSON.stringify({ format: 1, at: '2026-12-12T04:15:00Z', disk: { total: 1000, free: 50 }, failed: [{ project: 'p', step: 'volumes' }] }));
+  const night = await testEnvChecks(ctx, docker, self);
+  assert.deepEqual(night.slice(2).map((c) => c.level), ['warn', 'warn']);
+  assert.match(night[2]?.detail ?? '', /^5 % of the VM's disk free after the prune of 2026-12-12 04:15 UTC$/);
+  assert.match(night[3]?.detail ?? '', /failed for this project \(volumes\)/);
+  assert.deepEqual(await testEnvChecks(ctx, parseProfile(profileText('')), undefined), [{ area: 'test env', level: 'ok', detail: 'none: no instance and no uat (test_env)' }]);
+  const remote = await testEnvChecks(ctx, parseProfile(profileText('test_env: [remote]\ndeploy_url: ["https://pr-*.test.example.com"]\nuat_secrets: [TEST_PASSWORD]\ncommands:\n  uat: npm run uat')), undefined);
   assert.equal(remote[0]?.detail, 'stage remote: uat `npm run uat`');
   assert.equal(remote[1]?.detail, "remote: the deployment of a PR's head in the environment test, within 30 min, at a URL of https://pr-*.test.example.com; uat gets TEST_PASSWORD");
   assert.equal(remote.length, 2, 'no Docker line without local');

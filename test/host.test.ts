@@ -66,6 +66,16 @@ class FakeMac {
   brewOwner = 'bo';
   /** What visudo -c says of all of sudo's files; fine when unset. */
   visudoAll: RunResult | undefined;
+  /** Folders with an ACL from chmod +a, and what it says. */
+  readonly acls = new Map<string, string>();
+  /** The users egon-vm.sh set up in the VM. */
+  readonly vmUsers = new Set<string>();
+  /** limactl edit fails (Lima refuses a size or a forward). */
+  editFails = false;
+  /** The Mac's CPUs (sysctl hw.ncpu); its memory is 16 GiB. */
+  macCpus = 8;
+  /** How often the VM's ssh still refuses while Lima says Running (it boots). */
+  sshRefusals = 0;
 
   readonly coreHomeOf: (user: string) => string | undefined;
 
@@ -108,7 +118,7 @@ class FakeMac {
     if (command.endsWith('/brew')) {
       // Homebrew as its owner: what it installs lands next to brew, as in /opt/homebrew/bin.
       const formula = args.at(-1) ?? '';
-      if (this.brewCode === 0) writeFileSync(join(dirname(command), formula === 'claude-code' ? 'claude' : formula), '#!/bin/sh\n', { mode: 0o755 });
+      if (this.brewCode === 0) writeFileSync(join(dirname(command), formula === 'claude-code' ? 'claude' : formula === 'lima' ? 'limactl' : formula), '#!/bin/sh\n', { mode: 0o755 });
       return result(`==> Installing ${formula}\n`, this.brewCode, this.brewCode === 0 ? '' : 'Error: Unknown command: as-brew-user');
     }
     if (command.endsWith('/bin/egon')) {
@@ -139,18 +149,63 @@ class FakeMac {
     if (command === 'visudo' && args[0] === '-c' && this.visudoAll) return this.visudoAll;
     // Homebrew's prefix belongs to the person, as on a Mac Homebrew was installed on (§2.10).
     if (command === 'stat' && args[0] === '-f' && args[1] === '%Su') return result(`${this.brewOwner}\n`);
+    if (command === 'sysctl') return result(`${this.macCpus}\n${16 * 1024 ** 3}\n`);
+    if (command === 'chmod' && args[0] === '+a') return (this.acls.set(args[2] ?? '', args[1] ?? ''), result());
+    if (command === 'ls' && args[0] === '-led') return result(`drwxr-x---  2 _egon_vm  g  64 ${args[1]}\n${this.acls.has(args[1] ?? '') ? ` 0: ${this.acls.get(args[1] ?? '')}\n` : ''}`);
+    if (command.endsWith('/limactl')) return this.lima(args, options);
+    // As the VM's owner, in its home: what root never does there itself.
+    if (command === '/bin/cat' && options.asUser) return result(readFileSync(args[0] ?? '', 'utf8'));
+    if (command === '/bin/mkdir' && options.asUser) return (mkdirSync(args.at(-1) ?? '', { recursive: true }), result());
     // chown, visudo, plutil, dscacheutil, dseditgroup, pkill: recorded, fine.
     return result();
   };
+
+  /** Lima as the VM's owner: lima.yaml as JSON (which is YAML), the VM running while launchd has its daemon. */
+  lima(args: readonly string[], options: RunOptions): RunResult {
+    const yaml = join(options.env?.['LIMA_HOME'] ?? '', 'egon', 'lima.yaml');
+    const read = (): Record<string, unknown> => (existsSync(yaml) ? (JSON.parse(readFileSync(yaml, 'utf8')) as Record<string, unknown>) : {});
+    const [verb] = args;
+    if (verb === 'edit' && this.editFails) return result('', 1, 'FATA[0000] refused');
+    if (verb === 'create' || verb === 'edit') {
+      const vm = verb === 'create' ? { mounts: null } : read();
+      args.forEach((a, i) => {
+        if (args[i - 1] !== '--set') return;
+        const m = /^\.(\w+) = (.*)$/.exec(a);
+        if (m?.[1]) (vm as Record<string, unknown>)[m[1]] = JSON.parse(m[2] ?? 'null');
+        else if (a === '.provision |= map(select(.mode != "user"))') (vm as Record<string, unknown>)['provision'] = 'no user mode';
+      });
+      mkdirSync(dirname(yaml), { recursive: true });
+      writeFileSync(yaml, JSON.stringify(vm));
+      return result();
+    }
+    if (verb === 'list') return result(this.loaded.has('system/works.egon.vm') ? 'Running\n' : 'Stopped\n');
+    if (verb === 'shell' && args.at(-1) === 'true') {
+      if (this.loaded.has('system/works.egon.vm') && this.sshRefusals > 0) return (this.sshRefusals--, result('', 255, 'ssh: connect to host 127.0.0.1 port 54224: Connection refused'));
+      return result('', this.loaded.has('system/works.egon.vm') ? 0 : 255);
+    }
+    if (verb === 'shell') {
+      // The script comes on stdin, never as a file in the VM.
+      assert.match(options.input ?? '', /^# egon-vm [0-9]+$/m);
+      const [mode, user, uid] = args.slice(args.indexOf('-s') + 2);
+      // Lima forwards the daemon's socket once it is up: a stand-in file where the forward points.
+      const forwards = (read()['portForwards'] ?? []) as { guestSocket: string; hostSocket: string }[];
+      for (const f of forwards) if (mode === 'setup' && f.guestSocket === `/run/egon/${(user ?? '').replace(/^egon-/, '')}/docker.sock`) writeFileSync(f.hostSocket, '');
+      if (mode === 'setup') this.vmUsers.add(user ?? '');
+      if (mode === 'remove') this.vmUsers.delete(user ?? '');
+      if (mode === 'check') return result(this.vmUsers.has(user ?? '') ? `ok ${user}\n` : `missing ${user}\n`);
+      return result(mode === 'setup' ? `ok ${user} ${uid}\n` : `gone ${user}\n`);
+    }
+    return result();
+  }
 
   ran(command: string): Call[] {
     return this.calls.filter((c) => c.command === command || c.command.endsWith(`/${command}`));
   }
 }
 
-async function world(t: TestContext, mine = MINE) {
+async function world(t: TestContext, mine = MINE, profile = 'base: main') {
   const repo = await makeRepo(t);
-  repo.write({ '.claude/egon.md': profileText('base: main'), '.claude/settings.json': PIN });
+  repo.write({ '.claude/egon.md': profileText(profile), '.claude/settings.json': PIN });
   await repo.commit('chore: profile and pin');
   await repo.push();
   await repo.git.out(['fetch', '--quiet', 'origin'], { cwd: repo.work });
@@ -164,7 +219,7 @@ async function world(t: TestContext, mine = MINE) {
   const users = join(root, 'Users');
   for (const dir of [bin, users, join(root, 'LaunchDaemons'), join(root, 'sudoers.d'), join(users, 'bo')]) mkdirSync(dir, { recursive: true });
   chmodSync(join(users, 'bo'), 0o750);
-  for (const tool of ['node', 'claude', 'brew', 'git']) writeFileSync(join(bin, tool), '#!/bin/sh\n', { mode: 0o755 });
+  for (const tool of ['node', 'claude', 'brew', 'git', 'limactl', 'docker', 'docker-compose', 'docker-buildx']) writeFileSync(join(bin, tool), '#!/bin/sh\n', { mode: 0o755 });
   const hostRoot = join(repo.root, 'host');
   // The core user of any project: _egon_<project>, its home where install puts it.
   const mac = new FakeMac((user) => (/^_egon_[a-z0-9-]+$/.test(user) ? join(hostRoot, user.slice('_egon_'.length), 'home', 'core') : undefined));
@@ -905,13 +960,13 @@ test('the level (ADR-010 §2.11): install writes it into both LaunchDaemons; a M
   w.setUid(0);
   await w.host('install', '--yes');
   const project = join(w.system.launchDaemons, 'works.egon.o-r.plist');
-  for (const plist of [project, join(w.system.launchDaemons, 'works.egon.tools.plist')]) assert.match(readFileSync(plist, 'utf8'), /^<!-- egon:\S+ \(egon host install, level 4; /m, plist);
+  for (const plist of [project, join(w.system.launchDaemons, 'works.egon.tools.plist')]) assert.match(readFileSync(plist, 'utf8'), /^<!-- egon:\S+ \(egon host install, level 5; /m, plist);
   assert.doesNotMatch((await w.host('list')).out, /^attention:/m);
 
   // As a release before levels left it.
-  writeFileSync(project, readFileSync(project, 'utf8').replace('egon host install, level 4;', 'egon host install;'));
+  writeFileSync(project, readFileSync(project, 'utf8').replace('egon host install, level 5;', 'egon host install;'));
   w.setUid(501);
-  assert.match((await w.host('list')).out, /^attention: this Mac is set up at level 1, and this egon needs level 4: egon host install --yes, in your own terminal in the checkout of o-r; it keeps everything else\n/);
+  assert.match((await w.host('list')).out, /^attention: this Mac is set up at level 1, and this egon needs level 5: egon host install --yes, in your own terminal in the checkout of o-r; it keeps everything else\n/);
   w.setUid(0);
   const plan = await w.host('install');
   assert.doesNotMatch(plan.out, /^attention:/m, 'install is the way');
@@ -953,4 +1008,117 @@ test("git (second Mac): only Apple's on the PATH, install gets Homebrew's, as Ho
   w.setUid(501);
   const { mine } = await doctorAutonomous(t, w);
   assert.ok(mine.some((c) => c.level === 'warn' && /^git: only Apple's git is on .*; install --yes gets it from Homebrew$/.test(c.detail)), JSON.stringify(mine));
+});
+
+const DOCKER_PROFILE = 'base: main\ntest_env: [local]\ninstance: { cpus: 1 }\ncommands:\n  up: docker compose up\n  uat: npm run uat';
+
+// FR 0016 R2.1, R6.1, R6.2, R6.3
+test("install with instance sets up egon's Docker VM, sized from every project in it; absent shrinks it, its disk stays", async (t) => {
+  const w = await world(t, MINE, DOCKER_PROFILE);
+  w.setUid(0);
+  const vm = join(w.hostRoot, '_vm');
+  // Lima says Running while the VM still boots and its ssh refuses (Mac mini, 2026-12-12).
+  w.mac.sshRefusals = 1;
+  const plan = await w.host('install');
+  assert.match(plan.out, /^would make: _egon_vm, the owner of egon's Docker VM: user \(ID 453\) and group \(ID 453\), hidden, no login$/m);
+  assert.match(plan.out, /^would make: the VM egon: Lima's rootless docker template, no mounts, 1 CPU, 2GiB memory, 20GiB disk/m);
+  const r = await w.host('install', '--yes');
+  assert.equal(r.code, EXIT.ok, r.err);
+  assert.equal(w.mac.users.get('_egon_vm')?.get('Comment'), 'egon:vm');
+  assert.equal(w.mac.users.get('_egon_vm')?.get('IsHidden'), '1');
+  const create = w.mac.ran('limactl').find((c) => c.args[0] === 'create');
+  assert.equal(create?.options.asUser?.user, '_egon_vm', 'limactl refuses root: everything of the VM as its owner');
+  assert.ok(create?.args.includes('--mount-none') && create.args.at(-1) === 'template://docker');
+  const yaml = () => JSON.parse(readFileSync(join(vm, 'home', 'lima', 'egon', 'lima.yaml'), 'utf8')) as Record<string, unknown>;
+  const sock = join(vm, 'sock', 'o-r', 'docker.sock');
+  assert.deepEqual(yaml(), { mounts: null, cpus: 1, memory: '2GiB', disk: '20GiB', portForwards: [{ guestSocket: '/run/egon/o-r/docker.sock', hostSocket: sock }], provision: 'no user mode', probes: [] });
+  assert.match(w.mac.acls.get(join(vm, 'sock', 'o-r')) ?? '', /^group:_egon_o-r allow read,write,append,file_inherit,only_inherit$/);
+  assert.equal(w.mac.sshRefusals, 0, 'install waited until the VM took a command');
+  const setup = w.mac.ran('limactl').find((c) => c.args.includes('setup'));
+  assert.deepEqual(setup?.args.slice(-4), ['setup', 'egon-o-r', '10451', '2560MB']);
+  assert.ok(existsSync(sock));
+  assert.ok(w.mac.loaded.has('system/works.egon.vm') && w.mac.loaded.has('system/works.egon.vm-night'));
+  assert.match(readFileSync(join(w.system.launchDaemons, 'works.egon.vm.plist'), 'utf8'), /<string>start<\/string><string>--foreground<\/string><string>--tty=false<\/string><string>egon<\/string>/);
+  assert.deepEqual(JSON.parse(readFileSync(join(vm, 'projects', 'o-r.json'), 'utf8')), { project: 'o-r', uid: 10451, instance: { cpus: 1, memoryMiB: 1024, diskMiB: 10240 } });
+
+  // Install again: nothing to change, no restart; the daemon is there because the VM says so.
+  assert.match((await w.host('install')).out, /^keep: egon-o-r in the VM with a rootless Docker daemon, its socket at .* \(it answers; set up again/m);
+  const again = await w.host('install', '--yes');
+  assert.equal(again.code, EXIT.ok, again.err);
+  assert.equal(w.mac.ran('limactl').filter((c) => c.args[0] === 'edit').length, 0);
+
+  // A second project in the VM: install restarts it with the size of both.
+  writeFileSync(join(vm, 'projects', 'x-y.json'), JSON.stringify({ project: 'x-y', uid: 10460, instance: { cpus: 2, memoryMiB: 2048, diskMiB: 10240 } }));
+  const grown = await w.host('install');
+  assert.match(grown.out, /^would make: the VM egon restarted: 1 CPU, 2GiB memory, 20GiB disk → 2 CPUs, 4GiB memory, 30GiB disk, 2 project socket\(s\); the instances that are up in it end$/m);
+  assert.equal((await w.host('install', '--yes')).code, EXIT.ok);
+  assert.deepEqual([yaml()['cpus'], yaml()['memory'], yaml()['disk']], [2, '4GiB', '30GiB']);
+  assert.ok(w.mac.loaded.has('system/works.egon.vm'), 'started again after the change');
+
+  // absent: the project's user leaves the VM, which shrinks; its disk does not. A VM that is down
+  // is started first, or the user's daemon would stay and hold its ID (review, 2026-12-11).
+  w.mac.loaded.delete('system/works.egon.vm');
+  const gone = await w.host('absent', 'o-r', '--yes');
+  assert.equal(gone.code, EXIT.ok, gone.err);
+  assert.ok(w.mac.ran('limactl').some((c) => c.args.includes('remove') && c.args.includes('egon-o-r')));
+  assert.deepEqual([yaml()['cpus'], yaml()['memory'], yaml()['disk']], [2, '3GiB', '30GiB']);
+  assert.deepEqual(yaml()['portForwards'], [{ guestSocket: '/run/egon/x-y/docker.sock', hostSocket: join(vm, 'sock', 'x-y', 'docker.sock') }]);
+  assert.ok(!existsSync(join(vm, 'projects', 'o-r.json')) && !existsSync(join(vm, 'sock', 'o-r')));
+  assert.ok(w.mac.users.has('_egon_vm'), 'the VM stays for the other project');
+});
+
+// FR 0016 R2.2
+test('install without instance sets up no VM, even with local', async (t) => {
+  const w = await world(t, MINE, 'base: main\ntest_env: [local]\ncommands:\n  up: npm start\n  uat: npm run uat');
+  w.setUid(0);
+  const r = await w.host('install', '--yes');
+  assert.equal(r.code, EXIT.ok, r.err);
+  assert.equal(w.mac.ran('limactl').length, 0);
+  assert.ok(!w.mac.users.has('_egon_vm'));
+  assert.ok(!existsSync(join(w.hostRoot, '_vm')));
+});
+
+// FR 0016, review 2026-12-11
+test("install finishes a half-made owner of the VM, and refuses a record of the VM it cannot read", async (t) => {
+  const w = await world(t, MINE, DOCKER_PROFILE);
+  w.setUid(0);
+  w.mac.groups.set('_egon_vm', new Map([['PrimaryGroupID', '460'], ['Comment', 'egon:vm']]));
+  const half = await w.host('install');
+  assert.match(half.out, /^would make: _egon_vm, the owner of egon's Docker VM: user \(ID 460\), hidden, no login$/m);
+  mkdirSync(join(w.hostRoot, '_vm', 'projects'), { recursive: true });
+  writeFileSync(join(w.hostRoot, '_vm', 'projects', 'x-y.json'), '{');
+  const broken = await w.host('install', '--yes');
+  assert.equal(broken.code, EXIT.refused);
+  assert.match(broken.out, /refused: .*\/_vm\/projects\/x-y\.json \(it is no record of egon's that it can read/);
+  assert.equal(w.mac.ran('limactl').length, 0);
+});
+
+// FR 0016, review 2026-12-12
+test('install refuses a VM larger than the Mac: its CPUs, or its memory less 2 GiB for macOS', async (t) => {
+  const w = await world(t, MINE, DOCKER_PROFILE.replace('instance: { cpus: 1 }', 'instance: { cpus: 16, memory: 15GiB }'));
+  w.setUid(0);
+  const r = await w.host('install', '--yes');
+  assert.equal(r.code, EXIT.refused);
+  assert.match(r.out, /refused: the VM egon with 16 CPUs \(this Mac has 8: a smaller instance\.cpus in the profile\)/);
+  assert.match(r.out, /refused: the VM egon with 16GiB memory \(this Mac has 16GiB, and macOS keeps 2GiB/);
+  assert.equal(w.mac.ran('limactl').filter((c) => c.args[0] === 'create').length, 0);
+});
+
+// FR 0016, review 2026-12-12
+test("a failed limactl edit starts the VM again; a newer release's plist of the VM stays", async (t) => {
+  const w = await world(t, MINE, DOCKER_PROFILE);
+  w.setUid(0);
+  assert.equal((await w.host('install', '--yes')).code, EXIT.ok);
+  const vm = join(w.hostRoot, '_vm');
+  writeFileSync(join(vm, 'projects', 'x-y.json'), JSON.stringify({ project: 'x-y', uid: 10460, instance: { cpus: 1, memoryMiB: 1024, diskMiB: 10240 } }));
+  w.mac.editFails = true;
+  const failed = await w.host('install', '--yes');
+  assert.notEqual(failed.code, EXIT.ok);
+  assert.match(`${failed.out}\n${failed.err}`, /limactl edit --tty=false egon .* failed \(exit 1\)/);
+  assert.ok(w.mac.loaded.has('system/works.egon.vm'), "every project's Docker back, the VM as it was");
+  w.mac.editFails = false;
+  rmSync(join(vm, 'projects', 'x-y.json'));
+  const plist = join(w.system.launchDaemons, 'works.egon.vm.plist');
+  writeFileSync(plist, readFileSync(plist, 'utf8').replace(/level [0-9]+;/, 'level 99;'));
+  assert.match((await w.host('install')).out, /^keep: .*works\.egon\.vm\.plist: .* \(a newer release's, level 99\)$/m);
 });

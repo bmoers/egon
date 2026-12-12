@@ -10,8 +10,9 @@
 // finished FRs are `egon cleanup`'s, which doctor only names.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
-import { agentOf, agentProbe, hostLayout, hostProject } from './agent.ts';
+import { basename, dirname, join, relative } from 'node:path';
+import { agentOf, agentProbe, asAgent, hostLayout, hostProject, type Agent } from './agent.ts';
+import { readVmStatus, VM_LABEL, vmLayout, vmLow } from './vm.ts';
 import { readUatSecret, storeStep, UAT_SECRET_SERVICE, uatSecretsDir, uatStoreOf, type UatStore } from './uat-secrets.ts';
 import { cleanupPlan } from './cleanup.ts';
 import { markedProject, prerequisites } from './host/install.ts';
@@ -29,7 +30,7 @@ import { APP_KEY_SERVICE, CLAUDE_TOKEN_SERVICE, loadLocal, operationOf, readClau
 import { findOnPath, LSREGISTER, resolveNotifier } from './local-channel.ts';
 import { keeperPaths, specFilePath, specKeeperPaths } from './fr.ts';
 import { liveSession } from './live-session.ts';
-import { formatCompactWindow, hasStage, PROFILE_PATH, type BuildLimit, type Profile } from './profile.ts';
+import { formatCompactWindow, formatSize, hasStage, PROFILE_PATH, type BuildLimit, type Profile } from './profile.ts';
 import { personDockerHost } from './cycle.ts';
 import { fetchOrigin, loadBaseProfile, readAtRef, locateRepo, type Repo } from './repo.ts';
 import { movedDraftState, settleMovedDrafts } from './drafts.ts';
@@ -282,9 +283,9 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
 
   if (profile) {
     const p: Profile = profile;
-    const autonomous = local?.operation === 'autonomous';
+    const l = local;
     await guard('test env', async () => {
-      for (const check of await testEnvChecks(ctx, p, autonomous)) add(check);
+      for (const check of await testEnvChecks(ctx, p, l?.operation === 'autonomous' ? agentOf(ctx, r, l) : undefined)) add(check);
     });
     if (hasStage(p, 'remote') && p.uatSecrets.length > 0 && local) {
       const l = local;
@@ -814,10 +815,11 @@ export async function repairRunState(ctx: Ctx, repo: Repo): Promise<string[]> {
  * autonomous project leaves the step to egon host install, which ran it.
  */
 /**
- * The test stages (ADR-004 §2.2): which, with their commands, and attended with `local` the
- * Docker endpoint the commands get. Autonomous, Docker for the agent comes with FR 0016.
+ * The test stages (ADR-004 §2.2): which, with their commands, and with `local` the Docker the
+ * commands get: attended the person's current context, autonomous the project's own daemon in
+ * egon's VM (ADR-010 §2.12).
  */
-export async function testEnvChecks(ctx: Ctx, p: Profile, autonomous: boolean): Promise<Check[]> {
+export async function testEnvChecks(ctx: Ctx, p: Profile, autonomous: Agent | undefined): Promise<Check[]> {
   if (p.testEnv.length === 0) return [{ area: 'test env', level: 'ok', detail: 'none: no instance and no uat (test_env)' }];
   const c = p.commands;
   const local = hasStage(p, 'local');
@@ -836,15 +838,7 @@ export async function testEnvChecks(ctx: Ctx, p: Profile, autonomous: boolean): 
     });
   }
   if (!local) return checks;
-  if (autonomous) {
-    checks.push({
-      area: 'test env',
-      level: 'warn',
-      detail: 'the agent has no Docker of its own yet (FR 0016): up runs here without Docker, as a plain process',
-      fix: 'an up without Docker, or test_env without local until FR 0016',
-    });
-    return checks;
-  }
+  if (autonomous) return [...checks, ...(await vmChecks(ctx, p, autonomous))];
   const host = await personDockerHost(ctx);
   checks.push({
     area: 'test env',
@@ -853,6 +847,57 @@ export async function testEnvChecks(ctx: Ctx, p: Profile, autonomous: boolean): 
       ? `up, uat and down get DOCKER_HOST ${host}, from your current Docker context, and egon's own DOCKER_CONFIG without a registry login`
       : 'no Docker context found: up, uat and down get no DOCKER_HOST, which is fine for an up without Docker',
   });
+  return checks;
+}
+
+/**
+ * Autonomous with local: the project's own Docker daemon in egon's VM (ADR-010 §2.12), proven by
+ * asking it as the agent, and the night's prune with the free space of the VM's disk.
+ */
+async function vmChecks(ctx: Ctx, p: Profile, agent: Agent): Promise<Check[]> {
+  if (!p.instance) return [{ area: 'test env', level: 'ok', detail: 'no instance in the profile: up runs as a plain process, without Docker' }];
+  const socket = (agent.dockerHost ?? '').replace(/^unix:\/\//, '');
+  const install = 'egon host install --yes, in your own terminal in your checkout of this repository';
+  if (!agent.dockerHost || !existsSync(socket)) {
+    return [
+      {
+        area: 'test env',
+        level: 'error',
+        detail: `the profile has instance, and ${socket || 'the socket'} of this project's Docker daemon in egon's VM is not there: the VM is stopped, or install has not set it up`,
+        fix: `sudo launchctl kickstart system/${VM_LABEL} starts the VM; when launchd does not have it (Could not find service): sudo launchctl bootstrap system /Library/LaunchDaemons/${VM_LABEL}.plist; if it was never set up: ${install}`,
+      },
+    ];
+  }
+  const r = await ctx.runShell(`exec "$EGON_DOCKER_BIN" info --format '{{.ServerVersion}}'`, {
+    cwd: '/',
+    // The core's own PATH, Homebrew's first, as launchd gives the daemon: docker is Homebrew's.
+    env: { PATH: ctx.config.env['PATH'] ?? '/usr/bin:/bin', HOME: agent.home ?? '/var/empty', DOCKER_HOST: agent.dockerHost, DOCKER_CONFIG: join(agent.home ?? '/var/empty', 'tmp', 'docker-doctor'), EGON_DOCKER_BIN: ctx.config.bins.docker },
+    timeoutMs: 30_000,
+    ...asAgent(agent),
+  });
+  const checks: Check[] = [
+    r.code === 0
+      ? { area: 'test env', level: 'ok', detail: `up, uat and down get this project's own Docker daemon in egon's VM (Docker ${r.stdout.trim()}), ${p.instance.cpus} CPU, ${formatSize(p.instance.memoryMiB)}, ${formatSize(p.instance.diskMiB)}` }
+      : {
+          area: 'test env',
+          level: 'error',
+          detail: `${agent.user ?? 'the agent'} gets no answer from ${agent.dockerHost}: ${(r.stderr || r.stdout).trim().split('\n').slice(-1)[0] ?? `exit ${r.code}`}`,
+          fix: `${install}; it sets up the daemon again and changes nothing that is right`,
+        },
+  ];
+  const l = vmLayout(ctx.config.hostRoot);
+  const night = readVmStatus(l.status);
+  if (!night) checks.push({ area: 'test env', level: 'ok', detail: "the VM's nightly prune has not run yet" });
+  else {
+    // The project's folder holds its work folder (agent.ts, hostLayout).
+    const mine = night.failed.filter((f) => f.project === basename(dirname(agent.workDir)) || f.project === '*');
+    const free = night.disk ? `${Math.floor((night.disk.free / night.disk.total) * 100)} % of the VM's disk free` : "the VM's disk not read";
+    // Each on its own: a failed prune is often why the disk ran low.
+    const low = night.disk !== undefined && vmLow(night);
+    if (low) checks.push({ area: 'test env', level: 'warn', detail: `${free} after the prune of ${night.at.slice(0, 16).replace('T', ' ')} UTC`, fix: `less than a tenth: the night pruned unused images and the build cache too; more disk for the VM: a larger instance.disk in the profile, then ${install}` });
+    if (mine.length > 0) checks.push({ area: 'test env', level: 'warn', detail: `the prune of ${night.at.slice(0, 16).replace('T', ' ')} UTC failed for this project (${mine.map((f) => f.step).join(', ')})`, fix: `${l.log} has its output` });
+    if (!low && mine.length === 0) checks.push({ area: 'test env', level: 'ok', detail: `the prune of ${night.at.slice(0, 16).replace('T', ' ')} UTC: ${free}` });
+  }
   return checks;
 }
 

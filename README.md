@@ -266,7 +266,9 @@ the name `EGON_INSTANCE`), waits until it answers, runs `uat` against `EGON_ENV_
 `down` after it, whatever happened. A red `uat` is a fix round. A build session runs the same
 cycle with `egon exec uat`. With Docker, `up` is typically
 `docker compose -p "$EGON_INSTANCE" up --build`, its port on loopback; egon takes your current
-Docker context, without a registry login. `/egon:setup` proposes the commands
+Docker context, without a registry login. With Docker, the profile also says what one instance
+needs (`instance: { cpus: 1, memory: 1GiB, disk: 10GiB }`), which autonomous operation sizes its
+VM by. `/egon:setup` proposes the commands
 ([ADR-004](docs/architecture/ADR-004-autonomous-testing-and-review.md)).
 
 With `remote` in `test_env`, egon also tests on the test system your CI/CD deploys the pull
@@ -336,11 +338,21 @@ tells you over Telegram what was updated and what failed; a waiting major and a 
 come first at every `egon host` command, and `egon host list` shows the last night. A new Claude
 Code passes one real session before egon goes on with it.
 
+**Docker for the agent.** For a project whose profile has `instance`, `install` also sets up
+egon's own Docker VM, one per Mac (Lima, Homebrew's `lima`; your own Docker Desktop or Colima stays
+untouched): without mounts, so a container sees no file of the Mac, owned by a hidden user of
+egon's and kept running by a LaunchDaemon of egon's. Each such project gets a rootless Docker
+daemon of its own in it, which only its agent reaches; published ports stay on `127.0.0.1`. The
+VM is as large as its projects need (1 GiB and 10 GiB for itself, plus each project's
+`instance`); adding or removing a project restarts it. Every night at 04:15 it prunes what costs
+nothing to make again, and unused images and the build cache too when less than a tenth of its
+disk is free; a failure reaches you over Telegram, and `egon host list` shows the last night.
+
 **egon follows its pin.** The daemon installs a raised pin by itself, without root. A release
 that changes what `egon host install` sets up as root (the sudo rule, the LaunchDaemons, the
-shortcut, the job of the tools) raises its level; `egon update`, the daemon over Telegram and
-every `egon host` command then tell you to run `egon host install --yes` once in the project's
-checkout. It keeps everything else.
+shortcut, the job of the tools, the Docker VM) raises its level; `egon update`, the daemon over
+Telegram and every `egon host` command then tell you to run `egon host install --yes` once in the
+project's checkout. It keeps everything else.
 
 ### Approvals by code owners
 

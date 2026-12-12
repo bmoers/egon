@@ -73,12 +73,13 @@ const dockerHosts = new WeakMap<Ctx, Promise<string | undefined>>();
  * own DOCKER_CONFIG, where the person's Docker context is missing, and a Mac's default socket
  * may lead to another Docker than the person's (live, 2026-12-11). So the core reads the
  * endpoint of the person's current context once, in the person's own environment, attended
- * only; autonomous, FR 0016 brings the agent's own. Inside a session: what the core handed over.
+ * only; autonomous, the project's own daemon in egon's VM (ADR-010 §2.12). Inside a session: what the core handed over.
  * Undefined without Docker or without a context, which is no error: `up` may need no Docker.
  */
-export function dockerHost(ctx: Ctx, frc: Pick<FrContext, 'agent'>): Promise<string | undefined> {
+export function dockerHost(ctx: Ctx, frc: Pick<FrContext, 'agent' | 'profile'>): Promise<string | undefined> {
   if (ctx.config.work !== '') return Promise.resolve(ctx.config.env['DOCKER_HOST'] || undefined);
-  if (frc.agent.user) return Promise.resolve(undefined);
+  // Autonomous: the project's own daemon in egon's VM, which install sets up for an instance.
+  if (frc.agent.user) return Promise.resolve(frc.profile.instance ? frc.agent.dockerHost : undefined);
   return personDockerHost(ctx);
 }
 

@@ -856,6 +856,112 @@ deploy job after `templates/deploy-test.yml` that deploys each PR with the Netli
 - The Netlify token reaches the owner's whole account, against ADR-004 §2.2: accepted for this
   probe only (Boris).
 
+Docker for the agent, the proof of concept for FR 0016, on the Mac mini on 2026-12-11 (macOS
+15.4.1, arm64, 24 GB; Lima 2.0.3, Docker 29.10.2 in the VM; as the person's user, beside their
+running Colima, which stayed untouched):
+
+- `limactl create --mount-none --cpus=4 --memory=6 --disk=50 template://docker`: Lima's
+  rootless Docker template; `mounts: null`, only Lima's own provisioning disk (`cidata`, read
+  only) is mounted, and neither the VM nor a container finds `/Users`.
+- Two Linux users with a rootless `dockerd` each (`dockerd-rootless-setuptool.sh install`,
+  `loginctl enable-linger`), each with its own `DockerRootDir` in its home, both up again after
+  `limactl stop` and `start`. The second user reached none of the first's images, containers
+  or volumes, not even an image by name. A container is uid 0 in the user's own namespace.
+- A second socket per user from the rootless `dockerd` itself failed: it chowns the socket to a
+  group its user namespace does not map ("chown …: operation not permitted").
+  `systemd-socket-proxyd` in between connected, but lost the output of a container: `docker
+  run --rm alpine echo hello` ended with 0 and printed nothing, also inside the VM; `compose up
+  -d` worked, needing no stream back. Without a proxy, Lima's `portForwards` (`guestSocket`
+  `/run/user/<uid>/docker.sock`, `hostSocket` on the Mac) with an ACL for Lima's forwarding
+  user, set by the user's `docker.service` after every start (`ExecStartPost`, `setfacl`; the
+  package `acl` had to be installed), streamed fine and came back after a reboot of the VM.
+- The forwarded sockets on the Mac had 0600 and belonged to the VM's owner.
+- A port published as `127.0.0.1:<port>` or without a host address answered on `127.0.0.1` of
+  the Mac (`limactl` listens there) and not on its LAN address.
+- `docker compose -p … up --build -d --wait` of the sandbox's page: 5 s the first time, 1 s after
+  the reboot; the VM used about 0.6 GiB with both daemons idle.
+- `limactl autostart` (with `--condition=boot` for a LaunchDaemon) exists from Lima 2.2 on;
+  2.0.3 has only `start-at-login` (Lima Docs, "Autostart"). A second Mac had Colima 0.10.3 with
+  Lima 2.3.0; Colima depends on Lima, so raising Lima on the Mac mini would mean Colima too.
+
+The probe for operation, `sudo test/live/docker-probe.sh` on the Mac mini, 2026-12-11 (the same
+versions), fourth run all `ok`; a hidden owner of the VM, two project groups with an agent user
+each, Colima beside it untouched:
+
+- `limactl` refuses to run as root ("panic: must not run as the root user"), even for
+  `--version`. Run as another user through sudo, it keeps the caller's working folder: `limactl
+  copy` failed in rsync's `getcwd` until the call changed into the owner's home first.
+- A LaunchDaemon with `UserName` of the owner and `limactl start --foreground <vm>` (with
+  `LIMA_HOME`, `HOME`, `PATH`) keeps the VM running without anyone's login; Lima 2.0.3 suffices.
+  After `launchctl kickstart -k` the VM, both rootless daemons (`enable-linger`) and the sockets
+  came back within the wait. A reboot of the Mac was not tried.
+- Lima's `hostSocket` is made with mode 0600 whatever the daemon's `Umask` (007 had no effect).
+  macOS gives the socket the group of its folder. An inheritable ACL on the project's folder,
+  `chmod +a "group:<project group> allow read,write,append,file_inherit,only_inherit"`, is
+  inherited by every socket Lima makes there, also after a restart, and `connect` honours it:
+  the project's agent reached its daemon, the other project's agent, the person and anyone
+  outside the group got "permission denied".
+- A project user's drop-in folder for `docker.service` must be made by that user: folders root
+  makes above it keep `dockerd-rootless-setuptool.sh` from writing its unit ("Permission
+  denied"). `apt-get` in the VM needs `DEBIAN_FRONTEND=noninteractive` to stay quiet.
+- Through the sockets: a container's output came back; a container found no `/Users` and no
+  `/var/egon`; `postgres:16-alpine` with a named volume answered, and a table outlived the
+  container; the same container name in both projects collided nowhere; the second project saw
+  none of the first's images or volumes; a published port answered on `127.0.0.1` of the Mac,
+  not on its LAN address; root reached a project's daemon (`docker system prune -f`), as the
+  nightly job would. The VM used about 0.55 of 4 GiB.
+
+The way to each daemon, after a security review of FR 0016's build on 2026-12-11 found the way
+above open: `test/live/docker-proxy-probe.sh` on the Mac mini, as the person's user, beside their
+Colima (the same versions; third run all `ok`):
+
+- **The first way was open.** Lima's user connected to `/run/user/<uid>/docker.sock` itself. A
+  project's container reaches that runtime folder through a bind mount of its own daemon
+  (`docker run -v /run/user/<uid>:/x`), replaced the socket with a link to the other project's
+  socket, and Lima's user, which the ACLs let into both folders, would have followed it.
+- **The way now:** a socket unit of the VM's systemd, `/run/egon/<project>/docker.sock` (root's
+  folder, 0755; the socket 0600, Lima's user's), `Accept=yes`, and per connection
+  `socat -t 3600 STDIO UNIX-CONNECT:/run/user/<uid>/docker.sock` as the project's user. Lima
+  forwards that socket. Through it: `docker run` with output, `docker run -i` with stdin to its
+  end and output after it, five seconds of streamed lines, `exec`, `build` with a 20 MB context,
+  `compose up --wait` with its port on `127.0.0.1` of the Mac.
+- The attack again: the link to the other project's socket, and one to a socket of Lima's user,
+  ended the project's own way with EOF, and nothing of the other came back. A container of the
+  project could not change `/run/egon/<project>/` after a reboot ("Permission denied", the folder
+  `nobody`'s in its namespace); before, its daemon had started ahead of the socket units, so
+  `/run/egon/` was missing from rootlesskit's copy of `/run`, and Docker made an empty folder for
+  the bind mount there, the namespace's own. The VM's socket stayed root's either way.
+- Lima's docker template sets up a rootless daemon for Lima's own user at every boot (provision
+  `mode: user`) and waits for `rootlesskit` (`probes`). `limactl create --set '.provision |=
+  map(select(.mode != "user"))' --set '.probes = []'` leaves both out; after a reboot Lima's
+  user ran no `dockerd`.
+- Lima makes a forward's socket on the Mac at the VM's start, before the socket in the VM exists.
+  `limactl shell` passes stdin on (`sudo bash -s` ran a setup script). 483 of 2899 MiB used with
+  two idle daemons.
+
+`egon host install` of FR 0016 on the Mac mini, 2026-12-12, egon from the working tree of the
+branch (`sudo PATH=… ~/Apps/egon-fr16/bin/egon host install --yes` in the sandbox's checkout), the
+sandbox with `instance: { cpus: 1, memory: 512MiB, disk: 5GiB }` and its daemon stopped (the
+pinned v0.30.1 refuses the key), egon.works running beside it:
+
+- The plan named what the probes chose, the VM at 1 CPU, 1536 MiB and 15 GiB; `lima` and the
+  Docker CLI were there already. The first run stopped at the setup in the VM: Lima said
+  `Running` while the VM still booted, and `limactl shell` got "ssh: connect to host 127.0.0.1
+  port 54224: Connection refused". Since then install waits until `limactl shell egon -- true`
+  passes; the second run made the project's daemon and the night's job.
+- `test/live/docker-agent-check.sh` (sudo, the second run all `ok`): the agent got `docker info`
+  (29.10.2, rootless) and `compose` 5.0.2 through its socket on the Mac; the person got
+  "permission denied"; a container found no `/Users`, `/var/egon` or `/Volumes`; a port published
+  without a host address answered on `127.0.0.1` and not on the LAN address; the night's prune
+  (`launchctl kickstart`) reported no failure and 80 % of the disk free; after `launchctl
+  kickstart -k system/works.egon.vm` the daemon answered again after 29 s.
+- **buildx writes its state to `$DOCKER_CONFIG/buildx`:** the first run's `compose up --build`
+  as the agent failed with "mkdir …/buildx: permission denied", as it would have with egon's own
+  `DOCKER_CONFIG`, which autonomous is the core's and only readable for the agent. Since then
+  the agent's commands get `BUILDX_CONFIG` in its home (buildx reads it first, its
+  `util/confutil/config.go`); the sandbox's own compose file then came up in 4 s, HTTP 200.
+- Not run yet: an autonomous FR with Docker, which needs a release with FR 0016 pinned.
+
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
 - **Headless runs** (`claude -p`) do not load plugins from project settings: use

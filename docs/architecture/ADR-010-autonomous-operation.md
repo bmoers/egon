@@ -2,7 +2,8 @@
 
 **Status:** Accepted (Boris, 2026-12-03); §2.10 added (Boris, 2026-12-07); §2.11 added (Boris,
 2026-12-08); §2.12 and the secrets of `uat` in §2.3 added (Boris, 2026-12-11) and changed the
-same day after an independent review; §2.12 open until a proof of concept and a probe\
+same day after an independent review; §2.12's way decided after a proof of concept and its
+operation checked by a probe, and the VM sized from the projects' `instance` (Boris, 2026-12-11)\
 **Date:** 2026-12-02\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -419,8 +420,9 @@ project's shortcut and the job of the tools. The person must hear when a release
 ### 2.12 Docker for the agent
 
 Boris (2026-12-11): the local tests run the way the CI builds, with Docker where the project uses
-it (ADR-004 §2.2), autonomous too. Open until a proof of concept and a probe on the Mac mini,
-before it is built. Changed the same day after an independent review of the draft.
+it (ADR-004 §2.2), autonomous too. Changed the same day after an independent review of the draft;
+the way decided the same evening after a proof of concept on the Mac mini, and how it runs
+under launchd checked by a probe (`test/live/docker-probe.sh`; both in CLAUDE.md).
 
 - On a Mac, Docker runs in a Linux VM of one user (Docker Desktop, Colima), and its socket lies
   in that user's home: `~/.docker/run/docker.sock` for Docker Desktop, with `/var/run/docker.sock`
@@ -431,38 +433,57 @@ before it is built. Changed the same day after an independent review of the draf
   `/private`, `/tmp` and `/var/folders`, Colima the home, writable (their docs, read
   2026-12-11). So the agent never gets the person's Docker, and a person's Docker never gets the
   agent's users in its group.
-- **One Docker VM for egon per Mac, for all its projects,** that mounts nothing of the Mac. In
-  Colima that is `--mount=none` or `mounts: null`; `mounts: []` is the default and mounts the
-  home. A container then reaches no file of the Mac: the agent builds images from its clone (the
+- **One Docker VM for egon per Mac, for all its projects,** that mounts nothing of the Mac: a
+  Lima VM of its own from Lima's rootless `docker` template, made with `--mount-none`
+  (`mounts: null`; in Colima `mounts: []` is the default and mounts the home). A container then
+  reaches no file of the Mac: the agent builds images from its clone (the
   build context goes through the socket) and starts containers whose ports the core reaches on
   `127.0.0.1`. A bind mount of the worktree, as a Compose file for development has it, finds an
   empty folder in the VM; `up` builds what it runs into the image, as the CI does.
-- **The aim: a rootless Docker daemon per project in that VM** (Boris, 2026-12-11; a proof of
-  concept decides). Each project gets a Linux user in the VM with a daemon of its own, and its
-  agent reaches that daemon's socket and no other. Images, volumes, containers and the build
-  cache are then the project's own, and a container is not root in the VM. Docker documents the
-  parts: `dockerd-rootless-setuptool.sh install` per user, the socket in `/run/user/<uid>/`,
-  `uidmap` with ranges in `/etc/subuid` and `/etc/subgid`, `loginctl enable-linger` for a start
-  at boot ("Rootless mode", read 2026-12-11). Lima's own Docker template is rootless, with one
-  socket forwarded to the host. Nobody documents several daemons in one VM, and Colima documents
-  no rootless Docker, so the VM may be Lima's own instead of Colima's.
-- **The fallback: one daemon for all** (accepted by Boris, 2026-12-11, should the proof of
-  concept fail; a VM per project stays too much). The agents are then in a group that may use
-  its socket, and more remains than the first draft said: through the daemon, one project's
-  agent reads another's images, volumes, containers and build cache (`docker save`,
+- **A rootless Docker daemon per project in that VM** (Boris, 2026-12-11, decided after the
+  proof of concept held). Each project gets a Linux user in the VM with a daemon of its own
+  (`dockerd-rootless-setuptool.sh install`, `loginctl enable-linger`, so it starts when the VM
+  boots), and its agent reaches that daemon's socket and no other. Images, volumes, containers
+  and the build cache are the project's own, and a container is root only in the project's own
+  user namespace, not in the VM. Colima is not used: it documents no rootless Docker, and it
+  forwards a published port to every interface of the Mac.
+- **The way to each daemon goes through a socket of root's and a proxy as the project's user**
+  (Boris, 2026-12-11, after a security review of the first build and a second proof of concept,
+  `test/live/docker-proxy-probe.sh`, CLAUDE.md). Lima forwards `/run/egon/<project>/docker.sock`
+  to a socket on the Mac (`portForwards`, `guestSocket` and `hostSocket`): a socket unit of the
+  VM's systemd, in a folder of root's, that only Lima's user may open. Each connection goes on
+  through `socat` as the project's own user to its daemon's socket, `/run/user/<uid>/docker.sock`.
+  The first way forwarded that socket itself, with an ACL for Lima's user: but the project
+  controls its runtime folder (a container of its own daemon reaches it through a bind mount),
+  so it could replace the socket with a link to another project's, and Lima's user, which the
+  ACLs let into every project's folder, followed it into that project's daemon; a link to a
+  daemon of Lima's own user, which is sudo's in the VM, would have made it root there. Now a
+  link reaches only what the project's user may reach anyway. Lima's docker template sets up
+  such a daemon for its own user at every boot; egon's VM leaves that provision and its probe
+  out. `socat` passes what `systemd-socket-proxyd` lost (the output of containers, stdin to its
+  end and the output after it, a 20 MB build context, `exec`, `compose up --wait`).
+- **The fallback, not needed: one daemon for all** (accepted by Boris, 2026-12-11, should the
+  proof of concept have failed; a VM per project stays too much). The agents are then in a group
+  that may use its socket, and more remains than the first draft said: through the daemon, one
+  project's agent reads another's images, volumes, containers and build cache (`docker save`,
   `docker cp`, `docker exec`), so its code and its test data, can stop its containers, and can
   leave an image under a tag that a later build takes without pulling. It reads no file of the
   Mac. This softens 2.1 and 2.8 for what lies in Docker. A project that cannot bear it uses
   `local` without Docker, or `remote` only.
-- **Either way** each project gets its `DOCKER_HOST` from what `install` set up, never from a
-  path fixed in the code, so going from one daemon to one per project changes the setup only;
+- **Either way** each project gets its `DOCKER_HOST` from what `install` set up: the socket in
+  the project's folder of egon's layout, the way the core finds its secrets (Boris, 2026-12-11),
+  never a path of a person's Docker; going from one daemon to one per project changes the setup
+  only;
   and an instance's name carries the project (`EGON_INSTANCE`, ADR-004 §2.2), or two projects'
   FRs with one ID would be one Compose project.
 - **A published port stays on the Mac.** Docker publishes a port without a host address on every
   interface, and Colima forwards such a port to every interface of the Mac (its
   `environment/vm/lima/yaml.go`, read 2026-12-11; Lima alone forwards to `127.0.0.1`). The
   daemon in egon's VM binds published ports to loopback by default (`"ip": "127.0.0.1"` in its
-  `daemon.json`), whatever a Compose file says.
+  `daemon.json`), whatever a Compose file says. On `127.0.0.1` of the Mac every account reaches
+  it, the agents of other projects too, as it reaches an `up` that runs as a plain process: the
+  core and `uat` need it there (ADR-004 §2.2). So a local instance holds test data from the
+  worktree only, and its `uat` gets no secret (review, 2026-12-11).
 - **The VM never fills the disk** (Boris, 2026-12-11). `down` removes an instance after its
   cycle (ADR-004 §2.2). A job every night, in the manner of 2.10, prunes in every daemon what
   costs nothing to make again: stopped containers, images without a tag, and every unused
@@ -480,17 +501,39 @@ before it is built. Changed the same day after an independent review of the draf
   what failed (2.10).
 - Not chosen: a VM per project (each holds memory of its own; Boris: overkill); the person's
   Docker with the agents in its group (the VM mounts the person's files).
-- **To check, the proof of concept first** (FR 0016):
-  - rootless: several daemons in one VM, each started at boot; a way from each project's agent
-    on the Mac to its daemon's socket and to no other; a port a container publishes there
-    reaches `127.0.0.1` on the Mac; `docker compose up --build` of a small web app with a
-    database runs as it does rootful;
-  - then, with a probe like `test/live/host-probe.sh`: who owns and starts the VM under launchd
-    without a login session (Lima's autostart with `--condition=boot` installs a LaunchDaemon
-    for a named user, Lima Docs, "Autostart"); where a socket lies and with which rights, so
-    that the agents reach it while every home stays closed (documented nowhere); that a
-    container sees no file of the Mac; that two projects' instances do not collide; who runs
-    the nightly prune.
+- **Checked in the proof of concept** (2026-12-11, CLAUDE.md): two rootless daemons in one Lima
+  VM without mounts, each with its own data, started again after a reboot of the VM; each
+  socket on the Mac reaches its own daemon; one project sees none of the other's images,
+  containers or volumes; a container finds no `/Users`; a published port answers on
+  `127.0.0.1` of the Mac and not on its other addresses; `docker compose up --build` of a small
+  web app runs. Not checked: a database with a named volume.
+- **How it runs, checked by a probe** (`test/live/docker-probe.sh`, 2026-12-11, CLAUDE.md):
+  - **A hidden user of egon's owns the VM, one per Mac** (`LIMA_HOME` in its home), and a
+    LaunchDaemon of egon's own keeps it running without anyone's login: `UserName` of that
+    user, `limactl start --foreground`. It works with Lima 2.0.3; `limactl autostart
+    --condition=boot` (Lima 2.2) is not needed, and egon runs with older setups (Boris,
+    2026-12-11). `limactl` refuses root, so everything of the VM runs as its owner.
+  - **The socket of each project on the Mac** lies in a folder of its own, the owner's, with the
+    project's group: macOS gives the socket that group, and an inheritable ACL on the folder
+    (`file_inherit`) gives the group read and write on it, also on the socket Lima makes again
+    after a restart. Lima makes it 0600 whatever the `Umask`. The project's agent reaches its
+    daemon, nobody else does, and nobody but the owner reads the VM's files.
+  - A database with a named volume runs, and its data outlives the container; root on the Mac
+    reaches every project's daemon. The nightly prune needs no root on the Mac, though (Boris,
+    2026-12-11): the VM's owner is root inside the VM and reaches every daemon there through
+    `limactl shell`, so the job runs as the owner, its script root's, as in 2.10.
+  - Not tried: a reboot of the Mac (a restart of the daemon was).
+- **The VM is as small as its projects need** (Boris, 2026-12-11). A project whose `up` uses
+  Docker says so in its profile, with what its instance needs (`instance`, ADR-003 §2.2; default
+  1 CPU, 1 GiB memory, 10 GiB disk); only such a project gets a daemon, and one with `local` as a
+  plain process costs the VM nothing. `egon host install` sizes the VM from every project on the
+  Mac with `instance`: memory 1 GiB for
+  the VM and its daemons plus the sum of the projects', disk 10 GiB plus the sum, CPUs the most
+  any one project needs (the CPUs are shared, the memory is not). One project with the defaults
+  gives 1 CPU, 2 GiB and 20 GiB. Lima grows a disk and never shrinks it, so the disk only grows.
+  `install` and `absent` restart the VM when they change its size or its `portForwards` (a new
+  forward takes effect only at a start), so adding or removing a project restarts it. A restart
+  ends the instances that are up; a person runs `install` and `absent`, so a person picks when.
 - Then `egon host install` sets it up and `egon doctor` checks it. Until then an autonomous
   project uses `local` without Docker (a dev server as a plain process) or `remote` only.
 

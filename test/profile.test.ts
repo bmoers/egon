@@ -134,6 +134,21 @@ test('uat_secrets: names of variables, none the core keeps, only with remote', (
   fails('uat_secrets: [TEST_PASSWORD]', /uat_secrets needs remote in test_env/);
 });
 
+// FR 0016 R6.4
+test('instance: what an instance needs in Docker, only with local, none without a value', () => {
+  const local = (instance: string) => `test_env: [local]\ncommands:\n  up: docker compose up\n  uat: npm run uat\n${instance}`;
+  assert.equal(parseProfile(profileText(local(''))).instance, undefined, 'no instance: up needs no Docker');
+  assert.equal(parseProfile(profileText(local('instance:\n  cpus:\n  memory:\n  disk:\n'))).instance, undefined, 'as the template names it');
+  assert.deepEqual(parseProfile(profileText(local('instance: { cpus: 1 }'))).instance, { cpus: 1, memoryMiB: 1024, diskMiB: 10240 });
+  assert.deepEqual(parseProfile(profileText(local('instance: { cpus: 2, memory: 1536MiB, disk: 25GiB }'))).instance, { cpus: 2, memoryMiB: 1536, diskMiB: 25600 });
+  fails(local('instance: { memory: 100MiB }'), /instance.memory must be a size of at least 256MiB/);
+  fails(local('instance: { disk: 10GB }'), /instance.disk must be a size of at least 1GiB, in MiB or GiB/);
+  fails(local('instance: { cpus: 0 }'), /instance.cpus must be a positive whole number/);
+  fails(local('instance: { cpus: 65 }'), /instance.cpus must be at most 64/);
+  fails(local('instance: { swap: 1GiB }'), /instance.swap is not a known key/);
+  fails('instance: { cpus: 1 }', /instance needs local in test_env/);
+});
+
 // FR 0014 R1.1
 test('a profile with the stage local and its commands', () => {
   const p = parseProfile(profileText('test_env: [local]\ncommands:\n  up: docker compose -p "$EGON_INSTANCE" up --build\n  uat: npx playwright test'));

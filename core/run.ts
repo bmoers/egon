@@ -54,7 +54,8 @@ import { resetWork, workMergeOpen } from './work.ts';
 import { projectLevel, releaseHostLevel } from './host/level.ts';
 import { daemonLabel, defaultSystem } from './host/system.ts';
 import { liveSession } from './live-session.ts';
-import { CLAUDE_RETRY_MS, readToolsSeen, readToolsStatus, toolsAttention, toolsLayout, toolsLine, toolsNews, writeToolsSeen, type HostBehind, type ToolsSeen, type ToolsStatus } from './tools.ts';
+import { CLAUDE_RETRY_MS, readToolsSeen, readToolsStatus, toolsAttention, toolsLayout, toolsLine, toolsNews, writeToolsSeen, type HostBehind, type ToolsNews, type ToolsSeen, type ToolsStatus } from './tools.ts';
+import { readVmStatus, vmLayout, vmLow, type VmStatus } from './vm.ts';
 import { Keychain } from './wrap/keychain.ts';
 import { run as runProcess, Stopping } from './wrap/proc.ts';
 
@@ -104,6 +105,8 @@ export interface ToolsDeps {
   readonly nodeVersion: () => Promise<string | undefined>;
   /** The level this project is set up at by egon host install, and the level this release needs (§2.11). */
   readonly hostLevel: () => { readonly level: number; readonly need: number } | undefined;
+  /** The last night of egon's Docker VM (§2.12); absent where the run never reads it. */
+  readonly vmReport?: () => VmStatus | undefined;
 }
 
 /** The first version in a tool's answer to --version: 2.1.332 of "2.1.332 (Claude Code)". */
@@ -157,6 +160,12 @@ export function defaultDeps(ctx: Ctx, repo: Repo, channels: readonly Channel[], 
       nodeVersion: async () => {
         const r = await runProcess('node', ['--version'], { env: { PATH: ctx.config.env['PATH'] ?? '' }, timeoutMs: 30_000 });
         return r.code === 0 ? versionIn(r.stdout) : undefined;
+      },
+      // Only a project in the VM hears of its night: one without instance has nothing to do with it.
+      vmReport: () => {
+        const name = hostProject(repo.main, ctx.config.hostRoot);
+        const l = vmLayout(ctx.config.hostRoot);
+        return name !== undefined && existsSync(join(l.projects, `${name}.json`)) ? readVmStatus(l.status) : undefined;
       },
       hostLevel: () => {
         const name = hostProject(repo.main, ctx.config.hostRoot);
@@ -541,6 +550,15 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
   }
 }
 
+/** What a night of egon's Docker VM has for this project; undefined when nothing. */
+export function vmNews(night: VmStatus, project: string | undefined): ToolsNews['vm'] {
+  // `*`: the night itself failed, for every project in the VM.
+  const failed = night.failed.filter((f) => f.project === project || f.project === '*').map((f) => f.step);
+  const low = night.disk && vmLow(night) ? Math.floor((night.disk.free / night.disk.total) * 100) : undefined;
+  if (failed.length === 0 && low === undefined) return undefined;
+  return { failed, ...(low === undefined ? {} : { freePercent: low }) };
+}
+
 /** This project set up below the level this release needs (§2.11); undefined when it is not. */
 function behindOf(tools: ToolsDeps): HostBehind | undefined {
   const at = tools.hostLevel();
@@ -555,18 +573,27 @@ async function tellTools(run: Run, tools: ToolsDeps): Promise<void> {
   const behind = behindOf(tools);
   const behindKey = behind ? `${behind.level}<${behind.need}` : undefined;
   const host = behind && seen.host !== behindKey ? behind : undefined;
+  // egon's Docker VM (§2.12): what failed for this project in its night, and a disk that ran low.
+  const night = tools.vmReport?.();
+  const vm = night && seen.vm !== night.at ? vmNews(night, hostProject(run.repo.main, run.ctx.config.hostRoot)) : undefined;
   const { host: _told, ...rest } = seen;
   const now: ToolsSeen = {
     ...rest,
     ...(status ? { report: status.at, ...(status.major.node ? { major: status.major.node.version } : {}) } : {}),
     // Once it is not behind any more, the same level is news again should it come back.
     ...(behindKey ? { host: behindKey } : {}),
+    ...(night ? { vm: night.at } : {}),
   };
   if (JSON.stringify(now) !== JSON.stringify(seen)) writeToolsSeen(run.repo, now);
-  if (!news && !host) return;
+  if (!news && !host && !vm) return;
   const m = run.deps.m;
-  const line = [...(host ? [m.hostBehind(host.level, host.need)] : []), ...(news && status ? [toolsLine(m, news, status, toolsLayout(run.ctx.config.hostRoot))] : [])].join('; ');
-  await run.notify({ event: 'tools', line, next: m.toolsNext, tools: { ...(news ?? { updated: [], failed: [] }), ...(host ? { host: { level: host.level, need: host.need } } : {}) } });
+  const line = [
+    ...(host ? [m.hostBehind(host.level, host.need)] : []),
+    ...(news && status ? [toolsLine(m, news, status, toolsLayout(run.ctx.config.hostRoot))] : []),
+    ...(vm && vm.failed.length > 0 ? [m.vmPruneFailed(vm.failed.join(', '), vmLayout(run.ctx.config.hostRoot).log)] : []),
+    ...(vm?.freePercent !== undefined ? [m.vmLow(vm.freePercent)] : []),
+  ].join('; ');
+  await run.notify({ event: 'tools', line, next: m.toolsNext, tools: { ...(news ?? { updated: [], failed: [] }), ...(host ? { host: { level: host.level, need: host.need } } : {}), ...(vm ? { vm } : {}) } });
 }
 
 /**

@@ -21,6 +21,8 @@ export interface Agent {
   /** CLAUDE_CONFIG_DIR of the sessions (ADR-002 §2.5); empty inside a session. */
   readonly claudeConfigDir: string;
   readonly sudo: string;
+  /** The project's Docker daemon in egon's VM (autonomous, ADR-010 §2.12), as DOCKER_HOST. */
+  readonly dockerHost?: string;
 }
 
 /** The folders and users of one autonomous project, as `egon host install` makes them. */
@@ -38,6 +40,13 @@ export interface HostLayout {
   readonly agentHome: string;
   readonly coreUser: string;
   readonly agentUser: string;
+  /** The socket of the project's Docker daemon in egon's VM (ADR-010 §2.12), where it has one. */
+  readonly dockerSocket: string;
+}
+
+/** The folder of egon's Docker VM on the Mac, one for all projects (ADR-010 §2.12). */
+export function vmRoot(hostRoot: string): string {
+  return join(hostRoot, '_vm');
 }
 
 /** Derived from the repository, lower case, at most 20 characters (ADR-010 §2.1). */
@@ -57,6 +66,7 @@ export function hostLayout(hostRoot: string, project: string): HostLayout {
     agentHome: join(root, 'home', 'agent'),
     coreUser: `_egon_${project}`,
     agentUser: `_egon_${project}_agent`,
+    dockerSocket: join(vmRoot(hostRoot), 'sock', project, 'docker.sock'),
   };
 }
 
@@ -93,7 +103,7 @@ export function agentOf(ctx: Ctx, repo: Repo, local: LocalSettings = loadLocal(r
     });
   }
   const host = hostLayout(ctx.config.hostRoot, project);
-  return { user: host.agentUser, workDir: host.work, home: host.agentHome, claudeConfigDir: join(host.agentHome, 'claude'), sudo };
+  return { user: host.agentUser, workDir: host.work, home: host.agentHome, claudeConfigDir: join(host.agentHome, 'claude'), sudo, dockerHost: `unix://${host.dockerSocket}` };
 }
 
 /** RunOptions for a process of the agent's: through sudo when it has a user of its own. */
@@ -103,13 +113,15 @@ export function asAgent(agent: Agent): { asUser?: AsUser } {
 
 /**
  * The environment of a process of the agent's: HOME and TMPDIR its own, because macOS's sudo
- * keeps the caller's HOME; sudo sets USER, LOGNAME and SHELL (ADR-010 §2.5). Unchanged when the
- * process's own user runs it.
+ * keeps the caller's HOME; sudo sets USER, LOGNAME and SHELL (ADR-010 §2.5). buildx keeps its
+ * state in $DOCKER_CONFIG/buildx, which is the core's and only readable for the agent: its own
+ * BUILDX_CONFIG in its home (live on the Mac mini, 2026-12-12: `compose up --build` failed with
+ * "mkdir …/buildx: permission denied"). Unchanged when the process's own user runs it.
  */
 export function agentEnv(agent: Agent, env: Readonly<Record<string, string>>): Record<string, string> {
   if (!agent.user || !agent.home) return { ...env };
   const { USER: _user, LOGNAME: _logname, SHELL: _shell, ...rest } = env;
-  return { ...rest, HOME: agent.home, TMPDIR: join(agent.home, 'tmp') };
+  return { ...rest, HOME: agent.home, TMPDIR: join(agent.home, 'tmp'), BUILDX_CONFIG: join(agent.home, 'buildx') };
 }
 
 /** git as the agent, in one of its clones (Git.runAs). */

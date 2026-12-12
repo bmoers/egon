@@ -9,6 +9,7 @@ import { Failure } from '../errors.ts';
 import type { InstallItem } from './install.ts';
 import { loaded, markedAccounts, sh, shRun, stopped, type HostSystem, type Project } from './system.ts';
 import { toolsAbsentItems } from './tools.ts';
+import { vmAbsentItems } from './vm.ts';
 
 export interface AbsentPlan {
   readonly items: InstallItem[];
@@ -34,6 +35,8 @@ export async function absentPlan(ctx: Ctx, sys: HostSystem, p: Project): Promise
     if (marked(file, p.repoName)) items.push({ what: file, state: 'make', apply: async () => rmSync(file, { force: true }) });
     else if (existsSync(file)) items.push({ what: file, state: 'refuse', why: `it carries no marker of ${p.repoName}; egon leaves it` });
   }
+  // The project's daemon in egon's VM, and the VM itself with the last project in it (§2.12).
+  items.push(...(await vmAbsentItems(ctx, sys, p)));
   for (const user of [p.agentUser, p.coreUser]) {
     if (!has(user)) continue;
     // pkill ends with 1 when there is nothing to end.

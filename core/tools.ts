@@ -58,6 +58,8 @@ export interface ToolsNews {
   readonly check?: { readonly version: string };
   /** This Mac is set up below the level this egon needs (§2.11). */
   readonly host?: HostBehind;
+  /** egon's Docker VM after its night (§2.12): the steps that failed for this project, the share of its disk free when low. */
+  readonly vm?: { readonly failed: readonly string[]; readonly freePercent?: number };
 }
 
 /** A Mac set up by `egon host install` below the level the release running needs (§2.11). */
@@ -129,6 +131,8 @@ export interface ToolsSeen {
   readonly restartFor?: string;
   /** The level the run last told this Mac to be behind, as `1<2`. */
   readonly host?: string;
+  /** The night of egon's Docker VM last told: its `at`. */
+  readonly vm?: string;
 }
 
 const seenPath = (repo: Repo) => join(repo.stateDir, 'tools.json');
