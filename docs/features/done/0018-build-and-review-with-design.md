@@ -172,8 +172,8 @@ check of a review session that reads and judges pairs of images ran first (CLAUD
   `egon exec uat` gets `shots/exec`, which the core does not read.
 - **The briefs** (R2.1, R4.1, R4.2, `core/brief.ts`): `## Design` in the build's with the system,
   the screens, viewports, themes and every image by name; `## Screens` in the review's, full and
-  follow-up, with every pair from `uatLocal`, by paths relative to the clone. Names only, from
-  the base and the profile.
+  follow-up, with every pair from `uatLocal`. Every path absolute, in the clone (the Read tool
+  takes no other; see the owner checklist below). Names only, from the base and the profile.
 - **The review's status** (R4.3, ADR-007 §2.5): `screens`, a verdict per image (`IMAGE_FILE`,
   `matches` or `deviates`). The core takes a status as broken that leaves a pair of the brief
   out, names one twice, or calls one `deviates` without a finding or a triaged finding that
@@ -192,3 +192,13 @@ check of a review session that reads and judges pairs of images ran first (CLAUD
   reads the design's images from its clone's working tree, so a build session could change one
   there unseen; that weakens the model's judgment, crosses no boundary, and the build skill
   forbids it.
+- **The owner checklist** (sandbox, 2026-12-12, egon from this branch on the owner's Mac, Claude
+  Code 2.1.346, Sonnet): FR 0014 with three screens went through without a fix round, merged by
+  the app as sandbox #97; build 90 s and 0.32 USD, review 67 s and 0.42 USD. The build session
+  wrote the screenshots into its `uat` tests from the build skill alone and looked at its own
+  images beside the design's. The review read all twelve images and called every pair
+  `matches`; the images of `main` made again with the same `uat` match the design's to the eye.
+  The brief then named the build's images relative to the clone, and the review's first Read
+  went to the person's checkout: the brief names every path absolute since. Found on the way,
+  outside this FR: the forked `/code-review` ended with `StructuredOutput` instead of text, and a
+  `fix` finding of it was lost (CLAUDE.md, 2026-12-12).

@@ -200,7 +200,9 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   (2026-12-12, before FR 0018): it read them from the git directory of its clone, found a form
   in a row instead of stacked, a changed label, a colour outside the tokens, 20 px more space
   and a monospace value set in sans, and called identical pairs `matches`; 6 pairs with Sonnet
-  in 23 s for 0.10 USD.
+  in 23 s for 0.10 USD. With FR 0018, `egon run` built FR 0014 with three screens in the
+  sandbox (#97, 2026-12-12): the build wrote the screenshots into `uat` itself, and the review
+  called all six pairs `matches`, which they are.
 
 ### Not yet
 
@@ -216,8 +218,9 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   drafted as FR 0019, not built; the core refuses them until it is merged.
 - No FRs written by egon itself (ADR-009 is not written), no parallel builds, no adapter for the
   `command` channel.
-- Building and reviewing with the design (FR 0018) has run in tests and in a review session with
-  the core's flags, not yet in a run of egon on a real FR with a screen.
+- **`/code-review` can lose its findings** since Claude Code 2.1.340: its forked subagent ends
+  with `StructuredOutput` instead of a report, and the review takes that as no findings
+  (CLAUDE.md, FR 0018's owner checklist). Not fixed yet.
 - `telegram` in a group (ADR-008 §2.2) ran live with one person (sandbox #73, 2026-12-09): a
   button press reaches a bot in privacy mode, and an own answer through the prompt counts. Not
   run live: `/open`, a second person (the short message to someone not registered, whether the
