@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { commands } from '../core/cli.ts';
 import {
   claudeArgs,
@@ -11,6 +13,7 @@ import {
   sessionSettings,
   SUBAGENT_OUTPUT_HOOK,
   SUBAGENT_OUTPUT_REFUSAL,
+  SUBAGENT_TEXT_HOOK,
   unexpectedLoad,
   WRITING_COMMANDS,
   type SessionInit,
@@ -77,6 +80,35 @@ test('settings: a hook refuses StructuredOutput in a subagent, through the shell
   assert.equal(own.status, 0);
   assert.equal(own.stderr, '');
   assert.equal(own.stdout, '');
+});
+
+test('settings: a hook marks every subagent that ended without a text answer, by its type and ID', () => {
+  // Without text, last_assistant_message was absent (live, 2026-12-12); a stop the hook blocked
+  // did not make a forked skill go on, so the hook only marks, and the core reads the names.
+  const { hooks } = sessionSettings('/repo/.egon/claude', '/plugins/egon');
+  const command = hooks.SubagentStop[0]?.hooks[0]?.command ?? '';
+  assert.equal(command, `'${process.execPath}' -e '${SUBAGENT_TEXT_HOOK}'`);
+  assert.ok(!SUBAGENT_TEXT_HOOK.includes("'"), 'no single quote inside the quoted script');
+  const dir = mkdtempSync(join(tmpdir(), 'egon-subagents-'));
+  const stop = (input: Record<string, unknown>, env: Record<string, string> = { EGON_SUBAGENTS: dir }) =>
+    spawnSync('/bin/sh', ['-c', command], { input: JSON.stringify({ session_id: 's', hook_event_name: 'SubagentStop', stop_hook_active: false, ...input }), env: { PATH: '/usr/bin:/bin', ...env }, encoding: 'utf8' });
+  for (const [input, marked] of [
+    [{ agent_id: 'a1', agent_type: 'general-purpose' }, 'general-purpose.a1.silent'],
+    [{ agent_id: 'a2', agent_type: 'Explore', last_assistant_message: '  \n' }, 'Explore.a2.silent'],
+    [{ agent_id: 'a3', agent_type: 'egon:x/../y', last_assistant_message: null }, 'egon-x----y.a3.silent'],
+    [{ agent_id: 'a4', agent_type: 'general-purpose', last_assistant_message: 'list.js:7 — important — …' }, 'general-purpose.a4.text'],
+  ] as const) {
+    const r = stop(input);
+    assert.equal(r.status, 0, JSON.stringify(input));
+    assert.equal(r.stderr, '');
+    assert.ok(existsSync(join(dir, marked)), marked);
+  }
+  assert.deepEqual(readdirSync(dir).sort(), ['Explore.a2.silent', 'egon-x----y.a3.silent', 'general-purpose.a1.silent', 'general-purpose.a4.text']);
+  assert.equal(readFileSync(join(dir, 'Explore.a2.silent'), 'utf8'), '', 'a name only, nothing of the session');
+  // Without the folder (a probe, doctor's session) it marks nothing and lets the stop pass.
+  const none = stop({ agent_id: 'a5', agent_type: 'general-purpose' }, {});
+  assert.equal(none.status, 0);
+  assert.equal(readdirSync(dir).length, 4);
 });
 
 test('build and review name a way to list tags that no deny rule blocks', () => {
@@ -158,6 +190,10 @@ test('stream: a call of a subagent or forked skill is marked by its parent_tool_
       ['StructuredOutput', true, false],
     ],
   );
+  // A Skill call carries its skill and arguments; other calls none.
+  assert.deepEqual(out.tools.map((t) => t.skill), [{ name: 'code-review', args: '' }, undefined]);
+  assert.equal(out.subagentRuns, 1);
+  assert.equal(parseStream(lines({ type: 'assistant', message: { content: [] } })).subagentRuns, 0);
 });
 
 test('stream: a missing is_error is an error; garbage and a missing result are no result', () => {

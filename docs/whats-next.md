@@ -206,7 +206,9 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
 - A forked skill such as `/code-review` lost its report in a session with `--json-schema` from
   Claude Code 2.1.340 on: its subagent ended with `StructuredOutput`, and the review took that as
   no findings. Since 2026-12-12 a hook of the session settings refuses that call in a subagent,
-  and a session in which it still goes through fails (probe 9).
+  and a session in which it still goes through fails (probe 9). A second hook marks every
+  subagent that ends without a text answer, whatever the cause, and a mark fails the session; a
+  full review must have run `/code-review` and `/security-review` as its brief names them.
 
 ### Not yet
 

@@ -52,10 +52,24 @@ export const SUBAGENT_OUTPUT_REFUSAL = 'StructuredOutput is for the session itse
  */
 export const SUBAGENT_OUTPUT_HOOK = `let d="";process.stdin.on("data",(c)=>{d+=c}).on("end",()=>{if(JSON.parse(d).agent_id){process.stderr.write(${JSON.stringify(SUBAGENT_OUTPUT_REFUSAL)});process.exitCode=2}})`;
 
+/**
+ * The hook's script, for `node -e`: it marks every subagent that stops with an empty file
+ * `<agent_type>.<agent_id>.text`, or `.silent` when it ended without a text answer, in the folder
+ * EGON_SUBAGENTS names; the core reads the names after the session. Its input has
+ * `last_assistant_message`, the text of the subagent's final response (docs: hooks; since Claude
+ * Code 2.1.47); without text, the field was absent (checked live, 2026-12-12, 2.1.346). A block
+ * of the stop did not make a forked skill go on, so the hook only marks. A `.text` mark shows
+ * the hook ran at all. Nothing but the names reaches the core.
+ */
+export const SUBAGENT_TEXT_HOOK = `const fs=require("fs"),path=require("path");let d="";process.stdin.on("data",(c)=>{d+=c}).on("end",()=>{const i=JSON.parse(d),m=i.last_assistant_message,dir=process.env.EGON_SUBAGENTS;const w=(v)=>String(v??"").replace(/[^A-Za-z0-9_-]/g,"-").slice(0,64)||"unknown";if(dir)fs.writeFileSync(path.join(dir,w(i.agent_type)+"."+w(i.agent_id)+(typeof m==="string"&&m.trim()!==""?".text":".silent")),"")})`;
+
+type HookEntry = { readonly type: 'command'; readonly command: string };
+
 export interface SessionSettings {
   readonly permissions: { readonly deny: string[] };
   readonly hooks: {
-    readonly PreToolUse: readonly { readonly matcher: string; readonly hooks: readonly { readonly type: 'command'; readonly command: string }[] }[];
+    readonly PreToolUse: readonly { readonly matcher: string; readonly hooks: readonly HookEntry[] }[];
+    readonly SubagentStop: readonly { readonly hooks: readonly HookEntry[] }[];
   };
 }
 
@@ -63,7 +77,8 @@ export interface SessionSettings {
  * The content of the file passed with `--settings`. The transcripts in `configDir` hold FR
  * text and code of every session: no session reads or edits them with the file tools. Rules
  * take an absolute path as `//path`; `configDir` must be a real path (no symlink in it). The
- * hook keeps a subagent's result in text (SUBAGENT_OUTPUT_HOOK). It runs the core's own node: a
+ * hooks keep a subagent's result in text (SUBAGENT_OUTPUT_HOOK) and mark a subagent that gave
+ * none (SUBAGENT_TEXT_HOOK). They run the core's own node: a
  * lookup on the PATH would go through a version manager's shim in the session's worktree, which
  * may pick the project's node or fail, and a hook that fails does not refuse.
  */
@@ -75,7 +90,10 @@ export function sessionSettings(configDir: string, pluginRoot?: string, node = p
   ]);
   return {
     permissions: { deny: [...DENY_RULES, ...core, `Read(${dir})`, `Edit(${dir})`] },
-    hooks: { PreToolUse: [{ matcher: 'StructuredOutput', hooks: [{ type: 'command', command: `${shellWord(node)} -e '${SUBAGENT_OUTPUT_HOOK}'` }] }] },
+    hooks: {
+      PreToolUse: [{ matcher: 'StructuredOutput', hooks: [{ type: 'command', command: `${shellWord(node)} -e '${SUBAGENT_OUTPUT_HOOK}'` }] }],
+      SubagentStop: [{ hooks: [{ type: 'command', command: `${shellWord(node)} -e '${SUBAGENT_TEXT_HOOK}'` }] }],
+    },
   };
 }
 
@@ -201,12 +219,16 @@ export interface ToolCall {
   readonly subagent: boolean;
   /** Its tool_result arrived. */
   readonly answered: boolean;
+  /** For the Skill tool: the skill and its arguments, from the call's input. */
+  readonly skill?: { readonly name: string; readonly args: string };
 }
 
 export interface SessionOutput {
   readonly init: SessionInit | undefined;
   readonly result: SessionResult | undefined;
   readonly tools: readonly ToolCall[];
+  /** Subagents and forked skills that ran: the distinct `parent_tool_use_id` of the events. */
+  readonly subagentRuns: number;
 }
 
 type Obj = Record<string, unknown>;
@@ -307,7 +329,8 @@ function mergeResults(before: SessionResult, now: SessionResult): SessionResult 
 export function parseStream(stdout: string): SessionOutput {
   let init: SessionInit | undefined;
   let result: SessionResult | undefined;
-  const calls = new Map<string, { tool: string; target: string; output: string; error: boolean; subagent: boolean; answered: boolean }>();
+  const parents = new Set<string>();
+  const calls = new Map<string, { tool: string; target: string; output: string; error: boolean; subagent: boolean; answered: boolean; skill?: { name: string; args: string } }>();
   for (const line of stdout.split('\n')) {
     if (line.trim() === '') continue;
     let e: unknown;
@@ -318,6 +341,7 @@ export function parseStream(stdout: string): SessionOutput {
       continue;
     }
     if (!isObj(e)) continue;
+    if (str(e['parent_tool_use_id']) !== '') parents.add(str(e['parent_tool_use_id']));
     if (e['type'] === 'system' && e['subtype'] === 'init') init = readInit(e);
     if (e['type'] === 'result') {
       const now = readResult(e);
@@ -329,7 +353,16 @@ export function parseStream(stdout: string): SessionOutput {
       if (item['type'] === 'tool_use') {
         const input = isObj(item['input']) ? item['input'] : {};
         const target = str(input['command']) || str(input['file_path']) || str(input['path']) || JSON.stringify(input);
-        calls.set(str(item['id']), { tool: str(item['name']), target, output: '', error: false, subagent: str(e['parent_tool_use_id']) !== '', answered: false });
+        const tool = str(item['name']);
+        calls.set(str(item['id']), {
+          tool,
+          target,
+          output: '',
+          error: false,
+          subagent: str(e['parent_tool_use_id']) !== '',
+          answered: false,
+          ...(tool === 'Skill' ? { skill: { name: str(input['skill']), args: str(input['args']) } } : {}),
+        });
       }
       if (item['type'] === 'tool_result') {
         const call = calls.get(str(item['tool_use_id']));
@@ -341,5 +374,5 @@ export function parseStream(stdout: string): SessionOutput {
       }
     }
   }
-  return { init, result, tools: [...calls.values()] };
+  return { init, result, tools: [...calls.values()], subagentRuns: parents.size };
 }

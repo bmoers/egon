@@ -1090,6 +1090,28 @@ the status):
   its report as text without the hook too. With Sonnet, the probes' control lost the report
   (empty, 0 findings) and the session with the hook named the bug (68/68, 2026-12-12).
 
+`SubagentStop` with a forked skill, checked live on 2026-12-12 with Claude Code 2.1.346 (the same
+probe, Sonnet, a `SubagentStop` hook in `--settings` that wrote its input to a file):
+
+- It fires for the forked `/code-review` (`agent_type: general-purpose`). Its input has
+  `last_assistant_message` with the subagent's text when it answered in text (3 of 3); when it
+  ended with `StructuredOutput`, the field is absent, not empty (7 of 7).
+- A block (exit 2 with a reason) did not make the forked run go on: the hook fired once, and
+  the session got the placeholder "Skill execution completed" (6 of 6). As a way to get the
+  text back, the hook is no use; as a sign that none came, it is.
+- Since then (Boris: a subagent the session expects an answer from must give one; nothing may
+  depend on Claude Code's wording) the hook marks every subagent and forked skill as it stops,
+  as an empty file `<agent_type>.<agent_id>.text`, or `.silent` without text, in the clone's
+  `.git/egon/subagents/` (`EGON_SUBAGENTS`), which the core empties before the session and lists
+  after it as the agent. A `.silent` mark fails the session, and so do subagents in the stream
+  (`parent_tool_use_id`) without a single mark: the hook did not run. The field came with
+  Claude Code 2.1.47; before 2.1.339 a stop could get an earlier reply in it (changelog), which
+  hides a mark but makes none. And a full review that ends with `done` must
+  have run `/code-review` with the level and range of its brief and `/security-review` (unless
+  the brief skips it) through the Skill tool, read from the stream by the tool's name and input,
+  over all runs of the session; else the review is Failed. Probe 9 checks the marks too: none
+  silent with the report, `general-purpose` silent without it.
+
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
 - **Headless runs** (`claude -p`) do not load plugins from project settings: use

@@ -80,6 +80,8 @@ export interface SessionRecord {
   /** The stream-json output of every run, appended. */
   readonly log?: string;
   readonly loaded?: SessionLoaded;
+  /** The skills the core expects of it (SessionRequest.skills) that it ran, over all runs. */
+  readonly skills?: readonly string[];
 }
 
 export interface QuestionRecord {

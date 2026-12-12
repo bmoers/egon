@@ -1,6 +1,6 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeBrief } from '../core/brief.ts';
 import { main } from '../core/cli.ts';
@@ -163,16 +163,97 @@ test('failed: no result, an error, a broken status, another session ID, the time
 });
 
 test('a forked skill whose StructuredOutput the hook refused, or that got no answer, does not fail the session', async (t) => {
+  const text = (call: Call) => writeFileSync(join(call.options.env?.['EGON_SUBAGENTS'] ?? '', 'general-purpose.a1.text'), '');
   for (const answer of ['refused', 'none'] as const) {
-    const n = await setup(t, { answer: () => forkedOutput(answer) + stream(DONE) });
+    const n = await setup(t, { answer: (call) => (text(call), forkedOutput(answer) + stream(DONE)) });
     const out = await runSession(n.ctx, n.start, { kind: 'build', repo: n.w.r, profile: n.frc.profile, frc: n.frc, round: 0, brief: n.brief, launch: { kind: 'start', sessionId: ID } });
     assert.equal(out.kind === 'status' && out.status.status, 'done', answer);
   }
-  const s = await setup(t, { answer: () => forkedOutput('refused') + stream(DONE) });
+  const s = await setup(t, { answer: (call) => (text(call), forkedOutput('refused') + stream(DONE)) });
   await runSession(s.ctx, s.start, { kind: 'build', repo: s.w.r, profile: s.frc.profile, frc: s.frc, round: 0, brief: s.brief, launch: { kind: 'start', sessionId: ID } });
   // The settings the session got carry the hook.
   const settings = JSON.parse(readFileSync(s.calls[0]?.args[s.calls[0].args.indexOf('--settings') + 1] ?? '', 'utf8'));
   assert.equal(settings.hooks.PreToolUse[0].matcher, 'StructuredOutput');
+});
+
+test('a subagent that ended without a text answer fails the session; the folder is emptied before', async (t) => {
+  // The hook marks it in EGON_SUBAGENTS (sessions.ts); here the stub plays the hook on its
+  // second session. The first, without a mark, is done and leaves the clone.
+  let folder = '';
+  let n = 0;
+  const s = await setup(t, {
+    answer: (call) => {
+      folder = call.options.env?.['EGON_SUBAGENTS'] ?? '';
+      if (++n === 2) {
+        assert.ok(!existsSync(join(folder, 'general-purpose.old.silent')), 'a mark of an earlier session is gone');
+        for (const name of ['general-purpose.a1.silent', 'general-purpose.a2.silent', 'Explore.a3.silent', 'Explore.a4.text']) writeFileSync(join(folder, name), '');
+      }
+      return stream(DONE);
+    },
+  });
+  const req = { kind: 'build' as const, repo: s.w.r, profile: s.frc.profile, frc: s.frc, round: 0, brief: s.brief, launch: { kind: 'start' as const, sessionId: ID } };
+  const done = await runSession(s.ctx, s.start, req);
+  assert.equal(done.kind === 'status' && done.status.status, 'done');
+  assert.equal(folder, join(s.frc.work, '.git', 'egon', 'subagents'), 'in the git directory of the clone');
+  writeFileSync(join(folder, 'general-purpose.old.silent'), '');
+  const out = await runSession(s.ctx, s.start, req);
+  assert.equal(out.kind, 'failed');
+  assert.equal(out.kind === 'failed' && out.message, '3 subagent(s) or forked skill(s) ended without a text answer, so the session got nothing from them (Explore, general-purpose)');
+});
+
+test('subagents that ran without a single mark fail the session: the hook did not run', async (t) => {
+  const mark = (call: Call, name: string) => writeFileSync(join(call.options.env?.['EGON_SUBAGENTS'] ?? '', name), '');
+  const unmarked = await setup(t, { answer: () => forkedOutput('refused') + stream(DONE) });
+  const out = await runSession(unmarked.ctx, unmarked.start, { kind: 'build', repo: unmarked.w.r, profile: unmarked.frc.profile, frc: unmarked.frc, round: 0, brief: unmarked.brief, launch: { kind: 'start', sessionId: ID } });
+  assert.match(out.kind === 'failed' ? out.message : '', /^1 subagent\(s\) or forked skill\(s\) ran, but the hook of the session settings marked none, so a silent one would go unseen: managed settings that turn hooks off/);
+  const marked = await setup(t, { answer: (call) => (mark(call, 'general-purpose.a1.text'), forkedOutput('refused') + stream(DONE)) });
+  const done = await runSession(marked.ctx, marked.start, { kind: 'build', repo: marked.w.r, profile: marked.frc.profile, frc: marked.frc, round: 0, brief: marked.brief, launch: { kind: 'start', sessionId: ID } });
+  assert.equal(done.kind === 'status' && done.status.status, 'done');
+});
+
+/** A Skill call of the session, or of a subagent. */
+function skillCall(skill: string, args: string, over: { error?: boolean; parent?: string; n?: number } = {}): string {
+  const id = `k${over.n ?? 1}`;
+  return [
+    JSON.stringify({ type: 'assistant', parent_tool_use_id: over.parent ?? null, message: { content: [{ type: 'tool_use', id, name: 'Skill', input: { skill, args } }] } }),
+    JSON.stringify({ type: 'user', parent_tool_use_id: over.parent ?? null, message: { content: [{ type: 'tool_result', tool_use_id: id, is_error: over.error === true, content: 'report' }] } }),
+    '',
+  ].join('\n');
+}
+
+test('the skills a session must run: by name and arguments, in the session itself, without an error, over its runs', async (t) => {
+  const skills = [{ name: 'code-review', args: 'low a..b' }, { name: 'security-review' }];
+  const go = async (answer: (call: Call) => string, launches: ('start' | 'resume')[] = ['start']) => {
+    // The subagent of the skill answered in text; the hook marked it so.
+    const s = await setup(t, { answer: (call) => (writeFileSync(join(call.options.env?.['EGON_SUBAGENTS'] ?? '', 'general-purpose.a1.text'), ''), answer(call)) });
+    let out;
+    for (const kind of launches) {
+      out = await runSession(s.ctx, s.start, { kind: 'build', repo: s.w.r, profile: s.frc.profile, frc: s.frc, round: 0, brief: s.brief, launch: { kind, sessionId: ID }, skills });
+    }
+    return out;
+  };
+  const missing = /ended with done without running (.+) through the Skill tool as its brief says/;
+  const both = skillCall('code-review', ' low  a..b ') + skillCall('security-review', 'a..b', { n: 2 });
+  assert.equal((await go(() => both + stream(DONE)))?.kind, 'status', 'both, whitespace aside');
+  assert.equal((await go(() => skillCall('/code-review', 'low a..b') + skillCall('security-review', '', { n: 2 }) + stream(DONE)))?.kind, 'status', 'a leading slash');
+  for (const [stdout, named] of [
+    [stream(DONE), '/code-review low a..b and /security-review'],
+    [skillCall('security-review', 'a..b') + stream(DONE), '/code-review low a..b'],
+    [skillCall('code-review', 'high a..b') + skillCall('security-review', '', { n: 2 }) + stream(DONE), '/code-review low a..b'],
+    [skillCall('code-review', 'low a..b', { error: true }) + skillCall('security-review', '', { n: 2 }) + stream(DONE), '/code-review low a..b'],
+    [skillCall('code-review', 'low a..b', { parent: 'x' }) + skillCall('security-review', '', { n: 2 }) + stream(DONE), '/code-review low a..b'],
+  ] as const) {
+    const out = await go(() => stdout);
+    assert.equal(out?.kind, 'failed', named);
+    assert.equal(out?.kind === 'failed' && missing.exec(out.message)?.[1], named);
+  }
+  // Run, ask, and end after the answer: the calls of the first run count.
+  const question = stream({ status: 'question', question: { text: 'Which?', context: 'c', options: ['a', 'b'] } });
+  const resumed = await go((call) => (call.args.includes('--resume') ? stream(DONE) : both + question), ['start', 'resume']);
+  assert.equal(resumed?.kind === 'status' && resumed.status.status, 'done');
+  // A stop needs none of them.
+  const stop = await go(() => stream({ status: 'stop', stop: { condition: '2', evidence: 'e', needed: 'n' } }));
+  assert.equal(stop?.kind === 'status' && stop.status.status, 'stop');
 });
 
 test('before the start: a changed egon.local.md is Failed, changed agent config is stop 6', async (t) => {

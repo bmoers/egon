@@ -4,7 +4,7 @@
 // stop) is the run loop's.
 import { appendFileSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { agentEnv, agentOf, asAgent, sweep } from './agent.ts';
+import { agentEnv, agentFileNames, agentOf, asAgent, emptyAgentFolder, sweep } from './agent.ts';
 import { agentConfigChanges, hashFile } from './checks/agent-config.ts';
 import { mergeBase } from './checks/range.ts';
 import type { Ctx } from './context.ts';
@@ -51,7 +51,22 @@ export interface SessionRequest<K extends SessionKind> {
   readonly expect?: ReviewExpectation;
   /** For the build of a conflict round: the merge the core opens in the clone first. */
   readonly conflict?: { readonly pending: PendingConflict; readonly message: string };
+  /**
+   * Skills the session must run through the Skill tool before it ends with `done`, with their
+   * arguments where they are fixed: a full review's /code-review and /security-review.
+   */
+  readonly skills?: readonly ExpectedSkill[];
 }
+
+export interface ExpectedSkill {
+  readonly name: string;
+  /** Compared with the call's arguments, whitespace collapsed; any when absent. */
+  readonly args?: string;
+}
+
+/** The skill as it was expected, for the session record and the message. */
+const skillText = (s: ExpectedSkill) => `/${s.name}${s.args ? ` ${s.args}` : ''}`;
+const words = (text: string) => text.trim().split(/\s+/).join(' ');
 
 export type SessionOutcome<K extends SessionKind> =
   | { readonly kind: 'status'; readonly status: SessionStatus<DoneOf<K>>; readonly sessionId: string; readonly record: SessionRecord }
@@ -158,6 +173,10 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
   // The rules need the real path; the core may look into the agent's home, not below it.
   const realConfigDir = join(realpathSync(dirname(configDir)), basename(configDir));
   writeFileSync(settingsFile, `${JSON.stringify(sessionSettings(realConfigDir, ctx.config.pluginRoot), null, 2)}\n`, { mode: stateModes(repo).file });
+  // Where the hook marks a subagent that ended without a text answer (SUBAGENT_TEXT_HOOK): in
+  // the git directory of the clone, the agent's, emptied and listed as the agent, as the shots.
+  const subagents = join(cwd, '.git', 'egon', 'subagents');
+  await emptyAgentFolder(ctx, agent, subagents);
 
   const env = agentEnv(
     agent,
@@ -168,6 +187,7 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
       EGON_STATE: repo.stateDir,
       EGON_WORK: cwd,
       EGON_BASE: profile.base,
+      EGON_SUBAGENTS: subagents,
       ...(hasStage(profile, 'local') ? await localSessionEnv(ctx, frc, profile) : {}),
     }),
   );
@@ -267,9 +287,34 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
       `a subagent or forked skill ended with StructuredOutput ${lost} time(s), so its result never reached the session; the hook of the session settings did not refuse it: managed settings that turn hooks off (disableAllHooks, allowManagedHooksOnly), or its node (${process.execPath}) did not start`,
     );
   }
+  // Every subagent and forked skill must give the session a text answer, whatever kept it from
+  // one: the hook marked each as it stopped (2026-12-12, Boris). Subagents that ran without a
+  // single mark mean the hook did not run, and a silent one would go unseen.
+  const marks = [...(await agentFileNames(ctx, agent, subagents))];
+  const silent = marks.filter((name) => name.endsWith('.silent')).sort();
+  if (silent.length > 0) {
+    const types = [...new Set(silent.map((name) => name.split('.')[0]))].join(', ');
+    return failed(`${silent.length} subagent(s) or forked skill(s) ended without a text answer, so the session got nothing from them (${types})`);
+  }
+  if (out.subagentRuns > 0 && marks.length === 0) {
+    return failed(
+      `${out.subagentRuns} subagent(s) or forked skill(s) ran, but the hook of the session settings marked none, so a silent one would go unseen: managed settings that turn hooks off (disableAllHooks, allowManagedHooksOnly), or its node (${process.execPath}) did not start`,
+    );
+  }
+  // The expected skills this run ran, added to those of earlier runs of the session: a review
+  // may run /code-review, ask, and end after the answer.
+  const expected = req.skills ?? [];
+  const ran = expected
+    .filter((e) => out.tools.some((t) => t.skill && !t.subagent && t.answered && !t.error && t.skill.name.replace(/^\//, '') === e.name && (e.args === undefined || words(t.skill.args) === words(e.args))))
+    .map(skillText);
+  if (ran.length > 0) update((s) => ({ ...s, skills: [...new Set([...(s.skills ?? []), ...ran])] }));
 
   const read = readStatus(kind, out.result.structured, req.expect);
   if (!read.ok) return failed(`the status does not hold: ${read.problems.join('; ')}`);
+  if (read.status.status === 'done') {
+    const missing = expected.map(skillText).filter((text) => !(current.skills ?? []).includes(text));
+    if (missing.length > 0) return failed(`the session ended with done without running ${missing.join(' and ')} through the Skill tool as its brief says, or the call ended with an error`);
+  }
 
   // A review changes nothing (ADR-004 §2.4 no. 5); the core takes nothing from it.
   if (kind === 'review' && frc) {
