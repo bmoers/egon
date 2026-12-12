@@ -142,8 +142,11 @@ person could defend each requirement to someone who was not here. Then:
    what was split off) in `## Review record`; `egon ready` removes it.
 3. Run `${CLAUDE_PLUGIN_ROOT}/bin/egon validate <path>` and fix until it reports no problem. A
    dependency on an FR that is not on the base yet is expected; say so.
-4. Read the FR back to the person in short and offer `/egon:ready <id>`, which opens the pull
-   request that moves it to `ready/`. Whether and when is the person's call.
+4. Read the FR back to the person in short. When it has a UI and the profile has `paths.design`
+   on, name `/egon:design <id>` first: it makes the FR's screens before it goes to `ready/`
+   (ADR-007 §2.2); the person starts it, a skill cannot start another. Then offer
+   `/egon:ready <id>`, which opens the pull request that moves it to `ready/`. Whether and when
+   is the person's call.
 
 A long conversation drifts; it works best in a fresh conversation without plan mode. If it runs
 long, the FR is probably too big: split it.

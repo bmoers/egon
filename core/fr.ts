@@ -632,8 +632,12 @@ export function checkFr(fr: Fr, profile: Profile): string[] {
 
   if (fr.status === 'draft' || fr.status === 'ready') problems.push(...specLineProblems(fr, profile));
 
-  if (fr.meta.design !== undefined && fr.status === 'ready') {
-    problems.push(`${fr.path}: design FRs follow ADR-007, which is not built before Phase 4`);
+  // An FR with screens (ADR-007 §2.3): `design: true`, and a profile that keeps a design. Its
+  // folder is checked where the FRs are read with the design's files (store.ts).
+  // Only for FRs still to be built: a done one may carry the earlier list form of the field.
+  if (fr.meta.design !== undefined && (fr.status === 'draft' || fr.status === 'ready')) {
+    if (fr.meta.design !== 'true') problems.push(`${fr.path}: design must be true, or left out (ADR-007 §2.3)`);
+    else if (profile.paths.design === 'off') problems.push(`${fr.path}: design: true needs paths.design, which the profile has off`);
   }
 
   const build = fr.meta.build;

@@ -258,8 +258,13 @@ test("build: without a list with values an FR chooses freely; egon's own FRs hav
   assert.deepEqual(checkFr(agent, team).map((p) => p.replace(/^[^:]*: /, '')), ["build.model 'opus' is not in sessions.build_allowed_by_agent.model of the profile (or build_allowed's, where it has none)"]);
 });
 
-test('design FRs are not taken before Phase 4', () => {
-  only(problemsOf(frText({ frontmatter: 'design: [DS-001]' })), /ADR-007/);
+// FR 0017 R6
+test('design: true or left out, and only with paths.design on; the screens are checked with the design files (store.ts)', () => {
+  only(problemsOf(frText({ frontmatter: 'design: [DS-001]' })), /design must be true, or left out \(ADR-007 §2\.3\)/);
+  const fr = read(frText({ frontmatter: 'design: true' })).fr;
+  assert.ok(fr);
+  assert.deepEqual(checkFr(fr, parseProfile(profileText(''))), []);
+  assert.deepEqual(checkFr(fr, parseProfile(profileText('paths:\n  design: off'))).map((p) => p.replace(/^[^:]*: /, '')), ['design: true needs paths.design, which the profile has off']);
 });
 
 test('new_dependencies in the shape a client project uses', () => {

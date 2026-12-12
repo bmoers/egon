@@ -743,7 +743,7 @@ test('an FR egon refuses is named once while it takes the others, not only when 
   assert.equal(r.end, 'idle');
   assert.equal(readFrState(w.r, '0001')?.status, 'complete');
   // First, before 0001 is taken; then, with nothing left, in the idle line as before.
-  assert.deepEqual(w.channel.notices[0], { event: 'info', line: 'not taken: 0002 (design FRs follow ADR-007, which is not built before Phase 4)', next: 'fix the FR and merge the fix; egon validate shows why' });
+  assert.deepEqual(w.channel.notices[0], { event: 'info', line: 'not taken: 0002 (design must be true, or left out (ADR-007 §2.3))', next: 'fix the FR and merge the fix; egon validate shows why' });
   assert.deepEqual(w.channel.events(), ['info', 'started', 'merged', 'info']);
   assert.match(w.channel.notices.at(-1)?.line ?? '', /^nothing to take; not taken: 0002/);
 });
@@ -752,6 +752,6 @@ test('an FR in ready/ that egon does not take is named with why, not hidden behi
   const w = await makeWorld(t, { frs: { 'docs/features/ready/0002-a-page.md': frText({ id: '0002', frontmatter: 'design:\n  - "a page like the others"' }) } });
   const r = await w.run();
   assert.equal(r.end, 'idle');
-  assert.equal(r.message, 'nothing to take; not taken: 0002 (design FRs follow ADR-007, which is not built before Phase 4)');
+  assert.equal(r.message, 'nothing to take; not taken: 0002 (design must be true, or left out (ADR-007 §2.3))');
   assert.equal(w.channel.notices.at(-1)?.next, 'fix the FR and merge the fix; egon validate shows why');
 });

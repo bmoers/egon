@@ -985,6 +985,27 @@ passed doctor as the core with the agent's daemon), Claude Code 2.1.332, Sonnet,
   while egon.works pinned v0.30.1, whose install sets up level 4: the line now names `egon
   update` there first.
 
+`egon render` for FR 0017, checked live on the owner's Mac on 2026-12-12 (Playwright 1.61.1 from a
+project's `node_modules`, loaded with `createRequire(<project>/package.json)`, its Chromium 1228
+headless shell; a script with twelve pages, each in two viewports and two themes):
+
+- **Pages without a server:** under a made-up origin (`http://design.egon/…`) and
+  `context.route('**/*')`, which fulfils a request of that origin from a file below the design
+  folder (`route.fulfill({ path })`) and aborts every other. Tokens through `@import`, an image
+  through `url()` in the CSS and through `<img>`, and `prefers-color-scheme: dark` from the
+  context's `colorScheme` all came through; the image has the viewport's size.
+- **What route catches:** `<link>` and `<img>` to `https://…`, `fetch`, `navigator.sendBeacon`,
+  an `<iframe>`, `@import url(https://…)` and `url(https://…)` in a page's CSS, each aborted before
+  it reached the network (`net::ERR_BLOCKED_BY_CLIENT`); `../` out of the folder is normalised by
+  the URL and refused as not in it. A WebSocket goes past `route`: `context.routeWebSocket(/.*/)`
+  sees it. **`file:///etc/hosts` never reaches `route`:** Chromium refuses it itself ("Not allowed
+  to load local resource"), seen as `requestfailed`. A `data:` URL loads without a request.
+- `offline: true` changes none of it, and `route.fulfill` still serves: a second guard.
+  `serviceWorkers: 'block'` as the docs advise for routing.
+- A render took about 60 ms (360 ms with a wait of 300 ms after `load`).
+- Playwright 1.66.0 wanted Chromium 1259, which the cache did not have: the project's Playwright
+  brings its own browser revision, and `egon doctor` must look for that one.
+
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
 - **Headless runs** (`claude -p`) do not load plugins from project settings: use

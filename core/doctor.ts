@@ -13,6 +13,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import { agentOf, agentProbe, asAgent, hostLayout, hostProject, type Agent } from './agent.ts';
 import { readVmStatus, VM_LABEL, vmLayout, vmLow } from './vm.ts';
+import { SCREENS, SYSTEM } from './design.ts';
 import { readUatSecret, storeStep, UAT_SECRET_SERVICE, uatSecretsDir, uatStoreOf, type UatStore } from './uat-secrets.ts';
 import { cleanupPlan } from './cleanup.ts';
 import { markedProject, prerequisites } from './host/install.ts';
@@ -287,6 +288,14 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     await guard('test env', async () => {
       for (const check of await testEnvChecks(ctx, p, l?.operation === 'autonomous' ? agentOf(ctx, r, l) : undefined)) add(check);
     });
+    // Playwright for egon render (ADR-007 §2.1): attended only, since the core user of an
+    // autonomous project renders nothing and has no node_modules; and only for a project that
+    // keeps a design, else every project without a UI would be told to install it.
+    if (looksForPlaywright(p, l?.operation, r.main)) {
+      await guard('design', async () => {
+        for (const check of designChecks(r.main, ctx.config.env)) add(check);
+      });
+    }
     if (hasStage(p, 'remote') && p.uatSecrets.length > 0 && local) {
       const l = local;
       await guard('test env', async () => {
@@ -418,7 +427,11 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     const p = profile;
     await guard('drafts', async () => {
       const state = await movedDraftState(ctx, r, p);
-      for (const d of state.removable) {
+      const designWaiting = state.removable.filter((d) => d.kind === 'design');
+      if (designWaiting.length > 0) {
+        add({ area: 'drafts', level: 'warn', detail: `${designWaiting.length} file(s) of the design are still changed in this checkout, and their pull request put them on ${p.base}; git pull refuses to overwrite them`, fix: "egon doctor --fix puts back this checkout's committed version; git pull then brings the merged one" });
+      }
+      for (const d of state.removable.filter((x) => x.kind !== 'design')) {
         add(
           d.kind === 'spec'
             ? { area: 'drafts', level: 'warn', detail: `the spec ${d.path} is still changed in this checkout, and its pull request put it on ${p.base}; git pull refuses to overwrite it`, fix: "egon doctor --fix puts back this checkout's committed version; git pull then brings the merged one" }
@@ -429,13 +442,15 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
         add({
           area: 'drafts',
           level: 'warn',
-          detail: `the spec ${d.path} was proposed on ${d.branch}, which is gone from origin, and ${p.base} does not have it as proposed`,
-          fix: `if its pull request was merged, drop your copy (git checkout -- ${d.path}, or remove a new file) and git pull; if it was closed, egon specs proposes it again`,
+          detail: `the ${d.kind === 'design' ? 'design file' : 'spec'} ${d.path} was proposed on ${d.branch}, which is gone from origin, and ${p.base} does not have it as proposed`,
+          fix: `if its pull request was merged, drop your copy (git checkout -- ${d.path}, or remove a new file) and git pull; if it was closed, ${d.kind === 'design' ? (d.id === 'system' ? 'egon design' : `egon ready ${d.id}`) : 'egon specs'} proposes it again`,
         });
       }
       for (const d of state.changed) {
         add(
-          d.kind === 'spec'
+          d.kind === 'design'
+            ? { area: 'drafts', level: 'warn', detail: `the design file ${d.path} changed in this checkout since its pull request put the earlier version on ${p.base}`, fix: 'your changes are yours: render and propose them again once the checkout has the merged version, or drop them' }
+            : d.kind === 'spec'
             ? { area: 'drafts', level: 'warn', detail: `the spec ${d.path} changed in this checkout since egon specs, and its pull request put the earlier version on ${p.base}`, fix: 'your changes are yours: propose them with egon specs once the checkout has the merged version, or drop them' }
             : { area: 'drafts', level: 'warn', detail: `the draft of FR ${d.id} (${d.path}) changed in this checkout since egon ready, and its pull request put the FR on ${p.base} as ${d.target}`, fix: `remove it once you don't need your changes: rm ${d.path}` },
         );
@@ -901,6 +916,31 @@ async function vmChecks(ctx: Ctx, p: Profile, agent: Agent): Promise<Check[]> {
   return checks;
 }
 
+/** Whether doctor looks for Playwright: a design kept in this checkout, attended (FR 0017 R6.4). */
+export function looksForPlaywright(profile: Pick<Profile, 'paths'>, operation: string | undefined, main: string): boolean {
+  const design = profile.paths.design;
+  return design !== 'off' && operation !== 'autonomous' && [SYSTEM, SCREENS].some((sub) => existsSync(join(main, design, sub)));
+}
+
+/**
+ * Playwright and its Chromium in the project, for egon render (ADR-007 §2.1), read from
+ * node_modules without loading the package: its version, and the browser revision its
+ * browsers.json names in Playwright's cache. A missing one is a warning.
+ */
+export function designChecks(top: string, env: Readonly<Record<string, string>>): Check[] {
+  const install = 'npm install --save-dev playwright && npx playwright install chromium';
+  const pkg = ['playwright', '@playwright/test'].map((name) => join(top, 'node_modules', name, 'package.json')).find((path) => existsSync(path));
+  if (!pkg) return [{ area: 'design', level: 'warn', detail: 'no Playwright in node_modules: egon render renders the design with the project\'s own', fix: install }];
+  const version = (JSON.parse(readFileSync(pkg, 'utf8')) as { version?: string }).version ?? '?';
+  const browsers = join(top, 'node_modules', 'playwright-core', 'browsers.json');
+  const revision = existsSync(browsers) ? (JSON.parse(readFileSync(browsers, 'utf8')) as { browsers?: { name: string; revision: string }[] }).browsers?.find((b) => b.name === 'chromium-headless-shell' || b.name === 'chromium')?.revision : undefined;
+  const cache = env['PLAYWRIGHT_BROWSERS_PATH'] || join(env['HOME'] ?? '', 'Library', 'Caches', 'ms-playwright');
+  const found = revision !== undefined && ['chromium_headless_shell', 'chromium'].some((n) => existsSync(join(cache, `${n}-${revision}`)));
+  return found
+    ? [{ area: 'design', level: 'ok', detail: `Playwright ${version} with its Chromium ${revision}: egon render can render the design` }]
+    : [{ area: 'design', level: 'warn', detail: `Playwright ${version} has no Chromium${revision ? ` ${revision}` : ''} in ${cache}`, fix: 'npx playwright install chromium, in the project' }];
+}
+
 /** Every secret of the remote `uat` stored (ADR-004 §2.2); a missing one is an error with its command. */
 export async function uatSecretChecks(store: UatStore, names: readonly string[]): Promise<Check[]> {
   const missing: string[] = [];
@@ -916,7 +956,7 @@ export async function uatSecretChecks(store: UatStore, names: readonly string[])
 /** Where a check is shown, by its area; an area not named here goes to Other. */
 const GROUPS: readonly (readonly [string, readonly string[]])[] = [
   ['This Mac', ['node', 'git', 'gh', 'claude', 'claude token', 'live session', 'keychain', 'shortcut']],
-  ['Repository', ['repository', 'origin', 'profile', 'test env', 'areas', 'fr folders', 'specs', 'local settings', 'git identity', 'git exclude', 'drafts', 'codeowners', 'api key helper', 'plugin']],
+  ['Repository', ['repository', 'origin', 'profile', 'test env', 'design', 'areas', 'fr folders', 'specs', 'local settings', 'git identity', 'git exclude', 'drafts', 'codeowners', 'api key helper', 'plugin']],
   ['GitHub', ['github app', 'base protection']],
   ['Channels', ['channels', 'telegram', 'notifications']],
   ['Sessions', ['sessions']],

@@ -22,7 +22,9 @@ one there; a person merges it. Speak in the language the person uses with you.
 4. Say what comes next: a pull request `docs(fr): <id> to ready` from the branch
    `docs/fr-<id>-ready` that moves the file to `ready/`, checked as it will lie there, without
    its `## Review record` and `## Blocked`; a person merges it; then `egon run` takes the FR once its
-   dependencies are done. Ask, and on a yes run `${CLAUDE_PLUGIN_ROOT}/bin/egon ready <id>`.
+   dependencies are done. An FR with `design: true` takes `<paths.design>/screens/<id>/` and the
+   changes to `<paths.design>/system/` into the same pull request, checked with the images and the
+   manifest (ADR-007 §2.2); the person reviews the images there. Ask, and on a yes run `${CLAUDE_PLUGIN_ROOT}/bin/egon ready <id>`.
 5. Report what it printed. When it says the draft stays in this checkout, offer to delete that
    file once the pull request is merged, on a yes only.
 

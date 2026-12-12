@@ -6,6 +6,7 @@ base: main
 paths:
   features: docs/features      # FRs in <features>/<status>/NNNN-title.md
   specs: docs/specs            # what the system does today, <specs>/<capability>/spec.md; or off
+  design: docs/design          # the design system and an FR's screens (ADR-007); or off
   builds: off
   reviews: off
 areas: []                      # monorepo: e.g. [web, api, shared]; FRs in <features>/<status>/<area>/
@@ -17,6 +18,9 @@ instance:                      # local, up in Docker: what one instance needs; n
   cpus:                        # e.g. 1 (the default once one value is set)
   memory:                      # e.g. 1GiB, at least 256MiB
   disk:                        # e.g. 10GiB, at least 1GiB
+design:                        # paths.design on: how egon render renders the screens (ADR-007)
+  viewports: ["1280x800", "390x844"]
+  themes: [light]              # light, dark: the prefers-color-scheme of a rendering
 commands:                      # run through `egon exec`, never from an FR (ADR-004)
   setup: ""                    # tools and dependencies in the worktree
   verify: ""                   # all deterministic gates; required before the first FR
