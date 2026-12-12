@@ -444,6 +444,11 @@ FR 0019, attended on the owner's Mac, Claude Code 2.1.346, Sonnet:
   only) as #3, 1.5 minutes from reserve to merge. `post_merge` waited for `ci` on the merge
   commit (`ci` ran 21:01:04 to 21:01:11 UTC, `post_merge_ok` at 21:01:33); before the review it
   would have passed after its grace without a check.
+- egon's GitHub App may not read a repository's default token of workflows: `GET
+  repos/{owner}/{repo}/actions/permissions/workflow` and `…/actions/permissions` answer `403
+  Resource not accessible by integration` (the app has `actions: read`); the owner's `gh` login
+  reads `{"default_workflow_permissions": "read", …}`. So doctor reads the workflows on the base
+  for its check `ci token` (FR 0020) and asks for the default only where a job relies on it.
 - The security review of FR 0019 found that a pattern compiled without the dotAll flag stops at
   a folder whose name has a line terminator (`\n`, `\r`, U+2028, U+2029), which GitHub's
   matching does not: a file below it lost its owner. Since then `s`, and the gate refuses every

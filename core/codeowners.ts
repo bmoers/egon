@@ -5,7 +5,7 @@
 // and an escaped `\#` do not work, and such a line is skipped; matching is case sensitive; the
 // last matching line decides, and a line without owners leaves its paths without one.
 import type { Ctx } from './context.ts';
-import { isAgentConfig } from './touches.ts';
+import { CI_FOLDERS, isAgentConfig } from './touches.ts';
 
 /** GitHub's places, in the order it searches them; the first found counts. */
 export const CODEOWNERS_PLACES = ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS'] as const;
@@ -63,7 +63,7 @@ export async function readCodeowners(ctx: Ctx, cwd: string, ref: string): Promis
  * `isAgentConfig`, which stops a session: an FR may change the CI; a person merges it.
  */
 export function waitsForPerson(path: string): boolean {
-  return isAgentConfig(path) || path.startsWith('.github/workflows/') || path.startsWith('.github/actions/');
+  return isAgentConfig(path) || CI_FOLDERS.some((folder) => path.startsWith(folder));
 }
 
 /**

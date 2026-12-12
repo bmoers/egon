@@ -23,6 +23,7 @@ import type { Ctx } from './context.ts';
 import { EgonError, stepsText } from './errors.ts';
 import { gitIdentity } from './env.ts';
 import { baseProtection, isProtectedForMerge, requiredChecksOf } from './github/ci.ts';
+import { readWorkflows } from './ci-token.ts';
 import { GitHub } from './github/client.ts';
 import { appFormUrl, GitHubApp, keyFingerprint, missingPermissions, readAppKey } from './github/app.ts';
 import { originRepoName, type RepoName } from './github/client.ts';
@@ -620,6 +621,16 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
           fix: 'check "Dismiss stale pull request approvals" yourself, or move the rules into a ruleset',
         });
       }
+      // Nothing at GitHub stops a push to this base: a branch's code must not get a token that
+      // may write it (FR 0020).
+      // Its own area, and never an error (FR 0020 R3): a check that could not run is a warning.
+      if (!ok && isUnprotectedMerge(p.merge)) {
+        try {
+          for (const c of await ciTokenChecks(ctx, r, gh, p.base)) add(c);
+        } catch (error) {
+          add({ area: 'ci token', level: 'warn', detail: `could not check the workflows of ${p.base}: ${(error as Error).message}`, fix: 'egon doctor again' });
+        }
+      }
     });
   }
 
@@ -704,6 +715,52 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
         return;
       }
       add({ area: 'live session', level: live.unexpected.length === 0 ? 'ok' : 'warn', detail: live.detail });
+    });
+  }
+  return checks;
+}
+
+/**
+ * FR 0020: the workflows on the base that run a branch's code, each job's token, and the
+ * repository's default where a job relies on it. egon's GitHub App may not read the default
+ * (403, live 2026-12-12); a person's `gh` login may.
+ */
+export async function ciTokenChecks(ctx: Ctx, r: Repo, gh: GitHub, base: string): Promise<Check[]> {
+  const { workflows, unreadable } = await readWorkflows(ctx, r, `origin/${base}`, base);
+  const running = workflows.filter((w) => w.runsBranchCode);
+  let fallback: 'read' | 'write' | undefined;
+  let unread = "egon's identity cannot read";
+  if (running.some((w) => w.jobs.some((j) => j.token === 'default'))) {
+    const d = await gh.request<{ default_workflow_permissions?: string }>('GET', gh.path('actions/permissions/workflow'));
+    if (d.status === 200) fallback = d.data.default_workflow_permissions === 'write' ? 'write' : 'read';
+    else if (d.status !== 403) unread = `egon could not read (HTTP ${d.status})`;
+  }
+  const checks: Check[] = unreadable.map((u) => ({
+    area: 'ci token',
+    level: 'warn' as const,
+    detail: `${u.file} is not readable as YAML (${u.problem}); egon cannot tell what its jobs may write`,
+    fix: `make ${u.file} valid YAML without anchors, then egon doctor`,
+  }));
+  for (const w of running) {
+    const write = w.jobs.filter((j) => j.token === 'write').map((j) => j.name);
+    const unknown = fallback === 'read' ? [] : w.jobs.filter((j) => j.token === 'default').map((j) => j.name);
+    if (write.length === 0 && unknown.length === 0) continue;
+    const parts = [
+      ...(write.length > 0 ? [`job(s) ${write.join(', ')} may write the contents with the CI's token`] : []),
+      ...(unknown.length > 0 ? [`job(s) ${unknown.join(', ')} take the repository's default, which ${fallback === 'write' ? 'is write' : unread}`] : []),
+    ];
+    checks.push({
+      area: 'ci token',
+      level: 'warn',
+      detail: `${w.file} runs a branch's code: ${parts.join('; ')}; with no protection on ${base}, such code could push to it past egon's gate`,
+      fix: `add "permissions: contents: read" at the top of ${w.file}; a job that must write goes into a workflow of its own that runs only on a push to ${base}`,
+    });
+  }
+  if (checks.length === 0) {
+    checks.push({
+      area: 'ci token',
+      level: 'ok',
+      detail: running.length === 0 ? `no workflow on ${base} runs a branch's code` : `the workflows that run a branch's code read only: ${running.map((w) => w.file).join(', ')}`,
     });
   }
   return checks;

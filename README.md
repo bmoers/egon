@@ -412,6 +412,14 @@ merged without protection. A push to `main` between the gate and the merge is no
 `post_merge` waits for the named checks on `main` and halts the queue when one is red. On a
 protected base both values behave as `auto`.
 
+Nothing at GitHub stops a push to such a base, so the CI must not hand a branch's code a token
+that may write it: put `permissions: contents: read` at the top of each workflow that runs on pull
+requests or on pushes to branches, and give a job that must write its own `permissions` and only
+the trigger of `main`. `egon doctor` names every workflow that does not (`ci token`); it reads
+them from `main`, since egon's GitHub App may not read the repository's default. GitHub runs a
+branch's own workflow files, so egon does not take an FR whose `touches` reach
+`.github/workflows/` or `.github/actions/` on such a base: a person builds it.
+
 ## Documentation
 
 - [egon.works](https://egon.works/docs): the guides, from installation to the security model.
