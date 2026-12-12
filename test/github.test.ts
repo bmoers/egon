@@ -195,6 +195,19 @@ test('base protection: classic required checks and rulesets', async (t) => {
   assert.deepEqual(await baseProtection(w.gh, 'main'), { protected: false, requiredChecks: [], ...plain });
 });
 
+test('base protection: the rules query answers 403 on a private repository on GitHub Free; no rules on a branch that is not protected', async (t) => {
+  // "Upgrade to GitHub Pro or make this repository public" (live 2026-12-13): until then egon
+  // took only 200 and 404, and doctor, the CI wait and the merge stopped with HTTP 403.
+  const w = await world(t);
+  w.fake.rules = 'plan';
+  w.fake.protection = { protected: false, requiredChecks: [] };
+  assert.deepEqual(await baseProtection(w.gh, 'main'), { protected: false, requiredChecks: [], codeOwnerReview: false, dismissStale: false });
+  // A protected branch has rules that must be read: a 403 there stays an error, with GitHub's
+  // message (code review: a rate limit or SSO answers 403 too, and must not drop the rules).
+  w.fake.protection = { protected: true, requiredChecks: [] };
+  await assert.rejects(baseProtection(w.gh, 'main'), /GitHub GET rules of main: HTTP 403 Upgrade to GitHub Pro .*; main is protected, so its rules must be readable/);
+});
+
 test('base protection: a code owner review, and whether a push dismisses approvals, from rulesets and classic protection', async (t) => {
   const w = await world(t);
   const review = (dismiss: boolean) => ({ type: 'pull_request', parameters: { require_code_owner_review: true, dismiss_stale_reviews_on_push: dismiss } });

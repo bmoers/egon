@@ -105,10 +105,7 @@ export class GitHub {
   /** A REST call that must answer with one of `expected`; anything else is a Failure. */
   async call<T>(method: string, path: string, body?: unknown, expected: readonly number[] = [200]): Promise<T> {
     const r = await this.request<T>(method, path, body);
-    if (!expected.includes(r.status)) {
-      const message = typeof r.data === 'object' && r.data !== null && 'message' in r.data ? String((r.data as { message: unknown }).message) : '';
-      throw new Failure(`GitHub ${method} ${path}: HTTP ${r.status}${message ? ` ${message}` : ''}`);
-    }
+    if (!expected.includes(r.status)) throw new Failure(`GitHub ${method} ${path}: HTTP ${r.status}${errorMessage(r.data)}`);
     return r.data;
   }
 
@@ -175,4 +172,9 @@ export class GitHub {
     const token = await this.#token();
     return token === undefined ? {} : { GH_TOKEN: token };
   }
+}
+
+/** GitHub's `message` of an answer, with a blank before it, or nothing: for an error's text. */
+export function errorMessage(data: unknown): string {
+  return typeof data === 'object' && data !== null && 'message' in data ? ` ${String((data as { message: unknown }).message)}` : '';
 }

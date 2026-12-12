@@ -3,7 +3,7 @@
 // out, failed to start) is Failed and goes to a person, never to a fix round (ADR-005 §2.3).
 import type { Ctx } from '../context.ts';
 import { Failure } from '../errors.ts';
-import type { GitHub } from './client.ts';
+import { errorMessage, type GitHub } from './client.ts';
 
 export interface CheckInfo {
   readonly name: string;
@@ -209,8 +209,17 @@ export async function baseProtection(gh: GitHub, base: string): Promise<BaseProt
     'GET',
     gh.path(`rules/branches/${encodeURIComponent(base)}`),
   );
-  if (rules.status !== 200 && rules.status !== 404) {
-    throw new Failure(`GitHub GET rules of ${base}: HTTP ${rules.status}`);
+  // GitHub answers 403 on a private repository of a plan without rules: "Upgrade to GitHub Pro or
+  // make this repository public to enable this feature" (live 2026-12-13, a private repository of
+  // an organisation on GitHub Free; rulesets and classic protection answer the same). Taken as no
+  // rules only where the branch is not protected (`protected` is true for rulesets alone): GitHub
+  // enforces nothing there, whatever the 403 means, so neither its wording nor a further call
+  // decides (code review). The case merge: auto-unprotected is for.
+  if (rules.status === 403 && branch.protected === true) {
+    throw new Failure(`GitHub GET rules of ${base}: HTTP 403${errorMessage(rules.data)}; ${base} is protected, so its rules must be readable`);
+  }
+  if (rules.status !== 200 && rules.status !== 404 && rules.status !== 403) {
+    throw new Failure(`GitHub GET rules of ${base}: HTTP ${rules.status}${errorMessage(rules.data)}`);
   }
   const list = rules.status === 200 && Array.isArray(rules.data) ? rules.data : [];
   let codeOwnerReview = false;
