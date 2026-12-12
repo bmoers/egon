@@ -2,16 +2,18 @@
 // Node as `up`, and real HTTP on 127.0.0.1; no Docker.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../core/cli.ts';
 import { runCycle } from '../core/cycle.ts';
+import { prepareShots } from '../core/shots.ts';
 import { EXIT } from '../core/errors.ts';
 import { killAll, Stopping, stopStarting } from '../core/wrap/proc.ts';
 import type { FrContext } from '../core/frctx.ts';
 import { testCtx } from './helpers/ctx.ts';
-import { profileText } from './helpers/fr.ts';
+import { DESIGN_BODY, designFiles } from './helpers/design.ts';
+import { frText, profileText } from './helpers/fr.ts';
 import { makeFrWorktree } from './helpers/fr-worktree.ts';
 
 const SERVER = `node -e 'const t=Date.now();require("http").createServer((q,s)=>{s.statusCode=Date.now()-t<Number(process.env.SLOW||0)?502:200;s.end("ok")}).listen(Number(process.env.EGON_PORT),"127.0.0.1")'`;
@@ -177,6 +179,28 @@ test('exec uat in a session runs the whole cycle against its clone', async (t) =
   assert.equal(await main(['exec', 'uat'], inside), EXIT.refused);
   assert.match(inside.captured.stdout.join('\n'), /two items missing/);
   assert.match(inside.captured.stdout.join('\n'), /uat: FAILED: uat failed \(exit code 5\)/);
+});
+
+// FR 0018 R3: a session's own exec uat saves the screens' images into a folder of its own
+test('exec uat in a session of an FR with design: EGON_SHOTS is its own folder, emptied first, and named', async (t) => {
+  const profile = profileText(['test_env: [local]', 'commands:', '  verify: "true"', `  up: ${yamlQuote(`exec ${SERVER}`)}`, `  uat: ${yamlQuote('echo "$EGON_SHOTS" > .shots; ls "$EGON_SHOTS" > .seen; mkdir -p "$EGON_SHOTS/0001" && printf png > "$EGON_SHOTS/0001/empty.390x844.light.png"')}`].join('\n'));
+  const w = await makeFrWorktree(t, { state: true, profile, fr: frText({ frontmatter: 'design: true', body: DESIGN_BODY }), files: designFiles('0001') });
+  const { ctx, work } = await w.session({ EGON_INSTANCE: 'egon-acme-shop-0001' }, (url, init) => fetch(url, init));
+  const folder = join(work, '.git', 'egon', 'shots', 'exec');
+  mkdirSync(join(folder, 'stale'), { recursive: true });
+  assert.equal(await main(['exec', 'uat'], ctx), EXIT.ok);
+  assert.equal(readFileSync(join(work, '.shots'), 'utf8').trim(), folder);
+  assert.equal(readFileSync(join(work, '.seen'), 'utf8').trim(), '', 'an empty folder');
+  assert.ok(existsSync(join(folder, '0001', 'empty.390x844.light.png')));
+  assert.match(ctx.captured.stdout.join('\n'), new RegExp(`images of the screens: ${join(folder, '0001').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`));
+});
+
+// Code review, 2026-12-12: never a `.git` where no clone is, which work.ts would take for one
+test('prepareShots without the FR\'s clone is refused and makes nothing', async (t) => {
+  const w = await makeFrWorktree(t, { state: true, fr: frText({ frontmatter: 'design: true', body: DESIGN_BODY }), files: designFiles('0001') });
+  const frc = await w.open();
+  await assert.rejects(prepareShots(testCtx(), frc, 0), /the clone .* is missing: EGON_SHOTS lies in its git directory/);
+  assert.ok(!existsSync(join(frc.work, '.git')));
 });
 
 // FR 0014 R5.2

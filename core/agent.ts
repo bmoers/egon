@@ -2,8 +2,8 @@
 // agent. In attended operation that is the core's own user; in autonomous operation the
 // project's agent user, through sudo, with clones of its own under /var/egon/<project>/work.
 // Inside a session the process already is the agent, so nothing goes through sudo there.
-import { existsSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Ctx } from './context.ts';
 import { Failure, step, UsageError } from './errors.ts';
 import { loadLocal, LOCAL_PATH, type LocalSettings } from './local.ts';
@@ -174,6 +174,81 @@ export async function prepareAgent(ctx: Ctx, agent: Agent): Promise<void> {
   });
   if (r.code !== 0) {
     throw new Failure(`${agent.user} cannot write ${agent.workDir} or make its folders in ${agent.home} (${describeEnd(r)}): ${r.stderr.trim()}; ADR-010 §2.2 and §2.5 name what it needs`);
+  }
+}
+
+/** `path` lies below the agent's work folder, at any depth; otherwise no folder of the agent's. */
+function belowWorkDir(agent: Agent, path: string): void {
+  const inside = relative(resolve(agent.workDir), resolve(path));
+  if (inside === '' || inside.startsWith('..') || isAbsolute(inside)) throw new Failure(`${path} is no folder of the agent's below ${agent.workDir}`);
+}
+
+/**
+ * The first link on the way from the work folder down to `path`, `path` included; undefined
+ * when there is none, also where the way ends before `path` (nothing there, or a file). For the
+ * core's own user, attended: a session may lay a link in its clone that the core would follow
+ * (review, 2026-12-12). Through sudo the agent's own rights hold, and links lead nowhere new.
+ */
+function linkOnTheWay(agent: Agent, path: string): string | undefined {
+  let at = resolve(agent.workDir);
+  for (const part of relative(at, resolve(path)).split(sep).filter((p) => p !== '')) {
+    at = join(at, part);
+    let entry;
+    try {
+      entry = lstatSync(at);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
+      throw error;
+    }
+    if (entry.isSymbolicLink()) return at;
+  }
+  return undefined;
+}
+
+/**
+ * Makes `path` an empty folder, as the agent: what lay there goes, a link at `path` included
+ * (never its target), and a link above it is refused. For a folder only the agent writes, such
+ * as EGON_SHOTS in its clone (ADR-004 §2.8).
+ */
+export async function emptyAgentFolder(ctx: Ctx, agent: Agent, path: string): Promise<void> {
+  belowWorkDir(agent, path);
+  if (!agent.user) {
+    const link = linkOnTheWay(agent, dirname(path));
+    if (link) throw new Failure(`${link} is a link: ${path} lies in the clone's own folders or nowhere; a person looks`);
+    rmSync(path, { recursive: true, force: true });
+    mkdirSync(path, { recursive: true });
+    return;
+  }
+  const r = await asAgentShell(ctx, agent, '/bin/rm -rf -- "$EGON_PATH" && exec /bin/mkdir -p -- "$EGON_PATH"', { EGON_PATH: path });
+  if (r.code !== 0) throw new Failure(`making ${path} empty as ${agent.user}: ${describeEnd(r)}: ${r.stderr.trim()}`);
+}
+
+/**
+ * The names of the plain files in a folder of the agent's, read as the agent: no link is
+ * followed, not even `path` itself, and no file is opened. Empty when there is no such folder.
+ * What it returns is the agent's word: good for asking whether a file is there, nothing more.
+ */
+export async function agentFileNames(ctx: Ctx, agent: Agent, path: string): Promise<Set<string>> {
+  belowWorkDir(agent, path);
+  if (!agent.user) {
+    // No folder, a file on the way or a link: no image is there.
+    if (linkOnTheWay(agent, path) || !isFolder(path)) return new Set();
+    return new Set(readdirSync(path, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name));
+  }
+  // find without -L follows no link, a link given as the starting point included.
+  const r = await asAgentShell(ctx, agent, '/bin/test -d "$EGON_PATH" -a ! -L "$EGON_PATH" || exit 0\nexec /usr/bin/find "$EGON_PATH" -mindepth 1 -maxdepth 1 -type f -print0', { EGON_PATH: path });
+  if (r.code !== 0) throw new Failure(`listing ${path} as ${agent.user}: ${describeEnd(r)}: ${r.stderr.trim()}`);
+  return new Set(r.stdout.split('\0').filter((p) => p !== '').map((p) => basename(p)));
+}
+
+function isFolder(path: string): boolean {
+  try {
+    return lstatSync(path).isDirectory();
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+    throw error;
   }
 }
 

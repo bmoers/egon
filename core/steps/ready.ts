@@ -129,9 +129,7 @@ export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, 
     ...(designChanged.length > 0
       ? [`With its screens and the changes to the design system (ADR-007 §2.2): ${designChanged.length} file(s) below \`${profile.paths.design}/\`. The images show what the FR asks for; read them with the requirements.`, '']
       : []),
-    withScreens
-      ? 'A person merges this pull request; egon never does. egon builds an FR with design from FR 0018 of egon on (ADR-007 §2.6).'
-      : 'A person merges this pull request; egon never does. Once it is on the base, `egon run` takes the FR when its dependencies are done; a run that watches sees it within two minutes.',
+    'A person merges this pull request; egon never does. Once it is on the base, `egon run` takes the FR when its dependencies are done; a run that watches sees it within two minutes.',
   ].join('\n');
   const branch = await freeBranch(ctx, repo, gh, `docs/fr-${id}-ready`);
   const proposed = await propose(ctx, repo, profile, gh, { branch, changes, title: `docs(fr): ${id} to ready`, body });

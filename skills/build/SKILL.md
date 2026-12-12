@@ -71,6 +71,33 @@ and the merge. The FR is the only measure of what to build.
 - Texts for people (your summary, a question, a stop) are in the language the profile names
   in `language`.
 
+## An FR with design
+
+When the brief has `## Design`, the FR has screens (ADR-007 §2.4): how its UI looks is in the
+repository as HTML, CSS and images, not in a sentence of the FR.
+
+- Read the design system the brief names (its `README.md`, `tokens.css`, `components.css`) and
+  every screen of the FR: its HTML, the row of the screens' `README.md` that maps it to a
+  scenario, and its images.
+- Build the UI in the project's stack from the system's tokens and components, and take each
+  screen's markup as the pattern: its structure, its components, its texts. No colour, size or
+  spacing outside the tokens. Never change a file below the design folder.
+- A component, token or screen the system lacks is stop 10, never something you make up: the
+  way on is `/egon:design <id>` with a person.
+- The test of a scenario with a screen is a test of `uat`, with the project's Playwright
+  against `EGON_ENV_URL` (no Playwright in the project and none in `new_dependencies`: stop 4).
+  It brings the page into its scenario's state and checks the THEN. Then, when `EGON_SHOTS` is
+  set, it saves a screenshot of the whole page (`page.screenshot({ fullPage: true })`) for every
+  viewport and theme of the brief, with the context's `viewport` and `colorScheme`, under the
+  name the brief lists, in `$EGON_SHOTS/<id>/` (make that folder). Without `EGON_SHOTS` it saves
+  nothing. A test passes or fails by its THEN, never by an image.
+- After `egon exec uat`, read each of your images (below the folder it names) with the Read
+  tool beside the design's image of the same name, and fix what a person would see differ:
+  layout, hierarchy, spacing, colour, text, the state. Fonts and anti-aliasing differ between
+  machines; that is no difference.
+- The core runs the cycle after you: an image missing then sends the FR back, and the review
+  compares every pair.
+
 ## A merge conflict with the base
 
 When the brief has `## Merge conflict with origin/<base>`, the core has merged the base into
@@ -107,7 +134,8 @@ again: keep the fix where the problem is.
 ## Before you end with done
 
 - `egon exec verify` is green on your last commit, and with `uat` in the brief, `egon exec uat`
-  too.
+  too. With `## Design` in the brief, it saved every image the brief lists, and you looked at
+  each beside the design's.
 - `${CLAUDE_PLUGIN_ROOT}/bin/egon scope $ARGUMENTS` reports nothing outside `touches`.
 - The working tree is clean: everything is committed.
 - Every scenario (every `Tn` in the earlier form) has its test, and every requirement (every

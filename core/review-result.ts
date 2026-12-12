@@ -44,6 +44,9 @@ export function reviewComment(review: ReviewDone, sha: string): string {
   if (review.tests.length > 0) {
     lines.push('### Tests', '', ...review.tests.map((t) => `- ${t.id}: ${t.where}`), '');
   }
+  if (review.screens && review.screens.length > 0) {
+    lines.push('### Screens', '', ...review.screens.map((x) => `- ${x.image}: ${x.verdict}`), '');
+  }
   return lines.join('\n');
 }
 

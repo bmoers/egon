@@ -258,13 +258,16 @@ test("build: without a list with values an FR chooses freely; egon's own FRs hav
   assert.deepEqual(checkFr(agent, team).map((p) => p.replace(/^[^:]*: /, '')), ["build.model 'opus' is not in sessions.build_allowed_by_agent.model of the profile (or build_allowed's, where it has none)"]);
 });
 
-// FR 0017 R6
-test('design: true or left out, and only with paths.design on; the screens are checked with the design files (store.ts)', () => {
+// FR 0017 R6, FR 0018 R1
+test('design: true or left out, only with paths.design on and the stage local; the screens are checked with the design files (store.ts)', () => {
   only(problemsOf(frText({ frontmatter: 'design: [DS-001]' })), /design must be true, or left out \(ADR-007 §2\.3\)/);
   const fr = read(frText({ frontmatter: 'design: true' })).fr;
   assert.ok(fr);
-  assert.deepEqual(checkFr(fr, parseProfile(profileText(''))), []);
-  assert.deepEqual(checkFr(fr, parseProfile(profileText('paths:\n  design: off'))).map((p) => p.replace(/^[^:]*: /, '')), ['design: true needs paths.design, which the profile has off']);
+  const local = 'test_env: [local]\ncommands:\n  up: "true"\n  uat: "true"';
+  const reasons = (profile: string) => checkFr(fr, parseProfile(profileText(profile))).map((p) => p.replace(/^[^:]*: /, ''));
+  assert.deepEqual(reasons(local), []);
+  assert.deepEqual(reasons(`${local}\npaths:\n  design: off`), ['design: true needs paths.design, which the profile has off']);
+  assert.deepEqual(reasons(''), ["design: true needs the stage local in test_env, where uat saves the build's images (ADR-007 §2.4)"]);
 });
 
 test('new_dependencies in the shape a client project uses', () => {

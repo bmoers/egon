@@ -1028,6 +1028,47 @@ the pinned v0.31.1), Claude Code 2.1.346, Playwright 1.61.1 installed with `--no
   `egon validate` on a fresh clone of its branch: no problem. The images show what the scenarios
   ask for. Left open: the core takes an FR with design from FR 0018 on.
 
+A review session compares images, checked live on 2026-12-12 for FR 0018 (Claude Code 2.1.346, the
+owner's Mac; a one-off probe with the core's flags, env, deny rules and the token, `auto`, Sonnet
+at `medium` as the sandbox has it; the screens of sandbox #95 beside "build" images that
+`egon render` made from copies with deviations put in on purpose):
+
+- **The session reads the images in the git directory of its clone:** `Read` on
+  `.git/egon/shots/<round>/…` passed, without a denial or a prompt; the deny rules name only the
+  config dir.
+- Three pairs at 390x844 (a stacked form laid out in a row, a changed button label, a yellow
+  result card): all three found as `fix`, the yellow named as outside the tokens; the identical
+  pair `matches`. 11 s, 0.10 USD.
+- Six pairs at 1280x800 and 390x844 (20 px more space above a field, a monospace value set in
+  sans): both found in both viewports, the space with its y-coordinates; the identical screen
+  `matches` in both. 23 s, 0.10 USD (about 49k cache reads and 2.4k output tokens).
+- Images of a build from the app's own markup and fonts: see FR 0018's owner checklist below.
+
+FR 0018's owner checklist in the sandbox, 2026-12-12, egon from the branch of FR 0018, attended on
+the owner's Mac, Claude Code 2.1.346, Sonnet (FR 0014, three screens in two viewports, light):
+
+- `egon run` merged sandbox #97 as the app without a fix round, about five minutes from reserve to
+  finish; build 90 s and 0.32 USD, review 67 s and 0.42 USD.
+- The build session wrote the screenshots into its `uat` tests from the build skill alone
+  (Playwright, full page, per viewport, below `$EGON_SHOTS/0014/` only when it is set), and read
+  its own images of `egon exec uat` beside the design's. It carried the system's CSS inline in
+  `web/server.js`, since the project's image copies only `src` and `web` and the `Dockerfile`
+  was not in `touches`: a copy of the system that can drift from it.
+- The core found the six images of round 0; the review read all twelve and called every pair
+  `matches`. The images of `main` made again with the same `uat` match the design's to the eye:
+  the app's own markup and fonts gave no deviation.
+- The brief named the build's images relative to the clone (`.git/egon/shots/0/…`): the review's
+  first Read went to `.git/egon/…` of the person's checkout, which does not have them, and it
+  found them after `git rev-parse --git-common-dir`. Since then the briefs name every path of the
+  design absolute, in the clone.
+- **The forked `/code-review` lost its findings.** In a session with `--json-schema` its
+  subagent (`general-purpose`) has the tool `StructuredOutput`, and ended with it: a status of its
+  own with a `fix`, a `polish` and a `note`. The review got "Skill execution completed" without a
+  report and wrote that `/code-review` found nothing; the `fix` (`?title=!!!` shows an empty slug
+  box without an error) reached nobody. In the sandbox's transcripts every forked run up to
+  Claude Code 2.1.337 ended with text; since 2.1.340, 5 of 7 with `StructuredOutput` (FRs 0008,
+  0009, 0010, 0012, 0014). Not fixed yet.
+
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
 - **Headless runs** (`claude -p`) do not load plugins from project settings: use

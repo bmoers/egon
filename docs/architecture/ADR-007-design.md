@@ -7,7 +7,9 @@ ADR-004 §2.2; after an independent review the same day: `egon render` without a
 manifest against images that went stale, the form of a screen's README (§2.1, §2.3), and where
 the build's images lie (§2.4); §2.1 and §2.3 built by FR 0017, and after its code review a page
 loads from `system/` and its own folder only, and the manifest names every file it loaded
-(Boris, 2026-12-12)\
+(Boris, 2026-12-12); for FR 0018 the same day, the build's images under the FR's ID, a verdict
+of the review for every pair that the core checks, and the browser of `uat` from `setup`
+(§2.4, §2.5, §4; Boris)\
 **Date:** 2026-11-30, changed 2026-12-10, 2026-12-11 and 2026-12-12\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -146,12 +148,18 @@ No session of its own: an FR with `design` is built by `build`, as every FR (cha
 - A component, a token or a screen the system lacks is stop condition 10 (ADR-005). The way on is
   `/egon:design <id>` with a person.
 - Its tests save a screenshot of every screen the README names, in the same viewports and themes,
-  into `EGON_SHOTS` under the screen's name (ADR-004 §2.8): only the tests know how to reach a
-  screen's state. They stay where the agent wrote them, in the git directory of the FR's working
-  copy, one folder per round, and the review session reads them there; the core checks their
-  names and copies nothing into its run state (ADR-004 §2.8, review). Nothing of it goes into
-  the repository. The review runs before the push, so the images come from the stage `local`:
-  an FR with `design` needs `local` in `test_env` (changed 2026-12-11).
+  into `EGON_SHOTS` as `<id>/<name>.<width>x<height>.<theme>.png`, the name its image has in
+  `screens/<id>/` (ADR-004 §2.8): only the tests know how to reach a screen's state. A screenshot
+  is of the full page, as `egon render` takes it, so the two images of a pair line up. The ID
+  keeps apart the screens of FRs that each have one of the same name, since `uat` runs every
+  FR's tests (Boris, 2026-12-12). The images stay where the agent wrote them, in the git
+  directory of the FR's working copy, one folder per round, and the review session reads them
+  there; the core checks their names and copies nothing into its run state (ADR-004 §2.8,
+  review). An image missing after a green `uat` is a finding for a fix round. Nothing of it goes
+  into the repository. The review runs before the push, so the images come from the stage
+  `local`: an FR with `design` needs `local` in `test_env` (changed 2026-12-11).
+- The session's own `egon exec uat` saves its images into a folder of its own, which the core
+  does not read; the session looks at them beside the design's before it ends.
 
 ### 2.5 Review
 
@@ -171,6 +179,14 @@ saved, side by side, and looks at them.
   with axe, a lint rule against colours and spacing outside the tokens.
 - **A follow-up review** (ADR-004 §2.7) looks at every pair again: the round's images are new,
   and which screen a changed file shows the core cannot tell.
+- **A verdict for every pair, checked by the core** (Boris, 2026-12-12): the review's status
+  names each image of the brief with `matches` or `deviates`, as it gives evidence for each
+  requirement. A status that leaves one out is broken (`Failed`): a full review also runs
+  `/code-review` and `/security-review`, and a pair passed over would otherwise go unseen.
+- Checked live on 2026-12-12 (CLAUDE.md): a review session with the core's flags read the pairs
+  from the git directory of its clone, found a stacked form laid out in a row, a changed label, a
+  colour outside the tokens, 20 px more space and a monospace value set in sans, and called
+  identical pairs `matches`; Sonnet, 6 pairs in 23 s for 0.10 USD.
 
 ### 2.6 The order of building
 
@@ -205,5 +221,9 @@ saved, side by side, and looks at them.
 - ADR-002: the designer is `/egon:design`, attended; there is no session `design`.
 - ADR-004: the stage `local` comes before the design; `uat` saves the build's images (§2.8).
 - ADR-005: stop condition 10 stays as it is.
-- Projects with a UI need Playwright with a browser, and `local` in `test_env`.
-- Open: whether the review looks at every viewport and theme, or a sample, for the cost.
+- Projects with a UI need Playwright with a browser, and `local` in `test_env`. `uat` runs the
+  project's Playwright on the Mac, as the agent, not in the instance's container; the project's
+  `setup` installs its browser (`npx playwright install chromium`), which autonomously lands in
+  the agent's home (Boris, 2026-12-12).
+- Open: whether the review looks at every viewport and theme, or a sample, for the cost. The
+  first measure: 6 pairs cost a Sonnet review about 0.10 USD (2026-12-12).

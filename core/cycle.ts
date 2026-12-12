@@ -179,17 +179,18 @@ export async function downInstance(ctx: Ctx, frc: FrContext): Promise<ExecResult
   return runDown(ctx, frc, await stageEnv(ctx, frc));
 }
 
+/** `uatEnv` goes to `uat` alone: EGON_SHOTS, where it saves the screens' images (ADR-004 §2.8). */
 export async function runCycle(
   ctx: Ctx,
   frc: FrContext,
-  extraEnv: Readonly<Record<string, string>> = {},
+  uatEnv: Readonly<Record<string, string>> = {},
   timing: CycleTiming = {},
 ): Promise<CycleResult> {
   const stage = await stageEnv(ctx, frc);
   const instance = stage['EGON_INSTANCE'] ?? '';
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
-  const env = { ...extraEnv, ...stage, EGON_PORT: String(port) };
+  const env = { ...stage, EGON_PORT: String(port) };
   const limitMs = frc.profile.limits.commandMinutes * 60_000;
   const waitMs = timing.waitMs ?? limitMs;
   const pollMs = timing.pollMs ?? 1_000;
@@ -237,7 +238,7 @@ export async function runCycle(
       } else await sleep(pollMs);
     }
     if (ready) {
-      uat = await execProfileCommand(ctx, frc, 'uat', { ...env, EGON_ENV_URL: url }, { sweep: false });
+      uat = await execProfileCommand(ctx, frc, 'uat', { ...uatEnv, ...env, EGON_ENV_URL: url }, { sweep: false });
       if (uat.ok) summary = `uat passed against ${url}`;
       else {
         failed = 'uat';

@@ -17,6 +17,9 @@ export const PREVIEW = 'preview.html';
 /** A screen's file: lower case letters, digits and `-`, no other dot than the one before `html`. */
 export const SCREEN_FILE = /^[a-z0-9][a-z0-9-]*\.html$/;
 
+/** An image's name, `<name>.<width>x<height>.<theme>.png`, as imageName makes it. */
+export const IMAGE_FILE = /^([a-z0-9][a-z0-9-]*)\.([0-9]+x[0-9]+)\.(light|dark)\.png$/;
+
 /** `<name>.<width>x<height>.<theme>.png` */
 export function imageName(html: string, viewport: Viewport, theme: Theme): string {
   return `${html.replace(/\.html$/, '')}.${viewportName(viewport)}.${theme}.png`;

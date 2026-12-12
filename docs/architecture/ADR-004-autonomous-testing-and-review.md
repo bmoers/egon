@@ -15,7 +15,9 @@ secrets of `uat` for `remote` only and replaced in every output, `EGON_INSTANCE`
 runs, a deployment that came between judged by its URL, the data as the project's (§2.2, §2.7,
 §2.8; Boris);
 2026-12-11, on a second read: the wildcard of `deploy_url`, base64 inside a longer text, the
-grace period of the group and the Bash time limit as numbers (§2.2; Boris)\
+grace period of the group and the Bash time limit as numbers (§2.2; Boris);
+2026-12-12, for FR 0018: the images of `EGON_SHOTS` under the FR's ID, made and listed as the
+agent, and none for `remote` (§2.8; Boris)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -433,13 +435,18 @@ The result goes to the PR as a comment and, when switched on, to `<reviews>/<id>
 - On a shared test system the data stays from one pull request to the next: `uat` expects no
   empty system and makes what it needs under a name with `EGON_FR`.
 - With a design (ADR-007 §2.4), `uat` also saves a screenshot of every screen the design names
-  into `EGON_SHOTS`, under the screen's name, per viewport and theme. Only the tests know how to
-  reach a screen's state; the review puts these images beside the design's. The folder lies
-  where the agent writes, in the git directory of the FR's working copy (ADR-010 §2.4), never
-  in the core's run state, and the review session reads the images there. The core looks at
-  their names only, takes plain files and follows no link; it never copies or opens one as
-  itself (review): a link to a secret of the core, copied into the run state, would be the
-  agent's to read.
+  into `EGON_SHOTS`, as `<id>/<screen>.<width>x<height>.<theme>.png`: the FR's ID, then the
+  name its image has in `screens/<id>/`, per viewport and theme. Only the tests know how to
+  reach a screen's state; the review puts these images beside the design's. The ID keeps the
+  screens of different FRs apart (Boris, 2026-12-12): `uat` runs the whole suite, so the tests
+  of earlier FRs save theirs too, and two FRs may each have a screen `empty`. The folder lies
+  where the agent writes, in the git directory of the FR's working copy (ADR-010 §2.4), one per
+  fix round, never in the core's run state, and the review session reads the images there. The
+  core makes and empties it as the agent and looks at names only, as the agent too: plain
+  files, no link followed; it never copies or opens one as itself (review): a link to a secret
+  of the core, copied into the run state, would be the agent's to read. A brief names the
+  images the design expects, never the names the core found. `uat` of the stage `remote` gets
+  no `EGON_SHOTS`, and the tests save nothing without it.
 
 ## 3. Consequences
 

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { Failure } from './errors.ts';
 import { operationOf } from './local.ts';
 import type { Repo } from './repo.ts';
+import type { Screen } from './shots.ts';
 
 export const STATE_VERSION = 1;
 
@@ -172,8 +173,12 @@ export interface FrState {
   readonly fixRound: number;
   readonly testsCommit?: string;
   readonly verified?: { readonly sha: string; readonly at: string };
-  /** The cycle of the stage local was green on this commit (ADR-004 §2.2). */
-  readonly uatLocal?: { readonly sha: string; readonly at: string };
+  /**
+   * The cycle of the stage local was green on this commit (ADR-004 §2.2), in this fix round, with
+   * the images of these screens in EGON_SHOTS: the review compares exactly those, from that
+   * round's folder (ADR-007 §2.5), even when the base changed the screens since. Names only.
+   */
+  readonly uatLocal?: { readonly sha: string; readonly at: string; readonly round?: number; readonly screens?: readonly Screen[] };
   /** The remote `uat` ran on this commit against the deployment's URL (ADR-004 §2.2); the gate wants it green. */
   readonly uatRemote?: { readonly sha: string; readonly ok: boolean; readonly url: string; readonly deployment: number; readonly at: string };
   /** The commit finalize made: FR in done/, notes appended. The review runs on it. */

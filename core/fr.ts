@@ -3,7 +3,7 @@
 // reads them.
 import { UsageError } from './errors.ts';
 import { splitFrontmatter } from './frontmatter.ts';
-import { AREA_NAME, buildLimitOf, EFFORTS, Fields, MODEL_NAME, type Effort, type Profile } from './profile.ts';
+import { AREA_NAME, buildLimitOf, EFFORTS, Fields, hasStage, MODEL_NAME, type Effort, type Profile } from './profile.ts';
 import { covers, isAgentConfig, touchesEntryProblem } from './touches.ts';
 import { parseYamlDocument, type ParsedYaml, type YamlValue } from './yaml.ts';
 
@@ -632,12 +632,14 @@ export function checkFr(fr: Fr, profile: Profile): string[] {
 
   if (fr.status === 'draft' || fr.status === 'ready') problems.push(...specLineProblems(fr, profile));
 
-  // An FR with screens (ADR-007 §2.3): `design: true`, and a profile that keeps a design. Its
-  // folder is checked where the FRs are read with the design's files (store.ts).
+  // An FR with screens (ADR-007 §2.3): `design: true`, and a profile that keeps a design and has
+  // the stage local, where `uat` saves the build's images before the review (§2.4). Its folder
+  // is checked where the FRs are read with the design's files (store.ts).
   // Only for FRs still to be built: a done one may carry the earlier list form of the field.
   if (fr.meta.design !== undefined && (fr.status === 'draft' || fr.status === 'ready')) {
     if (fr.meta.design !== 'true') problems.push(`${fr.path}: design must be true, or left out (ADR-007 §2.3)`);
     else if (profile.paths.design === 'off') problems.push(`${fr.path}: design: true needs paths.design, which the profile has off`);
+    else if (!hasStage(profile, 'local')) problems.push(`${fr.path}: design: true needs the stage local in test_env, where uat saves the build's images (ADR-007 §2.4)`);
   }
 
   const build = fr.meta.build;
