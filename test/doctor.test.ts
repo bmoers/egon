@@ -127,7 +127,7 @@ test('test env: the stages and their commands; attended with local, the Docker e
   const stopped = await testEnvChecks(ctx, docker, agent);
   assert.equal(stopped[1]?.level, 'error');
   assert.match(stopped[1]?.detail ?? '', /docker\.sock of this project's Docker daemon in egon's VM is not there/);
-  assert.match(stopped[1]?.fix ?? '', /sudo launchctl kickstart system\/works\.egon\.vm starts the VM/);
+  assert.match(stopped[1]?.fix ?? '', /sudo launchctl kickstart system\/works\.egon\.vm starts the VM; when launchd does not have it \(Could not find service\): sudo launchctl bootstrap system/);
   // The socket there: the daemon asked through it, with docker found on the core's own PATH
   // (Homebrew's), not only in /usr/bin (review, 2026-12-11).
   const bin = join(root, 'brew-bin');

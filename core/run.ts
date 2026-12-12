@@ -552,8 +552,9 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
 
 /** What a night of egon's Docker VM has for this project; undefined when nothing. */
 export function vmNews(night: VmStatus, project: string | undefined): ToolsNews['vm'] {
-  const failed = night.failed.filter((f) => f.project === project).map((f) => f.step);
-  const low = night.disk && vmLow(night) ? Math.round((night.disk.free / night.disk.total) * 100) : undefined;
+  // `*`: the night itself failed, for every project in the VM.
+  const failed = night.failed.filter((f) => f.project === project || f.project === '*').map((f) => f.step);
+  const low = night.disk && vmLow(night) ? Math.floor((night.disk.free / night.disk.total) * 100) : undefined;
   if (failed.length === 0 && low === undefined) return undefined;
   return { failed, ...(low === undefined ? {} : { freePercent: low }) };
 }

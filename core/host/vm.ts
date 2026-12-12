@@ -28,7 +28,7 @@ import {
   type VmSize,
 } from '../vm.ts';
 import type { InstallItem } from './install.ts';
-import { levelMarker, releaseHostLevel } from './level.ts';
+import { levelMarker, plistLevel, releaseHostLevel } from './level.ts';
 import { accounts, onPath, sh, shRun, writeSafely, type HostSystem, type Project } from './system.ts';
 
 /** Seconds launchd waits for the VM to shut down before KILL. */
@@ -222,12 +222,14 @@ async function vmReady(ctx: Ctx, sys: HostSystem, l: VmLayout): Promise<boolean>
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Waits until `check` passes, at most `seconds` of real time: a check may itself take a while. */
 async function waitFor(l: VmLayout, what: string, seconds: number, check: () => Promise<boolean> | boolean): Promise<void> {
-  for (let i = 0; i < seconds; i += 2) {
+  const deadline = Date.now() + seconds * 1_000;
+  while (Date.now() < deadline) {
     if (await check()) return;
     await sleep(2_000);
   }
-  if (!(await check())) throw new Failure(`${what} did not come within ${seconds} s; see ${VM_LABEL}'s log in ${l.state}`);
+  throw new Failure(`${what} did not come within ${seconds} s; see ${VM_LABEL}'s log in ${l.state}`);
 }
 
 async function jobLoaded(sys: HostSystem, label: string): Promise<boolean> {
@@ -387,6 +389,18 @@ export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, inst
     return { size: { ...size, diskMiB: Math.max(size.diskMiB, current && Number.isFinite(current.diskMiB) ? current.diskMiB : 0) }, forwards: vmForwards(l, projects) };
   };
   const target = want(all, now);
+  // Never larger than the Mac: the VM would fail at every start, launchd starting it again and
+  // again, and every project's Docker gone with it (review, 2026-12-12).
+  const mac = (await shRun(sys, 'sysctl', ['-n', 'hw.ncpu', 'hw.memsize'])).stdout.trim().split('\n').map(Number);
+  const [cpus, memBytes] = [mac[0] ?? Number.NaN, mac[1] ?? Number.NaN];
+  if (Number.isFinite(cpus) && cpus > 0 && target.size.cpus > cpus) {
+    items.push({ what: `the VM ${VM_NAME} with ${target.size.cpus} CPUs`, state: 'refuse', why: `this Mac has ${cpus}: a smaller instance.cpus in the profile` });
+  }
+  // macOS keeps 2 GiB for itself.
+  const macMiB = Number.isFinite(memBytes) && memBytes > 0 ? Math.floor(memBytes / 1024 / 1024) - 2048 : Number.NaN;
+  if (Number.isFinite(macMiB) && target.size.memoryMiB > macMiB) {
+    items.push({ what: `the VM ${VM_NAME} with ${formatSize(target.size.memoryMiB)} memory`, state: 'refuse', why: `this Mac has ${formatSize(macMiB + 2048)}, and macOS keeps 2GiB: smaller instance.memory in the profiles of its projects` });
+  }
   const atApply = async () => want([...others, recordOf(await o.gid())], await readVmNow(ctx, sys, l));
   if (!now) {
     items.push({
@@ -407,8 +421,12 @@ export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, inst
         apply: async () => {
           const t = await atApply();
           await stopVm(ctx, sys, l);
-          await lima(ctx, sys, l, ['edit', '--tty=false', VM_NAME, ...vmSets(t.size, t.forwards).flatMap((e) => ['--set', e])]);
-          await startVm(sys);
+          // A failed edit leaves the VM as it was: started again, every project's Docker with it.
+          try {
+            await lima(ctx, sys, l, ['edit', '--tty=false', VM_NAME, ...vmSets(t.size, t.forwards).flatMap((e) => ['--set', e])]);
+          } finally {
+            await startVm(sys);
+          }
         },
       });
     }
@@ -419,7 +437,7 @@ export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, inst
   const vmPlist = vmPlistText(l, limactl, sys.path, level);
   const vmLoaded = await jobLoaded(sys, VM_LABEL);
   const rewrite = vmLoaded && existsSync(plistPath(sys, VM_LABEL)) && readFileSync(plistPath(sys, VM_LABEL), 'utf8') !== vmPlist;
-  items.push(...daemonItems(sys, VM_LABEL, vmPlist, `${plistPath(sys, VM_LABEL)}: limactl start --foreground ${VM_NAME} as ${VM_OWNER}, kept running${rewrite ? '; written anew, so the VM restarts and the instances that are up in it end' : ''}`, vmLoaded, () => stopVm(ctx, sys, l)));
+  items.push(...daemonItems(sys, VM_LABEL, vmPlist, `${plistPath(sys, VM_LABEL)}: limactl start --foreground ${VM_NAME} as ${VM_OWNER}, kept running${rewrite ? '; written anew, so the VM restarts and the instances that are up in it end' : ''}`, vmLoaded, level, () => stopVm(ctx, sys, l)));
 
   // The project's daemon in the VM: there when the VM says so (its way answers as Lima's user);
   // the socket on the Mac proves nothing, Lima makes it at every start.
@@ -440,16 +458,21 @@ export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, inst
   // The night's prune, as the owner, on Homebrew's node (§2.12).
   if (brew) {
     const night = vmNightPlistText(l, join(brew, '..', 'node'), sys.path, level);
-    items.push(...daemonItems(sys, VM_NIGHT_LABEL, night, `${plistPath(sys, VM_NIGHT_LABEL)}: every night at ${String(VM_NIGHT_AT.hour).padStart(2, '0')}:${String(VM_NIGHT_AT.minute).padStart(2, '0')} the prune in every project's daemon`, await jobLoaded(sys, VM_NIGHT_LABEL)));
+    items.push(...daemonItems(sys, VM_NIGHT_LABEL, night, `${plistPath(sys, VM_NIGHT_LABEL)}: every night at ${String(VM_NIGHT_AT.hour).padStart(2, '0')}:${String(VM_NIGHT_AT.minute).padStart(2, '0')} the prune in every project's daemon`, await jobLoaded(sys, VM_NIGHT_LABEL), level));
   }
   return items;
 }
 
 /** A LaunchDaemon of egon's VM: the plist written where it differs, then loaded. */
-function daemonItems(sys: HostSystem, label: string, text: string, what: string, isLoaded: boolean, stop?: () => Promise<void>): InstallItem[] {
+function daemonItems(sys: HostSystem, label: string, text: string, what: string, isLoaded: boolean, level: number, stop?: () => Promise<void>): InstallItem[] {
   const path = plistPath(sys, label);
   const same = existsSync(path) && readFileSync(path, 'utf8') === text;
   if (same && isLoaded) return [{ what, state: 'keep' }];
+  // A newer release's plist stays, as a newer script does: an older egon would set the Mac back
+  // and restart the VM under the other projects.
+  if (existsSync(path) && plistLevel(path) > level) {
+    return [{ what, state: 'keep', why: `a newer release's, level ${plistLevel(path)}`, ...(isLoaded ? {} : { apply: async () => void (await sh(sys, 'launchctl', ['bootstrap', 'system', path])) }) }];
+  }
   return [
     {
       what,
@@ -502,8 +525,11 @@ export async function vmAbsentItems(ctx: Ctx, sys: HostSystem, p: Project): Prom
         state: 'make',
         apply: async () => {
           await stopVm(ctx, sys, l);
-          await lima(ctx, sys, l, ['edit', '--tty=false', VM_NAME, ...vmSets(target, vmForwards(l, others)).flatMap((e) => ['--set', e])]);
-          await startVm(sys);
+          try {
+            await lima(ctx, sys, l, ['edit', '--tty=false', VM_NAME, ...vmSets(target, vmForwards(l, others)).flatMap((e) => ['--set', e])]);
+          } finally {
+            await startVm(sys);
+          }
         },
       });
     }
@@ -577,7 +603,7 @@ export async function vmListLine(ctx: Ctx, sys: HostSystem): Promise<string | un
   const night = readVmStatus(l.status);
   if (!night) parts.push('no night yet');
   else {
-    const free = night.disk ? `, ${Math.round((night.disk.free / night.disk.total) * 100)} % of the disk free` : '';
+    const free = night.disk ? `, ${Math.floor((night.disk.free / night.disk.total) * 100)} % of the disk free` : '';
     parts.push(`last night ${night.at.slice(0, 16).replace('T', ' ')} UTC: ${night.failed.length > 0 ? `failed for ${night.failed.map((f) => `${f.project} (${f.step})`).join(', ')}, see ${l.log}` : 'ok'}${free}`);
   }
   return parts.join('; ');

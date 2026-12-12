@@ -864,7 +864,7 @@ async function vmChecks(ctx: Ctx, p: Profile, agent: Agent): Promise<Check[]> {
         area: 'test env',
         level: 'error',
         detail: `the profile has instance, and ${socket || 'the socket'} of this project's Docker daemon in egon's VM is not there: the VM is stopped, or install has not set it up`,
-        fix: `sudo launchctl kickstart system/${VM_LABEL} starts the VM; if it was never set up: ${install}`,
+        fix: `sudo launchctl kickstart system/${VM_LABEL} starts the VM; when launchd does not have it (Could not find service): sudo launchctl bootstrap system /Library/LaunchDaemons/${VM_LABEL}.plist; if it was never set up: ${install}`,
       },
     ];
   }
@@ -890,8 +890,8 @@ async function vmChecks(ctx: Ctx, p: Profile, agent: Agent): Promise<Check[]> {
   if (!night) checks.push({ area: 'test env', level: 'ok', detail: "the VM's nightly prune has not run yet" });
   else {
     // The project's folder holds its work folder (agent.ts, hostLayout).
-    const mine = night.failed.filter((f) => f.project === basename(dirname(agent.workDir)));
-    const free = night.disk ? `${Math.round((night.disk.free / night.disk.total) * 100)} % of the VM's disk free` : "the VM's disk not read";
+    const mine = night.failed.filter((f) => f.project === basename(dirname(agent.workDir)) || f.project === '*');
+    const free = night.disk ? `${Math.floor((night.disk.free / night.disk.total) * 100)} % of the VM's disk free` : "the VM's disk not read";
     // Each on its own: a failed prune is often why the disk ran low.
     const low = night.disk !== undefined && vmLow(night);
     if (low) checks.push({ area: 'test env', level: 'warn', detail: `${free} after the prune of ${night.at.slice(0, 16).replace('T', ' ')} UTC`, fix: `less than a tenth: the night pruned unused images and the build cache too; more disk for the VM: a larger instance.disk in the profile, then ${install}` });

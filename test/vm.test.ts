@@ -24,7 +24,7 @@ test('the VM: memory and disk the base plus the sum, CPUs the most one project n
   assert.equal(sizeLine(vmSize([inst(1, 1536, 10240)])), '1 CPU, 2560MiB memory, 20GiB disk');
   assert.deepEqual(vmSize([]), { cpus: 1, memoryMiB: 1024, diskMiB: 10240 });
   assert.equal(buildCacheCap({ cpus: 1, memoryMiB: 1024, diskMiB: 10240 }), '2560MB');
-  // The socket's path in the VM is known before the user exists: one start takes the forward.
+  // The same ID at every install, which egon-vm.sh's cleanup of a stale user keys on.
   assert.equal(vmUid(451), 10451);
 });
 
@@ -70,6 +70,8 @@ test('what the run tells of a night: the steps that failed for this project, and
   const night = { at: 'x', disk: { total: 1000, free: 50 }, failed: [{ project: 'o-r', step: 'volumes' }, { project: 'x-y', step: 'images' }] };
   assert.deepEqual(vmNews(night, 'o-r'), { failed: ['volumes'], freePercent: 5 });
   assert.deepEqual(vmNews({ ...night, disk: { total: 1000, free: 500 } }, 'a-b'), undefined, "another project's failure is its own to tell");
+  // Below a tenth is never shown as 10 %; a night that failed itself is every project's.
+  assert.deepEqual(vmNews({ at: 'x', disk: { total: 1000, free: 96 }, failed: [{ project: '*', step: 'night' }] }, 'a-b'), { failed: ['night'], freePercent: 9 });
 });
 
 // FR 0016 R3
@@ -112,4 +114,13 @@ test('egon-vm.sh is a shell script sh reads, run as root in the VM only', async 
   const script = join(ROOT, 'templates', 'egon-vm.sh');
   assert.equal((await run('/bin/sh', ['-n', script], { timeoutMs: 10_000 })).code, 0);
   assert.match(readFileSync(script, 'utf8'), /^# egon-vm [0-9]+$/m);
+});
+
+test("the night's job without any record writes its report, with nothing failed", async (t) => {
+  const root = tempDir(t);
+  mkdirSync(join(root, 'state'), { recursive: true });
+  const r = await run(process.execPath, [join(ROOT, 'templates', 'egon-vm-night.mjs'), root], { env: { PATH: '/usr/bin:/bin', HOME: root }, timeoutMs: 30_000 });
+  assert.equal(r.code, 0, r.stderr);
+  const status = JSON.parse(readFileSync(join(root, 'state', 'status.json'), 'utf8')) as Record<string, unknown>;
+  assert.deepEqual([status['format'], status['failed']], [1, []]);
 });

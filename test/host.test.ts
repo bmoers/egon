@@ -70,6 +70,10 @@ class FakeMac {
   readonly acls = new Map<string, string>();
   /** The users egon-vm.sh set up in the VM. */
   readonly vmUsers = new Set<string>();
+  /** limactl edit fails (Lima refuses a size or a forward). */
+  editFails = false;
+  /** The Mac's CPUs (sysctl hw.ncpu); its memory is 16 GiB. */
+  macCpus = 8;
   /** How often the VM's ssh still refuses while Lima says Running (it boots). */
   sshRefusals = 0;
 
@@ -145,6 +149,7 @@ class FakeMac {
     if (command === 'visudo' && args[0] === '-c' && this.visudoAll) return this.visudoAll;
     // Homebrew's prefix belongs to the person, as on a Mac Homebrew was installed on (§2.10).
     if (command === 'stat' && args[0] === '-f' && args[1] === '%Su') return result(`${this.brewOwner}\n`);
+    if (command === 'sysctl') return result(`${this.macCpus}\n${16 * 1024 ** 3}\n`);
     if (command === 'chmod' && args[0] === '+a') return (this.acls.set(args[2] ?? '', args[1] ?? ''), result());
     if (command === 'ls' && args[0] === '-led') return result(`drwxr-x---  2 _egon_vm  g  64 ${args[1]}\n${this.acls.has(args[1] ?? '') ? ` 0: ${this.acls.get(args[1] ?? '')}\n` : ''}`);
     if (command.endsWith('/limactl')) return this.lima(args, options);
@@ -160,6 +165,7 @@ class FakeMac {
     const yaml = join(options.env?.['LIMA_HOME'] ?? '', 'egon', 'lima.yaml');
     const read = (): Record<string, unknown> => (existsSync(yaml) ? (JSON.parse(readFileSync(yaml, 'utf8')) as Record<string, unknown>) : {});
     const [verb] = args;
+    if (verb === 'edit' && this.editFails) return result('', 1, 'FATA[0000] refused');
     if (verb === 'create' || verb === 'edit') {
       const vm = verb === 'create' ? { mounts: null } : read();
       args.forEach((a, i) => {
@@ -1085,4 +1091,34 @@ test("install finishes a half-made owner of the VM, and refuses a record of the 
   assert.equal(broken.code, EXIT.refused);
   assert.match(broken.out, /refused: .*\/_vm\/projects\/x-y\.json \(it is no record of egon's that it can read/);
   assert.equal(w.mac.ran('limactl').length, 0);
+});
+
+// FR 0016, review 2026-12-12
+test('install refuses a VM larger than the Mac: its CPUs, or its memory less 2 GiB for macOS', async (t) => {
+  const w = await world(t, MINE, DOCKER_PROFILE.replace('instance: { cpus: 1 }', 'instance: { cpus: 16, memory: 15GiB }'));
+  w.setUid(0);
+  const r = await w.host('install', '--yes');
+  assert.equal(r.code, EXIT.refused);
+  assert.match(r.out, /refused: the VM egon with 16 CPUs \(this Mac has 8: a smaller instance\.cpus in the profile\)/);
+  assert.match(r.out, /refused: the VM egon with 16GiB memory \(this Mac has 16GiB, and macOS keeps 2GiB/);
+  assert.equal(w.mac.ran('limactl').filter((c) => c.args[0] === 'create').length, 0);
+});
+
+// FR 0016, review 2026-12-12
+test("a failed limactl edit starts the VM again; a newer release's plist of the VM stays", async (t) => {
+  const w = await world(t, MINE, DOCKER_PROFILE);
+  w.setUid(0);
+  assert.equal((await w.host('install', '--yes')).code, EXIT.ok);
+  const vm = join(w.hostRoot, '_vm');
+  writeFileSync(join(vm, 'projects', 'x-y.json'), JSON.stringify({ project: 'x-y', uid: 10460, instance: { cpus: 1, memoryMiB: 1024, diskMiB: 10240 } }));
+  w.mac.editFails = true;
+  const failed = await w.host('install', '--yes');
+  assert.notEqual(failed.code, EXIT.ok);
+  assert.match(`${failed.out}\n${failed.err}`, /limactl edit --tty=false egon .* failed \(exit 1\)/);
+  assert.ok(w.mac.loaded.has('system/works.egon.vm'), "every project's Docker back, the VM as it was");
+  w.mac.editFails = false;
+  rmSync(join(vm, 'projects', 'x-y.json'));
+  const plist = join(w.system.launchDaemons, 'works.egon.vm.plist');
+  writeFileSync(plist, readFileSync(plist, 'utf8').replace(/level [0-9]+;/, 'level 99;'));
+  assert.match((await w.host('install')).out, /^keep: .*works\.egon\.vm\.plist: .* \(a newer release's, level 99\)$/m);
 });

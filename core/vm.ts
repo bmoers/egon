@@ -69,8 +69,9 @@ export function vmUser(project: string): string {
 
 /**
  * The project's user ID in the VM: fixed by its group on the Mac (450 to 499, unique there), so
- * the socket's path in the VM is known before the user exists, and Lima's forward is in place
- * with the one start that takes it (a forward takes effect only at a start).
+ * it is the same at every install, and a user of egon's left on it by a project taken away while
+ * the VM was down is found and removed (egon-vm.sh setup). The forwards do not depend on it: they
+ * go to root's /run/egon/<project>/docker.sock.
  */
 export function vmUid(gid: number): number {
   return 10_000 + gid;

@@ -34,7 +34,13 @@ function publish(path, text) {
 /** The users install recorded, one per project: projects/<project>.json. */
 function users(root) {
   const out = [];
-  for (const name of readdirSync(join(root, 'projects'))) {
+  let names = [];
+  try {
+    names = readdirSync(join(root, 'projects'));
+  } catch {
+    // No records: no project in the VM, nothing to prune.
+  }
+  for (const name of names) {
     if (!name.endsWith('.json')) continue;
     try {
       const p = JSON.parse(readFileSync(join(root, 'projects', name), 'utf8'));
@@ -88,4 +94,12 @@ if (!root) {
   console.error('usage: node egon-vm-night.mjs <vm folder>');
   process.exit(2);
 }
-process.exit(main(root));
+try {
+  process.exit(main(root));
+} catch (error) {
+  // A report every night, a failed one too: else doctor would say it has not run yet.
+  log.push(String(error?.stack ?? error));
+  publish(join(root, 'state', 'night.log'), `${log.join('\n')}\n`);
+  publish(join(root, 'state', 'status.json'), `${JSON.stringify({ format: FORMAT, at: new Date().toISOString(), disk: null, failed: [{ project: '*', step: 'night' }] }, null, 2)}\n`);
+  process.exit(1);
+}
