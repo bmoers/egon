@@ -79,6 +79,22 @@ export async function followBase(ctx: Ctx, repo: Repo, base: string): Promise<st
   return undefined;
 }
 
+/**
+ * The paths, out of these, that `ref` changed since this checkout's commit branched from it: a
+ * proposal of this checkout's version of them would undo what the base has since (as egon specs
+ * refuses a spec, ADR-011 §2.6). A change only this checkout made, committed or not, is none.
+ */
+export async function changedOnBaseSince(ctx: Ctx, cwd: string, ref: string, paths: Iterable<string>): Promise<string[]> {
+  const fork = (await ctx.git.run(['merge-base', 'HEAD', ref], { cwd })).stdout.trim();
+  const blob = async (commit: string, path: string) => (await ctx.git.run(['rev-parse', '--verify', '--quiet', `${commit}:${path}`], { cwd })).stdout.trim();
+  const changed: string[] = [];
+  for (const path of paths) {
+    // Without a common commit, every path the base has counts.
+    if (fork === '' ? (await blob(ref, path)) !== '' : (await blob(fork, path)) !== (await blob(ref, path))) changed.push(path);
+  }
+  return changed;
+}
+
 /** The branch origin's HEAD points to, asked from origin itself. */
 export async function originDefaultBranch(ctx: Ctx, repo: Repo): Promise<string> {
   const out = await ctx.git.out(['ls-remote', '--symref', 'origin', 'HEAD'], {

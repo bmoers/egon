@@ -33,7 +33,7 @@ function memoryKeychain() {
   const store = new Map<string, string>();
   const { runner, calls } = fakeRunner(async (call) => {
     if (call.args[0] === '-i') {
-      const m = /^add-generic-password -U -a (\S+) -s (\S+) -w (\S+)\n$/.exec(call.options.input ?? '');
+      const m = /^add-generic-password -U -a (\S+) -s (\S+) -w (\S+)\n$/.exec(call.options.input?.toString() ?? '');
       if (!m) return result('', 1, 'bad command');
       store.set(`${m[2]}/${m[1]}`, m[3] ?? '');
       return result('');

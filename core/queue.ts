@@ -31,6 +31,12 @@ export function queueView(set: FrSet, reserved: ReadonlySet<string>): QueueView 
       continue;
     }
     const problems = set.problems.get(fr.path);
+    // Building and reviewing with the design come with FR 0018 (ADR-007 §2.6): until then the
+    // core takes no FR with screens, however right they are.
+    if (fr.meta.design === 'true') {
+      refused.push({ id: fr.id, path: fr.path, problems: [...(problems ?? []), `${fr.path}: an FR with design is built from FR 0018 of egon on (ADR-007 §2.6)`] });
+      continue;
+    }
     if (problems && problems.length > 0) {
       refused.push({ id: fr.id, path: fr.path, problems });
       continue;

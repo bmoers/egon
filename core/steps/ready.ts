@@ -11,11 +11,12 @@ import { Failure, Refused, UsageError } from '../errors.ts';
 import { FR_FILE_NAME, frPathIn, readFr, SECTION, withoutSections } from '../fr.ts';
 import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
-import { fetchOrigin, readAtRef, type Repo } from '../repo.ts';
+import { changedOnBaseSince, fetchOrigin, readAtRef, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
-import { rememberMovedDraft, settleMovedDrafts } from '../drafts.ts';
-import { buildFrSet, listFrPaths, loadFrFiles, loadTree } from '../store.ts';
-import { openPull, propose } from './propose.ts';
+import { rememberMovedDraft, rememberProposedFiles, settleMovedDrafts } from '../drafts.ts';
+import { buildFrSet, designAsItWillLie, listFrPaths, loadDesignFiles, loadFrFiles, loadTree, withDesign } from '../store.ts';
+import { folderOf, SCREENS, SYSTEM, systemProblems } from '../design.ts';
+import { freeBranch, propose } from './propose.ts';
 
 const name = (path: string) => path.split('/').pop() ?? '';
 
@@ -86,17 +87,60 @@ export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, 
   const files = await loadFrFiles(ctx, repo, base, features);
   for (const path of [...files.keys()]) if (name(path) === name(target)) files.delete(path);
   files.set(target, Buffer.from(text));
-  const problems = buildFrSet(files, profile, await loadTree(ctx, repo, base, profile.paths.specs)).problems.get(target) ?? [];
+  let set = buildFrSet(files, profile, await loadTree(ctx, repo, base, profile.paths.specs));
+  // The screens go with the FR (ADR-007 §2.2): checked as they will lie, and in the same pull request.
+  const withScreens = read.fr.meta.design === 'true' && profile.paths.design !== 'off';
+  const designFiles = withScreens ? await designAsItWillLie(ctx, repo, base, profile, id) : new Map<string, Buffer>();
+  if (withScreens) set = withDesign(set, profile, designFiles, 'this checkout', ['ready']);
+  const problems = set.problems.get(target) ?? [];
   if (problems.length > 0) throw new Refused(`FR ${id} would not pass in ready/:\n${problems.join('\n')}`);
 
-  const changes = new Map<string, string | null>([[target, text]]);
+  const changes = new Map<string, string | Buffer | null>([[target, text]]);
   if (basePath) changes.set(basePath, null);
+  const designChanged: string[] = [];
+  if (withScreens) {
+    const onBase = await loadDesignFiles(ctx, repo, base, profile, [id]);
+    for (const [path, bytes] of designFiles) {
+      if (!onBase.get(path)?.equals(bytes)) {
+        changes.set(path, bytes);
+        designChanged.push(path);
+      }
+    }
+    // A screen this checkout removed goes from the base too; the system's files only change, never go.
+    for (const path of onBase.keys()) {
+      if (path.startsWith(`${profile.paths.design}/${SCREENS}/${id}/`) && !designFiles.has(path)) {
+        changes.set(path, null);
+        designChanged.push(path);
+      }
+    }
+    // Never a version of the system or the screens the base changed since this checkout's commit:
+    // it would undo a design merged meanwhile.
+    const behind = await changedOnBaseSince(ctx, repo.main, base, designChanged);
+    if (behind.length > 0) throw new Refused(`${base} changed ${behind.join(', ')} since this checkout's commit, and this pull request would undo it: egon sync first, then egon ready ${id}`);
+    // The system as it will lie, where the FR changes it.
+    if (designChanged.some((p) => p.startsWith(`${profile.paths.design}/${SYSTEM}/`))) {
+      const sys = systemProblems(`${profile.paths.design}/${SYSTEM} (this checkout)`, folderOf(designFiles, profile.paths.design, SYSTEM), profile.design);
+      if (sys.length > 0) throw new Refused(`the design system FR ${id} changes would not pass:\n${sys.join('\n')}`);
+    }
+  }
   const body = [
     `Moves FR ${id} "${read.fr.meta.title}" from \`${source}\` to \`${target}\`, checked as it will lie in ready/ against the FRs on ${base}.${dropped.length === 0 ? '' : ` Its ${dropped.map((title) => (title === SECTION.blocked ? 'Blocked section' : 'review record')).join(' and ')} ${dropped.length === 1 ? 'stays' : 'stay'} behind: in ready/ the FR alone is the measure.`}${basePath && basePath !== target && !basePath.startsWith(draft) ? ` It leaves \`${basePath}\` in the same pull request.` : ''}`,
     '',
-    'A person merges this pull request; egon never does. Once it is on the base, `egon run` takes the FR when its dependencies are done; a run that watches sees it within two minutes.',
+    ...(designChanged.length > 0
+      ? [`With its screens and the changes to the design system (ADR-007 §2.2): ${designChanged.length} file(s) below \`${profile.paths.design}/\`. The images show what the FR asks for; read them with the requirements.`, '']
+      : []),
+    withScreens
+      ? 'A person merges this pull request; egon never does. egon builds an FR with design from FR 0018 of egon on (ADR-007 §2.6).'
+      : 'A person merges this pull request; egon never does. Once it is on the base, `egon run` takes the FR when its dependencies are done; a run that watches sees it within two minutes.',
   ].join('\n');
-  const proposed = await propose(ctx, repo, profile, gh, { branch: await readyBranch(ctx, repo, gh, id), changes, title: `docs(fr): ${id} to ready`, body });
+  const branch = await freeBranch(ctx, repo, gh, `docs/fr-${id}-ready`);
+  const proposed = await propose(ctx, repo, profile, gh, { branch, changes, title: `docs(fr): ${id} to ready`, body });
+  // The design's files stay in this checkout until the merge, then go back to its commit (drafts.ts).
+  const proposedDesign = designChanged.flatMap((path) => {
+    const bytes = changes.get(path);
+    return Buffer.isBuffer(bytes) ? [{ path, bytes }] : [];
+  });
+  if (!proposed.existed && proposedDesign.length > 0) rememberProposedFiles(repo, ctx.now(), 'design', id, branch, proposedDesign);
   // The draft stays until the merge: it is the only copy while the pull request is open, and the
   // person may change it. egon removes it once the base has it, while it is unchanged.
   const kept: string[] = [];
@@ -104,27 +148,8 @@ export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, 
     rememberMovedDraft(repo, ctx.now(), { id, path: localPath, bytes, target, text });
     kept.push(`the draft in this checkout stays until the pull request is merged; egon removes it then, as long as it's unchanged (${localPath})`);
   }
-  if (proposed.existed) return [...settled, `the PR for FR ${id} is open: ${proposed.url}; merge it, and egon run takes the FR`, ...kept];
+  // An open pull request gets nothing pushed: what changed here since is not in it.
+  if (proposed.existed) return [...settled, `the PR for FR ${id} is open: ${proposed.url}${designChanged.length > 0 ? `; this checkout's screens and design as they are now are not in it: close it, and egon ready ${id} opens a new one with them` : '; merge it, and egon run takes the FR'}`, ...kept];
   appendEvent(repo, ctx.now(), { event: 'ready-proposed', fr: id, detail: proposed.url });
   return [...settled, `opened ${proposed.url}: FR ${id} to ready; a person merges it, and egon run takes the FR`, ...kept];
-}
-
-/**
- * The branch of the pull request that moves FR <id> to ready/: `docs/fr-<id>-ready`, or the next
- * `-<n>` while an earlier one is still on origin, merged or closed. A blocked FR goes back the
- * same way, and the push of its second one was refused (egon.works, 2026-12-10: GitHub kept the
- * merged branch). egon never moves a branch it did not just make. One with an open pull request
- * is taken, and propose names that pull request.
- */
-async function readyBranch(ctx: Ctx, repo: Repo, gh: GitHub, id: string): Promise<string> {
-  const name = `docs/fr-${id}-ready`;
-  const out = await ctx.git.out(['ls-remote', '--heads', 'origin', `refs/heads/${name}`, `refs/heads/${name}-*`], { cwd: repo.main, timeoutMs: 60_000 });
-  const taken = new Set<string>();
-  for (const line of out.split('\n')) {
-    const branch = /\trefs\/heads\/(.+)$/.exec(line)?.[1];
-    if (branch === name || (branch && new RegExp(`^${name}-[0-9]+$`).test(branch))) taken.add(branch);
-  }
-  for (const branch of taken) if (await openPull(gh, branch)) return branch;
-  if (!taken.has(name)) return name;
-  for (let n = 2; ; n++) if (!taken.has(`${name}-${n}`)) return `${name}-${n}`;
 }

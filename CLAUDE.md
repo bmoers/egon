@@ -981,9 +981,52 @@ passed doctor as the core with the agent's daemon), Claude Code 2.1.332, Sonnet,
   and run again on a 255 without a word of `egon-vm:`, within 15 minutes; `egon-vm.sh` (number 2,
   host level 6) takes a lock in the VM, so a run whose session dropped and still goes on is
   never run twice at once.
+- The first real night of the prune (`works.egon.vm-night`, 04:15, as the VM's owner) on the Mac
+  mini, 2026-12-12: `status.json` with nothing failed and 11.3 of 14.1 GB of the VM's disk free.
 - `egon host` told the Mac mini to run `install --yes` in egon.works' checkout for level 5,
   while egon.works pinned v0.30.1, whose install sets up level 4: the line now names `egon
   update` there first.
+
+`egon render` for FR 0017, checked live on the owner's Mac on 2026-12-12 (Playwright 1.61.1 from a
+project's `node_modules`, loaded with `createRequire(<project>/package.json)`, its Chromium 1228
+headless shell; a script with twelve pages, each in two viewports and two themes):
+
+- **Pages without a server:** under a made-up origin (`http://design.egon/…`) and
+  `context.route('**/*')`, which fulfils a request of that origin from a file below the design
+  folder (`route.fulfill({ path })`) and aborts every other. Tokens through `@import`, an image
+  through `url()` in the CSS and through `<img>`, and `prefers-color-scheme: dark` from the
+  context's `colorScheme` all came through; the image has the viewport's size.
+- **What route catches:** `<link>` and `<img>` to `https://…`, `fetch`, `navigator.sendBeacon`,
+  an `<iframe>`, `@import url(https://…)` and `url(https://…)` in a page's CSS, each aborted before
+  it reached the network (`net::ERR_BLOCKED_BY_CLIENT`); `../` out of the folder is normalised by
+  the URL and refused as not in it. A WebSocket goes past `route`: `context.routeWebSocket(/.*/)`
+  sees it. **`file:///etc/hosts` never reaches `route`:** Chromium refuses it itself ("Not allowed
+  to load local resource"), seen as `requestfailed`. A `data:` URL loads without a request.
+- `offline: true` changes none of it, and `route.fulfill` still serves: a second guard.
+  `serviceWorkers: 'block'` as the docs advise for routing.
+- A render took about 60 ms (360 ms with a wait of 300 ms after `load`).
+- Playwright 1.66.0 wanted Chromium 1259, which the cache did not have: the project's Playwright
+  brings its own browser revision, and `egon doctor` must look for that one.
+
+FR 0017's owner checklist in the sandbox, 2026-12-12, on the owner's Mac, egon from the branch
+(`claude --plugin-dir ~/Apps/egon`, which loaded only the branch's egon as `egon@inline` beside
+the pinned v0.31.1), Claude Code 2.1.346, Playwright 1.61.1 installed with `--no-save`:
+
+- `/egon:design` made a new system in conversation (ink and blue, system sans, the components FR
+  0014 needs), rendered its preview (two full-page images, 1280 x 3831 and 390 x 4139) and opened
+  sandbox #93 with `egon design`. **The images on `main` were broken:** `stageExact` handed git
+  the bytes as UTF-8 text, so every byte that is no UTF-8 became `ef bf bd` (the file began
+  `efbfbd504e47` instead of `89504e47`). Fixed in the branch; `egon render system` and
+  `egon design` then opened #94 with the two images alone, on `docs/design-system-2` because the
+  merged branch was still on origin.
+- **After the merge, `git pull` refused** the untracked files the pull request had taken, and
+  only `egon doctor --fix` before it helped: an order nobody should have to know. Since then
+  `egon sync` does both, and the skills run it first; after #94 `/egon:design 0014` brought the
+  checkout to `main` itself.
+- `/egon:design 0014` and `/egon:ready 0014` opened sandbox #95: the FR with `design: true`, three
+  screens with a README table (R1.1 to R1.3), six images (two viewports, light) and the manifest;
+  `egon validate` on a fresh clone of its branch: no problem. The images show what the scenarios
+  ask for. Left open: the core takes an FR with design from FR 0018 on.
 
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 

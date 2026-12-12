@@ -2,7 +2,7 @@
 name: specs
 description: Writes the specs of what the system does today with the person, one capability or area at a time, from the project's earlier requirements, its docs, code and tests; each a pull request a person merges. Started by a person as /egon:specs.
 disable-model-invocation: true
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon specs *)
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon specs *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon sync)
 ---
 
 # Write the specs
@@ -22,12 +22,15 @@ If `$ARGUMENTS` names a capability or an area, start with it.
 
 ## Before the first question
 
+- **First, bring this checkout up to date:** run `${CLAUDE_PLUGIN_ROOT}/bin/egon sync`. It
+  fetches, puts back what egon's merged pull requests proposed from here, and fast-forwards to
+  `origin/<base>`; the person never runs `git pull` or `egon doctor --fix` for it. When it says
+  the checkout stays where it is, tell the person why in a sentence, and go on unless that keeps
+  this work from the base (then ask). `egon specs` refuses a spec whose version in the
+  checkout's commit is not the base's, so this matters here.
 - Read `.claude/egon.md`: `paths.specs`, `paths.features`, `areas`, `language`. With
   `paths.specs: off`, say that this project keeps no specs and stop; `/egon:setup` turns them
   on.
-- This checkout should stand where `origin/<base>` stands: `egon specs` refuses a spec whose
-  version in the checkout's commit is not the base's. If it does not, ask the person to bring it
-  up to date first.
 - Read `${CLAUDE_PLUGIN_ROOT}/templates/spec.md`, the shape of a spec, then the index
   `<paths.specs>/README.md` and every spec it lists.
 - Ask where the requirements written before egon are, if there are any: a folder of earlier
@@ -90,9 +93,9 @@ earlier requirements gets many small pull requests, not one large one.
    `${CLAUDE_PLUGIN_ROOT}/bin/egon specs <capability or area>`. Report what it printed; when it
    refuses, help the person fix what it names.
 8. Then the next capability, or an end: the person decides. The specs of a pull request stay in
-   this checkout until it is merged; egon then puts back the committed version, so that
-   `git pull` brings the merged one, and `egon specs` leaves them out of the next pull request
-   while they are unchanged.
+   this checkout until it is merged; the next `/egon:specs` starts with `egon sync`, which
+   puts back the committed version and brings the merged one, and `egon specs` leaves them out
+   of the next pull request while they are unchanged.
 
 Run again while its pull request is open, `egon specs <capability or area>` brings it up to
 date: the base merged in, the later changes of this checkout, the index written anew. That is

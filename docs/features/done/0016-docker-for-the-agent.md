@@ -263,7 +263,7 @@ When the size or the forwarded sockets change, `install` and `absent` restart th
 - After the merge and its release, before another project's pin goes up: one autonomous run in
   the sandbox with `docker compose up --build` as `up` (the pinned v0.30.1 refuses `instance`, so
   it cannot run before; done 2026-12-12 with v0.31.0, sandbox #91, CLAUDE.md), and one real night
-  of the prune.
+  of the prune (done 2026-12-12 at 04:15 on the Mac mini: nothing failed, 80 % of the disk free).
 
 ## Review record
 

@@ -2,7 +2,7 @@
 name: new
 description: Writes a feature request with the person, from a loose idea to an FR in draft/, by questioning it in rounds. Started by a person as /egon:new.
 disable-model-invocation: true
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon id), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon validate *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon next *)
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon id), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon validate *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon next *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon sync)
 ---
 
 # Write an FR
@@ -21,6 +21,11 @@ Get the whole picture first. A good FR comes from someone who knows where the pr
 what it decided and what was built before it, not from the idea alone; an FR written in a silo
 undoes or duplicates the work around it.
 
+- **First, bring this checkout up to date:** run `${CLAUDE_PLUGIN_ROOT}/bin/egon sync`. It
+  fetches, puts back what egon's merged pull requests proposed from here, and fast-forwards to
+  `origin/<base>`; the person never runs `git pull` or `egon doctor --fix` for it. When it says
+  the checkout stays where it is, tell the person why in a sentence, and go on unless that keeps
+  this work from the base (then ask).
 - Read `.claude/egon.md` (the profile: `paths.features`, `paths.specs`, `areas`, `commands`,
   `sessions.build_allowed`, `language`) and `${CLAUDE_PLUGIN_ROOT}/templates/fr.md`, the shape
   of an FR.
@@ -142,8 +147,11 @@ person could defend each requirement to someone who was not here. Then:
    what was split off) in `## Review record`; `egon ready` removes it.
 3. Run `${CLAUDE_PLUGIN_ROOT}/bin/egon validate <path>` and fix until it reports no problem. A
    dependency on an FR that is not on the base yet is expected; say so.
-4. Read the FR back to the person in short and offer `/egon:ready <id>`, which opens the pull
-   request that moves it to `ready/`. Whether and when is the person's call.
+4. Read the FR back to the person in short. When it has a UI and the profile has `paths.design`
+   on, name `/egon:design <id>` first: it makes the FR's screens before it goes to `ready/`
+   (ADR-007 §2.2); the person starts it, a skill cannot start another. Then offer
+   `/egon:ready <id>`, which opens the pull request that moves it to `ready/`. Whether and when
+   is the person's call.
 
 A long conversation drifts; it works best in a fresh conversation without plan mode. If it runs
 long, the FR is probably too big: split it.

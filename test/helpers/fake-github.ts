@@ -94,7 +94,10 @@ export class FakeGitHub {
     this.git = new Git('git', env);
   }
 
-  readonly runner: Runner = async (_command, args, options = {}) => {
+  readonly runner: Runner = async (_command, args, raw = {}) => {
+    // gh gets text on stdin; bytes only ever go to git.
+    const input = raw.input === undefined ? undefined : raw.input.toString();
+    const options = { env: raw.env, ...(input === undefined ? {} : { input }) };
     const token = options.env?.['GH_TOKEN'];
     this.calls.push({ args, ...(options.input === undefined ? {} : { input: options.input }), ...(token ? { token } : {}) });
     if (this.failOn?.(args)) throw new Error(`fake gh: injected failure in ${args.slice(0, 5).join(' ')}`);

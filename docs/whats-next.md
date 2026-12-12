@@ -209,8 +209,9 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   The paths `builds` and `reviews` are `off` only.
 - `merge: auto-unprotected` and `auto-unprotected-codeowners` (ADR-006 §2.1, 2026-12-11): decided,
   drafted as FR 0019, not built; the core refuses them until it is merged.
-- No FRs written by egon itself (ADR-009 is not written), no design (ADR-007 is accepted,
-  not built), no parallel builds, no adapter for the `command` channel.
+- No FRs written by egon itself (ADR-009 is not written), no building and reviewing with the
+  design (ADR-007 §2.4, §2.5, FR 0018; the design in the repository is FR 0017), no parallel
+  builds, no adapter for the `command` channel.
 - `telegram` in a group (ADR-008 §2.2) ran live with one person (sandbox #73, 2026-12-09): a
   button press reaches a bot in privacy mode, and an own answer through the prompt counts. Not
   run live: `/open`, a second person (the short message to someone not registered, whether the
@@ -449,9 +450,10 @@ clones of its own and the core fetches from them. People's homes must be closed 
     assumed (CLAUDE.md): for 0014 the Bash time limit of a session and Docker under egon's own
     `DOCKER_CONFIG`; for 0015 the commit of a deployment on `pull_request` (the PR's head) and
     `inactive`.
-- Design (ADR-007): `/egon:design`, the design system and an FR's screens as HTML with images
-  rendered by `egon render` and held by a manifest (FR 0017), `build` and `review` with them,
-  the build's images from `uat` (FR 0018); after the stage `local`.
+- Design (ADR-007): FR 0017 built (`/egon:design`, the design system and an FR's screens as
+  HTML with images rendered by `egon render` without a network and held by a manifest,
+  `egon design`, `egon ready` with the screens, `validate` and `doctor`); `build` and `review`
+  with them, the build's images from `uat` (FR 0018) next.
 - Build in parallel, merge serially (ADR-002 §2.3).
 - A manifest flow for the GitHub App, if the checklist gets in the way.
 - A Docker image with its own ADR, when a Linux or cloud host comes up.

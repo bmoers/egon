@@ -11,7 +11,7 @@ import type { Ctx } from '../context.ts';
 import { EgonError, EXIT, UsageError } from '../errors.ts';
 import { parseProfile, PROFILE_PATH } from '../profile.ts';
 import { fetchOrigin, loadBaseProfile, locateRepo } from '../repo.ts';
-import { buildFrSet, loadFrFiles, loadFrSet, loadTree } from '../store.ts';
+import { buildFrSet, designAsItWillLie, loadFrFiles, loadFrSet, loadTree, withDesign } from '../store.ts';
 
 function report(ctx: Ctx, problems: ReadonlyMap<string, readonly string[]>, checked: number, json: boolean) {
   const count = [...problems.values()].reduce((n, list) => n + list.length, 0);
@@ -62,7 +62,10 @@ export const validate: Command = {
       const name = local.split('/').pop() ?? '';
       for (const path of files.keys()) if (path.split('/').pop() === name) files.delete(path);
       files.set(local, bytes);
-      const set = buildFrSet(files, profile, await loadTree(ctx, repo, ref, profile.paths.specs));
+      let set = buildFrSet(files, profile, await loadTree(ctx, repo, ref, profile.paths.specs));
+      // Its screens as this checkout has them, over the base's design (ADR-007 §2.3).
+      const fr = set.frs.find((f) => f.path === local);
+      if (fr?.meta.design === 'true') set = withDesign(set, profile, await designAsItWillLie(ctx, repo, ref, profile, fr.id, repo.top), 'this checkout', [fr.status]);
       const own = set.problems.get(local);
       return report(ctx, new Map(own ? [[local, own]] : []), 1, json);
     }

@@ -39,8 +39,8 @@ export function sudoCommand(
 export interface RunOptions {
   readonly cwd?: string;
   readonly env?: Readonly<Record<string, string>>;
-  /** Written to stdin, which is then closed. Without it stdin is not connected. */
-  readonly input?: string;
+  /** Written to stdin, which is then closed: text, or bytes as they are. Without it stdin is not connected. */
+  readonly input?: string | Buffer;
   /** After this many milliseconds the process group gets SIGTERM, then SIGKILL. */
   readonly timeoutMs?: number;
   /** Time between SIGTERM and SIGKILL. */
