@@ -5,7 +5,8 @@
 **Updated:** 2026-12-01, after the concept review;
 2026-12-01, decisions for the start of phase 1 (`docs/whats-next.md`);
 2026-12-11, the app reads deployments (2.3; ADR-004 §2.2); the remote `uat` in the merge gate
-and in catching up (2.1); 2026-12-11, merging on a base without protection (2.1)\
+and in catching up (2.1); 2026-12-11, merging on a base without protection (2.1); 2026-12-12,
+`.github/actions/` waits as `.github/workflows/` does (2.1)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -70,9 +71,11 @@ rules of `main` would:
   matches the PR's paths against its patterns. With `auto-unprotected` a match waits (Waiting
   for Approval) and a person merges. With `auto-unprotected-codeowners` the core merges it.
 - **The agent configuration always waits.** A PR that touches `.claude/`, `CLAUDE.md`,
-  `AGENTS.md`, `.mcp.json` or `.github/workflows/` waits for a person with both values, with or
-  without CODEOWNERS: that configuration is changed by a human only (ADR-005), and without
-  protection nothing at GitHub holds that.
+  `AGENTS.md`, `.mcp.json`, `.github/workflows/` or `.github/actions/` waits for a person with
+  both values, with or without CODEOWNERS: that configuration is changed by a human only
+  (ADR-005), and without protection nothing at GitHub holds that. `.github/actions/` holds a
+  workflow's local actions (`uses: ./.github/actions/…`), through which a PR changes what its
+  CI does as much as through a workflow (Boris, 2026-12-12, after the code review of FR 0019).
 - **A protected base needs neither.** If the base is protected with at least one required
   check, both values behave like `auto`: GitHub's rules and its code owner review apply, and
   `required_checks` is checked as well. The values never weaken a protection that is there.
