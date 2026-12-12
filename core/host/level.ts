@@ -82,8 +82,12 @@ export interface MacBehind {
   readonly each: boolean;
 }
 
-/** What `egon host` says first while the Mac is behind. */
+/**
+ * What `egon host` says first while the Mac is behind. install runs only as the release a
+ * project pins, so a project that pins an older one needs `egon update` there first (Mac mini,
+ * 2026-12-12: egon.works pinned v0.30.1 while the sandbox's v0.31.0 asked for level 5).
+ */
 export function macBehindLine(b: MacBehind): string {
   const where = b.projects.length === 1 ? `the checkout of ${b.projects[0]}` : `the checkout of ${b.each ? 'each of' : 'any one of'} ${b.projects.join(', ')}`;
-  return `this Mac is set up at level ${b.level}, and this egon needs level ${b.need}: egon host install --yes, in your own terminal in ${where}; it keeps everything else`;
+  return `this Mac is set up at level ${b.level}, and this egon needs level ${b.need}: egon host install --yes, in your own terminal in ${where} (where it pins an older egon, egon update there first); it keeps everything else`;
 }

@@ -962,6 +962,29 @@ pinned v0.30.1 refuses the key), egon.works running beside it:
   `util/confutil/config.go`); the sandbox's own compose file then came up in 4 s, HTTP 200.
 - Not run yet: an autonomous FR with Docker, which needs a release with FR 0016 pinned.
 
+The first autonomous FR with Docker in egon's VM, the Mac mini, 2026-12-12, v0.31.0 pinned (the
+core installed by `egon host install --yes`, its daemon started with `egon host start`, which
+passed doctor as the core with the agent's daemon), Claude Code 2.1.332, Sonnet, the sandbox at
+`test_env: [local]`:
+
+- FR 0013 (sandbox #91): build 42 s and 0.17 USD, its `egon exec uat` the local cycle with
+  `docker compose up --build` in the project's rootless daemon; review 29 s and 0.22 USD; opened
+  and merged by the app about three minutes after the FR reached `ready/`, no fix round.
+- **Older releases cannot get past a new key of the profile:** the person's installs of the
+  sandbox on two Macs were still v0.30.0, which reads the profile strictly in `egon update` too
+  and stopped at `instance` ("instance is not a known key"). `claude plugin marketplace add
+  bmoers/egon@<pin> --scope project` and `claude plugin update egon@egon --scope project` brought
+  them to the pin by hand. From v0.30.1 on, `update` reads only `base` and `identity` (#64).
+- **A fresh VM's first boot dropped the ssh session of `setup`** (Mac Studio, by mistake, removed
+  again): exit 255 without a word, after `limactl shell egon -- true` had passed. The Mac mini's
+  VM had booted long before its second install. Since then `setup` and `check` wait for the VM
+  and run again on a 255 without a word of `egon-vm:`, within 15 minutes; `egon-vm.sh` (number 2,
+  host level 6) takes a lock in the VM, so a run whose session dropped and still goes on is
+  never run twice at once.
+- `egon host` told the Mac mini to run `install --yes` in egon.works' checkout for level 5,
+  while egon.works pinned v0.30.1, whose install sets up level 4: the line now names `egon
+  update` there first.
+
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
 - **Headless runs** (`claude -p`) do not load plugins from project settings: use

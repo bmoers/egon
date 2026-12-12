@@ -182,6 +182,23 @@ export function vmSets(size: VmSize, forwards: readonly string[]): string[] {
   ];
 }
 
+/**
+ * limactl failed. `code` 255 is mostly ssh's own (the connection, not the command in the VM),
+ * though a command in the VM may end with 255 too: egon-vm.sh says `egon-vm:` on stderr then.
+ */
+export class LimaFailure extends Failure {
+  readonly code: number | null;
+  readonly stderr: string;
+  constructor(message: string, code: number | null, stderr: string) {
+    super(message);
+    this.code = code;
+    this.stderr = stderr;
+  }
+}
+
+/** How long install waits between two tries of a session the VM dropped; tests set 0. */
+export const vmRetry = { pauseMs: 10_000 };
+
 /** limactl as the VM's owner, in its home (rsync in `limactl copy` needs a folder it may read). */
 async function lima(ctx: Ctx, sys: HostSystem, l: VmLayout, args: readonly string[], timeoutMs = 600_000, input?: string): Promise<string> {
   const limactl = onPath(sys, 'limactl');
@@ -193,7 +210,7 @@ async function lima(ctx: Ctx, sys: HostSystem, l: VmLayout, args: readonly strin
     asUser: { user: VM_OWNER, sudo: ctx.config.bins.sudo },
     ...(input === undefined ? {} : { input }),
   });
-  if (r.code !== 0) throw new Failure(`limactl ${args.join(' ')} as ${VM_OWNER} failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ')}`);
+  if (r.code !== 0) throw new LimaFailure(`limactl ${args.join(' ')} as ${VM_OWNER} failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ')}`, r.code, r.stderr);
   return r.stdout;
 }
 
@@ -448,10 +465,27 @@ export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, inst
     state: there ? 'keep' : 'make',
     ...(there ? { why: 'it answers; set up again, which changes nothing that is right' } : {}),
     apply: async () => {
-      await waitFor(l, 'the VM', 900, () => vmReady(ctx, sys, l));
       const gid = await o.gid();
-      await inVm(ctx, sys, l, ['setup', vmUser(p.project), String(vmUid(gid)), buildCacheCap(instance)]);
-      if (!/^ok /m.test(await inVm(ctx, sys, l, ['check', vmUser(p.project)]))) throw new Failure(`${vmUser(p.project)}'s daemon does not answer through /run/egon/${p.project}/docker.sock in the VM after its setup`);
+      // A VM's first boot provisions it (Docker, cloud-init), and that may drop an ssh session
+      // that already ran: exit 255 without a word (Mac Studio, 2026-12-12). setup runs again from
+      // the start without harm (a lock in the VM lets a second run wait for a first one that
+      // still goes on), so setup and check go again once the VM takes a command, until the same
+      // 15 minutes a first boot gets.
+      const deadline = Date.now() + 900_000;
+      let checked = '';
+      for (;;) {
+        await waitFor(l, 'the VM', 900, () => vmReady(ctx, sys, l));
+        try {
+          await inVm(ctx, sys, l, ['setup', vmUser(p.project), String(vmUid(gid)), buildCacheCap(instance)]);
+          checked = await inVm(ctx, sys, l, ['check', vmUser(p.project)]);
+          break;
+        } catch (error) {
+          const dropped = error instanceof LimaFailure && error.code === 255 && !/egon-vm:/.test(error.stderr);
+          if (!dropped || Date.now() >= deadline) throw error;
+          await sleep(vmRetry.pauseMs);
+        }
+      }
+      if (!/^ok /m.test(checked)) throw new Failure(`${vmUser(p.project)}'s daemon does not answer through /run/egon/${p.project}/docker.sock in the VM after its setup`);
     },
   });
 
