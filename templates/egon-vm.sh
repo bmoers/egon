@@ -177,9 +177,15 @@ EOF
 
 main() {
   [ "$(id -u)" = 0 ] || die "runs as root in the VM"
-  # One at a time: a run whose ssh session dropped may still go on when the next one starts.
-  exec 9>/run/egon-vm.lock
-  flock 9
+  # One at a time: a run whose ssh session dropped may still go on when the next one starts. The
+  # lock in a folder of root's only: a lock file others may open, read-only, they could hold
+  # with flock and keep every project's setup and night waiting (security review, 2026-12-12).
+  umask 077
+  mkdir -p /run/egon-vm
+  chmod 700 /run/egon-vm
+  exec 9>/run/egon-vm/lock
+  flock -w 900 9 || die "another run of egon-vm has held its lock for 15 minutes"
+  umask 022
   case ${1:-} in
     setup) [ $# = 4 ] || die "usage: setup <user> <uid> <cap>"; setup "$2" "$3" "$4" ;;
     remove) [ $# = 2 ] || die "usage: remove <user>"; remove "$2" ;;
