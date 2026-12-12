@@ -1008,6 +1008,26 @@ headless shell; a script with twelve pages, each in two viewports and two themes
 - Playwright 1.66.0 wanted Chromium 1259, which the cache did not have: the project's Playwright
   brings its own browser revision, and `egon doctor` must look for that one.
 
+FR 0017's owner checklist in the sandbox, 2026-12-12, on the owner's Mac, egon from the branch
+(`claude --plugin-dir ~/Apps/egon`, which loaded only the branch's egon as `egon@inline` beside
+the pinned v0.31.1), Claude Code 2.1.346, Playwright 1.61.1 installed with `--no-save`:
+
+- `/egon:design` made a new system in conversation (ink and blue, system sans, the components FR
+  0014 needs), rendered its preview (two full-page images, 1280 x 3831 and 390 x 4139) and opened
+  sandbox #93 with `egon design`. **The images on `main` were broken:** `stageExact` handed git
+  the bytes as UTF-8 text, so every byte that is no UTF-8 became `ef bf bd` (the file began
+  `efbfbd504e47` instead of `89504e47`). Fixed in the branch; `egon render system` and
+  `egon design` then opened #94 with the two images alone, on `docs/design-system-2` because the
+  merged branch was still on origin.
+- **After the merge, `git pull` refused** the untracked files the pull request had taken, and
+  only `egon doctor --fix` before it helped: an order nobody should have to know. Since then
+  `egon sync` does both, and the skills run it first; after #94 `/egon:design 0014` brought the
+  checkout to `main` itself.
+- `/egon:design 0014` and `/egon:ready 0014` opened sandbox #95: the FR with `design: true`, three
+  screens with a README table (R1.1 to R1.3), six images (two viewports, light) and the manifest;
+  `egon validate` on a fresh clone of its branch: no problem. The images show what the scenarios
+  ask for. Left open: the core takes an FR with design from FR 0018 on.
+
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
 - **Headless runs** (`claude -p`) do not load plugins from project settings: use

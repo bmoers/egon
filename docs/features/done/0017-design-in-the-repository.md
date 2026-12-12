@@ -195,7 +195,8 @@ missing one is a warning. As the core user of an autonomous project it checks ne
 ## Owner checklist
 
 - Before the merge: `/egon:design` once in the sandbox, without and with an ID, and the images
-  read in the pull request.
+  read in the pull request (done 2026-12-12: sandbox #93 and #94, the system; #95, FR 0014 with
+  its screens; CLAUDE.md).
 
 ## Review record
 
