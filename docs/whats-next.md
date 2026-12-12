@@ -242,12 +242,11 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
 
 ### Open on the dashboard
 
-The local page leaves out what the run state does not hold yet. FR 0001 describes the next step;
-it stays in `docs/features/draft/` for egon to build on itself:
-
-| Missing                     | Today                                        | Way                                                   |
-| --------------------------- | -------------------------------------------- | ----------------------------------------------------- |
-| Next step of a `blocked` FR | only the badge and the PR; the notice has it | FR 0001: `stop` with `needed` and the PR in `FrState` |
+Nothing the run state holds is left off the local page. The last gap, the next step of a
+`blocked` FR, came with FR 0001 (2026-12-12): its card shows the stop condition, what it takes to
+continue and the blocking PR while that PR waits, as the notice `stopped` says. It had been kept
+in `docs/features/draft/` for egon to build on itself; it was built by hand after all and lies in
+`done/`: egon has no profile of its own yet, and egon building egon is a topic of its own.
 
 What the first weeks on egon.works showed a person misses (Boris, 2026-12-03) came as FRs 0003
 to 0009, built by hand on request and kept in `docs/features/done/`: long lines wrap; the page

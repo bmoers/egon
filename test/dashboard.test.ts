@@ -59,6 +59,40 @@ test('links to GitHub open in one named tab, the same for every link; links with
   assert.match(elsewhere, /<a class="link--ext" href="https:\/\/example\.test\/run\/1" target="_blank" rel="noopener noreferrer">/);
 });
 
+// FR 0001: the card of a blocked FR keeps what the notice said, while its blocking PR waits.
+const STOP = { condition: '6', needed: 'A person splits the FR.', pr: { number: 12, url: 'https://github.com/o/r/pull/12' } };
+const blocked = (stop?: FrState['stop']) => ({ state: { ...state, status: 'blocked' as const, ...(stop ? { stop } : {}) } });
+const alerts = (html: string) => html.match(/<div class="alert tone-[a-z-]+"[^>]*>[\s\S]*?<\/div>/g) ?? [];
+
+// R2.1
+test('a blocked FR with its stop: an alert with the condition, the next step and the blocking PR', () => {
+  const html = page({}, blocked(STOP));
+  const [alert, ...more] = alerts(html);
+  assert.equal(more.length, 0);
+  assert.match(alert ?? '', /^<div class="alert tone-blocked" role="group" aria-label="Blocked">/);
+  assert.match(alert ?? '', /<p class="alert__title">.*Stopped by condition 6<\/p>/);
+  assert.match(alert ?? '', /<span class="next__label">Next step<\/span><span>A person splits the FR\.<\/span>/);
+  assert.match(alert ?? '', /<span class="next__label">Blocking PR<\/span><span><a class="link--ext" href="https:\/\/github\.com\/o\/r\/pull\/12" target="egon-github">.*Pull request #12<\/a><\/span>/);
+});
+
+// R2.2, R2.3
+test('a blocked FR without a stop has no alert; in German the title comes from the German catalog', () => {
+  assert.deepEqual(alerts(page({}, blocked())), []);
+  const de = dashboardPage({ repo: 'o/r', questions: [], frs: [blocked(STOP)], notices: [], formKey: 'k', version: '0.1.3', host: 'h', startedAt: '2026-12-02T09:00:00Z', now: NOW, mark: '' }, MESSAGES.de);
+  assert.match(alerts(de)[0] ?? '', /Gestoppt durch Bedingung 6<\/p>/);
+  assert.match(alerts(de)[0] ?? '', /<span class="next__label">Blockierender PR<\/span>/);
+});
+
+// R3.1
+test('a stop with markup in needed and in the condition: only escaped on the page', () => {
+  const html = page({}, blocked({ ...STOP, condition: 'fr-<b>1</b>', needed: 'Read <script>alert("x")</script> and docs/features/ready/0042-a-long-name.md' }));
+  assert.doesNotMatch(html, /<script>alert/);
+  assert.match(html, /&lt;script&gt;alert\(&quot;x&quot;\)&lt;\//);
+  assert.match(html, /Stopped by condition fr-&lt;b&gt;1&lt;\/b&gt;/);
+  // A long word with / wraps as in the other texts (wrapping(), 25 characters and more).
+  assert.match(html, /docs\/<wbr>features\/<wbr>ready\/<wbr>0042-a-long-name\.md/);
+});
+
 test('the area of an FR next to its ID; none without one', () => {
   assert.match(page({}, { state: { ...state, area: 'web' } }), /FR 0001<\/span><code><span class="sr-only">Area: <\/span>web<\/code>/);
   assert.doesNotMatch(page(), /Area: /);

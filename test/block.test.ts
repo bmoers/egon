@@ -64,6 +64,8 @@ test('block before the first push: reservation released, work kept, blocking PR 
   assert.ok(await w.repo.git.ok(['rev-parse', '--verify', 'refs/heads/fr/0001-blocked-1'], { cwd: w.repo.work }));
   assert.equal(existsSync(w.worktree), false);
   assert.equal(readFrState(w.r, '0001')?.status, 'blocked');
+  // FR 0001, R1.1: the stop for the card of the local page, with the blocking PR.
+  assert.deepEqual(readFrState(w.r, '0001')?.stop, { condition: '1', needed: 'Say how fast in T2.', pr: { number: r.pr.number, url: r.pr.url } });
 
   const pr = w.fake.prs[0];
   assert.equal(pr?.title, 'chore(fr): block 0001');

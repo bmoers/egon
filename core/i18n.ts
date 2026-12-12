@@ -238,6 +238,10 @@ export interface PageMessages {
   /** Whole minutes and seconds: "14 min 02 s", "1 h 02 min". */
   readonly durationValue: (seconds: number) => string;
   readonly failedSince: string;
+  /** The title of a blocked FR's alert (FR 0001): the stop condition by its number. */
+  readonly stoppedBy: (condition: string) => string;
+  /** Before the link to the PR that moves a blocked FR to blocked/. */
+  readonly blockingPr: string;
   readonly noQuestions: string;
   readonly noQuestionsText: string;
   readonly nothingInProgress: string;
@@ -362,6 +366,8 @@ const PAGE_EN: PageMessages = {
   duration: 'Duration',
   durationValue: (s) => durationParts(s, 'h', 'min', 's'),
   failedSince: 'Failed since',
+  stoppedBy: (c) => `Stopped by condition ${c}`,
+  blockingPr: 'Blocking PR',
   noQuestions: 'No open questions',
   noQuestionsText: 'egon asks here when it cannot decide alone. You can leave this tab open.',
   nothingInProgress: 'Nothing in progress',
@@ -455,6 +461,8 @@ const PAGE_DE: PageMessages = {
   duration: 'Dauer',
   durationValue: (s) => durationParts(s, 'Std.', 'Min.', 's'),
   failedSince: 'Fehlgeschlagen seit',
+  stoppedBy: (c) => `Gestoppt durch Bedingung ${c}`,
+  blockingPr: 'Blockierender PR',
   noQuestions: 'Keine offenen Fragen',
   noQuestionsText: 'egon fragt hier, wenn es allein nicht entscheiden kann. Der Tab darf offen bleiben.',
   nothingInProgress: 'Nichts in Arbeit',

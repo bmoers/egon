@@ -139,6 +139,7 @@ export async function block(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, 
         ...s,
         status: 'blocked',
         failure: { at: now.toISOString(), message: `stop condition ${reason.condition}` },
+        stop: { condition: reason.condition, needed: reason.needed, pr },
       }),
       now,
     );

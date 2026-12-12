@@ -333,6 +333,16 @@ function frCard(p: PageFr, data: DashboardData, m: Messages): string {
           '</div>',
         ]
       : []),
+    // A blocked FR keeps what the notice `stopped` said, while its blocking PR waits (FR 0001).
+    ...(s.status === 'blocked' && s.stop
+      ? [
+          `<div class="alert tone-blocked" role="group" aria-label="${e(m.page.status.blocked)}">`,
+          `<p class="alert__title">${icon('blocked')}${e(m.page.stoppedBy(s.stop.condition))}</p>`,
+          next(s.stop.needed, m),
+          `<p class="next"><span class="next__label">${e(m.page.blockingPr)}</span><span>${prLink(s.stop.pr, m)}</span></p>`,
+          '</div>',
+        ]
+      : []),
     '<dl class="metrics">',
     ...(tokens.fresh === undefined ? [] : [`<div><dt>${e(m.page.tokens)}</dt><dd>${e(fmt.format(tokens.fresh))}</dd></div>`]),
     ...(tokens.cacheReads === undefined ? [] : [`<div><dt>${e(m.page.cacheReads)}</dt><dd>${e(fmt.format(tokens.cacheReads))}</dd></div>`]),
