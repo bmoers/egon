@@ -389,6 +389,29 @@ approvals on every push (`dismiss_stale_reviews_on_push: true`; `/egon:setup` sh
 and the approval is dismissed: a new one is needed. egon then requests the reviewers again and
 says so.
 
+### A base without protection
+
+A private repository on GitHub Free cannot protect its base, so `merge: auto` waits for a person
+there. To let egon merge all the same, set it on purpose in `.claude/egon.md`, with the checks of
+the CI by their job names (`ci`, as a ruleset names it, not `CI / ci (pull_request)` as the pull
+request shows it), each running on pull requests and on pushes to `main`:
+
+```yaml
+merge: auto-unprotected        # or auto-unprotected-codeowners
+required_checks: [ci]
+```
+
+egon's own gate then decides alone (ADR-006 §2.1): it waits for each named check and wants it
+green besides all the others. A pull request that touches the agent configuration (`.claude/`,
+`CLAUDE.md`, `AGENTS.md`, `.mcp.json`, in any folder) or the CI (`.github/workflows/`,
+`.github/actions/`) waits for a person with both values. With `auto-unprotected`, so does one
+that touches a path with an owner in CODEOWNERS, which egon reads from `main`; with
+`auto-unprotected-codeowners` egon merges those.
+`egon doctor` warns every time, and the pull request and the notice of the merge say that egon
+merged without protection. A push to `main` between the gate and the merge is not held off;
+`post_merge` waits for the named checks on `main` and halts the queue when one is red. On a
+protected base both values behave as `auto`.
+
 ## Documentation
 
 - [egon.works](https://egon.works/docs): the guides, from installation to the security model.

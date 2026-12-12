@@ -164,6 +164,30 @@ test('gate: red, pending, missing required check, no result', async (t) => {
   assert.equal((await gate()).verdict, 'ok');
 });
 
+// FR 0019: a path with a control character or a line separator hides from a reader and from a pattern.
+test('gate: a path with a line separator or a control character is refused', async (t) => {
+  const v = await published(t);
+  await v.commit({ 'src/v2\u2028/x.ts': 'y\n', 'src/a\tb.ts': 'z\n' }, 'feat: odd names');
+  const head = await v.repo.git.out(['rev-parse', 'HEAD'], { cwd: v.frc.worktree });
+  await v.repo.git.out(['push', '--quiet', 'origin', 'HEAD:refs/heads/fr/0001'], { cwd: v.frc.worktree });
+  v.fake.checks.set(head, [{ name: 'quality' }]);
+  const r = await mergeGate(v.ctx, v.r, v.gh, { ...v.input, head, state: { ...v.input.state!, reviewed: { sha: head, at: 'x', file: 'f', clean: true } }, requiredChecks: [] });
+  assert.equal(r.verdict, 'refused');
+  const said = r.reasons.map((x) => x.message);
+  // Each odd character written out, so a person sees it.
+  assert.ok(said.includes('src/v2\\u2028/x.ts: a path with a control character or a line separator; a person looks (FR 0019)'), said.join('\n'));
+  assert.ok(said.includes('src/a\\u0009b.ts: a path with a control character or a line separator; a person looks (FR 0019)'), said.join('\n'));
+});
+
+// FR 0019, R2.3
+test('gate: a required check missing from the head is named, though every check there is green', async (t) => {
+  const w = await published(t);
+  w.fake.checks.set(w.head, [{ name: 'quality' }, { name: 'security' }]);
+  const gate = await mergeGate(w.ctx, w.r, w.gh, { ...w.input, requiredChecks: ['quality', 'ci'] });
+  assert.equal(gate.verdict, 'wait_checks');
+  assert.deepEqual(gate.reasons.map((r) => r.message), ['required check(s) not on the head: ci']);
+});
+
 test('gate: code owner pending, conflict, draft, wrong head, bad title, no review', async (t) => {
   const w = await published(t);
   const gate = (input = w.input) => mergeGate(w.ctx, w.r, w.gh, { ...input, requiredChecks: [] });
@@ -278,6 +302,27 @@ test('stop 9 names how to re-run the failed jobs; resume looks at the merge comm
   assert.equal(await haltStillRed(w.gh, halt, 'main'), undefined);
   // A red post_merge command is no check on GitHub: the person's word counts.
   assert.equal(await haltStillRed(w.gh, { ...halt, cause: 'post_merge' }, 'main'), undefined);
+});
+
+// FR 0019: on a base without protection, post_merge waits for the profile's named checks on main.
+test('post_merge without protection: the named check on main is waited for; red halts, missing is no pass', async (t) => {
+  const unprotected = PROFILE.replace('commands:', 'merge: auto-unprotected\nrequired_checks: [ci]\ncommands:');
+  const w = await published(t, unprotected);
+  w.fake.protection = { protected: false, requiredChecks: [] };
+  w.fake.checks.set(w.head, [{ name: 'ci' }]);
+  const outcome = await merge(w.ctx, w.r, w.gh, w.input, 'b');
+  assert.ok(outcome.merged);
+  assert.deepEqual(outcome.unprotected, { rules: false });
+  const frc = await openFr(w.ctx, '0001', w.r);
+  // Nothing on main within post_merge_minutes: before FR 0019 it passed after the grace as "no
+  // checks". A clock that moves with each pause, so the wait ends without real time.
+  const clock = { t: Date.now() };
+  Object.assign(w.ctx, { now: () => new Date(clock.t) });
+  await assert.rejects(postMerge(w.ctx, frc, w.gh, outcome.sha, { sleep: async (ms) => void (clock.t += ms), pollSeconds: 30 }), /checks of the merge commit [0-9a-f]{7} ended without a result \(timeout\)/);
+  w.fake.checks.set(outcome.sha, [{ name: 'ci', conclusion: 'failure' }]);
+  const red = await postMerge(w.ctx, frc, w.gh, outcome.sha, quick);
+  assert.equal(red.ok, false);
+  assert.match(readHalt(w.r)?.reason ?? '', /stop condition 9: red on main after the merge: ci/);
 });
 
 test('post_merge: a check without result is Failed, not a halt', async (t) => {

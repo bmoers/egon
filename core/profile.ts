@@ -62,6 +62,7 @@ const KEY_TREE: KeyTree = {
   weakening_patterns: null,
   env_pass: null,
   merge: null,
+  required_checks: null,
   identity: null,
   language: null,
   permission_mode: null,
@@ -128,6 +129,17 @@ export interface Limits {
   readonly answerHours: number;
 }
 
+/**
+ * The values of `merge` (ADR-006 §2.1). The two unprotected ones let the core merge on a base
+ * without protection by its own gate; on a protected base they behave as `auto`.
+ */
+export const MERGE_MODES = ['auto', 'manual', 'auto-unprotected', 'auto-unprotected-codeowners'] as const;
+export type MergeMode = (typeof MERGE_MODES)[number];
+
+export function isUnprotectedMerge(merge: MergeMode): merge is 'auto-unprotected' | 'auto-unprotected-codeowners' {
+  return merge === 'auto-unprotected' || merge === 'auto-unprotected-codeowners';
+}
+
 export interface Profile {
   readonly base: string;
   /** `specs`: the specs of what the system does today (ADR-011), or `off`. */
@@ -152,7 +164,13 @@ export interface Profile {
   readonly weakeningPatterns: readonly string[];
   /** Names of variables profile commands and sessions get from the machine (env.ts). */
   readonly envPass: readonly string[];
-  readonly merge: 'auto' | 'manual';
+  readonly merge: MergeMode;
+  /**
+   * Checks the gate wants on the head, completed and green, by the name of their check run:
+   * the CI job's, as a ruleset names it, not `CI / ci (pull_request)` as the PR page shows it
+   * (ADR-006 §2.1); at least one with the unprotected values, none with auto and manual.
+   */
+  readonly requiredChecks: readonly string[];
   readonly identity: 'user' | 'app';
   readonly language: string;
   readonly permissionMode: PermissionMode;
@@ -511,7 +529,18 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
     }
   }
 
-  const merge = f.oneOf(top['merge'], 'merge', ['auto', 'manual'] as const, 'auto');
+  const merge = f.oneOf(top['merge'], 'merge', MERGE_MODES, 'auto');
+  const requiredChecks = f.stringList(top['required_checks'], 'required_checks');
+  for (const [i, name] of requiredChecks.entries()) {
+    if (name.trim() === '') f.problem('required_checks', 'names a check with an empty name');
+    else if (requiredChecks.indexOf(name) !== i) f.problem('required_checks', `'${name}' is named twice`);
+  }
+  if (isUnprotectedMerge(merge) && requiredChecks.length === 0) {
+    f.problem('required_checks', `must list at least one check by name, the CI job's (as a ruleset names it), with merge: ${merge}: a repository without CI would otherwise look green (ADR-006 §2.1)`);
+  }
+  if (!isUnprotectedMerge(merge) && requiredChecks.length > 0) {
+    f.problem('required_checks', `does nothing with merge: ${merge}, where the base's protection names the checks; remove it, or set merge: auto-unprotected (ADR-006 §2.1)`);
+  }
   const identity = f.oneOf(top['identity'], 'identity', ['user', 'app'] as const, 'user');
   const language = f.string(top['language'], 'language', 'en');
   if (!/^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(language)) {
@@ -587,6 +616,7 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
     weakeningPatterns,
     envPass,
     merge,
+    requiredChecks,
     identity,
     language,
     permissionMode,

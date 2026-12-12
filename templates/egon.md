@@ -33,7 +33,9 @@ commands:                      # run through `egon exec`, never from an FR (ADR-
 lockfiles: []                  # allowed besides touches when new_dependencies names something
 weakening_patterns: []         # patterns that switch a gate off (biome-ignore, @ts-expect-error, ...)
 env_pass: []                   # variables profile commands and sessions get from the machine
-merge: auto                    # auto | manual; auto needs a protected base with a required check
+merge: auto                    # auto | manual | auto-unprotected | auto-unprotected-codeowners;
+                               # auto needs a protected base with a required check (ADR-006)
+required_checks: []            # auto-unprotected*: the CI jobs egon's gate wants green, by job name
 identity: user                 # user | app (app: Phase 1 step 10)
 language: en                   # language of everything written into the repository and GitHub
 permission_mode: auto          # auto | acceptEdits | dontAsk; bypassPermissions only autonomous
