@@ -97,8 +97,8 @@ decides.
    the table, the scenarios, every image and the manifest.
 7. Say what comes next: `/egon:ready <id>` (or `egon ready <id>`) opens one pull request with the
    FR, its screens and the changes to the design system, and the person reviews the requirements
-   and the images together. egon builds an FR with design once its build and review take the
-   design (egon's FR 0018).
+   and the images together. Once it is merged, `egon run` takes the FR: its build saves the
+   screens' images with `uat`, and the review compares them with these.
 
 ## Never
 

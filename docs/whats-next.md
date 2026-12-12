@@ -196,6 +196,11 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   `## New specs`: FR 0007 (2026-12-09) wrote two specs with their own purpose and one with
   OpenSpec's placeholder, which the index and doctor name. `/egon:specs` on a placeholder has
   not run live yet.
+- A review session with the core's flags compared the design's images with a build's
+  (2026-12-12, before FR 0018): it read them from the git directory of its clone, found a form
+  in a row instead of stacked, a changed label, a colour outside the tokens, 20 px more space
+  and a monospace value set in sans, and called identical pairs `matches`; 6 pairs with Sonnet
+  in 23 s for 0.10 USD.
 
 ### Not yet
 
@@ -209,9 +214,10 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   The paths `builds` and `reviews` are `off` only.
 - `merge: auto-unprotected` and `auto-unprotected-codeowners` (ADR-006 §2.1, 2026-12-11): decided,
   drafted as FR 0019, not built; the core refuses them until it is merged.
-- No FRs written by egon itself (ADR-009 is not written), no building and reviewing with the
-  design (ADR-007 §2.4, §2.5, FR 0018; the design in the repository is FR 0017), no parallel
-  builds, no adapter for the `command` channel.
+- No FRs written by egon itself (ADR-009 is not written), no parallel builds, no adapter for the
+  `command` channel.
+- Building and reviewing with the design (FR 0018) has run in tests and in a review session with
+  the core's flags, not yet in a run of egon on a real FR with a screen.
 - `telegram` in a group (ADR-008 §2.2) ran live with one person (sandbox #73, 2026-12-09): a
   button press reaches a bot in privacy mode, and an own answer through the prompt counts. Not
   run live: `/open`, a second person (the short message to someone not registered, whether the
@@ -452,8 +458,11 @@ clones of its own and the core fetches from them. People's homes must be closed 
     `inactive`.
 - Design (ADR-007): FR 0017 built (`/egon:design`, the design system and an FR's screens as
   HTML with images rendered by `egon render` without a network and held by a manifest,
-  `egon design`, `egon ready` with the screens, `validate` and `doctor`); `build` and `review`
-  with them, the build's images from `uat` (FR 0018) next.
+  `egon design`, `egon ready` with the screens, `validate` and `doctor`). FR 0018 built: the core
+  takes an FR with design with the stage `local`; the build brief names the system and the
+  screens; `uat` saves the images into `$EGON_SHOTS/<id>/` in the git directory of the clone,
+  one folder per round, which the core makes and lists as the agent; a missing image is a fix
+  round; the review compares every pair and gives each a verdict, which the core checks.
 - Build in parallel, merge serially (ADR-002 §2.3).
 - A manifest flow for the GitHub App, if the checklist gets in the way.
 - A Docker image with its own ADR, when a Linux or cloud host comes up.

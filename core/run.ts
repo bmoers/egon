@@ -49,6 +49,7 @@ import { postMerge } from './steps/post-merge.ts';
 import { publish } from './steps/publish.ts';
 import { remoteUat } from './steps/remote-uat.ts';
 import { reserve } from './steps/reserve.ts';
+import { designBrief, missingShots, prepareShots, ScreensMissing, screensOf, shotPairs } from './shots.ts';
 import { loadFrSet } from './store.ts';
 import { resetWork, workMergeOpen } from './work.ts';
 import { projectLevel, releaseHostLevel } from './host/level.ts';
@@ -762,6 +763,15 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   const id = frc.id;
   const notify = run.notify;
 
+  // 1b. An FR with design needs its screens on the base for every session and the cycle; gone
+  // from there, the FR fails instead of going on without the comparison (review, 2026-12-12).
+  try {
+    await screensOf(ctx, frc);
+  } catch (error) {
+    if (error instanceof ScreensMissing) return fail(run, id, error.message);
+    throw error;
+  }
+
   // 2. An open question: wait for the answer, then resume the session that asked.
   const question = state.questions.find((q) => !q.answer);
   if (question) {
@@ -821,14 +831,25 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   }
 
   // 6b. The stage local: an instance of exactly this commit and uat against it (ADR-004 §2.2).
-  // Red is a finding for a fix round, as a red verify is.
+  // Red is a finding for a fix round, as a red verify is. With a design, uat saves the screens'
+  // images into an empty folder of the round, and one missing is a finding too (ADR-004 §2.8).
   if (hasStage(frc.profile, 'local') && state.uatLocal?.sha !== sha) {
-    const c = await runCycle(ctx, frc);
+    const screens = await screensOf(ctx, frc);
+    const shots = screens.length > 0 ? await prepareShots(ctx, frc, state.fixRound) : undefined;
+    const c = await runCycle(ctx, frc, shots ? { EGON_SHOTS: shots } : {});
     await downNotice(run, frc, c.down);
     if (!c.ok) {
       return fixRound(run, frc, state, { findings: [], scope: [], quoted: [{ title: `uat (stage local): ${c.summary}`, text: tail(c.output, 200) }] });
     }
-    updateFrState(repo, id, (s) => ({ ...s, uatLocal: { sha, at: ctx.now().toISOString() } }));
+    const missing = shots ? await missingShots(ctx, frc, shots, screens) : [];
+    if (missing.length > 0) {
+      return fixRound(run, frc, state, {
+        findings: [],
+        scope: [],
+        quoted: [{ title: `uat (stage local): passed, but ${missing.length} image(s) of the screens are missing in EGON_SHOTS, as plain files`, text: missing.join('\n') }],
+      });
+    }
+    updateFrState(repo, id, (s) => ({ ...s, uatLocal: { sha, at: ctx.now().toISOString(), round: state.fixRound, ...(screens.length > 0 ? { screens } : {}) } }));
     return 'again';
   }
 
@@ -849,7 +870,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
     // The core's own commit (the FR file, its notes, the specs) counts as verified and, with the
     // stage local, as tested: it changes nothing an instance runs.
     const at = ctx.now().toISOString();
-    updateFrState(repo, id, (s) => ({ ...s, verified: { sha: f.sha, at }, finalized: { sha: f.sha, at }, ...(s.uatLocal?.sha === sha ? { uatLocal: { sha: f.sha, at } } : {}) }));
+    updateFrState(repo, id, (s) => ({ ...s, verified: { sha: f.sha, at }, finalized: { sha: f.sha, at }, ...(s.uatLocal?.sha === sha ? { uatLocal: { ...s.uatLocal, sha: f.sha, at } } : {}) }));
     return 'again';
   }
 
@@ -1041,6 +1062,11 @@ async function session(run: Run, frc: FrContext, kind: SessionKind, round: numbe
   }
   const sha = await head(ctx, frc.worktree);
   const base = await mergeBase(ctx, frc.worktree, frc.baseRef);
+  // The FR's screens (ADR-007 §2.4, §2.5): the build's from the base; the review compares the
+  // images uat saved and the core checked on this commit, in that round's folder.
+  const checked = kind === 'review' ? state.uatLocal?.screens : undefined;
+  const screens = checked ?? (await screensOf(ctx, frc));
+  const pairs = kind === 'review' && screens.length > 0 ? shotPairs(frc.profile, frc.id, state.uatLocal?.round ?? round, screens) : [];
   const brief =
     kind === 'review'
       ? writeBrief(repo, {
@@ -1057,6 +1083,7 @@ async function session(run: Run, frc: FrContext, kind: SessionKind, round: numbe
           round,
           ...(state.prRed ? { pr: state.prRed } : {}),
           ...(state.conflicts && state.conflicts.length > 0 ? { conflicts: state.conflicts } : {}),
+          ...(pairs.length > 0 ? { pairs } : {}),
         })
       : writeBrief(repo, {
           kind: 'build',
@@ -1075,6 +1102,7 @@ async function session(run: Run, frc: FrContext, kind: SessionKind, round: numbe
           scope: state.next?.scope ?? [],
           quoted: state.next?.quoted ?? [],
           ...(state.next?.conflict && state.conflict ? { conflict: { ...state.next.conflict, lockfileCommand: frc.profile.commands.setup !== '' } } : {}),
+          ...(screens.length > 0 ? { design: designBrief(frc.profile, frc.id, screens) } : {}),
         });
   const out = await runSession(ctx, run.start, {
     kind,
@@ -1084,7 +1112,7 @@ async function session(run: Run, frc: FrContext, kind: SessionKind, round: numbe
     round,
     brief,
     launch,
-    ...(kind === 'review' ? { expect: { requirements: evidenceItems(frc.fr).map((i) => i.id), tests: testIds(frc.fr) } } : {}),
+    ...(kind === 'review' ? { expect: { requirements: evidenceItems(frc.fr).map((i) => i.id), tests: testIds(frc.fr), screens: pairs.map((p) => p.image) } } : {}),
     // A conflict round: the merge waits open in the clone for the build session.
     ...(kind === 'build' && state.conflict ? { conflict: { pending: state.conflict, message: catchUpMessage(frc.profile.base, frc.id) } } : {}),
   });

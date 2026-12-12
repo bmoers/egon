@@ -5,6 +5,7 @@
 // (ADR-004 §2.1). The command itself comes from the profile, never from an argument. `uat` runs
 // the whole cycle of the stage local: up, wait, uat, down (ADR-004 §2.2); a session never
 // starts or stops an instance on its own.
+import { join } from 'node:path';
 import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';
 import type { Ctx } from '../context.ts';
@@ -13,6 +14,7 @@ import { EXIT, UsageError, type ExitCode } from '../errors.ts';
 import { execProfileCommand, tail } from '../exec.ts';
 import { openFrFromCwd, type FrContext } from '../frctx.ts';
 import { hasStage, type CommandName } from '../profile.ts';
+import { hasScreens, prepareShots } from '../shots.ts';
 
 /** What may run before the merge, in the worktree; the core runs the others itself. */
 const EXECUTABLE: readonly CommandName[] = ['setup', 'verify', 'pr', 'uat'];
@@ -52,10 +54,14 @@ async function cycle(ctx: Ctx, frc: FrContext): Promise<ExitCode> {
   if (!hasStage(frc.profile, 'local')) {
     throw new UsageError('exec uat needs the stage local in test_env: without it there is no instance before the push (ADR-004 §2.2)');
   }
-  const r = await runCycle(ctx, frc);
+  // With a design, the images go into a folder of the session's own, which the core does not read
+  // (ADR-007 §2.4): the session looks at them beside the design's.
+  const shots = hasScreens(frc) ? await prepareShots(ctx, frc, 'exec') : undefined;
+  const r = await runCycle(ctx, frc, shots ? { EGON_SHOTS: shots } : {});
   if (r.output !== '') ctx.out.print(tail(r.output, SHOWN_LINES));
   const log = r.uat?.log ? `; log: ${r.uat.log}` : '';
   ctx.out.print(`uat: ${r.ok ? 'passed' : 'FAILED'}: ${r.summary}${log}`);
+  if (shots) ctx.out.print(`images of the screens: ${join(shots, frc.id)}/`);
   if (r.down && !r.down.ok) ctx.out.print(`down: FAILED (${r.down.ended}); the result of uat stands; log: ${r.down.log}`);
   if (r.uat?.timedOut) return EXIT.failed;
   return r.ok ? EXIT.ok : EXIT.refused;

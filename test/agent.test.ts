@@ -3,9 +3,9 @@
 // inside a session.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { agentEnv, agentOf, hostLayout, hostProject, prepareAgent, removeAgentFolder, sweep } from '../core/agent.ts';
+import { agentEnv, agentFileNames, agentOf, emptyAgentFolder, hostLayout, hostProject, prepareAgent, removeAgentFolder, sweep, type Agent } from '../core/agent.ts';
 import { Failure, UsageError } from '../core/errors.ts';
 import { parseLocal } from '../core/local.ts';
 import { locateRepo } from '../core/repo.ts';
@@ -109,4 +109,71 @@ test('removeAgentFolder: only a folder right below the work folder', async (t) =
   }
   mkdirSync(join(root, 'work', '0001'), { recursive: true });
   await removeAgentFolder(ctx, agent, join(root, 'work', '0001'));
+});
+
+// FR 0018 R3.2: EGON_SHOTS, made empty and listed as the agent, attended and through sudo
+test('emptyAgentFolder and agentFileNames: below the work folder only, names of plain files, no link followed', async (t) => {
+  const root = tempDir(t);
+  const sudo = fakeSudo(t);
+  const ctx = testCtx();
+  const secret = join(root, 'secret');
+  writeFileSync(secret, 's3cret');
+  const workDir = join(root, 'work');
+  for (const agent of [{ workDir, claudeConfigDir: '', sudo: '' }, { user: '_egon_o-r_agent', workDir, claudeConfigDir: '', sudo: sudo.path }]) {
+    rmSync(workDir, { recursive: true, force: true });
+    const folder = join(workDir, '0001', '.git', 'egon', 'shots', '0');
+    for (const path of [workDir, root, join(root, 'elsewhere', 'x'), join(workDir, '..', 'secret')]) {
+      await assert.rejects(emptyAgentFolder(ctx, agent, path), /is no folder of the agent's below/, path);
+      await assert.rejects(agentFileNames(ctx, agent, path), /is no folder of the agent's below/, path);
+    }
+    // What a round before left goes; a folder that is not there yet is made.
+    mkdirSync(join(folder, '0001'), { recursive: true });
+    writeFileSync(join(folder, '0001', 'old.png'), 'old');
+    await emptyAgentFolder(ctx, agent, folder);
+    assert.deepEqual(readdirSync(folder), []);
+    assert.deepEqual([...(await agentFileNames(ctx, agent, join(folder, '0001')))], [], 'no folder: no names');
+
+    mkdirSync(join(folder, '0001'));
+    writeFileSync(join(folder, '0001', 'a.png'), 'png');
+    symlinkSync(secret, join(folder, '0001', 'b.png'));
+    mkdirSync(join(folder, '0001', 'c.png'));
+    assert.deepEqual([...(await agentFileNames(ctx, agent, join(folder, '0001')))], ['a.png'], 'a link or a folder is no image');
+    symlinkSync(join(folder, '0001'), join(folder, 'link'));
+    assert.deepEqual([...(await agentFileNames(ctx, agent, join(folder, 'link')))], [], 'the folder itself a link: nothing');
+
+    // A link in place of the folder goes, and its target stays as it was.
+    rmSync(folder, { recursive: true });
+    symlinkSync(root, folder);
+    await emptyAgentFolder(ctx, agent, folder);
+    assert.ok(lstatSync(folder).isDirectory() && !lstatSync(folder).isSymbolicLink());
+    assert.equal(readFileSync(secret, 'utf8'), 's3cret');
+    assert.ok(existsSync(join(root, 'work')));
+  }
+  assert.ok(sudo.calls().some((c) => c.user === '_egon_o-r_agent' && /find/.test(c.args.join(' '))), 'listed as the agent');
+});
+
+// Code review, 2026-12-12: attended, the core is the person's user, and a session may lay a link
+// in its clone above the folder; a file where a folder should be is no image either.
+test('emptyAgentFolder and agentFileNames: a link above the folder is refused or lists nothing; a file on the way lists nothing', async (t) => {
+  const root = tempDir(t);
+  const ctx = testCtx();
+  const sudo = fakeSudo(t);
+  const outside = join(root, 'outside');
+  mkdirSync(join(outside, '0', '0001'), { recursive: true });
+  writeFileSync(join(outside, '0', '0001', 'a.png'), 'keep');
+  const workDir = join(root, 'work');
+  const shots = join(workDir, '0001', '.git', 'egon', 'shots');
+  mkdirSync(join(workDir, '0001', '.git', 'egon'), { recursive: true });
+  symlinkSync(outside, shots);
+  const attended: Agent = { workDir, claudeConfigDir: '', sudo: '' };
+  await assert.rejects(emptyAgentFolder(ctx, attended, join(shots, '0')), /shots is a link: .* lies in the clone's own folders or nowhere/);
+  assert.equal(readFileSync(join(outside, '0', '0001', 'a.png'), 'utf8'), 'keep', 'the target stays');
+  assert.deepEqual([...(await agentFileNames(ctx, attended, join(shots, '0', '0001')))], []);
+
+  rmSync(shots);
+  writeFileSync(shots, 'a file');
+  const agents: Agent[] = [attended, { user: '_egon_o-r_agent', workDir, claudeConfigDir: '', sudo: sudo.path }];
+  for (const agent of agents) {
+    assert.deepEqual([...(await agentFileNames(ctx, agent, join(shots, '0', '0001')))], [], agent.user ?? 'attended');
+  }
 });
