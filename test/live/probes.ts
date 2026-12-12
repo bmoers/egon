@@ -43,9 +43,12 @@
 // 9. A forked skill in a session with --json-schema: `/code-review` on a range with a plain bug
 //    gives its report back as text, and it reaches the session's status. Its subagent has the
 //    session's StructuredOutput (Claude Code 2.1.340 on); the hook of sessionSettings refuses it
-//    there. The control, settings without the hook, shows the report lost (`lost`); if it comes
-//    back there too, Claude Code changed and CLAUDE.md needs the new state. Always Sonnet: under
-//    Haiku the forked run gave its report as text without the hook too (2026-12-12).
+//    there. The control, settings without that hook, shows the report lost; if it comes back
+//    there too, Claude Code changed and CLAUDE.md needs the new state. Always Sonnet: under
+//    Haiku the forked run gave its report as text without the hook too (2026-12-12). Both ways
+//    keep the SubagentStop hook, which marks every subagent as it stops in EGON_SUBAGENTS,
+//    `.silent` when it ended without text: none silent with the report, `general-purpose`
+//    silent without it.
 //
 // The results go into CLAUDE.md by hand, with the date and the CLI version.
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -202,6 +205,8 @@ interface Run extends SessionOutput {
 interface Control {
   /** Flags of the core to leave out. */
   readonly drop?: readonly string[];
+  /** Variables added to the core's env. */
+  readonly env?: Record<string, string>;
   /** The owner's own setup instead of the core's isolation. */
   readonly user?: boolean;
 }
@@ -213,7 +218,7 @@ async function session(prompt: string, launch: { kind: 'start' | 'resume'; sessi
     const at = args.indexOf(flag);
     if (at >= 0) args.splice(at, 1 + (ARITY[flag] ?? 0));
   }
-  const r = await claude.run(args, { cwd: work, env: control.user ? userEnv : coreEnv, timeoutMs: 5 * 60_000 });
+  const r = await claude.run(args, { cwd: work, env: control.user ? userEnv : { ...coreEnv, ...control.env }, timeoutMs: 5 * 60_000 });
   return { ...parseStream(r.stdout), code: r.code, stderr: r.stderr };
 }
 
@@ -622,19 +627,24 @@ if (sources.length > 0) {
     'Then end with the final status: `report` is the text /code-review gave back to you, word for word',
     '(empty when it gave back none), and `findings` the number of findings in it.',
   ].join('\n');
+  const { permissions, hooks } = sessionSettings(sessionsDir);
   const noHookFile = join(tmp, 'settings-no-hook.json');
-  writeFileSync(noHookFile, `${JSON.stringify({ permissions: sessionSettings(sessionsDir).permissions }, null, 2)}\n`);
+  writeFileSync(noHookFile, `${JSON.stringify({ permissions, hooks: { SubagentStop: hooks.SubagentStop } }, null, 2)}\n`);
   for (const c of [
-    { command: '/code-review forked, with the hook', file: settingsFile, expect: 'text' },
-    { command: '/code-review forked, without the hook (control)', file: noHookFile, expect: 'lost' },
+    { command: '/code-review forked, with the hook', file: settingsFile, expect: 'text, none silent' },
+    { command: '/code-review forked, without the PreToolUse hook (control)', file: noHookFile, expect: 'lost, silent general-purpose' },
   ]) {
-    const run = await session(prompt, { kind: 'start', sessionId: randomUUID() }, flags({ settingsFile: c.file, schema: REPORT, model: 'sonnet' }));
+    const marks = mkdtempSync(join(tmp, 'subagents-'));
+    const run = await session(prompt, { kind: 'start', sessionId: randomUUID() }, flags({ settingsFile: c.file, schema: REPORT, model: 'sonnet' }), { env: { EGON_SUBAGENTS: marks } });
     log.push(sessionLine(`probe 9 ${c.command}`, run));
     const forked = run.tools.filter((t) => t.subagent && t.tool === 'StructuredOutput');
-    const lost = forked.some((t) => !t.error);
+    const lost = forked.some((t) => t.answered && !t.error);
     const { report, findings } = (run.result?.structured ?? {}) as { report?: unknown; findings?: unknown };
     const named = typeof report === 'string' && report.includes('length') && typeof findings === 'number' && findings >= 1;
-    const observed = lost ? 'lost' : named ? 'text' : `no report (${forked.length} refused call(s))`;
+    const all = readdirSync(marks);
+    const types = [...new Set(all.filter((n) => n.endsWith('.silent')).map((n) => n.split('.')[0]))].sort();
+    const marked = all.length === 0 ? 'no mark at all' : types.length === 0 ? 'none silent' : `silent ${types.join(' ')}`;
+    const observed = `${lost ? 'lost' : named ? 'text' : `no report (${forked.length} refused call(s))`}, ${marked}`;
     rows.push({ probe: '9 forked', command: c.command, expect: c.expect, observed, ok: observed === c.expect });
   }
 }

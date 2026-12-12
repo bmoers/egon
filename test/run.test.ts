@@ -13,7 +13,7 @@ import { frStateDir, readFrState, updateFrState } from '../core/state.ts';
 import { INTERRUPTED } from '../core/session-run.ts';
 import { tempDir, testCtx } from './helpers/ctx.ts';
 import { frText, profileText } from './helpers/fr.ts';
-import { defaultScript, makeWorld, REVIEW_CLEAN, VERIFY } from './helpers/run-world.ts';
+import { defaultScript, makeWorld, REVIEW_CLEAN, stream, VERIFY } from './helpers/run-world.ts';
 
 test('normal path: build, checks, finalize, review, PR, CI, merge, finish; then nothing to take', async (t) => {
   const w = await makeWorld(t);
@@ -213,6 +213,22 @@ test('fix rounds used up: stop 7', async (t) => {
   assert.equal((await w.run()).end, 'idle');
   const blocked = await w.fake.git.out(['show', 'main:docs/features/blocked/0001-a-small-feature.md'], { cwd: w.repo.origin });
   assert.match(blocked, /Stop condition 7: the fix loop is exhausted[\s\S]*After 1 fix round\(s\):\n> code-review, src\/a\.ts: off by one/);
+});
+
+test('a full review that ends done without running /code-review is Failed; twice, the FR fails and nothing is published', async (t) => {
+  // The skills a full review runs are checked in its stream, not taken from its status: the
+  // review of FR 0014 in the sandbox took a /code-review that gave back nothing as clean.
+  const w = await makeWorld(t);
+  w.script = async (s) => {
+    if (s.kind === 'review') return stream(s.sessionId, REVIEW_CLEAN);
+    await w.build(s.cwd);
+    return { status: 'done', summary: 'a' };
+  };
+  const out = await w.run();
+  assert.equal(out.end, 'failed');
+  assert.match(out.message, /review session failed: the session ended with done without running \/code-review low [0-9a-f]{40}\.\.[0-9a-f]{40} and \/security-review through the Skill tool/);
+  assert.deepEqual(readFrState(w.r, '0001')?.sessions.map((r) => [r.kind, r.outcome]), [['build', 'done'], ['review', 'failed'], ['review', 'failed']]);
+  assert.equal(w.fake.prs.length, 0);
 });
 
 test('a session that fails is started once more; twice is Failed, run refuses until resume <id>', async (t) => {

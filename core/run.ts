@@ -1067,8 +1067,10 @@ async function session(run: Run, frc: FrContext, kind: SessionKind, round: numbe
   const checked = kind === 'review' ? state.uatLocal?.screens : undefined;
   const screens = checked ?? (await screensOf(ctx, frc));
   const pairs = kind === 'review' && screens.length > 0 ? shotPairs(frc.profile, frc.id, state.uatLocal?.round ?? round, screens, frc.work) : [];
+  const mode = kind === 'review' ? await reviewBriefMode(run, frc, state, base, sha) : undefined;
+  // Set for a review only; the brief below asks the mode, so the type follows it.
   const brief =
-    kind === 'review'
+    mode
       ? writeBrief(repo, {
           kind: 'review',
           id: frc.id,
@@ -1076,7 +1078,7 @@ async function session(run: Run, frc: FrContext, kind: SessionKind, round: numbe
           // Where the session works: its clone.
           worktree: frc.work,
           base: frc.profile.base,
-          mode: await reviewBriefMode(run, frc, state, base, sha),
+          mode,
           head: sha,
           mergeBase: base,
           testsCommit: state.testsCommit ?? '',
@@ -1113,6 +1115,8 @@ async function session(run: Run, frc: FrContext, kind: SessionKind, round: numbe
     brief,
     launch,
     ...(kind === 'review' ? { expect: { requirements: evidenceItems(frc.fr).map((i) => i.id), tests: testIds(frc.fr), screens: pairs.map((p) => p.image) } } : {}),
+    // A full review runs both as its brief names them; a follow-up runs neither (ADR-004 §2.7).
+    ...(mode?.kind === 'full' ? { skills: [{ name: 'code-review', args: `${mode.level} ${base}..${sha}` }, ...(mode.security.run ? [{ name: 'security-review' }] : [])] } : {}),
     // A conflict round: the merge waits open in the clone for the build session.
     ...(kind === 'build' && state.conflict ? { conflict: { pending: state.conflict, message: catchUpMessage(frc.profile.base, frc.id) } } : {}),
   });

@@ -1,6 +1,6 @@
 // A repository, a simulated GitHub, a stub for claude and a channel, for tests of `run`.
 import type { TestContext } from 'node:test';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AskedQuestion, Channel, ChannelAnswer, Notice } from '../../core/channels.ts';
 import { GitHub } from '../../core/github/client.ts';
@@ -8,6 +8,7 @@ import { MESSAGES } from '../../core/i18n.ts';
 import { locateRepo, type Repo } from '../../core/repo.ts';
 import { runQueue, type RunDeps, type RunResult } from '../../core/run.ts';
 import { withLock } from '../../core/runstate.ts';
+import { readFrState } from '../../core/state.ts';
 import type { Call } from './ctx.ts';
 import { fakeRunner, result, testCtx } from './ctx.ts';
 import { FakeGitHub } from './fake-github.ts';
@@ -67,6 +68,21 @@ export function stream(sessionId: string, structured: unknown, over: Record<stri
   const init = { type: 'system', subtype: 'init', claude_code_version: '2.1.333', model: 'm', permissionMode: 'auto', apiKeySource: 'none', plugins: [{ name: 'egon', source: 'egon@inline' }], mcp_servers: [], skills: [], agents: [], slash_commands: [] };
   const res = { type: 'result', subtype: 'success', is_error: false, session_id: sessionId, result: 'ok', structured_output: structured, usage: { input_tokens: 1, output_tokens: 1 }, ...over };
   return `${JSON.stringify(init)}\n${JSON.stringify(res)}\n`;
+}
+
+/**
+ * The Skill calls a full review's brief asks for, as a review session makes them: /code-review
+ * with the level and the range, /security-review when it runs. The core checks them.
+ */
+export function briefSkills(brief: string): string {
+  const target = /^- Target of \/code-review: (\S+)$/m.exec(brief)?.[1];
+  const level = /^- Level of \/code-review: (\S+)/m.exec(brief)?.[1];
+  if (!target || !level) return '';
+  const call = (n: number, skill: string, args: string) => [
+    JSON.stringify({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: `skill-${n}`, name: 'Skill', input: { skill, args } }] } }),
+    JSON.stringify({ type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: `skill-${n}`, content: `report of /${skill}` }] } }),
+  ];
+  return [...call(1, 'code-review', `${level} ${target}`), ...(/^- \/security-review: runs$/m.test(brief) ? call(2, 'security-review', target) : []), ''].join('\n');
 }
 
 export interface World {
@@ -170,7 +186,11 @@ export async function makeWorld(t: TestContext, options: WorldOptions = {}): Pro
     const s: SessionCall = { kind, prompt, sessionId, cwd: call.options.cwd ?? '', n: sessions.length + 1 };
     sessions.push(s);
     const out = await world.script(s);
-    return result(typeof out === 'string' ? out : stream(sessionId, out));
+    // A review session runs what its brief asks for, unless the script writes the stream itself.
+    const id = call.options.env?.['EGON_FR'];
+    const brief = id ? readFrState(world.r, id)?.sessions.find((r) => r.id === sessionId)?.brief : undefined;
+    const skills = brief && existsSync(brief) ? briefSkills(readFileSync(brief, 'utf8')) : '';
+    return result(typeof out === 'string' ? out : skills + stream(sessionId, out));
   });
   Object.assign(world, { calls });
   world.channels = [world.channel];
