@@ -1,6 +1,7 @@
 // Sessions (ADR-002): `claude -p` child processes of the core with a fixed slash command. The
 // flags are not restored on `--resume`, so every start and every resume gets all of them
 // again. This module builds the flags and reads the output; it decides nothing about the FR.
+import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { Failure } from './errors.ts';
 import { MODEL_NAME, type Effort, type PermissionMode } from './profile.ts';
@@ -78,11 +79,11 @@ export interface SessionSettings {
  * text and code of every session: no session reads or edits them with the file tools. Rules
  * take an absolute path as `//path`; `configDir` must be a real path (no symlink in it). The
  * hooks keep a subagent's result in text (SUBAGENT_OUTPUT_HOOK) and mark a subagent that gave
- * none (SUBAGENT_TEXT_HOOK). They run the core's own node: a
+ * none (SUBAGENT_TEXT_HOOK). They run the core's own node (hookNode): a
  * lookup on the PATH would go through a version manager's shim in the session's worktree, which
  * may pick the project's node or fail, and a hook that fails does not refuse.
  */
-export function sessionSettings(configDir: string, pluginRoot?: string, node = process.execPath): SessionSettings {
+export function sessionSettings(configDir: string, pluginRoot?: string, node = hookNode()): SessionSettings {
   const dir = `/${configDir.replace(/\/+$/, '')}/**`;
   const core = WRITING_COMMANDS.flatMap((name) => [
     ...(pluginRoot ? [`Bash(${pluginRoot.replace(/\/+$/, '')}/bin/egon ${name} *)`] : []),
@@ -95,6 +96,26 @@ export function sessionSettings(configDir: string, pluginRoot?: string, node = p
       SubagentStop: [{ hooks: [{ type: 'command', command: `${shellWord(node)} -e '${SUBAGENT_TEXT_HOOK}'` }] }],
     },
   };
+}
+
+/**
+ * The node the hooks run: the core's own, by a path that survives an upgrade where Homebrew gives
+ * one. Homebrew installs a formula in `<prefix>/Cellar/<formula>/<version>/` and links
+ * `<prefix>/opt/<formula>` to the current version; an upgrade removes the old version (`man
+ * brew`, unless HOMEBREW_NO_INSTALL_CLEANUP), so a hook bound to the Cellar path would find no
+ * node after the night's upgrade while an FR is open, and the review would fail. The `opt` link is
+ * taken only while it leads to this very node; anything else keeps `execPath`.
+ */
+export function hookNode(execPath = process.execPath): string {
+  const cellar = /^(.+)\/Cellar\/([^/]+)\/[^/]+\/bin\/node$/.exec(execPath);
+  if (!cellar) return execPath;
+  const link = `${cellar[1]}/opt/${cellar[2]}/bin/node`;
+  try {
+    return realpathSync(link) === realpathSync(execPath) ? link : execPath;
+  } catch {
+    // No link, or the node is gone already: the exact path, as before.
+    return execPath;
+  }
 }
 
 /** One word for `sh`, in single quotes. */
