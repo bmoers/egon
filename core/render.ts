@@ -9,7 +9,7 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { imageName, MANIFEST, PREVIEW, renderManifest, SCREEN_FILE, SCREENS, SYSTEM, SYSTEM_CSS } from './design.ts';
+import { IMAGE_FILE, imageName, MANIFEST, PREVIEW, renderManifest, SCREEN_FILE, SCREENS, SYSTEM, SYSTEM_CSS } from './design.ts';
 import { Failure, Refused, step, UsageError } from './errors.ts';
 import type { DesignSettings, Theme, Viewport } from './profile.ts';
 import { viewportName } from './profile.ts';
@@ -74,8 +74,6 @@ export interface RenderResult {
   readonly refused: readonly { readonly file: string; readonly asked: readonly string[] }[];
 }
 
-const IMAGE = /^([a-z0-9][a-z0-9-]*)\.([0-9]+x[0-9]+)\.(light|dark)\.png$/;
-
 /** Renders every HTML file of the target, writes its images and the manifest. */
 export async function render(chromium: PwChromium, top: string, design: string, settings: DesignSettings, target: RenderTarget): Promise<RenderResult> {
   const root = resolve(top, design);
@@ -137,7 +135,7 @@ export async function render(chromium: PwChromium, top: string, design: string, 
   const keep = new Set(html.filter((n) => !refused.some((r) => r.file === n)).flatMap((n) => settings.viewports.flatMap((v) => settings.themes.map((t) => imageName(n, v, t)))));
   const removed: string[] = [];
   for (const n of readdirSync(out)) {
-    if (IMAGE.test(n) && !keep.has(n)) {
+    if (IMAGE_FILE.test(n) && !keep.has(n)) {
       rmSync(join(out, n), { force: true });
       removed.push(n);
     }

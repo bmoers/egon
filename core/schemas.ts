@@ -2,6 +2,7 @@
 // of session reports when it is done. Claude Code validates against the JSON Schema
 // (`--json-schema`); the core checks again what a schema cannot say, and anything that does
 // not hold is Failed, never a guess.
+import { IMAGE_FILE } from './design.ts';
 import { FR_ID } from './fr.ts';
 import type { SessionKind } from './state.ts';
 import { stopTitle } from './stops.ts';
@@ -67,6 +68,15 @@ export interface ReviewDone {
   readonly triaged: readonly { readonly finding: string; readonly frReference: string; readonly reason: string }[];
   /** Every hit of `egon weakening`, judged. */
   readonly weakening: readonly { readonly hit: string; readonly justified: boolean; readonly reason: string }[];
+  /** With a design: every pair of the brief, by the image's name, judged (ADR-007 §2.5). */
+  readonly screens?: readonly ScreenVerdict[];
+}
+
+export const SCREEN_VERDICTS = ['matches', 'deviates'] as const;
+
+export interface ScreenVerdict {
+  readonly image: string;
+  readonly verdict: (typeof SCREEN_VERDICTS)[number];
 }
 
 export type SessionStatus<D> =
@@ -145,6 +155,15 @@ const DONE_PROPERTIES: Record<SessionKind, Record<string, object>> = {
         additionalProperties: false,
       },
     },
+    screens: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { image: { type: 'string', pattern: IMAGE_FILE.source }, verdict: { enum: [...SCREEN_VERDICTS] } },
+        required: ['image', 'verdict'],
+        additionalProperties: false,
+      },
+    },
   },
 };
 
@@ -171,6 +190,8 @@ export interface ReviewExpectation {
   readonly requirements: readonly string[];
   /** The scenarios, R1.1.. (T1..Tn in the earlier form). */
   readonly tests: readonly string[];
+  /** The images of the pairs in the brief (ADR-007 §2.5): each needs a verdict, clean or not. */
+  readonly screens?: readonly string[];
 }
 
 type Obj = Record<string, unknown>;
@@ -254,6 +275,8 @@ function readDone(kind: SessionKind, v: Obj, expect: ReviewExpectation | undefin
   const findings = list('findings').map((f) => ({ level: f['level'] as FindingLevel, source: f['source'] as string, where: f['where'] as string, text: f['text'] as string }));
   const triaged = list('triaged').map((t) => ({ finding: t['finding'] as string, frReference: t['fr_reference'] as string, reason: t['reason'] as string }));
   const weakening = list('weakening').map((w) => ({ hit: w['hit'] as string, justified: w['justified'] as boolean, reason: w['reason'] as string }));
+  // Only an FR with design has pairs; without a list, a review judged none.
+  const screens = v['screens'] === undefined ? [] : list('screens').map((x) => ({ image: x['image'] as string, verdict: x['verdict'] as ScreenVerdict['verdict'] }));
 
   if (evidence.some((e) => typeof e.requirement !== 'string' || !REQUIREMENT_ID.test(e.requirement) || !nonEmpty(e.evidence))) problems.push('review: every evidence names a requirement (R1, or 1 in the earlier form) and its evidence');
   if (tests.some((t) => typeof t.id !== 'string' || !TEST_ID.test(t.id) || !nonEmpty(t.where))) problems.push('review: every test names its scenario (R1.1, or T1 in the earlier form) and where it is');
@@ -263,6 +286,21 @@ function readDone(kind: SessionKind, v: Obj, expect: ReviewExpectation | undefin
   }
   if (triaged.some((t) => !nonEmpty(t.finding) || !nonEmpty(t.frReference) || !nonEmpty(t.reason))) problems.push('review: every triaged finding names the FR text and why');
   if (weakening.some((w) => typeof w.justified !== 'boolean' || !nonEmpty(w.hit) || !nonEmpty(w.reason))) problems.push('review: every weakening hit is judged with a reason');
+  if (screens.some((x) => typeof x.image !== 'string' || !IMAGE_FILE.test(x.image) || !(SCREEN_VERDICTS as readonly string[]).includes(x.verdict))) {
+    problems.push(`review: every screen names an image and its verdict (${SCREEN_VERDICTS.join(', ')})`);
+  }
+  // A pair passed over would go unseen: a review of an FR with design judges every one (ADR-007 §2.5).
+  const unjudged = (expect?.screens ?? []).filter((image) => !screens.some((x) => x.image === image));
+  if (unjudged.length > 0) problems.push(`review: no verdict for the screen image(s) ${unjudged.join(', ')}`);
+  const twice = [...new Set(screens.map((x) => x.image).filter((image, i, all) => all.indexOf(image) !== i))];
+  if (twice.length > 0) problems.push(`review: more than one verdict for the screen image(s) ${twice.join(', ')}`);
+  // A deviation the review saw goes somewhere: into a finding that names the image, with its
+  // level, or into the triage when the FR allows it; never into a clean review on its own.
+  const unexplained = screens
+    .filter((x) => x.verdict === 'deviates')
+    .map((x) => x.image)
+    .filter((image) => !findings.some((f) => typeof f.where === 'string' && f.where.includes(image)) && !triaged.some((t) => typeof t.finding === 'string' && t.finding.includes(image)));
+  if (unexplained.length > 0) problems.push(`review: ${unexplained.join(', ')} deviates, yet no finding names it in where, and no triaged finding`);
 
   const clean = v['clean'] === true;
   const open = findings.filter((f) => f.level === 'fix').length + weakening.filter((w) => w.justified === false).length;
@@ -276,5 +314,5 @@ function readDone(kind: SessionKind, v: Obj, expect: ReviewExpectation | undefin
     if (missing.length > 0) problems.push(`review: clean, yet without evidence for ${missing.join(', ')}`);
   }
   if (problems.length > 0) return undefined;
-  return { clean, title: v['title'] as string, evidence, tests, findings, triaged, weakening };
+  return { clean, title: v['title'] as string, evidence, tests, findings, triaged, weakening, ...(screens.length > 0 ? { screens } : {}) };
 }

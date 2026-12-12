@@ -48,10 +48,12 @@ function fullSystem(design: DesignSettings = DEFAULT_DESIGN): Map<string, Buffer
   return files;
 }
 const TABLE = '| File | Scenario |\n| --- | --- |\n| list-empty.html | R1.2 |\n';
+/** A project with the stage local, which an FR with design needs (ADR-007 §2.4). */
+const LOCAL = 'test_env: [local]\ncommands:\n  up: "true"\n  uat: "true"';
 
 // R1.1
 test('the profile: the design in docs/design, two viewports, light; viewports and themes checked', () => {
-  const p = parseProfile(profileText(''));
+  const p = parseProfile(profileText(LOCAL));
   assert.equal(p.paths.design, 'docs/design');
   assert.deepEqual(p.design, DEFAULT_DESIGN);
   assert.deepEqual(parseProfile(profileText('design:\n  viewports: ["800x600"]\n  themes: [light, dark]')).design, { viewports: [{ width: 800, height: 600 }], themes: ['light', 'dark'] });
@@ -82,20 +84,26 @@ test('a screens folder: the table, its scenarios, every image, and the manifest 
   assert.deepEqual(systemProblems('sys', new Map(), ONE), ['sys/ is missing: /egon:design makes it']);
 });
 
-// R6 (the queue): checked, but not taken until FR 0018
-test('an FR with design in ready/ is checked with its screens, and the core does not take it before FR 0018', () => {
-  const profile = parseProfile(profileText(''));
+// R6 (the queue), FR 0018 R1 and R1.1: checked with its screens, taken with the stage local only
+test('an FR with design in ready/ is checked with its screens, and taken once the profile has the stage local', () => {
   const path = 'docs/features/ready/0002-a-small-feature.md';
-  const set = buildFrSet(new Map([[path, Buffer.from(frText({ id: '0002', frontmatter: 'design: true', body: REQUIREMENTS_BODY }))]]), profile);
+  const fr = Buffer.from(frText({ id: '0002', frontmatter: 'design: true', body: REQUIREMENTS_BODY }));
   const files = new Map<string, Buffer>();
   for (const [n, b] of screens({ 'list-empty.html': '<p/>' }, TABLE, DEFAULT_DESIGN, '0002')) files.set(`docs/design/screens/0002/${n}`, b);
   for (const [n, b] of system()) files.set(`docs/design/system/${n}`, b);
+  const profile = parseProfile(profileText(LOCAL));
+  const set = buildFrSet(new Map([[path, fr]]), profile);
   assert.deepEqual(withDesign(set, profile, files, 'origin/main', ['ready']).problems.get(path), undefined);
+  assert.deepEqual(queueView(withDesign(set, profile, files, 'origin/main', ['ready']), new Set()).eligible, ['0002']);
   files.delete('docs/design/screens/0002/list-empty.390x844.light.png');
   assert.match((withDesign(set, profile, files, 'origin/main', ['ready']).problems.get(path) ?? []).join(), /list-empty\.html has no image for 390x844 light/);
-  const view = queueView(withDesign(set, profile, new Map([...files, ['docs/design/screens/0002/list-empty.390x844.light.png', Buffer.from('png')]]), 'origin/main', ['ready']), new Set());
+  files.set('docs/design/screens/0002/list-empty.390x844.light.png', Buffer.from('png'));
+
+  // The stage remote alone: the review runs before the push, and only local gives it images.
+  const remote = parseProfile(profileText('test_env: [remote]\ndeploy_url: ["https://test.example.com"]\ncommands:\n  uat: "true"'));
+  const view = queueView(withDesign(buildFrSet(new Map([[path, fr]]), remote), remote, files, 'origin/main', ['ready']), new Set());
   assert.deepEqual(view.eligible, []);
-  assert.match(view.refused[0]?.problems.join() ?? '', /an FR with design is built from FR 0018 of egon on/);
+  assert.match(view.refused[0]?.problems.join() ?? '', /design: true needs the stage local in test_env/);
 });
 
 // R3.1
@@ -109,7 +117,7 @@ test('the skill /egon:design: invoked by a person only, the core through the plu
 
 async function world(t: TestContext) {
   const repo = await makeRepo(t);
-  repo.write({ '.claude/egon.md': profileText(''), 'docs/features/ready/.gitkeep': '', 'docs/features/draft/.gitkeep': '' });
+  repo.write({ '.claude/egon.md': profileText(LOCAL), 'docs/features/ready/.gitkeep': '', 'docs/features/draft/.gitkeep': '' });
   await repo.commit('docs: profile');
   await repo.push();
   const put = (files: Record<string, string | Buffer>) => {
@@ -122,7 +130,7 @@ async function world(t: TestContext) {
   const ctx = testCtx({ cwd: repo.work, env: repo.env, gh: fake.runner });
   const r = await locateRepo(ctx);
   const gh = new GitHub(ctx, { owner: 'o', name: 'r' }, async () => undefined);
-  return { repo, fake, ctx, r, gh, profile: parseProfile(profileText('')), put };
+  return { repo, fake, ctx, r, gh, profile: parseProfile(profileText(LOCAL)), put };
 }
 
 // R5.1
@@ -137,7 +145,7 @@ test('egon ready takes the screens and the changes to the system into the FR\'s 
   assert.match(lines, /opened .*: FR 0003 to ready/);
   const pr = w.fake.prs[0];
   assert.match(pr?.body ?? '', /With its screens and the changes to the design system \(ADR-007 §2\.2\): 12 file\(s\) below `docs\/design\/`/);
-  assert.match(pr?.body ?? '', /egon builds an FR with design from FR 0018 of egon on/);
+  assert.match(pr?.body ?? '', /Once it is on the base, `egon run` takes the FR/);
   const files = (await w.fake.git.out(['ls-tree', '-r', '--name-only', 'refs/heads/docs/fr-0003-ready', '--', 'docs/design'], { cwd: w.repo.origin })).split('\n').filter(Boolean);
   assert.equal(files.length, 12);
   assert.ok(files.includes('docs/design/screens/0003/list-empty.1280x800.light.png') && files.includes('docs/design/system/tokens.css'));
@@ -179,7 +187,7 @@ test("doctor looks for Playwright only attended, and only where the checkout kee
   const { looksForPlaywright, designChecks } = await import('../core/doctor.ts');
   const { tempDir } = await import('./helpers/ctx.ts');
   const main = tempDir(t);
-  const profile = parseProfile(profileText(''));
+  const profile = parseProfile(profileText(LOCAL));
   assert.equal(looksForPlaywright(profile, 'attended', main), false, 'no design folder: a project without a UI hears nothing');
   mkdirSync(join(main, 'docs', 'design'), { recursive: true });
   assert.equal(looksForPlaywright(profile, 'attended', main), false, 'design notes in docs/design are no design of egon\'s');

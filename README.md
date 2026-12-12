@@ -270,7 +270,14 @@ one; `egon design` opens its pull request. `/egon:design <id>` makes the screens
 requirements and the images together. `egon render` renders the images with the project's own
 Playwright, in the profile's viewports and themes, without a network and from files below
 `docs/design/` only, and writes a manifest; `egon validate` refuses an image that went stale.
-egon builds and reviews an FR with design from FR 0018 on; until then it does not take one.
+
+egon takes an FR with design when the profile has the test stage `local`. The build session
+builds the UI from the design system and takes the screens' markup as the pattern; the tests of
+`uat` save a screenshot of every screen into `$EGON_SHOTS/<id>/`, in the same viewports and
+themes, and the review compares each with the design's image. An image missing is a fix round.
+The images stay in the git directory of the session's clone and never reach the repository. The
+project needs Playwright and its browser for `uat`: its `setup` installs the browser
+(`npx playwright install chromium`), as the agent in autonomous operation.
 
 After you merged a pull request egon opened from your checkout (an FR to `ready/`, specs, the
 design), you need not tidy up: every skill starts with `egon sync`, which puts back the files that

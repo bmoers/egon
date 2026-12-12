@@ -20,7 +20,7 @@ test('schemas: one per kind, the status plus what each kind reports', () => {
   const props = (kind: 'pick' | 'build' | 'review') => Object.keys((statusSchema(kind) as { properties: object }).properties);
   assert.deepEqual(props('pick'), ['status', 'question', 'stop', 'id', 'reason']);
   assert.deepEqual(props('build'), ['status', 'question', 'stop', 'summary']);
-  assert.deepEqual(props('review'), ['status', 'question', 'stop', 'clean', 'title', 'evidence', 'tests', 'findings', 'triaged', 'weakening']);
+  assert.deepEqual(props('review'), ['status', 'question', 'stop', 'clean', 'title', 'evidence', 'tests', 'findings', 'triaged', 'weakening', 'screens']);
 });
 
 test('done: pick, build and a clean review that covers the FR', () => {
@@ -32,6 +32,35 @@ test('done: pick, build and a clean review that covers the FR', () => {
   const r = readStatus('review', review, { requirements: ['1', '2'], tests: ['T1'] });
   assert.ok(r.ok);
   if (r.ok && r.status.status === 'done') assert.equal(r.status.done.triaged[0]?.frReference, 'T2');
+});
+
+// FR 0018 R4.3
+test('a review of an FR with design gives every pair of its brief a verdict, clean or not', () => {
+  const expect = { requirements: ['1', '2'], tests: ['T1'], screens: ['list-empty.390x844.light.png', 'list-empty.1280x800.light.png'] };
+  const both = [
+    { image: 'list-empty.390x844.light.png', verdict: 'matches' },
+    { image: 'list-empty.1280x800.light.png', verdict: 'deviates' },
+  ];
+  // A deviation the review saw names its image in a finding, here one of form only.
+  const shift = { level: 'polish', source: 'design', where: 'list-empty.1280x800.light.png', text: 'the button sits 2 px lower' };
+  const r = readStatus('review', { ...review, findings: [...review.findings, shift], screens: both }, expect);
+  assert.ok(r.ok, r.ok ? '' : r.problems.join());
+  if (r.ok && r.status.status === 'done') assert.deepEqual(r.status.done.screens, both);
+  const problems = (value: unknown) => {
+    const x = readStatus('review', value, expect);
+    return x.ok ? [] : x.problems;
+  };
+  assert.deepEqual(problems({ ...review, findings: [shift], screens: both.slice(0, 1) }), ['review: no verdict for the screen image(s) list-empty.1280x800.light.png']);
+  // A deviation nothing names would reach the merge unseen (code review, 2026-12-12).
+  assert.deepEqual(problems({ ...review, screens: both }), ['review: list-empty.1280x800.light.png deviates, yet no finding names it in where, and no triaged finding']);
+  const allowed = { finding: 'list-empty.1280x800.light.png: a shorter label', fr_reference: 'R1.2', reason: 'the FR allows it' };
+  assert.deepEqual(problems({ ...review, triaged: [...review.triaged, allowed], screens: both }), []);
+  assert.deepEqual(problems({ ...review, findings: [shift], screens: [...both, both[0]] }), ['review: more than one verdict for the screen image(s) list-empty.390x844.light.png']);
+  assert.deepEqual(problems(review), ['review: no verdict for the screen image(s) list-empty.390x844.light.png, list-empty.1280x800.light.png']);
+  assert.match(problems({ ...review, screens: [...both, { image: '../x.png', verdict: 'fine' }] }).join(), /every screen names an image and its verdict \(matches, deviates\)/);
+  // Without a design there is no list, and the review reads as before.
+  const plain = readStatus('review', review, { requirements: ['1', '2'], tests: ['T1'] });
+  assert.ok(plain.ok && plain.status.status === 'done' && plain.status.done.screens === undefined);
 });
 
 test('question and stop: only with their status; stops 7, 9 and 11 are the core\'s', () => {

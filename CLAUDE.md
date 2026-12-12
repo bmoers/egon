@@ -1028,6 +1028,23 @@ the pinned v0.31.1), Claude Code 2.1.346, Playwright 1.61.1 installed with `--no
   `egon validate` on a fresh clone of its branch: no problem. The images show what the scenarios
   ask for. Left open: the core takes an FR with design from FR 0018 on.
 
+A review session compares images, checked live on 2026-12-12 for FR 0018 (Claude Code 2.1.346, the
+owner's Mac; a one-off probe with the core's flags, env, deny rules and the token, `auto`, Sonnet
+at `medium` as the sandbox has it; the screens of sandbox #95 beside "build" images that
+`egon render` made from copies with deviations put in on purpose):
+
+- **The session reads the images in the git directory of its clone:** `Read` on
+  `.git/egon/shots/<round>/…` passed, without a denial or a prompt; the deny rules name only the
+  config dir.
+- Three pairs at 390x844 (a stacked form laid out in a row, a changed button label, a yellow
+  result card): all three found as `fix`, the yellow named as outside the tokens; the identical
+  pair `matches`. 11 s, 0.10 USD.
+- Six pairs at 1280x800 and 390x844 (20 px more space above a field, a monospace value set in
+  sans): both found in both viewports, the space with its y-coordinates; the identical screen
+  `matches` in both. 23 s, 0.10 USD (about 49k cache reads and 2.4k output tokens).
+- Not checked: images of a build from the app's own markup and fonts, which may differ from the
+  design's in ways that are no deviation. FR 0018's owner checklist shows it.
+
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
 - **Headless runs** (`claude -p`) do not load plugins from project settings: use

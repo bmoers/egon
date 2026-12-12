@@ -22,7 +22,8 @@ with a denied part is denied whole; the other parts are not forbidden.
    the commit to review, the merge base, the tests commit, the range, and how the review runs:
    **full** (with the target and the level of `/code-review` and whether `/security-review`
    runs) or **follow-up** of the last review (with the range of the fix, the files it changed
-   and the last review's result); when the `pr` check was red with the last title, its output.
+   and the last review's result); when the `pr` check was red with the last title, its output;
+   for an FR with design, `## Screens` with every pair of images to compare.
    The core decided all of it; never review another way than the brief says.
 2. Read the FR file completely (it is in `done/` now, with `## Implementation notes`), the
    project's `CLAUDE.md` and the text below the frontmatter of `.claude/egon.md`.
@@ -57,15 +58,24 @@ with a denied part is denied whole; the other parts are not forbidden.
    change, unless the brief says it is skipped because the change is documentation only. Then
    look through the diff yourself for a secret (stop 8) and for active content: raw HTML,
    scripts, embeds or links that load something from elsewhere.
-9. **Triage against the FR.** Before a finding counts, check it against the FR. When the FR
-   asks for exactly that (a fixture, a negative test, a synthetic key), it is not a finding:
-   put it under `triaged` with the place in the FR and why. Whatever the FR does not ask for
-   explicitly stays a finding. A real secret always stays: report stop 8.
-10. **Conflicts with the base:** when the brief has `## Conflict with origin/<base> resolved`,
-   read the base commits it names (`git show <sha>`) and check that their intent is kept in
-   the files that had conflicts. A change of the base the resolution dropped or undid is a
-   finding with level `fix`.
-11. **Level** every remaining finding:
+9. **Screens:** when the brief has `## Screens`, read both images of every pair with the Read
+   tool, the design's and the build's, and compare them side by side (ADR-007 §2.5). Judge
+   what a person would see: layout, hierarchy, spacing, colour, text, the scenario's state.
+   No pixel diff: fonts and anti-aliasing differ between machines, and that is never a
+   finding. A deviation from the screen, or a colour, size or component outside the tokens
+   and components of the design system (`<design>/system/`), is a finding with source
+   `design` and the image's name in `where`; it is triaged and levelled like any other. A part
+   the system lacks is stop 10. Give every pair its verdict; a pair you call `deviates` has a
+   finding or a triaged finding that names its image.
+10. **Triage against the FR.** Before a finding counts, check it against the FR. When the FR
+    asks for exactly that (a fixture, a negative test, a synthetic key), it is not a finding:
+    put it under `triaged` with the place in the FR and why. Whatever the FR does not ask for
+    explicitly stays a finding. A real secret always stays: report stop 8.
+11. **Conflicts with the base:** when the brief has `## Conflict with origin/<base> resolved`,
+    read the base commits it names (`git show <sha>`) and check that their intent is kept in
+    the files that had conflicts. A change of the base the resolution dropped or undid is a
+    finding with level `fix`.
+12. **Level** every remaining finding:
     - `fix` when it can be fixed within the FR and is more than form: a bug, missing evidence
       or a missing test, a rule of the project broken in substance. A fix round follows.
     - `polish` when it is form only, even where a rule of the project asks for it: whitespace,
@@ -95,8 +105,10 @@ for a follow-up instead of a full review. You run neither `/code-review` nor
    review.
 4. **Weakening:** run `${CLAUDE_PLUGIN_ROOT}/bin/egon weakening $ARGUMENTS` and judge every
    hit; the last review's judgment of a hit whose line did not change may be taken over.
-5. **Dependencies:** nothing new beyond `new_dependencies`.
-6. **Triage and level** as in a full review (9 and 11). Take over the last review's `note`
+5. **Screens:** with `## Screens` in the brief, every pair again, as in a full review (9):
+   the round's images are new, and which screen a changed file shows nobody can tell.
+6. **Dependencies:** nothing new beyond `new_dependencies`.
+7. **Triage and level** as in a full review (10 and 12). Take over the last review's `note`
    and `polish` findings and its triage that still hold, so the pull request shows them.
 
 The core has already checked scope, commit messages and `verify`; repeat none of it, but
@@ -126,9 +138,12 @@ End with the final status (structured output), one of:
   - `tests`: each scenario with where its test is, by its id: `R1.1`, … (`T1`, … in the
     earlier form); all of them when clean;
   - `findings`: level, source (`code-review`, `security-review`, `requirements`, `tests`,
-    `approach`, `weakening`, `dependencies`, …), where, text;
+    `approach`, `design`, `weakening`, `dependencies`, …), where, text;
   - `triaged`: finding, `fr_reference`, reason;
-  - `weakening`: every hit with `justified` and the reason.
+  - `weakening`: every hit with `justified` and the reason;
+  - `screens`, with `## Screens` in the brief: every pair by its image's name
+    (`list-empty.390x844.light.png`) with `matches` or `deviates`, clean or not. The core takes
+    a status that leaves one out as broken.
 
   Texts for people are in the profile's `language`.
 - **`stop`**, with `stop.condition`, `stop.evidence` and `stop.needed`, when a stop condition
