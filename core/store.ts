@@ -1,9 +1,13 @@
 // All FRs of the repository at one ref, with every problem found, per file and across files.
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { Refused } from './errors.ts';
+import { join } from 'node:path';
 import type { Ctx } from './context.ts';
 import { checkFr, newSpecsOf, readFr, requirementsOf, STATUSES, type Fr } from './fr.ts';
 import type { Profile } from './profile.ts';
 import { readBlobs, type Repo } from './repo.ts';
 import { capabilityOf, parseSpec, specEdits } from './specs.ts';
+import { folderOf, SCREENS, screensProblems, SYSTEM } from './design.ts';
 
 export interface FrSet {
   readonly frs: readonly Fr[];
@@ -196,11 +200,91 @@ export async function loadFrFiles(ctx: Ctx, repo: Repo, ref: string, features: s
   return files;
 }
 
-/** Reads and checks every FR at `ref` (normally origin/<base>). */
+/** Reads and checks every FR at `ref` (normally origin/<base>), the screens of those in ready/ too. */
 export async function loadFrSet(ctx: Ctx, repo: Repo, ref: string, profile: Profile): Promise<FrSet> {
   const [files, tree] = await Promise.all([
     loadFrFiles(ctx, repo, ref, profile.paths.features),
     loadTree(ctx, repo, ref, profile.paths.specs),
   ]);
-  return buildFrSet(files, profile, tree);
+  const set = buildFrSet(files, profile, tree);
+  return withDesign(set, profile, await loadDesignFiles(ctx, repo, ref, profile, designIds(set, ['ready'])), ref, ['ready']);
+}
+
+/** The FRs with `design: true` in these statuses. */
+export function designIds(set: FrSet, statuses: readonly string[]): string[] {
+  return set.frs.filter((fr) => fr.meta.design === 'true' && statuses.includes(fr.status)).map((fr) => fr.id);
+}
+
+/**
+ * The files of the design system and of the screens of these FRs at `ref` (`system`: of the
+ * system alone), path → bytes: only those folders, so that a look of the run reads no image it
+ * does not check.
+ */
+export async function loadDesignFiles(ctx: Ctx, repo: Repo, ref: string, profile: Profile, ids: readonly string[] | 'system'): Promise<Map<string, Buffer>> {
+  const design = profile.paths.design;
+  const files = new Map<string, Buffer>();
+  if (design === 'off' || ids === undefined || (ids !== 'system' && ids.length === 0)) return files;
+  const folders = [`${design}/${SYSTEM}`, ...(ids === 'system' ? [] : ids.map((id) => `${design}/${SCREENS}/${id}`))];
+  const out = await ctx.git.out(['ls-tree', '-r', '-z', '--name-only', ref, '--', ...folders], { cwd: repo.main });
+  const paths = out.split('\0').filter((p) => p !== '');
+  const blobs = await readBlobs(ctx, repo, paths.map((p) => `${ref}:${p}`));
+  for (const path of paths) {
+    const bytes = blobs.get(`${ref}:${path}`);
+    if (bytes) files.set(path, bytes);
+  }
+  return files;
+}
+
+/**
+ * The set with the problems of the screens of its FRs with `design: true` in these statuses
+ * (ADR-007 §2.3), checked against `files`, the design's files as they lie (`where` names them).
+ */
+export function withDesign(set: FrSet, profile: Profile, files: ReadonlyMap<string, Buffer>, where: string, statuses: readonly string[]): FrSet {
+  const design = profile.paths.design;
+  if (design === 'off') return set;
+  const problems = new Map(set.problems);
+  const system = folderOf(files, design, SYSTEM);
+  for (const fr of set.frs) {
+    if (fr.meta.design !== 'true' || !statuses.includes(fr.status)) continue;
+    const scenarios = new Set(requirementsOf(fr).flatMap((r) => r.scenarios.map((s) => s.id)));
+    const folder = `${design}/${SCREENS}/${fr.id}`;
+    const found = screensProblems(`${folder} (${where})`, fr.id, folderOf(files, design, `${SCREENS}/${fr.id}`), system, scenarios, profile.design);
+    if (found.length > 0) problems.set(fr.path, [...(problems.get(fr.path) ?? []), ...found.map((p) => `${fr.path}: ${p}`)]);
+  }
+  return { frs: set.frs, problems };
+}
+
+/**
+ * The design's files of this checkout for an FR: `<design>/system/` and `<design>/screens/<id>/`
+ * (`id` undefined: the system alone), path → bytes. Listed by git, so what it ignores stays out
+ * (`.DS_Store`, which macOS leaves where a person looks at the images); no dotfile, and no link
+ * on the way, which could carry a file from outside the checkout along.
+ */
+export async function checkoutDesignFiles(ctx: Ctx, main: string, design: string, id?: string): Promise<Map<string, Buffer>> {
+  const files = new Map<string, Buffer>();
+  if (design === 'off') return files;
+  const folders = [`${design}/${SYSTEM}`, ...(id === undefined ? [] : [`${design}/${SCREENS}/${id}`])].filter((f) => existsSync(join(main, f)));
+  if (folders.length === 0) return files;
+  const out = await ctx.git.out(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...folders], { cwd: main });
+  for (const path of [...new Set(out.split('\0').filter((p) => p !== ''))].sort()) {
+    const parts = path.split('/');
+    if (parts.some((p) => p.startsWith('.'))) continue;
+    // Deleted in this checkout, still in its index: not a file of it any more.
+    if (!lstatSync(join(main, path), { throwIfNoEntry: false })) continue;
+    if (parts.some((_, i) => lstatSync(join(main, ...parts.slice(0, i + 1))).isSymbolicLink())) {
+      throw new Refused(`${path} is a link, or lies below one: the design takes only the checkout's own folders and files`);
+    }
+    files.set(path, readFileSync(join(main, path)));
+  }
+  return files;
+}
+
+/** The design's files at the base with this checkout's for the FR over them: as they will lie once its pull request is merged. */
+export async function designAsItWillLie(ctx: Ctx, repo: Repo, ref: string, profile: Profile, id: string): Promise<Map<string, Buffer>> {
+  const files = await loadDesignFiles(ctx, repo, ref, profile, [id]);
+  const design = profile.paths.design;
+  // This checkout's screens of the FR replace the base's whole: a file it removed is gone.
+  for (const path of [...files.keys()]) if (path.startsWith(`${design}/${SCREENS}/${id}/`)) files.delete(path);
+  for (const [path, bytes] of await checkoutDesignFiles(ctx, repo.main, design, id)) files.set(path, bytes);
+  return files;
 }

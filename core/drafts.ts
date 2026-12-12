@@ -12,6 +12,7 @@
 // exactly its text at its path, and while the file is unchanged, egon puts back the version of
 // this checkout's commit (or removes a spec the commit does not have), so that `git pull` brings
 // the merged one: git refuses to overwrite a local change, even one equal to what it brings.
+// The files of the design `egon ready` and `egon design` proposed (ADR-007 §2.2) the same way.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -30,9 +31,12 @@ export interface MovedDraft {
   readonly target: string;
   readonly blob: string;
   readonly at: string;
-  /** A spec `egon specs` proposed; `id` is then its capability, and `target` its own path. */
-  readonly kind?: 'spec';
-  /** The branch of the spec's pull request. */
+  /**
+   * A spec `egon specs` proposed (`id` its capability), or a file of the design `egon ready` or
+   * `egon design` proposed (`id` the FR or `system`); `target` is then its own path.
+   */
+  readonly kind?: 'spec' | 'design';
+  /** The branch of its pull request. */
   readonly branch?: string;
 }
 
@@ -72,18 +76,20 @@ export function rememberMovedDraft(repo: Repo, now: Date, move: { id: string; pa
 
 /** Remembers a spec `egon specs` read; its pull request from `branch` puts exactly these bytes at its path. */
 export function rememberProposedSpec(repo: Repo, now: Date, spec: { capability: string; path: string; bytes: Buffer; branch: string }): void {
-  const others = readMovedDrafts(repo).filter((d) => d.path !== spec.path);
-  const entry: MovedDraft = {
-    id: spec.capability,
-    path: spec.path,
-    sha256: sha256(spec.bytes),
-    target: spec.path,
-    blob: blobId(spec.bytes),
-    at: now.toISOString(),
-    kind: 'spec',
-    branch: spec.branch,
-  };
-  writeMovedDrafts(repo, [...others, entry]);
+  rememberProposedFiles(repo, now, 'spec', spec.capability, spec.branch, [{ path: spec.path, bytes: spec.bytes }]);
+}
+
+/** Remembers files of this checkout a pull request from `branch` puts on the base exactly as they are. */
+export function rememberProposedFiles(repo: Repo, now: Date, kind: 'spec' | 'design', id: string, branch: string, files: readonly { path: string; bytes: Buffer }[]): void {
+  const paths = new Set(files.map((f) => f.path));
+  const others = readMovedDrafts(repo).filter((d) => !paths.has(d.path));
+  const entries: MovedDraft[] = files.map((f) => ({ id, path: f.path, sha256: sha256(f.bytes), target: f.path, blob: blobId(f.bytes), at: now.toISOString(), kind, branch }));
+  writeMovedDrafts(repo, [...others, ...entries]);
+}
+
+/** A file a pull request proposed as it lies here (a spec, a file of the design), not a moved draft. */
+export function proposedFile(d: MovedDraft): boolean {
+  return d.kind === 'spec' || d.kind === 'design';
 }
 
 /** The branch of the pull request `egon specs` proposed exactly these bytes at `path` with, if it did. */
@@ -103,7 +109,7 @@ async function headBlob(ctx: Ctx, repo: Repo, path: string): Promise<string | un
  * before the merge, and then the base never had the text egon proposed.
  */
 async function landed(ctx: Ctx, repo: Repo, base: string, d: MovedDraft): Promise<boolean> {
-  if (d.kind === 'spec' && d.branch) {
+  if (proposedFile(d) && d.branch) {
     const head = await ctx.git.run(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${d.branch}`], { cwd: repo.main });
     if (head.code === 0 && (await ctx.git.run(['merge-base', '--is-ancestor', head.stdout.trim(), `origin/${base}`], { cwd: repo.main })).code === 0) return true;
   }
@@ -138,11 +144,11 @@ export async function movedDraftState(ctx: Ctx, repo: Repo, profile: Profile): P
     if (!existsSync(file)) continue;
     // A spec this checkout's commit has as it stands is no local change any more (pulled, or
     // committed by the person): nothing to settle, and forgotten.
-    if (d.kind === 'spec' && (await headBlob(ctx, repo, d.path)) === blobId(readFileSync(file))) continue;
+    if (proposedFile(d) && (await headBlob(ctx, repo, d.path)) === blobId(readFileSync(file))) continue;
     // A record of a version that kept no target cannot prove the merge: it stays a person's.
     if (!d.target || !d.blob || !(await landed(ctx, repo, profile.base, d))) {
       state.pending.push(d);
-      if (d.kind === 'spec' && d.branch && (await ctx.git.run(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${d.branch}`], { cwd: repo.main })).code !== 0) state.gone.push(d);
+      if (proposedFile(d) && d.branch && (await ctx.git.run(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${d.branch}`], { cwd: repo.main })).code !== 0) state.gone.push(d);
     }
     else if (sha256(readFileSync(file)) === d.sha256) state.removable.push(d);
     else state.changed.push(d);
@@ -160,8 +166,16 @@ export async function settleMovedDrafts(ctx: Ctx, repo: Repo, profile: Profile):
   if (readMovedDrafts(repo).length === 0) return [];
   const state = await movedDraftState(ctx, repo, profile);
   const lines: string[] = [];
+  const design = { back: 0, gone: 0 };
   for (const d of state.removable) {
     const file = join(repo.main, d.path);
+    if (d.kind === 'design') {
+      const committed = (await headBlob(ctx, repo, d.path)) === undefined ? undefined : await readAtRef(ctx, repo, 'HEAD', d.path);
+      if (committed) writeFileSync(file, committed);
+      else rmSync(file, { force: true });
+      design[committed ? 'back' : 'gone'] += 1;
+      continue;
+    }
     if (d.kind !== 'spec') {
       rmSync(file, { force: true });
       lines.push(`removed the draft of FR ${d.id} from this checkout (${d.path}): its pull request put it on ${profile.base} as ${d.target}`);
@@ -175,6 +189,10 @@ export async function settleMovedDrafts(ctx: Ctx, repo: Repo, profile: Profile):
         ? `put back the committed version of the spec ${d.path} in this checkout: its pull request put yours on ${profile.base}, and git pull brings it`
         : `removed the spec ${d.path} from this checkout: its pull request put it on ${profile.base}, and git pull brings it`,
     );
+  }
+  // The design's files in one line: a screen has an image per viewport and theme.
+  if (design.back + design.gone > 0) {
+    lines.push(`put back this checkout's committed version of ${design.back + design.gone} file(s) of the design (${design.gone} new ones removed): their pull request put yours on ${profile.base}, and git pull brings them`);
   }
   writeMovedDrafts(repo, [...state.changed, ...state.pending]);
   return lines;

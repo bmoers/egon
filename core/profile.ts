@@ -49,13 +49,14 @@ type KeyTree = { readonly [key: string]: KeyTree | null };
 const leaves = (names: readonly string[]): KeyTree => Object.fromEntries(names.map((n) => [n, null]));
 const KEY_TREE: KeyTree = {
   base: null,
-  paths: leaves(['features', 'specs', 'builds', 'reviews']),
+  paths: leaves(['features', 'specs', 'design', 'builds', 'reviews']),
   areas: null,
   test_env: null,
   deploy_environment: null,
   deploy_url: null,
   uat_secrets: null,
   instance: leaves(['cpus', 'memory', 'disk']),
+  design: leaves(['viewports', 'themes']),
   commands: leaves(COMMAND_NAMES),
   lockfiles: null,
   weakening_patterns: null,
@@ -130,7 +131,10 @@ export interface Limits {
 export interface Profile {
   readonly base: string;
   /** `specs`: the specs of what the system does today (ADR-011), or `off`. */
-  readonly paths: { readonly features: string; readonly specs: string; readonly builds: 'off'; readonly reviews: 'off' };
+  /** `design`: the design system and the screens of FRs (ADR-007 §2.1), or `off`. */
+  readonly paths: { readonly features: string; readonly specs: string; readonly design: string; readonly builds: 'off'; readonly reviews: 'off' };
+  /** How the screens are rendered (ADR-007 §2.1): every viewport in every theme. */
+  readonly design: DesignSettings;
   /** The areas of a monorepo (ADR-003 §2.3); empty: the status folders have no subfolders. */
   readonly areas: readonly string[];
   /** The test stages (ADR-004 §2.2); empty for `none`. */
@@ -213,6 +217,46 @@ const DEFAULT_LIMITS: Limits = {
   postMergeMinutes: 30,
   answerHours: 24,
 };
+
+export const THEMES = ['light', 'dark'] as const;
+export type Theme = (typeof THEMES)[number];
+
+export interface Viewport {
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface DesignSettings {
+  readonly viewports: readonly Viewport[];
+  readonly themes: readonly Theme[];
+}
+
+export const DEFAULT_DESIGN: DesignSettings = { viewports: [{ width: 1280, height: 800 }, { width: 390, height: 844 }], themes: ['light'] };
+const VIEWPORT = /^([1-9][0-9]{1,4})x([1-9][0-9]{1,4})$/;
+
+/** `1280x800`, as an image's name and the profile write it. */
+export function viewportName(v: Viewport): string {
+  return `${v.width}x${v.height}`;
+}
+
+function parseDesign(f: Fields, value: YamlValue | undefined): DesignSettings {
+  const raw = f.map(value, 'design', keysUnder('design'));
+  const listed = f.stringList(raw['viewports'], 'design.viewports');
+  const viewports: Viewport[] = [];
+  for (const entry of listed) {
+    const m = VIEWPORT.exec(entry);
+    if (!m) f.problem('design.viewports', `'${entry}' is no viewport: <width>x<height>, such as 1280x800`);
+    else if (viewports.some((v) => viewportName(v) === entry)) f.problem('design.viewports', `'${entry}' is named twice`);
+    else viewports.push({ width: Number(m[1]), height: Number(m[2]) });
+  }
+  const themes: Theme[] = [];
+  for (const entry of f.stringList(raw['themes'], 'design.themes')) {
+    if (!(THEMES as readonly string[]).includes(entry)) f.problem('design.themes', `'${entry}' is no theme: light or dark`);
+    else if (themes.includes(entry as Theme)) f.problem('design.themes', `'${entry}' is named twice`);
+    else themes.push(entry as Theme);
+  }
+  return { viewports: viewports.length > 0 ? viewports : DEFAULT_DESIGN.viewports, themes: themes.length > 0 ? themes : DEFAULT_DESIGN.themes };
+}
 
 /** What one instance of the project needs in Docker (ADR-003 §2.2, ADR-010 §2.12), in MiB. */
 export interface Instance {
@@ -369,6 +413,17 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
   else if (specs !== 'off' && (specs === features || specs.startsWith(`${features}/`) || features.startsWith(`${specs}/`))) {
     f.problem('paths.specs', `must lie apart from paths.features (${features})`);
   }
+  // The design (ADR-007 §2.1): on by default, `off` for a project without a UI.
+  const design = f.string(paths['design'], 'paths.design', 'docs/design');
+  const designProblem = design === 'off' ? undefined : (touchesEntryProblem(design) ?? (design.endsWith('/') ? 'must not end with /' : undefined));
+  if (designProblem) f.problem('paths.design', designProblem);
+  else if (design !== 'off' && isAgentConfig(`${design}/system/README.md`)) f.problem('paths.design', 'lies in the agent configuration, which only a human changes');
+  else if (design !== 'off') {
+    for (const [key, other] of [['features', features], ['specs', specs]] as const) {
+      if (other !== 'off' && (design === other || design.startsWith(`${other}/`) || other.startsWith(`${design}/`))) f.problem('paths.design', `must lie apart from paths.${key} (${other})`);
+    }
+  }
+  const designSettings = parseDesign(f, top['design']);
   for (const key of ['builds', 'reviews'] as const) {
     const value = f.string(paths[key], `paths.${key}`, 'off');
     if (value !== 'off') f.problem(`paths.${key}`, 'must be off: own evidence files come later');
@@ -519,7 +574,8 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
 
   const profile: Profile = {
     base,
-    paths: { features, specs, builds: 'off', reviews: 'off' },
+    paths: { features, specs, design, builds: 'off', reviews: 'off' },
+    design: designSettings,
     areas,
     testEnv,
     deployEnvironment,

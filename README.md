@@ -258,6 +258,20 @@ writes only what the code does today and asks you where the sources disagree.
 merge. `/egon:setup` offers it. `/egon:new` and the build session read the specs before the FRs
 that built them.
 
+### Design
+
+`docs/design/` holds the design system and the screens of FRs as HTML and CSS, whatever the
+project's stack, with images rendered from them
+([ADR-007](docs/architecture/ADR-007-design.md)). `/egon:design` makes the design system with
+you, from one you have (an artifact in Claude, Figma, a style guide), the project's CSS, or a new
+one; `egon design` opens its pull request. `/egon:design <id>` makes the screens of an FR in
+`draft/`, one HTML file per screen and state, mapped to the FR's scenarios, and sets
+`design: true`; `egon ready <id>` takes them into the FR's pull request, so you review the
+requirements and the images together. `egon render` renders the images with the project's own
+Playwright, in the profile's viewports and themes, without a network and from files below
+`docs/design/` only, and writes a manifest; `egon validate` refuses an image that went stale.
+egon builds and reviews an FR with design from FR 0018 on; until then it does not take one.
+
 ### Test against a running instance
 
 With `test_env: [local]` in `.claude/egon.md`, egon tests every FR against an instance of its

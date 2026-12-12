@@ -166,6 +166,11 @@ Ask first how egon is to run for this repository on this Mac:
      - `paths.specs`: `docs/specs`, where the core keeps the specs of what the system does
        today (ADR-011); `openspec/specs` where the project keeps OpenSpec's specs; `off` only
        when the person wants no specs.
+     - `paths.design`: `docs/design`, where the design system and an FR's screens lie as HTML
+       and CSS with images rendered from them (ADR-007); `off` for a project without a UI.
+       With it on, `design.viewports` (default `1280x800` and `390x844`) and `design.themes`
+       (`light`, and `dark` when the UI has a dark mode). `egon render` needs the project's
+       Playwright with its Chromium; doctor's line `design` says whether it is there.
      - `sessions.compact_window`: `1M`, so a session is not compacted on its way; a summary
        loses what failed and what the review has seen. `400k` costs less in a long session,
        at that price. `auto` follows Claude Code's own default, which changed without notice
@@ -394,6 +399,8 @@ Ask first how egon is to run for this repository on this Mac:
    capability or area at a time, each a pull request a person merges (ADR-011 §2.6); recommend
    it most where the project has requirements written before egon. On a yes, say to start it in
    a fresh conversation with the strongest model, since it runs long; do not start it here.
+   Likewise **the design system,** with `paths.design` on and no `<paths.design>/system/` yet:
+   offer `/egon:design` (ADR-007 §2.2), which makes it with the person, in a fresh conversation.
 6. Run doctor again until it reports no error. Then offer
    `${CLAUDE_PLUGIN_ROOT}/bin/egon notify-test` (with Telegram it sends a real message), and, at a cost of a few tokens,
    `${CLAUDE_PLUGIN_ROOT}/bin/egon doctor --live`. For the autonomous way, continue below.

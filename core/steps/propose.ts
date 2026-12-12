@@ -12,8 +12,8 @@ import { stageExact } from './files.ts';
 
 export interface Proposal {
   readonly branch: string;
-  /** Repository-relative path to its new content, or null to remove the file. */
-  readonly changes: ReadonlyMap<string, string | null>;
+  /** Repository-relative path to its new content (text, or bytes for an image), or null to remove the file. */
+  readonly changes: ReadonlyMap<string, string | Buffer | null>;
   /** Commit message and PR title, a Conventional Commit. */
   readonly title: string;
   readonly body: string;
@@ -53,6 +53,24 @@ export async function propose(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub
     await ctx.git.run(['branch', '-D', p.branch], { cwd: repo.main });
   }
   return { url: await createPull(gh, profile, p), existed: false };
+}
+
+/**
+ * The branch for a pull request named `name`: `name`, or the next `-<n>` while an earlier one is
+ * still on origin, merged or closed (egon.works, 2026-12-10: GitHub kept a merged branch, and a
+ * push to its name was refused). egon never moves a branch it did not just make. One with an
+ * open pull request is taken, and propose names that pull request.
+ */
+export async function freeBranch(ctx: Ctx, repo: Repo, gh: GitHub, name: string): Promise<string> {
+  const out = await ctx.git.out(['ls-remote', '--heads', 'origin', `refs/heads/${name}`, `refs/heads/${name}-*`], { cwd: repo.main, timeoutMs: 60_000 });
+  const taken = new Set<string>();
+  for (const line of out.split('\n')) {
+    const branch = /\trefs\/heads\/(.+)$/.exec(line)?.[1];
+    if (branch === name || (branch && new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-[0-9]+$`).test(branch))) taken.add(branch);
+  }
+  for (const branch of taken) if (await openPull(gh, branch)) return branch;
+  if (!taken.has(name)) return name;
+  for (let n = 2; ; n++) if (!taken.has(`${name}-${n}`)) return `${name}-${n}`;
 }
 
 /** Opens the pull request from `p.branch`, which is on origin already; its URL. */

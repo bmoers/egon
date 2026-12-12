@@ -37,9 +37,9 @@ screens, `egon validate` and `egon doctor`. ADR-003 has the profile and the fron
   context's `viewport` and `colorScheme`), loaded from the project; egon brings no dependency of
   its own (ADR-002). Viewports and themes from the profile; a theme is the
   `prefers-color-scheme` of a rendering. An image's name says screen, state, viewport and theme.
-- Rendering runs with the network off and loads only files below `paths.design`; the manifest
-  holds the sha256 of what the images were rendered from, so an edited screen with an old image
-  is found.
+- Rendering runs with the network off and loads only files of `system/` and of the page's own
+  folder; the manifest holds the sha256 of what the images were rendered from, so an edited
+  screen with an old image is found.
 - The README of `screens/<id>/` is a table the core reads, `| File | Scenario |`, one row per
   HTML file with the ID of its scenario. A file's name has lower-case letters, digits and `-`.
 - `egon specs` (ADR-011 §2.6) is the pattern for `egon design`: a branch, one commit, the PR a
@@ -84,9 +84,10 @@ egon keeps no specs of itself: the requirements carry no `Spec:` line (ADR-011 �
 HTML file of `screens/<id>/` into PNG files next to it, once per viewport and theme, with the
 project's Playwright and Chromium: `<name>.<width>x<height>.<theme>.png`. It replaces images it
 made before and removes those of an HTML file that is gone. It renders with the network off and
-loads only files below `paths.design`; an HTML file that asks for anything else is refused by
-name, and no image of it is written. It writes `MANIFEST.json` into the folder: the sha256 of
-every HTML file and of the system's CSS the images were rendered from. A person runs it, or the
+loads only files of `system/` and of the page's own folder, by their real path; an HTML file that
+asks for anything else is refused by name, and no image of it is written. It writes
+`MANIFEST.json` into the folder: the sha256 of every file a page loaded and of the system's CSS,
+by its path below `paths.design`. A person runs it, or the
 skill `/egon:design` in the person's own session; in a session the core started (`pick`,
 `build`, `review`) it is refused.
 
@@ -206,3 +207,41 @@ missing one is a warning. As the core user of an autonomous project it checks ne
   a table, so R6.2 is decidable; doctor's look for Playwright as a warning that never loads
   project code and never keeps an autonomous daemon from loading.
 - It depends on FR 0014 by the order of ADR-007 §2.6, not because it needs the stage `local`.
+
+## Implementation notes
+
+Built by hand on request (Boris, 2026-12-12), not by a run of egon; checked with `npm test`, the
+type check, `claude plugin validate .` and `/code-review` (high). The live check of rendering ran
+first (CLAUDE.md, 2026-12-12).
+
+- **The profile** (`core/profile.ts`): `paths.design` (default `docs/design`, apart from the
+  features and the specs, never in the agent configuration) and `design.viewports`,
+  `design.themes`.
+- **The design** (`core/design.ts`): the names (`<name>.<width>x<height>.<theme>.png`), the
+  README's table, the manifest, and the checks of a screens folder and of the system.
+  `core/store.ts` reads only the system and the screens of the FRs it checks, at `origin/<base>`
+  or as they will lie with this checkout's (listed by git: no `.DS_Store`, no dotfile, no link
+  on the way).
+- **`egon render`** (`core/render.ts`): the project's Playwright through `createRequire` of its
+  `package.json` (`playwright`, else `@playwright/test`); a made-up origin, `route` serving files
+  of `system/` and the page's own folder by their real path and aborting every other request,
+  `routeWebSocket`, `offline: true`, `serviceWorkers: 'block'`, a `file:` URL seen as a failed
+  request; one image per viewport and theme of a page that asked for nothing else, the old ones
+  of a refused or gone file removed; the manifest of every file a page loaded and the system's
+  CSS, written only when nothing was refused.
+- **`egon design`** (`core/steps/propose-design.ts`) and **`egon ready`** with the screens: the
+  files that differ from the base, a free branch name, the files remembered as proposed, so that
+  `egon doctor --fix` puts back the committed version once merged (`core/drafts.ts`, the kind
+  `design`). `egon ready` refuses system changes from a checkout behind the base and checks the
+  system it carries.
+- **validate** checks an FR with `design: true` in `draft/` or `ready/`; the earlier list form of
+  the field stays allowed in `done/`. The queue refuses an FR with design with its reason until
+  FR 0018. **doctor** reads Playwright's version and its browser revision from `node_modules`
+  and the cache, attended and only with `system/` or `screens/`.
+- **The skill** `/egon:design`; `/egon:new`, `/egon:ready` and `/egon:setup` name it.
+- **`/code-review` (high)** found ten problems, each fixed with a test: system changes from a
+  checkout behind the base, `.DS_Store` in a pull request, the branch of a merged design pull
+  request, a system carried by `egon ready` unchecked, a manifest blind to a page's own CSS and
+  images, earlier FRs in `done/` refused, a link to a folder outside, doctor on design notes, the
+  headless shell, a broken `%` escape. After it a page loads from `system/` and its own folder
+  only (ADR-007 §2.1, changed).
