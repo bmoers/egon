@@ -6,9 +6,9 @@
 // asked for anything outside is refused by name, and no image of it is written (checked live on
 // 2026-12-12, CLAUDE.md). For a person, or /egon:design in the person's own session; refused in
 // a session the core started, like every writing command.
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { imageName, MANIFEST, PREVIEW, renderManifest, SCREEN_FILE, SCREENS, SYSTEM, SYSTEM_CSS } from './design.ts';
 import { Failure, Refused, step, UsageError } from './errors.ts';
 import type { DesignSettings, Theme, Viewport } from './profile.ts';
@@ -81,6 +81,9 @@ export async function render(chromium: PwChromium, top: string, design: string, 
   const root = resolve(top, design);
   const folder = target.kind === 'system' ? join(root, SYSTEM) : join(root, SCREENS, target.id);
   const rel = target.kind === 'system' ? `${design}/${SYSTEM}` : `${design}/${SCREENS}/${target.id}`;
+  // A link on the way would carry what render writes and removes outside the checkout (security
+  // review, 2026-12-12): a repository may hold one, and a person runs render on what it holds.
+  noLinkOnTheWay(top, folder);
   if (!existsSync(folder) || !lstatSync(folder).isDirectory()) {
     throw new UsageError(`there is no folder ${rel}/ in this checkout`, { steps: [step('/egon:design makes it, in Claude Code in this repository:', target.kind === 'system' ? '/egon:design' : `/egon:design ${target.id}`)] });
   }
@@ -130,6 +133,7 @@ export async function render(chromium: PwChromium, top: string, design: string, 
 
   // The images of refused files go too: an old one would pass for the new markup.
   mkdirSync(out, { recursive: true });
+  noLinkOnTheWay(top, out);
   const keep = new Set(html.filter((n) => !refused.some((r) => r.file === n)).flatMap((n) => settings.viewports.flatMap((v) => settings.themes.map((t) => imageName(n, v, t)))));
   const removed: string[] = [];
   for (const n of readdirSync(out)) {
@@ -138,7 +142,7 @@ export async function render(chromium: PwChromium, top: string, design: string, 
       removed.push(n);
     }
   }
-  for (const [n, bytes] of images) writeFileSync(join(out, n), bytes);
+  for (const [n, bytes] of images) writeReplacing(join(out, n), bytes);
 
   const lines = [
     ...html.filter((n) => !refused.some((r) => r.file === n)).map((n) => `rendered ${rel}/${n}: ${settings.viewports.length * settings.themes.length} image(s), ${settings.viewports.map(viewportName).join(', ')} in ${settings.themes.join(', ')}`),
@@ -155,9 +159,26 @@ export async function render(chromium: PwChromium, top: string, design: string, 
     const path = join(root, SYSTEM, n);
     if (existsSync(path)) from.set(`${SYSTEM}/${n}`, readFileSync(path));
   }
-  writeFileSync(join(folder, MANIFEST), renderManifest(from));
+  writeReplacing(join(folder, MANIFEST), renderManifest(from));
   lines.push(`wrote ${rel}/${MANIFEST}`);
   return { lines, refused };
+}
+
+/** Refuses a link at any folder from the checkout's top down to `path`, `path` included where it exists. */
+function noLinkOnTheWay(top: string, path: string): void {
+  const parts = relative(top, path).split(sep).filter((p) => p !== '');
+  for (let i = 1; i <= parts.length; i++) {
+    const at = join(top, ...parts.slice(0, i));
+    if (lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Refused(`${relative(top, at)} is a link: egon render writes only into the checkout's own folders`);
+  }
+}
+
+/** Writes through a temp file and a rename, which replaces a link at `path` itself, never its target. */
+function writeReplacing(path: string, data: string | Buffer): void {
+  const tmp = join(dirname(path), `.${basename(path)}.egon-tmp`);
+  rmSync(tmp, { force: true });
+  writeFileSync(tmp, data, { flag: 'wx' });
+  renameSync(tmp, path);
 }
 
 /** One image of one page, or undefined when it asked for anything outside (`asked` gets it). */

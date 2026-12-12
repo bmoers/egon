@@ -180,3 +180,22 @@ test('a link to a folder outside, a file of another screen and a broken escape a
     ],
   );
 });
+
+// security review, 2026-12-12
+test('render writes nowhere outside: a linked folder is refused, a linked manifest is replaced, not followed', async (t) => {
+  const p = project(t);
+  const { symlinkSync, lstatSync: lstat } = await import('node:fs');
+  const victim = join(p.top, 'victim.txt');
+  writeFileSync(victim, 'keep me');
+  p.write({ 'docs/design/screens/0042/a.html': '<p/>' });
+  symlinkSync(victim, join(p.screens, 'MANIFEST.json'));
+  await render(fakeChromium(p.exe), p.top, 'docs/design', TWO_BY_TWO, { kind: 'screens', id: '0042' });
+  assert.equal(readFileSync(victim, 'utf8'), 'keep me');
+  assert.equal(lstat(join(p.screens, 'MANIFEST.json')).isSymbolicLink(), false);
+  const elsewhere = join(p.top, 'elsewhere');
+  mkdirSync(elsewhere);
+  writeFileSync(join(elsewhere, 'b.html'), '<p/>');
+  symlinkSync(elsewhere, join(p.top, 'docs/design/screens/0043'));
+  await assert.rejects(render(fakeChromium(p.exe), p.top, 'docs/design', TWO_BY_TWO, { kind: 'screens', id: '0043' }), (e: unknown) => e instanceof Refused && /docs\/design\/screens\/0043 is a link/.test(e.message));
+  assert.deepEqual(readdirSync(elsewhere), ['b.html']);
+});
