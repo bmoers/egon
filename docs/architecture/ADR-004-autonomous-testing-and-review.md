@@ -17,7 +17,8 @@ runs, a deployment that came between judged by its URL, the data as the project'
 2026-12-11, on a second read: the wildcard of `deploy_url`, base64 inside a longer text, the
 grace period of the group and the Bash time limit as numbers (§2.2; Boris);
 2026-12-12, for FR 0018: the images of `EGON_SHOTS` under the FR's ID, made and listed as the
-agent, and none for `remote` (§2.8; Boris)\
+agent, and none for `remote` (§2.8; Boris);
+2026-12-12, the project's local env files in every clone (§2.2; FR 0021, Boris)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -127,6 +128,15 @@ again the same day after an independent review of the draft; what it changed say
 - The instance is built from the worktree, without a registry login (Boris, 2026-12-11): base
   images come from public registries. An image only a login reaches is not pulled locally; what
   needs one belongs to the remote stage. The same holds for data (§2.8).
+- **The project's local env files** (Boris, 2026-12-12, FR 0021): a clone has no `.env`, which
+  git ignores, so a project whose local setup reads one never came up under egon. `local_env`
+  in the profile names such files. They hold development values every developer of the project
+  has a copy of, and sessions may read them. The core copies them into each clone before a
+  session, `setup` and the cycle: attended from the person's checkout, anew each time;
+  autonomous from `<root>/env/`, where `egon host env` puts a copy the agent's group reads. A
+  file must be ignored by git in the clone, so it never lands in a commit, and every name in it
+  passes the check of `env_pass`, with `env_allow` (ADR-002 §2.5); else the run refuses and
+  `doctor` names the line. The secrets of a test system stay with `remote` (`uat_secrets`).
 - A session runs the same cycle through `egon exec uat`: `up`, wait, `uat`, `down`, each time
   against its current worktree. A session never starts `up` on its own: `egon exec up` and
   `egon exec down` are refused, and so is `egon exec uat` in a project without `local`, which

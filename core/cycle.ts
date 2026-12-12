@@ -16,6 +16,7 @@ import { originRepoName } from './github/client.ts';
 import { projectName } from './host/install.ts';
 import type { Profile } from './profile.ts';
 import { LASTING_MS, onShutdownLasting } from './shutdown.ts';
+import { placeLocalEnv } from './local-env.ts';
 
 /** Between TERM and KILL for the instance's group (ADR-004 §2.2, ADR-010 §2.6). */
 export const GRACE_MS = 10_000;
@@ -186,6 +187,9 @@ export async function runCycle(
   uatEnv: Readonly<Record<string, string>> = {},
   timing: CycleTiming = {},
 ): Promise<CycleResult> {
+  // The local env files, anew: a session may have changed its copy (FR 0021). Inside a session
+  // the clone has them from the core, which prepared it.
+  if (ctx.config.work === '') await placeLocalEnv(ctx, frc.repo, frc.agent, frc.profile, frc.work);
   const stage = await stageEnv(ctx, frc);
   const instance = stage['EGON_INSTANCE'] ?? '';
   const port = await freePort();

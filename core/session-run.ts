@@ -163,7 +163,7 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
     cwd = frc.work;
   } else {
     const baseRef = `origin/${profile.base}`;
-    cwd = await prepareBaseWork(ctx, repo, agent, baseRef, await ctx.git.out(['rev-parse', `${baseRef}^{commit}`], { cwd: repo.main }));
+    cwd = await prepareBaseWork(ctx, repo, agent, baseRef, await ctx.git.out(['rev-parse', `${baseRef}^{commit}`], { cwd: repo.main }), profile);
   }
   const configDir = agent.claudeConfigDir;
   // The agent's own folder in autonomous operation, made by prepareAgent when the run started.

@@ -455,6 +455,21 @@ FR 0019, attended on the owner's Mac, Claude Code 2.1.346, Sonnet:
   path with a control character or a line separator, written out as `\uXXXX` in its message
   (`JSON.stringify` leaves U+2028 as it is).
 
+The local env files (FR 0021, ADR-004 §2.2), live on 2026-12-12 in `bmoers/egon-sandbox-open`,
+egon from the branch of FR 0021, attended on the owner's Mac, Claude Code 2.1.346, Sonnet:
+
+- With `local_env: [.env]` (`.env` in `.gitignore`, two lines in the checkout's copy) and a
+  `verify` that starts with `grep -q '^GREETING=hello' .env`, `egon run --once` merged FR 0004 as
+  #6: the base's `verify` and the FR's cycle read the copy. The clone of the base had `.env` with
+  mode 0600; doctor said "local env: .env goes into every clone (2 name(s))", and the same after
+  the review's fixes (2026-12-13).
+- dotenv (16.4.5, checked by the security review) turns `\r\n` and `\r` into `\n`
+  before it parses, and its pattern has the `m` flag, under which a JavaScript `^` also follows
+  U+2028 and U+2029. A check that split at `\n` alone (`.` takes no `\r`) missed every name of a
+  CRLF file, a `GH_TOKEN` too; the core splits at all five since.
+- Not run live: `egon host env` and an autonomous FR with a `.env` (after the release, on the Mac
+  mini).
+
 Release `v0.1.0` and its install, checked live on 2026-12-01 (Claude Code 2.1.333; the run's
 sessions already 2.1.334), docs from code.claude.com (plugins: marketplace reference, loading,
 CLI reference):

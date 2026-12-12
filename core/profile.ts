@@ -1,7 +1,7 @@
 // The project profile `.claude/egon.md` (ADR-003 §2.2). The core reads it from
 // origin/<base>, never from an FR branch or the working tree (see repo.ts).
 import { deployUrlProblem } from './deploy-url.ts';
-import { BASE_VARS, reservedName } from './env.ts';
+import { allowProblem, BASE_VARS, reservation, reservedName } from './env.ts';
 import { UsageError } from './errors.ts';
 import { splitFrontmatter } from './frontmatter.ts';
 import { isAgentConfig, touchesEntryProblem } from './touches.ts';
@@ -61,6 +61,8 @@ const KEY_TREE: KeyTree = {
   lockfiles: null,
   weakening_patterns: null,
   env_pass: null,
+  env_allow: null,
+  local_env: null,
   merge: null,
   required_checks: null,
   identity: null,
@@ -164,6 +166,10 @@ export interface Profile {
   readonly weakeningPatterns: readonly string[];
   /** Names of variables profile commands and sessions get from the machine (env.ts). */
   readonly envPass: readonly string[];
+  /** Reserved names of the cloud and registry groups the person allows by name (ADR-002 §2.5, FR 0021). */
+  readonly envAllow: readonly string[];
+  /** Files the project's local setup reads (`.env`), copied into every clone (ADR-004 §2.2, FR 0021). */
+  readonly localEnv: readonly string[];
   readonly merge: MergeMode;
   /**
    * Checks the gate wants on the head, completed and green, by the name of their check run:
@@ -492,7 +498,8 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
     else if (uatSecrets.indexOf(name) !== index) f.problem('uat_secrets', `${name} is named twice`);
     else {
       // A name the env was built to keep out, or one of the core's own values (ADR-003 §2.2).
-      const reserved = (BASE_VARS as readonly string[]).includes(name) || name.startsWith('LC_') ? 'is set by the core' : reservedName(name);
+      // env_allow is for env_pass and the local env files, never for the secrets of uat.
+      const reserved = (BASE_VARS as readonly string[]).includes(name) || name.startsWith('LC_') ? 'is set by the core' : reservation(name)?.reason;
       if (reserved) f.problem('uat_secrets', `${name} ${reserved}`);
     }
   });
@@ -519,14 +526,29 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
     f.problem('weakening_patterns', 'must not contain an empty pattern');
   }
 
+  // Names the person allows by name, before env_pass, which may then carry them (FR 0021).
+  const envAllow = f.stringList(top['env_allow'], 'env_allow');
+  for (const name of envAllow) {
+    const problem = allowProblem(name);
+    if (problem) f.problem('env_allow', problem);
+  }
   const envPass = f.stringList(top['env_pass'], 'env_pass');
   for (const name of envPass) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) f.problem('env_pass', `'${name}' is not a variable name`);
     else if ((BASE_VARS as readonly string[]).includes(name) || name.startsWith('LC_')) f.problem('env_pass', `${name} is passed anyway`);
     else {
-      const reserved = reservedName(name);
+      const reserved = reservedName(name, envAllow);
       if (reserved) f.problem('env_pass', `${name} ${reserved}`);
     }
+  }
+  const localEnv = f.stringList(top['local_env'], 'local_env');
+  for (const [i, path] of localEnv.entries()) {
+    const segments = path.split('/');
+    // `.git` in any case: macOS's file system does not tell `.GIT` from `.git`.
+    if (path === '' || path.startsWith('/') || path.endsWith('/') || segments.includes('..') || segments.includes('.') || segments.includes('') || segments.some((s) => s.toLowerCase() === '.git')) {
+      f.problem('local_env', `'${path}' is no file relative to the repository's root, outside .git`);
+    } else if (isAgentConfig(path)) f.problem('local_env', `'${path}' lies in the agent configuration, which only a human changes`);
+    else if (localEnv.indexOf(path) !== i) f.problem('local_env', `'${path}' is named twice`);
   }
 
   const merge = f.oneOf(top['merge'], 'merge', MERGE_MODES, 'auto');
@@ -615,6 +637,8 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
     lockfiles,
     weakeningPatterns,
     envPass,
+    envAllow,
+    localEnv,
     merge,
     requiredChecks,
     identity,

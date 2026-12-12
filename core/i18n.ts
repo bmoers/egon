@@ -100,6 +100,10 @@ export interface Messages {
    * own gate alone. `rules`: the base has rules or protection, but no required check.
    */
   readonly mergedUnprotected: (id: string, sha: string, base: string, rules: boolean) => string;
+  /** After a local env file kept the run from taking an FR (FR 0021). */
+  readonly localEnvNext: string;
+  readonly localEnvNextHost: string;
+  readonly localEnvIgnoreNext: string;
   /** After the merge: the owner checklist's steps that are left. */
   readonly afterMergeBelow: string;
   /** While a PR waits for a person, before the merge. */
@@ -559,6 +563,9 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     rerunThenResume: (c) => `fix the cause, re-run the failed jobs (${c}), then egon resume`,
     merged: (id, sha) => `FR ${id} is merged (${sha})`,
     mergedUnprotected: (id, sha, base, rules) => `FR ${id} is merged (${sha}) by egon's own gate alone: ${base} has no protection${rules ? ' with a required check' : ''}`,
+    localEnvNext: 'fix the file in your checkout, then egon run again; egon doctor shows every problem',
+    localEnvNextHost: 'fix the file in your checkout, then sudo egon host env; egon looks again by itself',
+    localEnvIgnoreNext: 'add the file to .gitignore through a pull request; once it is merged, egon takes FRs again',
     afterMergeBelow: 'the steps below from the owner checklist are for after the merge, for a person',
     checklistBeforeMerge: 'the owner checklist below is for a person: what it names for before the merge comes first',
     stillOpen: (t) => `still open: ${t}`,
@@ -697,6 +704,9 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     rerunThenResume: (c) => `Ursache beheben, die gescheiterten Jobs neu starten (${c}), dann egon resume`,
     merged: (id, sha) => `FR ${id} ist gemergt (${sha})`,
     mergedUnprotected: (id, sha, base, rules) => `FR ${id} ist gemergt (${sha}), allein durch egons eigenes Gate: ${base} hat keinen Schutz${rules ? ' mit einem Pflicht-Check' : ''}`,
+    localEnvNext: 'die Datei in deinem Checkout korrigieren, dann wieder egon run; egon doctor zeigt jedes Problem',
+    localEnvNextHost: 'die Datei in deinem Checkout korrigieren, dann sudo egon host env; egon schaut von selbst wieder nach',
+    localEnvIgnoreNext: 'die Datei über einen Pull Request in .gitignore aufnehmen; sobald er gemergt ist, nimmt egon wieder FRs',
     afterMergeBelow: 'die Schritte unten aus der Owner-Checkliste sind für nach dem Merge, für einen Menschen',
     checklistBeforeMerge: 'die Owner-Checkliste unten ist für einen Menschen: was sie vor dem Merge nennt, kommt zuerst',
     stillOpen: (t) => `noch offen: ${t}`,

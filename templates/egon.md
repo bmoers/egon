@@ -33,6 +33,8 @@ commands:                      # run through `egon exec`, never from an FR (ADR-
 lockfiles: []                  # allowed besides touches when new_dependencies names something
 weakening_patterns: []         # patterns that switch a gate off (biome-ignore, @ts-expect-error, ...)
 env_pass: []                   # variables profile commands and sessions get from the machine
+env_allow: []                  # cloud or registry names allowed by name (doctor warns for each)
+local_env: []                  # files the local setup reads (.env), copied into every clone
 merge: auto                    # auto | manual | auto-unprotected | auto-unprotected-codeowners;
                                # auto needs a protected base with a required check (ADR-006)
 required_checks: []            # auto-unprotected*: the CI jobs egon's gate wants green, by job name
