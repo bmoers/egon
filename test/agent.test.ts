@@ -56,6 +56,8 @@ test('autonomous: the agent user of the project, its home for HOME and TMPDIR; s
     PATH: '/usr/bin',
     HOME: join(repo.root, 'host', 'o-r', 'home', 'agent'),
     TMPDIR: join(repo.root, 'host', 'o-r', 'home', 'agent', 'tmp'),
+    // buildx's state: never the core's DOCKER_CONFIG, which the agent only reads (Mac mini, 2026-12-12).
+    BUILDX_CONFIG: join(repo.root, 'host', 'o-r', 'home', 'agent', 'buildx'),
   });
 });
 

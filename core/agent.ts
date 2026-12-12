@@ -113,13 +113,15 @@ export function asAgent(agent: Agent): { asUser?: AsUser } {
 
 /**
  * The environment of a process of the agent's: HOME and TMPDIR its own, because macOS's sudo
- * keeps the caller's HOME; sudo sets USER, LOGNAME and SHELL (ADR-010 §2.5). Unchanged when the
- * process's own user runs it.
+ * keeps the caller's HOME; sudo sets USER, LOGNAME and SHELL (ADR-010 §2.5). buildx keeps its
+ * state in $DOCKER_CONFIG/buildx, which is the core's and only readable for the agent: its own
+ * BUILDX_CONFIG in its home (live on the Mac mini, 2026-12-12: `compose up --build` failed with
+ * "mkdir …/buildx: permission denied"). Unchanged when the process's own user runs it.
  */
 export function agentEnv(agent: Agent, env: Readonly<Record<string, string>>): Record<string, string> {
   if (!agent.user || !agent.home) return { ...env };
   const { USER: _user, LOGNAME: _logname, SHELL: _shell, ...rest } = env;
-  return { ...rest, HOME: agent.home, TMPDIR: join(agent.home, 'tmp') };
+  return { ...rest, HOME: agent.home, TMPDIR: join(agent.home, 'tmp'), BUILDX_CONFIG: join(agent.home, 'buildx') };
 }
 
 /** git as the agent, in one of its clones (Git.runAs). */

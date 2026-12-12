@@ -27,7 +27,10 @@ FAILS=0
 result() { echo "$1 $2 $3"; [ "$2" = FAIL ] && FAILS=$((FAILS + 1)); return 0; }
 with_timeout() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
 # as <user> <docker args...>: the docker CLI as that user, through the project's socket.
-as() { local u=$1; shift; (cd / && with_timeout 600 sudo -n -u "$u" /usr/bin/env -i HOME=/var/empty PATH=/opt/homebrew/bin:/usr/bin:/bin DOCKER_CONFIG="$CFG" DOCKER_HOST="unix://$SOCK" "$DOCKER" "$@"); }
+# DOCKER_CONFIG is root's here, readable only, as the core's is for the agent; buildx's state goes
+# where egon puts it, BUILDX_CONFIG in the agent's home (agentEnv).
+AHOME=/var/egon/$P/home/agent
+as() { local u=$1; shift; (cd / && with_timeout 600 sudo -n -u "$u" /usr/bin/env -i HOME=/var/empty PATH=/opt/homebrew/bin:/usr/bin:/bin DOCKER_CONFIG="$CFG" BUILDX_CONFIG="$AHOME/buildx" DOCKER_HOST="unix://$SOCK" "$DOCKER" "$@"); }
 vm() { (cd "$VMHOME" && sudo -n -u _egon_vm /usr/bin/env HOME="$VMHOME" LIMA_HOME="$VMHOME/lima" PATH=/opt/homebrew/bin:/usr/bin:/bin "$LIMACTL" shell --workdir / egon -- "$@"); }
 cleanup() {
   as "$AGENT" rm -f egon-check-web >/dev/null 2>&1
@@ -67,12 +70,12 @@ if [ -f "$repo/compose.yaml" ] || [ -f "$repo/docker-compose.yml" ] || [ -f "$re
   tmp=$(sudo -n -u "$AGENT" mktemp -d /var/egon/"$P"/work/egon-check.XXXXXX)
   git -c safe.directory='*' -C "$repo" archive HEAD | sudo -n -u "$AGENT" tar -x -C "$tmp"
   t0=$(date +%s)
-  v=$(cd "$tmp" && with_timeout 600 sudo -n -u "$AGENT" /usr/bin/env -i HOME=/var/empty PATH=/opt/homebrew/bin:/usr/bin:/bin DOCKER_CONFIG="$CFG" DOCKER_HOST="unix://$SOCK" \
+  v=$(cd "$tmp" && with_timeout 600 sudo -n -u "$AGENT" /usr/bin/env -i HOME=/var/empty PATH=/opt/homebrew/bin:/usr/bin:/bin DOCKER_CONFIG="$CFG" BUILDX_CONFIG="$AHOME/buildx" DOCKER_HOST="unix://$SOCK" \
     EGON_PORT=18473 EGON_INSTANCE=egon-check "$DOCKER" compose -p egon-check up --build -d --wait 2>&1)
   rc=$?
   code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:18473/ || true)
   [ $rc = 0 ] && [ -n "$code" ] && [ "$code" -lt 500 ] && result A7 ok "the project's compose up --build --wait in $(($(date +%s) - t0)) s, HTTP $code on 127.0.0.1:18473" || result A7 FAIL "compose up: exit $rc, HTTP '$code': $(printf '%s' "$v" | tail -3 | tr '\n' ' ')"
-  (cd "$tmp" && sudo -n -u "$AGENT" /usr/bin/env -i HOME=/var/empty PATH=/opt/homebrew/bin:/usr/bin:/bin DOCKER_CONFIG="$CFG" DOCKER_HOST="unix://$SOCK" EGON_PORT=18473 EGON_INSTANCE=egon-check "$DOCKER" compose -p egon-check down -v --remove-orphans >/dev/null 2>&1)
+  (cd "$tmp" && sudo -n -u "$AGENT" /usr/bin/env -i HOME=/var/empty PATH=/opt/homebrew/bin:/usr/bin:/bin DOCKER_CONFIG="$CFG" BUILDX_CONFIG="$AHOME/buildx" DOCKER_HOST="unix://$SOCK" EGON_PORT=18473 EGON_INSTANCE=egon-check "$DOCKER" compose -p egon-check down -v --remove-orphans >/dev/null 2>&1)
   sudo -n -u "$AGENT" rm -rf "$tmp"
 else
   result A7 info "no compose file in $repo"
