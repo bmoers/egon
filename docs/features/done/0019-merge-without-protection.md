@@ -175,16 +175,17 @@ besides every check green.
 ### R4: The agent configuration
 
 A path is agent configuration when one of its folders is `.claude`, its file name is
-`CLAUDE.md`, `AGENTS.md` or `.mcp.json`, in any folder, or it starts with `.github/workflows/`.
+`CLAUDE.md`, `AGENTS.md` or `.mcp.json`, in any folder, or it starts with `.github/workflows/`
+or `.github/actions/` (added on 2026-12-12, Boris).
 The list is in the code, not in the profile. A renamed or deleted file counts by its old and its
 new path.
 
 #### R4.1: The paths
 
 - **WHEN** the paths `.claude/settings.json`, `pkg/.claude/x.md`, `CLAUDE.md`, `docs/AGENTS.md`,
-  `.mcp.json`, `.github/workflows/ci.yml`, `.github/CODEOWNERS`, `src/claude.ts` and
-  `my.claude/x` are checked
-- **THEN** the first six are agent configuration and the last three are not
+  `.mcp.json`, `.github/workflows/ci.yml`, `.github/actions/test/action.yml`,
+  `.github/CODEOWNERS`, `src/claude.ts` and `my.claude/x` are checked
+- **THEN** the first seven are agent configuration and the last three are not
 
 #### R4.2: A rename out of it
 
@@ -282,3 +283,58 @@ description maps every requirement to its evidence.
 - Chosen in writing, for Boris to confirm: `required_checks` with `auto` or `manual` is an error
   (a list that does nothing would read as a gate); the agent configuration counts in any folder
   (Claude Code reads nested `CLAUDE.md` and `.claude/`), `.github/workflows/` only at the root.
+- Confirmed by Boris on 2026-12-12, with the existing `isAgentConfig` (any folder, case
+  insensitive) and `.github/workflows/` added for the merge only; the test repository is public
+  (no ruleset either way, so no difference for the mechanism).
+- Added by Boris on 2026-12-12, after the code review: `.github/actions/` waits as
+  `.github/workflows/` does (ADR-006 §2.1 changed first).
+
+## Implementation notes
+
+- **The profile** (R1, `core/profile.ts`): `MERGE_MODES` with the four values,
+  `required_checks` as a list of names without empty or repeated ones; at least one with the
+  unprotected values, none with `auto` and `manual`, each as an error that names the key.
+- **The checks** (R2): `requiredChecksOf` (`core/github/ci.ts`) joins the protection's required
+  checks and the profile's; the CI step, catching up, the gate, `egon merge-gate` and, after the
+  code review, `post_merge` wait for them. The gate names a required check the head lacks; a CI
+  wait that ends with a timeout names the checks that never came.
+- **The merge decision** (R3, `core/steps/merge.ts`): `selfMergeRefusal` runs after the gate,
+  which makes sure the head is there. Without protection with a required check, and with an
+  unprotected value: the refusal of ADR-006 §2.2 still holds when rules keep approvals after a
+  push; then the PR's paths (`git diff --name-only --no-renames origin/<base>...<head>`, so a
+  rename counts by both paths) wait when one is agent configuration or CI, and with
+  `auto-unprotected` when one has an owner in CODEOWNERS on the base. A base with rules but no
+  required check is "no protection with a required check" in every message.
+- **The agent configuration** (R4, `core/codeowners.ts`): `waitsForPerson` is `isAgentConfig`
+  (what stops a session) and `.github/workflows/` and `.github/actions/` at the root, not part of
+  `isAgentConfig`: an FR may change the CI, a person merges it.
+- **CODEOWNERS** (R5, `core/codeowners.ts`): GitHub's places and order, the lines GitHub skips,
+  comments, case sensitive, the last matching line, a line without owners. Beyond R5's text, as
+  GitHub's examples show: a pattern whose last part has no wildcard also matches everything below
+  the folder it names (`/apps/github`, `logs` after `**`), one that ends in a wildcard only what
+  it names (`docs/*` not `docs/build-app/troubleshooting.md`); a space escaped as in gitignore
+  belongs to the pattern. In GitHub's example file, `build/logs/z` belongs to `@octocat` (the
+  later `**/logs`), `docs/getting-started.md` to `@doctocat` (the later `/docs/`): the comments
+  there describe each line alone.
+- **Visible** (R6): doctor's warning, the PR description's section "Merge", the notice
+  `mergedUnprotected` in `en` and `de`.
+- **setup, template, documentation** (R7): `templates/egon.md`, `/egon:setup` (offers the values
+  only when the base cannot be protected, asks, and asks for the job names), the README, What's
+  next.
+- **`/code-review` (high)** found seven points; taken: `post_merge` waited for no check on an
+  unprotected base (a red `main` went unseen); the refusal ran before the gate, so a head that
+  is not there gave a raw git error; escaped spaces in CODEOWNERS; "no protection" was wrong for
+  rules without a required check; "as it shows on the PR" was not the check's name; a duplicate
+  doc comment. Decided by Boris: `.github/actions/`.
+- **`/security-review`** reported nothing at confidence 8 or above. Fixed all the same: a pattern
+  compiled without the dotAll flag stopped at a folder whose name has a line terminator, so a
+  file below it lost its owner (GitHub's matching does not); since then `s`, and the gate refuses
+  a path with a control character or a line separator for every PR. And the refusal of §2.2
+  (rules that keep approvals after a push) ran only on a protected base; the unprotected values
+  skipped it, against "never weaken a protection that is there"; now both hold it, and doctor
+  says so. Outside this FR: a CI token with write access lets test code push to `main` on an
+  unprotected base, with `merge: manual` too.
+- **The owner checklist** (2026-12-12, `bmoers/egon-sandbox-open`, public; CLAUDE.md): FR 0001
+  merged by the app (#1), FR 0002 waited for a person (#2, `contracts/api.md`), doctor warned.
+  After the reviews, a second run finished FR 0002 once the owner had merged it and merged FR
+  0003 by the app (#3); `post_merge` waited for `ci` on `main`.

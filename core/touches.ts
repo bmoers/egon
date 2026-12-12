@@ -33,6 +33,19 @@ const AGENT_CONFIG_FILES = new Set(['claude.md', 'agents.md', '.mcp.json']);
  * named CLAUDE.md, AGENTS.md or .mcp.json, at any depth. Case-insensitive, because macOS
  * file systems are, and Claude Code loads `claude.md` when it opens `CLAUDE.md` there.
  */
+/**
+ * A control character or a line separator in a path: no FR needs one, a person does not see it
+ * as it is, and it can hide a file from a pattern (FR 0019). The gate refuses such a path.
+ */
+export function hasOddCharacter(path: string): boolean {
+  return /[\u0000-\u001f\u007f\u0085\u2028\u2029]/.test(path);
+}
+
+/** The path for a person to read: each odd character as `\uXXXX`, the rest as it is. */
+export function visiblePath(path: string): string {
+  return path.replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
 export function isAgentConfig(path: string): boolean {
   const segments = path.replace(/\/$/, '').toLowerCase().split('/');
   const last = segments[segments.length - 1] ?? '';

@@ -22,7 +22,7 @@ import { frStates } from './run.ts';
 import type { Ctx } from './context.ts';
 import { EgonError, stepsText } from './errors.ts';
 import { gitIdentity } from './env.ts';
-import { baseProtection } from './github/ci.ts';
+import { baseProtection, isProtectedForMerge, requiredChecksOf } from './github/ci.ts';
 import { GitHub } from './github/client.ts';
 import { appFormUrl, GitHubApp, keyFingerprint, missingPermissions, readAppKey } from './github/app.ts';
 import { originRepoName, type RepoName } from './github/client.ts';
@@ -31,7 +31,7 @@ import { APP_KEY_SERVICE, CLAUDE_TOKEN_SERVICE, loadLocal, operationOf, readClau
 import { findOnPath, LSREGISTER, resolveNotifier } from './local-channel.ts';
 import { keeperPaths, specFilePath, specKeeperPaths } from './fr.ts';
 import { liveSession } from './live-session.ts';
-import { formatCompactWindow, formatSize, hasStage, PROFILE_PATH, type BuildLimit, type Profile } from './profile.ts';
+import { formatCompactWindow, formatSize, hasStage, isUnprotectedMerge, PROFILE_PATH, type BuildLimit, type Profile } from './profile.ts';
 import { personDockerHost } from './cycle.ts';
 import { fetchOrigin, loadBaseProfile, readAtRef, locateRepo, type Repo } from './repo.ts';
 import { movedDraftState, settleMovedDrafts } from './drafts.ts';
@@ -581,23 +581,35 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
   });
 
   // --- base protection, when the core is to merge ----------------------------------------
-  if (profile?.merge === 'auto') {
+  if (profile && profile.merge !== 'manual') {
     const p = profile;
     await guard('base protection', async () => {
       const gh = await (options.connect ?? ((x: Profile) => connect(ctx, r, x)))(p);
       const protection = await baseProtection(gh, p.base);
-      const ok = protection.protected && protection.requiredChecks.length > 0;
-      add({
-        area: 'base protection',
-        level: ok ? 'ok' : 'warn',
-        detail: ok ? `${p.base} is protected; required: ${protection.requiredChecks.join(', ')}` : `${p.base} is not protected with a required check; the core waits for a person to merge (ADR-006)`,
-        ...(ok ? {} : { fix: `protect ${p.base} with at least one required check, or set merge: manual` }),
-      });
+      const ok = isProtectedForMerge(protection);
+      const checks = requiredChecksOf(protection, p);
+      if (!ok && isUnprotectedMerge(p.merge)) {
+        // Chosen on purpose, and still worth seeing every time (ADR-006 §2.1): a warning. The
+        // review settings below hold here too: the values never weaken a protection.
+        add({
+          area: 'base protection',
+          level: 'warn',
+          detail: `${p.base} has no protection${protection.protected ? ' with a required check' : ''}; egon merges by its own gate alone, with the checks ${checks.join(', ')} (merge: ${p.merge})`,
+          fix: `protect ${p.base} with at least one required check where the plan allows it; until then the profile's required_checks and egon's gate decide`,
+        });
+      } else {
+        add({
+          area: 'base protection',
+          level: ok ? 'ok' : 'warn',
+          detail: ok ? `${p.base} is protected; required: ${checks.join(', ')}` : `${p.base} is not protected with a required check; the core waits for a person to merge (ADR-006)`,
+          ...(ok ? {} : { fix: `protect ${p.base} with at least one required check, or set merge: manual` }),
+        });
+      }
       if (protection.codeOwnerReview && protection.dismissStale === false) {
         add({
           area: 'base protection',
           level: 'error',
-          detail: `${p.base} requires a code owner's review but keeps approvals after a push: egon's own pushes (a conflict resolution) would slip changes past an approval; run refuses merge: auto`,
+          detail: `${p.base} requires a code owner's review but keeps approvals after a push: egon's own pushes (a conflict resolution) would slip changes past an approval; egon does not merge by itself`,
           fix: 'turn on "Dismiss stale pull request approvals when new commits are pushed" (ruleset: dismiss_stale_reviews_on_push: true); /egon:setup shows the command',
         });
       } else if (protection.dismissStale === undefined) {

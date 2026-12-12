@@ -59,7 +59,7 @@ async function setup(t: TestContext, options: { local?: string; profile?: string
   const rules = (list: { type: string; parameters?: unknown }[]) => {
     fake.rules = list;
   };
-  return { repo, ctx, keychain, userSettings, connect: github, rules, gh };
+  return { repo, ctx, keychain, userSettings, connect: github, rules, gh, fake };
 }
 
 const find = (checks: readonly Check[], area: string) => checks.filter((c) => c.area === area);
@@ -613,6 +613,26 @@ test('base protection: a code owner review that survives a push is an error; dis
   assert.ok(bad.some((c) => c.level === 'error' && /keeps approvals after a push/.test(c.detail) && /dismiss_stale_reviews_on_push: true/.test(c.fix ?? '')));
   s.rules([{ type: 'pull_request', parameters: { require_code_owner_review: true, dismiss_stale_reviews_on_push: true } }]);
   assert.deepEqual(find(await doctor(s.ctx, opts), 'base protection').map((c) => c.level), ['ok']);
+});
+
+// FR 0019, R6.1
+test('base protection: with auto-unprotected on a base without protection, a warning that names the checks', async (t) => {
+  const s = await setup(t, { profile: profileText('merge: auto-unprotected\nrequired_checks: [ci]\ncommands:\n  verify: "true"') });
+  const opts = { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect };
+  s.fake.protection = { protected: false, requiredChecks: [] };
+  const checks = find(await doctor(s.ctx, opts), 'base protection');
+  assert.deepEqual(checks.map((c) => [c.level, c.detail]), [['warn', 'main has no protection; egon merges by its own gate alone, with the checks ci (merge: auto-unprotected)']]);
+  // On a protected base the value is as auto: ok, with the protection's checks and the profile's.
+  s.fake.protection = { protected: true, requiredChecks: ['test'] };
+  assert.deepEqual(find(await doctor(s.ctx, opts), 'base protection').map((c) => [c.level, c.detail]), [['ok', 'main is protected; required: test, ci']]);
+  // A ruleset without a required check that keeps approvals after a push: the warning, and the
+  // error of ADR-006 §2.2, which the unprotected values never skip.
+  s.fake.protection = { protected: true, requiredChecks: [] };
+  s.rules([{ type: 'pull_request', parameters: { require_code_owner_review: true, dismiss_stale_reviews_on_push: false } }]);
+  const both = find(await doctor(s.ctx, opts), 'base protection');
+  assert.deepEqual(both.map((c) => c.level), ['warn', 'error']);
+  assert.match(both[0]?.detail ?? '', /^main has no protection with a required check; egon merges by its own gate alone/);
+  assert.match(both[1]?.detail ?? '', /keeps approvals after a push: .*; egon does not merge by itself$/);
 });
 
 test('notifications: osascript chosen on purpose is no warning', async (t) => {

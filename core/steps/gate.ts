@@ -23,6 +23,7 @@ import type { GitHub, PrInfo } from '../github/client.ts';
 import { hasStage, type Profile } from '../profile.ts';
 import { fetchOrigin, type Repo } from '../repo.ts';
 import type { FrState } from '../state.ts';
+import { hasOddCharacter, visiblePath } from '../touches.ts';
 import { titleProblem } from './publish.ts';
 
 export type PrKind = 'code' | 'blocking';
@@ -123,6 +124,9 @@ export async function mergeGate(ctx: Ctx, repo: Repo, gh: GitHub, input: GateInp
   // The kind of PR, from its diff against the merge base.
   const base = await ctx.git.out(['merge-base', baseRef, head], { cwd });
   const changes = await changedPaths(ctx, cwd, base, head);
+  for (const c of changes.filter((c) => hasOddCharacter(c.path))) {
+    no('refused', `${visiblePath(c.path)}: a path with a control character or a line separator; a person looks (FR 0019)`);
+  }
   const show = (path: string) => ctx.git.bytes(['show', `${head}:${path}`], { cwd });
   if (input.kind === 'code') {
     const done = donePath(fr, profile);
@@ -160,7 +164,10 @@ export async function mergeGate(ctx: Ctx, repo: Repo, gh: GitHub, input: GateInp
 
   const checks = await checksOf(gh, head);
   const ci = verdictOf(checks, input.requiredChecks);
-  if (ci === 'pending') no('wait_checks', 'checks of the head are still running or missing');
+  const missing = input.requiredChecks.filter((name) => !checks.some((c) => c.name === name));
+  if (ci === 'pending' && missing.length > 0 && !checks.some((c) => c.result === 'pending')) {
+    no('wait_checks', `required check(s) not on the head: ${missing.join(', ')}`);
+  } else if (ci === 'pending') no('wait_checks', 'checks of the head are still running or missing');
   if (ci === 'red') {
     no('red', `red checks: ${checks.filter((c) => c.result === 'red').map((c) => c.name).join(', ')}`);
   }

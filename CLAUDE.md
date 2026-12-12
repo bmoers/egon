@@ -422,6 +422,34 @@ Under a ruleset (not classic branch protection), `reviewDecision` of a PR stays 
 shows it only as `mergeStateStatus: BLOCKED` with the code owner in `reviewRequests` (checked
 live on 2026-12-01, sandbox PR #12). The gate reads all three.
 
+Merging on a base without protection (FR 0019, ADR-006 §2.1), checked live on 2026-12-12 in
+`bmoers/egon-sandbox-open` (public, no ruleset, no branch protection, the app installed; a job
+`ci` on pull requests and on pushes to `main`; `merge: auto-unprotected`, `required_checks:
+[ci]`, `/contracts/` and the agent configuration in `.github/CODEOWNERS`), egon from the branch of
+FR 0019, attended on the owner's Mac, Claude Code 2.1.346, Sonnet:
+
+- What the core reads of such a base: `GET rules/branches/main` answers `[]`, and
+  `GET branches/main` has `protected: false`.
+- `egon doctor` warned "main has no protection; egon merges by its own gate alone, with the
+  checks ci (merge: auto-unprotected)", and no error.
+- FR 0001 (code only) was merged by the app as #1 after a green `ci`, about 1.5 minutes from
+  reserve to merge, 0.43 USD with pick; the PR description had its section "Merge", the notice
+  said "merged … by egon's own gate alone: main has no protection".
+- FR 0002 (it changes `contracts/api.md`) waited as #2 (Waiting for Approval): "contracts/api.md
+  has a code owner in .github/CODEOWNERS, … with merge: auto-unprotected a person merges".
+- A check's name in `required_checks` is the name of its check run, the job's (`ci`), as a
+  ruleset names it and `gh pr checks` lists it.
+- After the code and security reviews, a second run: while FR 0002 waited for a person, nothing
+  else was taken (serial); once the owner merged #2, the run finished it and merged FR 0003 (code
+  only) as #3, 1.5 minutes from reserve to merge. `post_merge` waited for `ci` on the merge
+  commit (`ci` ran 21:01:04 to 21:01:11 UTC, `post_merge_ok` at 21:01:33); before the review it
+  would have passed after its grace without a check.
+- The security review of FR 0019 found that a pattern compiled without the dotAll flag stops at
+  a folder whose name has a line terminator (`\n`, `\r`, U+2028, U+2029), which GitHub's
+  matching does not: a file below it lost its owner. Since then `s`, and the gate refuses every
+  path with a control character or a line separator, written out as `\uXXXX` in its message
+  (`JSON.stringify` leaves U+2028 as it is).
+
 Release `v0.1.0` and its install, checked live on 2026-12-01 (Claude Code 2.1.333; the run's
 sessions already 2.1.334), docs from code.claude.com (plugins: marketplace reference, loading,
 CLI reference):

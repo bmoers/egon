@@ -185,6 +185,19 @@ interface PullRequestRule {
   readonly dismiss_stale_reviews_on_push?: boolean;
 }
 
+/** Protected as merge: auto needs it: rules or protection with at least one required check. */
+export function isProtectedForMerge(protection: Pick<BaseProtection, 'protected' | 'requiredChecks'>): boolean {
+  return protection.protected && protection.requiredChecks.length > 0;
+}
+
+/**
+ * The checks the core waits for and the gate wants on the head: the protection's required ones
+ * and those the profile names in `required_checks` (ADR-006 §2.1; empty with auto and manual).
+ */
+export function requiredChecksOf(protection: Pick<BaseProtection, 'requiredChecks'>, profile: { readonly requiredChecks: readonly string[] }): string[] {
+  return [...new Set([...protection.requiredChecks, ...profile.requiredChecks])];
+}
+
 export async function baseProtection(gh: GitHub, base: string): Promise<BaseProtection> {
   const branch = await gh.call<{
     protected?: boolean;

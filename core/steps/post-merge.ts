@@ -7,7 +7,7 @@ import type { Ctx } from '../context.ts';
 import { Failure, Refused, step } from '../errors.ts';
 import { execProfileCommand, tail } from '../exec.ts';
 import type { FrContext } from '../frctx.ts';
-import { baseProtection, checksOf, rerunCommands, verdictOf, waitForChecks, type WaitOptions } from '../github/ci.ts';
+import { baseProtection, checksOf, requiredChecksOf, rerunCommands, verdictOf, waitForChecks, type WaitOptions } from '../github/ci.ts';
 import type { GitHub } from '../github/client.ts';
 import { fetchOrigin } from '../repo.ts';
 import { appendEvent, setHalt, type Halt } from '../runstate.ts';
@@ -22,7 +22,9 @@ export async function postMerge(
   mergeSha: string,
   options: Pick<WaitOptions, 'sleep' | 'pollSeconds'> = {},
 ): Promise<PostMergeResult> {
-  const { requiredChecks } = await baseProtection(gh, frc.profile.base);
+  // The protection's required checks and the profile's (ADR-006 §2.1): on a base without
+  // protection, the named checks of main are what finds a red base (stop 9).
+  const requiredChecks = requiredChecksOf(await baseProtection(gh, frc.profile.base), frc.profile);
   const waited = await waitForChecks(ctx, gh, mergeSha, {
     ...options,
     minutes: frc.profile.limits.postMergeMinutes,

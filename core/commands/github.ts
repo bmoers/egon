@@ -18,7 +18,7 @@ import { finish as finishFr } from '../steps/finish.ts';
 import { mergeGate, type GateInput } from '../steps/gate.ts';
 import { merge as mergePr } from '../steps/merge.ts';
 import { reserve as reserveFr } from '../steps/reserve.ts';
-import { baseProtection } from '../github/ci.ts';
+import { baseProtection, requiredChecksOf } from '../github/ci.ts';
 import { loadFrSet } from '../store.ts';
 import type { GitHub } from '../github/client.ts';
 
@@ -113,7 +113,7 @@ export const mergeGateCommand: Command = {
     const profile = await profileFor(ctx, repo, id);
     const gh = await connect(ctx, repo, profile);
     const { body: _body, ...input } = await gateInput(ctx, repo, gh, id);
-    const { requiredChecks } = await baseProtection(gh, profile.base);
+    const requiredChecks = requiredChecksOf(await baseProtection(gh, profile.base), profile);
     const r = await mergeGate(ctx, repo, gh, { ...input, requiredChecks });
     if (flags['json'] === true) {
       ctx.out.print(JSON.stringify({ verdict: r.verdict, reasons: r.reasons, checks: r.checks }, null, 2));

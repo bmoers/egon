@@ -49,6 +49,12 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   and the notice carry the checklist; after the merge, the notice carries only what it names for
   after the merge (Boris, 2026-12-06: FR 0009 of egon.works repeated "Before the merge: read the
   diff" once merged).
+  On a base without protection, `merge: auto-unprotected` and `auto-unprotected-codeowners` let
+  egon merge by its own gate alone (FR 0019): it waits for the checks the profile names in
+  `required_checks`, the agent configuration, `.github/workflows/` and `.github/actions/` wait
+  for a person, with
+  `auto-unprotected` the paths of CODEOWNERS on the base too; doctor, the PR and the notice say
+  so.
 - **Identity** `user` (the owner's `gh` login) or `app` (a GitHub App: JWT in memory,
   installation token per repository; `doctor` checks app, key fingerprint, installation,
   permissions and the CI logs).
@@ -220,8 +226,6 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   and checked as the agent on the Mac mini, not yet in an autonomous run with Docker (that needs
   the release pinned).
   The paths `builds` and `reviews` are `off` only.
-- `merge: auto-unprotected` and `auto-unprotected-codeowners` (ADR-006 §2.1, 2026-12-11): decided,
-  drafted as FR 0019, not built; the core refuses them until it is merged.
 - No FRs written by egon itself (ADR-009 is not written), no parallel builds, no adapter for the
   `command` channel.
 - `telegram` in a group (ADR-008 §2.2) ran live with one person (sandbox #73, 2026-12-09): a

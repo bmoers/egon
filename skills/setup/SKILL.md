@@ -161,7 +161,19 @@ Ask first how egon is to run for this repository on this Mac:
      - `weakening_patterns`: the ignore comments of the tools the project uses
        (`biome-ignore`, `eslint-disable`, `@ts-expect-error`, `# noqa`, `nosemgrep`, …).
      - `merge`: `auto` only when `egon doctor` reports no problem with `base protection`,
-       else `manual`.
+       else `manual`. When doctor reports the base without protection and it cannot be
+       protected (a private repository on GitHub Free), name `auto-unprotected` and
+       `auto-unprotected-codeowners` as well, and what they cost: egon then merges by its own
+       gate alone (ADR-006 §2.1). It waits for the checks the profile names in
+       `required_checks` and wants them green; a push to the base between its gate and the
+       merge is not held off; a pull request that touches the agent configuration,
+       `.github/workflows/` or `.github/actions/` always waits for a person, and with
+       `auto-unprotected` one that
+       touches a path of CODEOWNERS too. Never pick one of them yourself: ask the person, and
+       if they choose one, ask for the CI's job names for `required_checks` (`ci`, as a
+       ruleset names a check, not `CI / ci (pull_request)` as a pull request shows it); each
+       must run on pull requests and on pushes to the base, where `post_merge` waits for it.
+       With `auto` or `manual`, `required_checks` stays empty.
      - `language`: the language of the repository's documentation and commit messages.
      - `paths.specs`: `docs/specs`, where the core keeps the specs of what the system does
        today (ADR-011); `openspec/specs` where the project keeps OpenSpec's specs; `off` only
@@ -257,8 +269,9 @@ Ask first how egon is to run for this repository on this Mac:
      AGENTS.md @owner
      .mcp.json @owner
      ```
-   - **Rules for the base,** when the profile says `merge: auto` and doctor reports
-     `base protection`: never change them yourself. Show the commands the person runs in their
+   - **Rules for the base,** when the profile says `merge: auto`, `auto-unprotected` or
+     `auto-unprotected-codeowners` and doctor reports `base protection`, and the base can be
+     protected: never change them yourself. Show the commands the person runs in their
      own terminal, with owner, repository and the name of the required check filled in: a
      ruleset on the default branch (pull request, 0 approvals, code owner review, approvals
      dismissed by a new push, the check, strict, squash only), a bypass for the repository's

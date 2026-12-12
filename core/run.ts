@@ -21,11 +21,11 @@ import { errorText, Failure, UsageError } from './errors.ts';
 import { execProfileCommand, tail, type ExecResult } from './exec.ts';
 import { evidenceItems, ownerChecklist, SECTION, testIds, type Fr } from './fr.ts';
 import { openFr, readyFrAt, type FrContext } from './frctx.ts';
-import { failedJobLog, baseProtection, waitForChecks } from './github/ci.ts';
+import { failedJobLog, baseProtection, isProtectedForMerge, requiredChecksOf, waitForChecks } from './github/ci.ts';
 import type { GitHub } from './github/client.ts';
 import { loadLocal, operationOf, readClaudeToken } from './local.ts';
 import type { LookAgain, Sleep } from './look.ts';
-import { hasStage, type Profile } from './profile.ts';
+import { hasStage, isUnprotectedMerge, type Profile } from './profile.ts';
 import { downInstance, guardInstance, runCycle, uatTimeoutMs } from './cycle.ts';
 import { queueView } from './queue.ts';
 import { fetchOrigin, loadBaseProfile, remoteFrBranches, type Repo } from './repo.ts';
@@ -914,16 +914,20 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
 
   // 10. Push and PR, unless origin and the PR have this commit already.
   if (remoteSha !== sha || !state.pr) {
-    await publish(ctx, frc, gh, { title: review.title, body: prBody(frc.fr, state, review), comment: reviewComment(review, sha) });
+    // Merged by its own gate alone, the description says so (ADR-006 §2.1).
+    const protection = isUnprotectedMerge(frc.profile.merge) ? await baseProtection(gh, frc.profile.base) : undefined;
+    const unprotected = protection && !isProtectedForMerge(protection) ? { base: frc.profile.base, rules: protection.protected, checks: requiredChecksOf(protection, frc.profile) } : undefined;
+    await publish(ctx, frc, gh, { title: review.title, body: prBody(frc.fr, state, review, unprotected), comment: reviewComment(review, sha) });
     return 'again';
   }
 
   // 11. CI on exactly this commit.
-  const protection = await baseProtection(gh, frc.profile.base);
+  // The protection's required checks and the profile's (ADR-006 §2.1): each must come.
+  const expected = requiredChecksOf(await baseProtection(gh, frc.profile.base), frc.profile);
   const ci = await waitForChecks(ctx, gh, sha, {
     minutes: frc.profile.limits.ciMinutes,
-    expected: protection.requiredChecks,
-    expectChecks: protection.requiredChecks.length > 0,
+    expected,
+    expectChecks: expected.length > 0,
     sleep: run.deps.sleep,
     pollSeconds: run.deps.pollSeconds,
   });
@@ -935,7 +939,10 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
     return fixRound(run, frc, state, { findings: [], scope: [], quoted });
   }
   if (ci.verdict === 'no_result' || ci.verdict === 'timeout') {
-    return fail(run, id, `CI on ${sha.slice(0, 7)} ended without a result (${ci.verdict}); a person starts it again`);
+    // A required check that never came on the head is named: the profile or the CI is wrong.
+    const never = ci.verdict === 'timeout' ? expected.filter((name) => !ci.checks.some((c) => c.name === name)) : [];
+    const which = never.length > 0 ? `: ${never.join(', ')} gave no result within limits.ci_minutes` : '';
+    return fail(run, id, `CI on ${sha.slice(0, 7)} ended without a result (${ci.verdict})${which}; a person starts it again`);
   }
 
   // 11b. The stage remote: uat against the test system the CI/CD deployed exactly this commit to
@@ -952,7 +959,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   // 12. Gate and merge.
   const fr = await readyFrAt(ctx, repo, frc.baseRef, frc.profile, id);
   const outcome = await merge(ctx, repo, gh, { kind: 'code', number: state.pr.number, head: sha, fr, profile: frc.profile, state, sleep: run.deps.sleep }, `Implements feature request ${id}.`);
-  if (outcome.merged) return afterMerge(run, frc, outcome.sha);
+  if (outcome.merged) return afterMerge(run, frc, outcome.sha, outcome.unprotected);
   // While the PR waits for a person, the owner checklist comes along: what it names for before
   // the merge must reach them before they merge (ADR-003 §2.3 no. 9).
   const checklist = ownerChecklist(fr);
@@ -1306,8 +1313,8 @@ async function driveBlock(run: Run, id: string): Promise<Driven> {
     return { next: false, end: 'closed', message: line };
   }
   const { profile } = await loadBaseProfile(ctx, repo);
-  const protection = await baseProtection(gh, profile.base);
-  const ci = await waitForChecks(ctx, gh, b.sha, { minutes: profile.limits.ciMinutes, expected: protection.requiredChecks, expectChecks: protection.requiredChecks.length > 0, sleep: run.deps.sleep, pollSeconds: run.deps.pollSeconds });
+  const expected = requiredChecksOf(await baseProtection(gh, profile.base), profile);
+  const ci = await waitForChecks(ctx, gh, b.sha, { minutes: profile.limits.ciMinutes, expected, expectChecks: expected.length > 0, sleep: run.deps.sleep, pollSeconds: run.deps.pollSeconds });
   if (ci.verdict === 'red' || ci.verdict === 'no_result' || ci.verdict === 'timeout') {
     const message = run.deps.m.blockingCi(b.pr.number, ci.verdict);
     await run.notify({ event: 'failed', fr: id, line: message, next: run.deps.m.personLooks(b.pr.url) });
@@ -1325,7 +1332,7 @@ async function driveBlock(run: Run, id: string): Promise<Driven> {
 }
 
 /** After the merge, by the core or by hand: post_merge, finish, report, notice. */
-async function afterMerge(run: Run, frc: FrContext, mergeSha: string): Promise<Driven> {
+async function afterMerge(run: Run, frc: FrContext, mergeSha: string, unprotected?: { readonly rules: boolean }): Promise<Driven> {
   const { ctx, repo, gh } = run;
   const id = frc.id;
   // post_merge once per merge: after a halt and `resume`, the FR is finished, not checked again.
@@ -1343,7 +1350,7 @@ async function afterMerge(run: Run, frc: FrContext, mergeSha: string): Promise<D
   await run.notify({
     event: 'merged',
     fr: id,
-    line: run.deps.m.merged(id, mergeSha.slice(0, 7)),
+    line: unprotected ? run.deps.m.mergedUnprotected(id, mergeSha.slice(0, 7), frc.profile.base, unprotected.rules) : run.deps.m.merged(id, mergeSha.slice(0, 7)),
     // After a merge the run continues with the queue, watching or not; "nothing to do" was wrong
     // while it took the next FR (egon.works, 2026-12-02).
     next: done.afterMerge ? run.deps.m.afterMergeBelow : run.deps.m.queueGoesOn,

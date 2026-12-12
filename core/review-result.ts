@@ -81,8 +81,13 @@ function builtLines(state: FrState): string[] {
   return ['## How it was built', '', ...built.flatMap((b) => [b.round === 0 ? '**Build**' : `**Fix round ${b.round}**`, '', quote(b.summary), ''])];
 }
 
-/** The PR description: why this FR, each requirement with its evidence, how it was built, Q&A. */
-export function prBody(fr: Fr, state: FrState, review: ReviewDone): string {
+/**
+ * The PR description: why this FR, each requirement with its evidence, how it was built, Q&A.
+ * `unprotected`: the base has no protection with a required check and the profile lets the core
+ * merge by its own gate alone (ADR-006 §2.1), which the description says; `rules` when the base
+ * has rules or protection without such a check.
+ */
+export function prBody(fr: Fr, state: FrState, review: ReviewDone, unprotected?: { readonly base: string; readonly rules: boolean; readonly checks: readonly string[] }): string {
   const lines = [
     `Feature request ${fr.meta.id}: ${fr.meta.title} (\`${fr.path}\`).`,
     '',
@@ -102,6 +107,14 @@ export function prBody(fr: Fr, state: FrState, review: ReviewDone): string {
   const checklist = ownerChecklist(fr);
   if (checklist) {
     lines.push('## Owner checklist', '', 'For a person, from the FR: what it names for before the merge comes before approving or merging.', '', checklist, '');
+  }
+  if (unprotected) {
+    lines.push(
+      '## Merge',
+      '',
+      `\`${unprotected.base}\` has no protection${unprotected.rules ? ' with a required check' : ''}: egon's own gate alone decides the merge, with the checks ${unprotected.checks.map((c) => `\`${c}\``).join(', ')} (ADR-006 §2.1).`,
+      '',
+    );
   }
   lines.push(`Fix rounds: ${state.fixRound}.`, '');
   lines.push(...sessionTable(state));
