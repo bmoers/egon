@@ -250,6 +250,15 @@ test('run: on a base without protection, the named check green, egon merges by i
   assert.match(merged?.line ?? '', /^FR 0001 is merged \([0-9a-f]{7}\) by egon's own gate alone: main has no protection$/);
 });
 
+test('run: a private repository on GitHub Free, whose rules query answers 403: egon merges by its own gate', async (t) => {
+  const w = await makeWorld(t, { profile: profileText(`${UNPROTECTED}\n${VERIFY}`) });
+  w.fake.protection = { protected: false, requiredChecks: [] };
+  w.fake.rules = 'plan';
+  w.fake.defaultChecks = [{ name: 'ci' }];
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(w.fake.prs[0]?.state, 'MERGED');
+});
+
 // R2.2
 test('run: the named check never comes; Failed after ci_minutes, it is named, nothing merged', async (t) => {
   const w = await makeWorld(t, { profile: profileText(`${UNPROTECTED}\n${VERIFY}`) });

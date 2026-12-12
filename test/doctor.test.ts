@@ -635,6 +635,14 @@ test('base protection: with auto-unprotected on a base without protection, a war
   assert.match(both[1]?.detail ?? '', /keeps approvals after a push: .*; egon does not merge by itself$/);
 });
 
+test('base protection: a private repository on GitHub Free, whose rules query answers 403, is a base without protection', async (t) => {
+  const s = await setup(t, { profile: profileText('merge: auto-unprotected\nrequired_checks: [ci]\ncommands:\n  verify: "true"') });
+  s.fake.protection = { protected: false, requiredChecks: [] };
+  s.fake.rules = 'plan';
+  const checks = find(await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect }), 'base protection');
+  assert.deepEqual(checks.map((c) => [c.level, c.detail]), [['warn', 'main has no protection; egon merges by its own gate alone, with the checks ci (merge: auto-unprotected)']]);
+});
+
 // FR 0020: on a base without protection, a branch's code must not get a token that may write it.
 const UNPROTECTED_PROFILE = profileText('merge: auto-unprotected\nrequired_checks: [ci]\ncommands:\n  verify: "true"');
 

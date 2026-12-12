@@ -417,6 +417,20 @@ the required check stays strict and stale approvals are dismissed.
 A branch's `protected` is true for rulesets alone; `protection.enabled` says whether classic
 protection exists. An app may not read classic review settings (403); ask only when enabled.
 
+A private repository on GitHub Free, checked live on 2026-12-13 (`gh api` as the owner, only
+`GET`, in a private repository of an organisation on GitHub Free; reported by Boris the day
+before, from `egon doctor` in a client project):
+
+- `GET rules/branches/main`, `GET rulesets` and `GET branches/main/protection` answer `403` "Upgrade
+  to GitHub Pro or make this repository public to enable this feature", with no SSO header and the
+  rate limit far from spent; `GET branches/main` answers 200 with `protected: false` and
+  `protection.enabled: false`.
+- Until then the core took only 200 and 404 from the rules query, so doctor, the CI wait and the
+  merge stopped with HTTP 403, in just the case `merge: auto-unprotected` is for. Since then a 403
+  counts as no rules where `GET branches/<base>` says `protected: false`, since GitHub enforces
+  nothing there, whatever the 403 means; on a protected branch it stays an error with GitHub's
+  message. The core never decides by the message's wording.
+
 Under a ruleset (not classic branch protection), `reviewDecision` of a PR stays empty
 (`gh pr view` and GraphQL both) even while a required code owner review is pending; GitHub
 shows it only as `mergeStateStatus: BLOCKED` with the code owner in `reviewRequests` (checked
@@ -429,7 +443,8 @@ Merging on a base without protection (FR 0019, ADR-006 §2.1), checked live on 2
 FR 0019, attended on the owner's Mac, Claude Code 2.1.346, Sonnet:
 
 - What the core reads of such a base: `GET rules/branches/main` answers `[]`, and
-  `GET branches/main` has `protected: false`.
+  `GET branches/main` has `protected: false`. That repository is public; a private one on GitHub
+  Free answers the rules query with 403 (the block on GitHub Free above).
 - `egon doctor` warned "main has no protection; egon merges by its own gate alone, with the
   checks ci (merge: auto-unprotected)", and no error.
 - FR 0001 (code only) was merged by the app as #1 after a green `ci`, about 1.5 minutes from

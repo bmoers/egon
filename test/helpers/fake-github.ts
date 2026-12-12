@@ -79,7 +79,8 @@ export class FakeGitHub {
   onDeploymentsListed: ((environment: string) => void) | undefined;
   readonly jobLogs = new Map<number, string>();
   protection: { protected: boolean; requiredChecks: string[] } = { protected: false, requiredChecks: [] };
-  rules: { type: string; parameters?: unknown }[] | 'not-found' = [];
+  /** 'plan': 403 as GitHub answers a private repository on GitHub Free. */
+  rules: { type: string; parameters?: unknown }[] | 'not-found' | 'plan' = [];
   /** The repository's default token of workflows; 'forbidden' as GitHub answers an app (403), a number for another failure. */
   workflowPermissions: 'read' | 'write' | 'forbidden' | number = 'forbidden';
   /** Review settings of the classic protection; undefined: none (404), 'forbidden': 403. */
@@ -269,6 +270,7 @@ export class FakeGitHub {
       });
     }
     if (method === 'GET' && /^rules\/branches\/[^/]+$/.test(rest)) {
+      if (this.rules === 'plan') return this.#answer(403, { message: 'Upgrade to GitHub Pro or make this repository public to enable this feature.' });
       return this.rules === 'not-found' ? this.#answer(404, { message: 'Not Found' }) : this.#answer(200, this.rules);
     }
     if (method === 'GET' && rest === 'actions/permissions/workflow') {
