@@ -17,7 +17,7 @@ import { localSessionEnv } from './cycle.ts';
 import type { Repo } from './repo.ts';
 import { appendEvent } from './runstate.ts';
 import { readStatus, statusSchema, type DoneOf, type ReviewExpectation, type SessionStatus, type StopReport } from './schemas.ts';
-import { claudeArgs, parseStream, sessionSettings, unexpectedLoad, type SessionInit } from './sessions.ts';
+import { claudeArgs, hookNode, parseStream, sessionSettings, unexpectedLoad, type SessionInit } from './sessions.ts';
 import { logDir, readFrState, stateDirOf, stateModes, updateFrState, type PendingConflict, type SessionKind, type SessionLoaded, type SessionRecord, type TokenUsage } from './state.ts';
 import { quote } from './steps/files.ts';
 import { openConflictMerge, prepareBaseWork, prepareWork, takeWork, workState } from './work.ts';
@@ -284,7 +284,7 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
   const lost = out.tools.filter((t) => t.subagent && t.tool === 'StructuredOutput' && t.answered && !t.error).length;
   if (lost > 0) {
     return failed(
-      `a subagent or forked skill ended with StructuredOutput ${lost} time(s), so its result never reached the session; the hook of the session settings did not refuse it: managed settings that turn hooks off (disableAllHooks, allowManagedHooksOnly), or its node (${process.execPath}) did not start`,
+      `a subagent or forked skill ended with StructuredOutput ${lost} time(s), so its result never reached the session; the hook of the session settings did not refuse it: managed settings that turn hooks off (disableAllHooks, allowManagedHooksOnly), or its node (${hookNode()}) did not start`,
     );
   }
   // Every subagent and forked skill must give the session a text answer, whatever kept it from
@@ -298,7 +298,7 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
   }
   if (out.subagentRuns > 0 && marks.length === 0) {
     return failed(
-      `${out.subagentRuns} subagent(s) or forked skill(s) ran, but the hook of the session settings marked none, so a silent one would go unseen: managed settings that turn hooks off (disableAllHooks, allowManagedHooksOnly), or its node (${process.execPath}) did not start`,
+      `${out.subagentRuns} subagent(s) or forked skill(s) ran, but the hook of the session settings marked none, so a silent one would go unseen: managed settings that turn hooks off (disableAllHooks, allowManagedHooksOnly), or its node (${hookNode()}) did not start`,
     );
   }
   // The expected skills this run ran, added to those of earlier runs of the session: a review

@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { commands } from '../core/cli.ts';
 import {
   claudeArgs,
   DENY_RULES,
+  hookNode,
   parseStream,
   sessionConfigDir,
   sessionSettings,
@@ -67,7 +68,7 @@ test('settings: a hook refuses StructuredOutput in a subagent, through the shell
   assert.deepEqual(hooks.PreToolUse.map((h) => h.matcher), ['StructuredOutput']);
   const command = hooks.PreToolUse[0]?.hooks[0]?.command ?? '';
   // The core's own node, not a lookup on the PATH that a version manager's shim may answer.
-  assert.equal(command, `'${process.execPath}' -e '${SUBAGENT_OUTPUT_HOOK}'`);
+  assert.equal(command, `'${hookNode()}' -e '${SUBAGENT_OUTPUT_HOOK}'`);
   assert.ok(!SUBAGENT_OUTPUT_HOOK.includes("'"), 'no single quote inside the quoted script');
   assert.equal(sessionSettings('/c', undefined, "/opt/my node/it's/node").hooks.PreToolUse[0]?.hooks[0]?.command.split(' -e ')[0], "'/opt/my node/it'\\''s/node'");
   const env = { PATH: '/usr/bin:/bin' };
@@ -87,7 +88,7 @@ test('settings: a hook marks every subagent that ended without a text answer, by
   // did not make a forked skill go on, so the hook only marks, and the core reads the names.
   const { hooks } = sessionSettings('/repo/.egon/claude', '/plugins/egon');
   const command = hooks.SubagentStop[0]?.hooks[0]?.command ?? '';
-  assert.equal(command, `'${process.execPath}' -e '${SUBAGENT_TEXT_HOOK}'`);
+  assert.equal(command, `'${hookNode()}' -e '${SUBAGENT_TEXT_HOOK}'`);
   assert.ok(!SUBAGENT_TEXT_HOOK.includes("'"), 'no single quote inside the quoted script');
   const dir = mkdtempSync(join(tmpdir(), 'egon-subagents-'));
   const stop = (input: Record<string, unknown>, env: Record<string, string> = { EGON_SUBAGENTS: dir }) =>
@@ -109,6 +110,32 @@ test('settings: a hook marks every subagent that ended without a text answer, by
   const none = stop({ agent_id: 'a5', agent_type: 'general-purpose' }, {});
   assert.equal(none.status, 0);
   assert.equal(readdirSync(dir).length, 4);
+});
+
+test('the hooks\' node: Homebrew\'s opt link while it leads to the same node, else the exact path', () => {
+  // Homebrew removes the old version on an upgrade (man brew); the opt link moves on with it.
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'egon-brew-')));
+  const make = (formula: string, version: string) => {
+    const dir = join(root, 'Cellar', formula, version, 'bin');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'node'), '');
+    return join(dir, 'node');
+  };
+  const v24 = make('node', '24.3.0');
+  const v26 = make('node', '26.15.0');
+  const n22 = make('node@22', '22.18.0');
+  mkdirSync(join(root, 'opt'));
+  symlinkSync('../Cellar/node/24.3.0', join(root, 'opt', 'node'));
+  symlinkSync('../Cellar/node@22/22.18.0', join(root, 'opt', 'node@22'));
+  assert.equal(hookNode(v24), join(root, 'opt', 'node', 'bin', 'node'));
+  assert.equal(hookNode(n22), join(root, 'opt', 'node@22', 'bin', 'node'));
+  // The link leads to another version than the one that runs: the exact path.
+  assert.equal(hookNode(v26), v26);
+  // Not Homebrew's: as it is.
+  assert.equal(hookNode('/Users/x/.nvm/versions/node/v24.19.0/bin/node'), '/Users/x/.nvm/versions/node/v24.19.0/bin/node');
+  // No link: as it is.
+  rmSync(join(root, 'opt', 'node@22'));
+  assert.equal(hookNode(n22), n22);
 });
 
 test('build and review name a way to list tags that no deny rule blocks', () => {

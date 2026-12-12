@@ -1144,6 +1144,15 @@ probe, Sonnet, a `SubagentStop` hook in `--settings` that wrote its input to a f
   the brief skips it) through the Skill tool, read from the stream by the tool's name and input,
   over all runs of the session; else the review is Failed. Probe 9 checks the marks too: none
   silent with the report, `general-purpose` silent without it.
+- The hooks' node: Homebrew removes a formula's old version on an upgrade (`man brew`, unless
+  `HOMEBREW_NO_INSTALL_CLEANUP`), and the night's job of an autonomous Mac upgrades node while an
+  FR may be open (the daemon restarts on the new node only when none is). A hook bound to
+  `<prefix>/Cellar/node/<version>/bin/node` then finds no node, and the next review fails. Since
+  then the hooks run `<prefix>/opt/<formula>/bin/node` while that link leads to the core's own
+  node (both Macs: `opt/node` links `../Cellar/node/<version>`), else the exact path. Checked live
+  on 2026-12-12 (Claude Code 2.1.346, Homebrew's node 24.3.0): a session with egon's settings ran
+  both hooks through the `opt` path, the forked `/code-review`'s report came back as text, and
+  the mark was `.text`.
 
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
