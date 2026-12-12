@@ -2,13 +2,19 @@
 name: ready
 description: Moves an FR from draft/, or a blocked FR a person edited, to ready/ through a pull request, after a check. Started by a person as /egon:ready <id>.
 disable-model-invocation: true
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon validate *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon ready *)
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon validate *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon ready *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon sync)
 ---
 
 # Move an FR to ready/
 
 egon builds only FRs in `ready/` on the base branch. This skill opens the pull request that puts
 one there; a person merges it. Speak in the language the person uses with you.
+
+**First, bring this checkout up to date:** run `${CLAUDE_PLUGIN_ROOT}/bin/egon sync`. It
+fetches, puts back what egon's merged pull requests proposed from here, and fast-forwards to
+`origin/<base>`; the person never runs `git pull` or `egon doctor --fix` for it. When it says
+the checkout stays where it is, tell the person why in a sentence, and go on unless that keeps
+this work from the base (then ask).
 
 1. `$ARGUMENTS` is the FR's ID (four digits). Without one, list the drafts and the blocked FRs
    (the files in `<paths.features>/draft/` and `blocked/` of `.claude/egon.md`, with `areas` one

@@ -205,7 +205,8 @@ async function renderOne(browser: PwBrowser, root: string, allowed: readonly str
         asked.add(`${url.pathname} (not a file of the system or of this folder)`);
         return route.abort('blockedbyclient');
       }
-      served.add(decoded.replace(/^\//, ''));
+      // By its path below the design folder, as the manifest names it: normalised, not as asked.
+      served.add(relative(realpathSync(root), real).split(sep).join('/'));
       return route.fulfill({ path: real });
     });
     await context.routeWebSocket(/.*/, (ws) => {

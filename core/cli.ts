@@ -18,6 +18,7 @@ import { id, ready } from './commands/ready.ts';
 import { specs } from './commands/specs.ts';
 import { render } from './commands/render.ts';
 import { design } from './commands/design.ts';
+import { sync } from './commands/sync.ts';
 import { run } from './commands/run.ts';
 import { scope } from './commands/scope.ts';
 import { secret } from './commands/secret.ts';
@@ -53,6 +54,7 @@ export const commands: readonly Command[] = [
   watch,
   resume,
   update,
+  sync,
   id,
   ready,
   specs,
@@ -96,7 +98,7 @@ export function pluginVersion(ctx: Ctx): string {
  * its sessions run last. A command in none of them goes to the end.
  */
 const HELP_GROUPS: readonly { readonly title: string; readonly names: readonly string[] }[] = [
-  { title: 'Every day', names: ['run', 'status', 'watch', 'next', 'id', 'ready', 'validate'] },
+  { title: 'Every day', names: ['run', 'status', 'watch', 'next', 'sync', 'id', 'ready', 'validate'] },
   { title: 'Set up and keep up', names: ['doctor', 'specs', 'design', 'render', 'update', 'cleanup', 'resume', 'notify-test', 'secret', 'telegram', 'app-key'] },
   { title: 'Autonomous on this Mac (the shortcut calls sudo)', names: ['host'] },
   { title: 'For the core and its sessions, not for people', names: ['reserve', 'block', 'finish', 'brief', 'exec', 'scope', 'weakening', 'verify', 'finalize', 'merge-gate', 'merge'] },

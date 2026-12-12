@@ -2,7 +2,7 @@
 name: new
 description: Writes a feature request with the person, from a loose idea to an FR in draft/, by questioning it in rounds. Started by a person as /egon:new.
 disable-model-invocation: true
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon id), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon validate *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon next *)
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon id), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon validate *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon next *), Bash(${CLAUDE_PLUGIN_ROOT}/bin/egon sync)
 ---
 
 # Write an FR
@@ -21,6 +21,11 @@ Get the whole picture first. A good FR comes from someone who knows where the pr
 what it decided and what was built before it, not from the idea alone; an FR written in a silo
 undoes or duplicates the work around it.
 
+- **First, bring this checkout up to date:** run `${CLAUDE_PLUGIN_ROOT}/bin/egon sync`. It
+  fetches, puts back what egon's merged pull requests proposed from here, and fast-forwards to
+  `origin/<base>`; the person never runs `git pull` or `egon doctor --fix` for it. When it says
+  the checkout stays where it is, tell the person why in a sentence, and go on unless that keeps
+  this work from the base (then ask).
 - Read `.claude/egon.md` (the profile: `paths.features`, `paths.specs`, `areas`, `commands`,
   `sessions.build_allowed`, `language`) and `${CLAUDE_PLUGIN_ROOT}/templates/fr.md`, the shape
   of an FR.
