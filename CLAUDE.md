@@ -981,6 +981,8 @@ passed doctor as the core with the agent's daemon), Claude Code 2.1.332, Sonnet,
   and run again on a 255 without a word of `egon-vm:`, within 15 minutes; `egon-vm.sh` (number 2,
   host level 6) takes a lock in the VM, so a run whose session dropped and still goes on is
   never run twice at once.
+- The first real night of the prune (`works.egon.vm-night`, 04:15, as the VM's owner) on the Mac
+  mini, 2026-12-12: `status.json` with nothing failed and 11.3 of 14.1 GB of the VM's disk free.
 - `egon host` told the Mac mini to run `install --yes` in egon.works' checkout for level 5,
   while egon.works pinned v0.30.1, whose install sets up level 4: the line now names `egon
   update` there first.
