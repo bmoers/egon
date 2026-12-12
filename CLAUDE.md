@@ -939,6 +939,29 @@ Colima (the same versions; third run all `ok`):
   `limactl shell` passes stdin on (`sudo bash -s` ran a setup script). 483 of 2899 MiB used with
   two idle daemons.
 
+`egon host install` of FR 0016 on the Mac mini, 2026-12-12, egon from the working tree of the
+branch (`sudo PATH=… ~/Apps/egon-fr16/bin/egon host install --yes` in the sandbox's checkout), the
+sandbox with `instance: { cpus: 1, memory: 512MiB, disk: 5GiB }` and its daemon stopped (the
+pinned v0.30.1 refuses the key), egon.works running beside it:
+
+- The plan named what the probes chose, the VM at 1 CPU, 1536 MiB and 15 GiB; `lima` and the
+  Docker CLI were there already. The first run stopped at the setup in the VM: Lima said
+  `Running` while the VM still booted, and `limactl shell` got "ssh: connect to host 127.0.0.1
+  port 54224: Connection refused". Since then install waits until `limactl shell egon -- true`
+  passes; the second run made the project's daemon and the night's job.
+- `test/live/docker-agent-check.sh` (sudo, the second run all `ok`): the agent got `docker info`
+  (29.10.2, rootless) and `compose` 5.0.2 through its socket on the Mac; the person got
+  "permission denied"; a container found no `/Users`, `/var/egon` or `/Volumes`; a port published
+  without a host address answered on `127.0.0.1` and not on the LAN address; the night's prune
+  (`launchctl kickstart`) reported no failure and 80 % of the disk free; after `launchctl
+  kickstart -k system/works.egon.vm` the daemon answered again after 29 s.
+- **buildx writes its state to `$DOCKER_CONFIG/buildx`:** the first run's `compose up --build`
+  as the agent failed with "mkdir …/buildx: permission denied", as it would have with egon's own
+  `DOCKER_CONFIG`, which autonomous is the core's and only readable for the agent. Since then
+  the agent's commands get `BUILDX_CONFIG` in its home (buildx reads it first, its
+  `util/confutil/config.go`); the sandbox's own compose file then came up in 4 s, HTTP 200.
+- Not run yet: an autonomous FR with Docker, which needs a release with FR 0016 pinned.
+
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
 - **Headless runs** (`claude -p`) do not load plugins from project settings: use

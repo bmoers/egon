@@ -258,8 +258,11 @@ When the size or the forwarded sockets change, `install` and `absent` restart th
 
 - Before the merge: the results of the proof of concept and of the probe read, and the way
   chosen in ADR-010 §2.12.
-- Before the merge: one autonomous run in the sandbox with `docker compose up --build` as `up`,
-  and one night of the prune.
+- Before the merge: `egon host install` from the branch on the Mac mini, and
+  `test/live/docker-agent-check.sh` all `ok` (done 2026-12-12, CLAUDE.md).
+- After the merge and its release, before another project's pin goes up: one autonomous run in
+  the sandbox with `docker compose up --build` as `up` (the pinned v0.30.1 refuses `instance`, so
+  it cannot run before), and one real night of the prune.
 
 ## Review record
 
@@ -276,3 +279,46 @@ When the size or the forwarded sockets change, `install` and `absent` restart th
   morning; images and the build cache go when less than a tenth is free, where doctor warns.
 - `touches` names `CLAUDE.md`, which `core/fr.ts` reports as agent configuration: kept on purpose
   (Boris, 2026-12-11), since a person builds this FR and records the proof of concept there.
+
+## Implementation notes
+
+Built by hand on request (Boris, 2026-12-11), not by a run of egon; checked with `npm test`, the
+type check, `claude plugin validate .`, `shellcheck` and `/code-review` (high) twice. Before the
+build a proof of concept and a probe on the Mac mini, after the first build's security review a
+second proof of concept, and after it `egon host install` from the branch and
+`test/live/docker-agent-check.sh` on the Mac mini (CLAUDE.md).
+
+- **The profile** (`core/profile.ts`): `instance` with `cpus`, `memory`, `disk`; only with
+  `local`; one without any value, as the template names it, is none.
+- **The VM** (`core/vm.ts`, `core/host/vm.ts`, `templates/egon-vm.sh`): the owner `_egon_vm`, a
+  hidden user and group of their own, user and group each made where missing; `/var/egon/_vm/`
+  with the owner's home (`LIMA_HOME`, made by the owner, `lima.yaml` read as the owner), the
+  records `projects/<project>.json` (root's; one it cannot read refuses install and absent), the
+  sockets `sock/<project>/` with the group's inheritable ACL, and `state/`. `limactl create`
+  with `--mount-none` and `--set` for size, forwards, no provision and no probe of Lima's own
+  user; a change of size or forwards is `limactl edit` between a stop and a start, the disk only
+  grows. The LaunchDaemon `works.egon.vm` (`limactl start --foreground`, `ExitTimeOut` 120); a
+  new plist stops the VM first and says that it restarts. install waits until the VM takes a
+  command.
+- **Per project in the VM** (`egon-vm.sh`, sent on stdin, never as a file in the VM): the user
+  `egon-<project>` with the ID 10000 + its group's on the Mac, so the forward is known before the
+  user exists; a stale user of egon's on that ID is removed; the rootless daemon set up as the
+  user, everything in its home written as the user; `daemon.json` with `ip` 127.0.0.1 and a
+  build cache of a quarter of the instance's disk; a socket unit of root's in
+  `/run/egon/<project>/` and `socat` as the user per connection; `check` proves the way as Lima's
+  user, and install keeps the daemon only when it answers.
+- **The agent** (`core/agent.ts`, `core/cycle.ts`): autonomous with `instance`, `DOCKER_HOST` is
+  the project's socket in egon's layout; `BUILDX_CONFIG` in the agent's home.
+- **The night** (`templates/egon-vm-night.mjs`, `works.egon.vm-night` at 04:15, as the owner):
+  `egon-vm.sh prune` for every record; `state/status.json` with what failed and the free disk.
+  The run tells a project in the VM once of what failed for it and of a low disk; doctor warns of
+  each; `egon host list` shows the VM and its night.
+- **absent** takes the project's user out of the VM (starting the VM first), shrinks it, and
+  with the last project removes the VM, its daemons, its owner and `/var/egon/_vm/`.
+- **The level** of what install sets up as root is 5; `vm` and `vm-night` are no project names.
+- **`/code-review` (high)** found ten problems in the first build and six in the second, among
+  them root writing into the project user's home in the VM, the script at a fixed path in the
+  VM's `/tmp`, the VM's plist rewritten without waiting for its stop, absent skipping a stopped
+  VM, a half-made owner refused, and doctor's docker not on Homebrew's PATH; each fixed with a
+  test where the core does it. The security review of the push found the way through Lima's
+  user open (ADR-010 §2.12); the second proof of concept closed it.

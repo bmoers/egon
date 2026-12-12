@@ -203,8 +203,9 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
 - **Autonomous only in the sandbox:** the sandbox ran under launchd on two Macs; no real
   project has run autonomously yet.
 - `test_env` has the stages `local` (FR 0014) and `remote` (FR 0015); an autonomous project's
-  `up` runs in egon's Docker VM when its profile has `instance` (FR 0016, ADR-010 §2.12), checked
-  by the probe and in tests, not yet in an autonomous run with Docker.
+  `up` runs in egon's Docker VM when its profile has `instance` (FR 0016, ADR-010 §2.12), installed
+  and checked as the agent on the Mac mini, not yet in an autonomous run with Docker (that needs
+  the release pinned).
   The paths `builds` and `reviews` are `off` only.
 - `merge: auto-unprotected` and `auto-unprotected-codeowners` (ADR-006 §2.1, 2026-12-11): decided,
   drafted as FR 0019, not built; the core refuses them until it is merged.
