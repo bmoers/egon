@@ -12,7 +12,9 @@ export async function moveFile(ctx: Ctx, worktree: string, from: string, to: str
 
 /** Stages `content` as `path` and writes it to the working tree. */
 export async function stageExact(ctx: Ctx, worktree: string, path: string, content: Buffer): Promise<void> {
-  const blob = await ctx.git.out(['hash-object', '-w', '--stdin'], { cwd: worktree, input: content.toString('utf8') });
+  // The bytes as they are: an image is no UTF-8 text (sandbox #93, 2026-12-12: every byte that
+  // is not UTF-8 came out as U+FFFD, and the PNGs on main were broken).
+  const blob = await ctx.git.out(['hash-object', '-w', '--stdin'], { cwd: worktree, input: content });
   await ctx.git.out(['update-index', '--add', '--cacheinfo', `100644,${blob},${path}`], { cwd: worktree });
   await ctx.git.out(['checkout', '--', path], { cwd: worktree });
 }

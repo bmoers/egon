@@ -11,7 +11,8 @@ import { describeEnd, run as defaultRun, type AsUser, type RunResult, type Runne
 export interface GitOptions {
   readonly cwd: string;
   readonly env?: Readonly<Record<string, string>>;
-  readonly input?: string;
+  /** stdin: text, or bytes as they are (a blob of an image). */
+  readonly input?: string | Buffer;
   readonly timeoutMs?: number;
 }
 
