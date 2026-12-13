@@ -61,6 +61,10 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   core copies into every clone (attended from the person's checkout, autonomous from what `egon
   host env` stores); `env_allow` allows a cloud or registry name by name, never one of GitHub,
   Claude or the core.
+- **Bun** (FR 0022): a project with `bun.lock` or `bun.lockb` on the base gets `bun` from Homebrew
+  on an autonomous Mac, kept current within its major by the nightly job (host level 7);
+  `BUN_CONFIG_*` are registry names, `doctor` warns of a registry token in `~/.bunfig.toml`, and
+  egon's hints name Bun's commands.
 - **Identity** `user` (the owner's `gh` login) or `app` (a GitHub App: JWT in memory,
   installation token per repository; `doctor` checks app, key fingerprint, installation,
   permissions and the CI logs).

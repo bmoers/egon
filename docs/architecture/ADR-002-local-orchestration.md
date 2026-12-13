@@ -10,7 +10,8 @@
 2026-12-02, `run` watches instead of ending when there is nothing to do (2.3 no. 6);
 2026-12-11, Docker for the test stage `local` (2.5, 4; ADR-004 §2.2, ADR-010 §2.12);
 2026-12-12, names the profile allows by name (`env_allow`) and the project's local env files
-(2.5; ADR-004 §2.2; Boris)\
+(2.5; ADR-004 §2.2; Boris);
+2026-12-13, Bun's registry names and its global configuration (2.5; FR 0022; Boris)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon\
@@ -196,12 +197,18 @@ Decided by Boris (2026-11-30): native first, Docker later.
   a value under any other name. So a project that needs a cloud or a registry in its tests says
   so by name, visibly, in the profile on the base: `env_allow` lists names of two groups, cloud
   (`AWS_*`, `CLOUDSDK_*`, `GOOGLE_APPLICATION_CREDENTIALS`, `AZURE_*`) and registry
-  (`NPM_TOKEN`, `NODE_AUTH_TOKEN`, `NPM_CONFIG_*`, `DOCKER_*`, `NETRC`), and `env_pass` and the
+  (`NPM_TOKEN`, `NODE_AUTH_TOKEN`, `NPM_CONFIG_*`, `BUN_CONFIG_*`, `BUN_AUTH_TOKEN`, `DOCKER_*`, `NETRC`), and `env_pass` and the
   local env files (ADR-004 §2.2) may then carry them. Never allowed: GitHub, git and SSH (a
   session could push or merge past the core's gate), Anthropic and Claude (the sessions'
   login), and every value the core sets itself (`CLOUDSDK_CONFIG`, `KUBECONFIG`,
   `DOCKER_CONFIG`, `DOCKER_HOST`, `DOCKER_CONTEXT`, …). `doctor` warns for each allowed name:
   what it reaches, a session and the code it writes may use within its rights.
+- **Bun's own configuration** (Boris, 2026-12-13, FR 0022): Bun reads the user's `.npmrc` where
+  `NPM_CONFIG_USERCONFIG` points, so `/dev/null` covers it, but also a global `.bunfig.toml` in
+  `$HOME` (the core passes no `XDG_CONFIG_HOME`), whose registry entries may carry a token.
+  Pointing `XDG_CONFIG_HOME` elsewhere would cut off other tools' configuration (mise's, and
+  with it a Bun it provides), so the core leaves it, and `doctor` warns, attended, when that
+  file holds a credential as a value. Autonomous, the agent's `HOME` is its own.
 - **Claude login of the sessions** (Boris, 2026-12-01): the core passes every session the
   token from `claude setup-token` (valid for one year, subscription) from the Keychain as
   `CLAUDE_CODE_OAUTH_TOKEN`; stored by the person with `egon secret claude-token`, set up in

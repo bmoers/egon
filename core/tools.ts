@@ -15,8 +15,18 @@ export const TOOLS_AT = { hour: 3, minute: 30 } as const;
 /** How long a failed check of a new claude stands before the run tries it again (§2.10). */
 export const CLAUDE_RETRY_MS = 30 * 60 * 1000;
 
-export const TOOL_NAMES = ['claude', 'git', 'node'] as const;
+export const TOOL_NAMES = ['claude', 'git', 'node', 'bun'] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
+/** Tools a report of the job before egon-tools 2 does not carry: absent is no version (FR 0022). */
+const LATER_TOOLS: readonly ToolName[] = ['bun'];
+/** The tools whose new major waits for a person (§2.10): node, and bun (FR 0022). */
+export const MAJOR_TOOLS = ['node', 'bun'] as const;
+export type MajorTool = (typeof MAJOR_TOOLS)[number];
+/** A new major, which waits for a person. */
+export interface ToolMajor {
+  readonly version: string;
+  readonly running: string;
+}
 
 export interface ToolsLayout {
   /** `/var/egon/_tools`: root's; the `_` keeps it apart from the projects. */
@@ -45,15 +55,16 @@ export interface ToolsStatus {
   readonly failed: readonly { readonly tool: ToolName | 'brew'; readonly step: ToolsStep }[];
   /** Pinned by a person with brew pin: left as it is. */
   readonly held: readonly ToolName[];
-  /** A new major of node, which waits for a person. */
-  readonly major: { readonly node?: { readonly version: string; readonly running: string } };
+  /** A new major of node or bun, which waits for a person. */
+  readonly major: Partial<Readonly<Record<MajorTool, ToolMajor>>>;
 }
 
 /** What the run tells its person of the tools (a Notice's `tools`). */
 export interface ToolsNews {
   readonly updated: readonly { readonly tool: ToolName; readonly from: string; readonly to: string }[];
   readonly failed: ToolsStatus['failed'];
-  readonly major?: { readonly tool: 'node'; readonly version: string; readonly running: string };
+  /** New majors not told yet. */
+  readonly majors?: readonly ({ readonly tool: MajorTool } & ToolMajor)[];
   /** A new claude that failed egon's check. */
   readonly check?: { readonly version: string };
   /** This Mac is set up below the level this egon needs (§2.11). */
@@ -86,27 +97,43 @@ export function parseToolsStatus(raw: unknown): ToolsStatus | undefined {
   const parsed: Partial<Record<ToolName, { before: string | null; after: string | null }>> = {};
   for (const name of TOOL_NAMES) {
     const t = tools[name];
+    if (t === undefined && LATER_TOOLS.includes(name)) {
+      parsed[name] = { before: null, after: null };
+      continue;
+    }
     if (!record(t)) return undefined;
     const pair = [t['before'], t['after']];
     if (!pair.every((v) => v === null || version(v))) return undefined;
     parsed[name] = { before: (t['before'] as string | null) ?? null, after: (t['after'] as string | null) ?? null };
   }
-  const failed = raw['failed'];
-  const held = raw['held'];
   const major = raw['major'];
-  if (!Array.isArray(failed) || !Array.isArray(held) || !record(major)) return undefined;
   const names: readonly string[] = TOOL_NAMES;
-  if (!failed.every((f) => record(f) && (f['tool'] === 'brew' || names.includes(String(f['tool']))) && STEPS.includes(String(f['step'])))) return undefined;
+  const isFailure = (f: unknown) => record(f) && (f['tool'] === 'brew' || names.includes(String(f['tool']))) && STEPS.includes(String(f['step']));
+  // `later` holds the failures and holds of tools a reader before egon-tools 2 does not know, so
+  // that it still reads the rest (FR 0022). A tool this reader does not know there is skipped.
+  const later = raw['later'] ?? { failed: [], held: [] };
+  if (!record(later) || !Array.isArray(later['failed']) || !Array.isArray(later['held'])) return undefined;
+  const laterFailed = later['failed'].filter((f) => !record(f) || names.includes(String(f['tool'])));
+  const laterHeld = later['held'].filter((h) => names.includes(String(h)));
+  const failed = Array.isArray(raw['failed']) ? [...raw['failed'], ...laterFailed] : undefined;
+  const held = Array.isArray(raw['held']) ? [...raw['held'], ...laterHeld] : undefined;
+  if (!failed || !held || !record(major)) return undefined;
+  if (!failed.every(isFailure)) return undefined;
   if (!held.every((h) => names.includes(String(h)))) return undefined;
-  const node = major['node'];
-  if (node !== undefined && !(record(node) && version(node['version']) && version(node['running']))) return undefined;
+  const majors: Partial<Record<MajorTool, ToolMajor>> = {};
+  for (const tool of MAJOR_TOOLS) {
+    const m = major[tool];
+    if (m === undefined) continue;
+    if (!(record(m) && version(m['version']) && version(m['running']))) return undefined;
+    majors[tool] = { version: m['version'] as string, running: m['running'] as string };
+  }
   return {
     at,
     owner,
     tools: parsed as ToolsStatus['tools'],
     failed: failed.map((f) => ({ tool: f['tool'], step: f['step'] }) as ToolsStatus['failed'][number]),
     held: held as ToolName[],
-    major: record(node) ? { node: { version: node['version'] as string, running: node['running'] as string } } : {},
+    major: majors,
   };
 }
 
@@ -123,8 +150,10 @@ export function readToolsStatus(path: string): ToolsStatus | undefined {
 export interface ToolsSeen {
   /** The report last told: its `at`. */
   readonly report?: string;
-  /** The major of node last told. */
+  /** The major of node last told, as runs before FR 0022 wrote it; `majors` since. */
   readonly major?: string;
+  /** The new majors last told, by tool. */
+  readonly majors?: Partial<Readonly<Record<MajorTool, string>>>;
   /** The last check of a new claude. */
   readonly claude?: { readonly version: string; readonly ok: boolean; readonly at: string; readonly line: string };
   /** The node the run last ended for, so that it never ends for the same one twice. */
@@ -159,10 +188,23 @@ export function toolsNews(status: ToolsStatus, seen: ToolsSeen): ToolsNews | und
     const { before, after } = status.tools[tool];
     return before !== null && after !== null && before !== after ? [{ tool, from: before, to: after }] : [];
   });
-  const node = status.major.node;
-  const major = node && node.version !== seen.major ? { tool: 'node' as const, ...node } : undefined;
-  if (updated.length === 0 && status.failed.length === 0 && !major) return undefined;
-  return { updated, failed: status.failed, ...(major ? { major } : {}) };
+  const majors = MAJOR_TOOLS.flatMap((tool) => {
+    const m = status.major[tool];
+    const told = seen.majors?.[tool] ?? (tool === 'node' ? seen.major : undefined);
+    return m && m.version !== told ? [{ tool, ...m }] : [];
+  });
+  if (updated.length === 0 && status.failed.length === 0 && majors.length === 0) return undefined;
+  return { updated, failed: status.failed, ...(majors.length > 0 ? { majors } : {}) };
+}
+
+/**
+ * The majors told after a report, by tool: those told before (`major` is node's, as runs before
+ * FR 0022 recorded it) and the report's own. A night that names none (a failed brew update)
+ * forgets none (code review of FR 0022).
+ */
+export function toldMajors(seen: ToolsSeen, status?: ToolsStatus): Partial<Record<MajorTool, string>> {
+  const named = status ? Object.fromEntries(MAJOR_TOOLS.flatMap((tool) => (status.major[tool] ? [[tool, status.major[tool].version]] : []))) : {};
+  return { ...(seen.major ? { node: seen.major } : {}), ...seen.majors, ...named };
 }
 
 /** `claude 2.1.332 → 2.1.339, git 2.56.0 → 2.56.1` */
@@ -180,21 +222,20 @@ export function toolsLine(m: Messages, news: ToolsNews, status: ToolsStatus, lay
   const parts = [
     ...(news.updated.length > 0 ? [m.toolsUpdated(updatedList(news))] : []),
     ...(news.failed.length > 0 ? [m.toolsFailed(failedList(news.failed), layout.log)] : []),
-    ...(news.major ? [m.toolsMajor(news.major.tool, news.major.version, news.major.running, status.owner)] : []),
+    ...(news.majors ?? []).map((mj) => m.toolsMajor(mj.tool, mj.version, mj.running, status.owner)),
   ];
   return parts.join('; ');
 }
 
 /**
- * What stands until a person acts: a new major of node, and a last night that failed. Every
+ * What stands until a person acts: a new major of node or bun, and a last night that failed. Every
  * `egon host` command and every start of the run says it first, so it is not lost (Boris,
  * 2026-12-07).
  */
 export function toolsAttention(m: Messages, status: ToolsStatus | undefined, layout: ToolsLayout, behind?: HostBehind): string[] {
-  const node = status?.major.node;
   return [
     ...(behind ? [m.hostBehind(behind.level, behind.need)] : []),
-    ...(status && node ? [m.toolsMajor('node', node.version, node.running, status.owner)] : []),
+    ...(status ? MAJOR_TOOLS.flatMap((tool) => (status.major[tool] ? [m.toolsMajor(tool, status.major[tool].version, status.major[tool].running, status.owner)] : [])) : []),
     ...(status && status.failed.length > 0 ? [m.toolsFailedAt(status.at.slice(0, 16).replace('T', ' '), failedList(status.failed), layout.log)] : []),
   ];
 }

@@ -4,7 +4,7 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Ctx } from '../context.ts';
-import { readToolsStatus, TOOLS_AT, TOOLS_LABEL, toolsLayout, type ToolsLayout } from '../tools.ts';
+import { readToolsStatus, TOOL_NAMES, TOOLS_AT, TOOLS_LABEL, toolsLayout, type ToolsLayout } from '../tools.ts';
 import type { InstallItem } from './install.ts';
 import { levelMarker, releaseHostLevel } from './level.ts';
 import { EGON_HOST, onPath, sh, shRun, writeSafely, type HostSystem } from './system.ts';
@@ -87,7 +87,7 @@ export async function toolsInstallItems(ctx: Ctx, sys: HostSystem, folder: (path
   const text = toolsPlistText(layout, owner, join(dirname(brew), 'node'), sys.path, releaseHostLevel(ctx.config.pluginRoot));
   const same = existsSync(plist) && readFileSync(plist, 'utf8') === text;
   const loaded = await jobLoaded(sys);
-  const job = `${plist}: every night at ${AT}, brew as ${owner} updates claude, git, and node within its major`;
+  const job = `${plist}: every night at ${AT}, brew as ${owner} updates claude, git, node within its major, and bun within its major where it is installed`;
   if (same && loaded) items.push({ what: job, state: 'keep' });
   else {
     items.push({
@@ -130,7 +130,8 @@ export async function toolsListLine(ctx: Ctx, sys: HostSystem): Promise<string> 
   const parts = [`tools: ${TOOLS_LABEL} ${loaded ? `loaded, every night at ${AT}` : 'not loaded'}`];
   if (!status) parts.push('no night yet');
   else {
-    const versions = (['claude', 'git', 'node'] as const).map((t) => `${t} ${status.tools[t].after ?? '?'}`).join(', ');
+    // bun only where a Bun project had install get it (FR 0022).
+    const versions = TOOL_NAMES.filter((t) => t !== 'bun' || status.tools.bun.after !== null).map((t) => `${t} ${status.tools[t].after ?? '?'}`).join(', ');
     parts.push(`last night ${status.at.slice(0, 16).replace('T', ' ')} UTC as ${status.owner}: ${status.failed.length > 0 ? 'failed' : 'ok'}; ${versions}`);
     if (status.held.length > 0) parts.push(`held by brew pin: ${status.held.join(', ')}`);
   }

@@ -317,6 +317,13 @@ name, `env_allow: [GOOGLE_APPLICATION_CREDENTIALS]`, best for an account of its 
 Claude and what egon sets itself can never be allowed
 ([ADR-002](docs/architecture/ADR-002-local-orchestration.md) §2.5, ADR-004 §2.2).
 
+A project with `bun.lock` or `bun.lockb` at its root runs on Bun: its commands in the profile are
+Bun's (`bun install --frozen-lockfile`, `bun test`), and egon's hints name Bun's too.
+`BUN_CONFIG_*` and `BUN_AUTH_TOKEN` are registry names like `NPM_CONFIG_*` and `NPM_TOKEN`.
+Bun also reads a global `~/.bunfig.toml`, and a session's `bun install` or `bun publish` would log
+in with a registry token written there as a value: `egon doctor` warns of it, attended; write the
+value as `$NAME`, a variable egon does not pass to sessions.
+
 ### Run
 
 In a terminal of your own, at the root of the repository, not inside Claude Code:
@@ -352,7 +359,7 @@ egon host install
 
 It lists what it would make: two hidden users for the project, `/var/egon/<project>/`, a sudo
 rule and a LaunchDaemon, and, where needed, `chmod o-rx` on your home and `node`, `git` and
-`claude` from Homebrew. `--yes` makes it, then names the commands for your terminal: one per
+`claude` from Homebrew, and `bun` for a project with Bun's lockfile. `--yes` makes it, then names the commands for your terminal: one per
 secret, which puts it into its file through stdin (`egon host secret <name>`), and a second
 `install --yes`, which loads the daemon once `egon doctor` passes as the project's user. The
 shortcut `egon` runs every `egon host` command through sudo itself, with Homebrew's `node`
@@ -370,8 +377,9 @@ first, the one the daemon runs; sudo asks for your password.
 
 **The tools stay current.** With the first project, `install` also sets up one job for the whole
 Mac: every night at 03:30, as the owner of Homebrew (never as root), it updates Claude Code (the
-cask `claude-code`, Claude Code's stable channel), `git`, and `node` within its major. A new
-major of `node` waits for you, because a project may not accept it yet. Each project's daemon
+cask `claude-code`, Claude Code's stable channel), `git`, and `node` and `bun` (where a Bun
+project installed it) within their major. A new major of `node` or `bun` waits for you, because a
+project may not accept it yet. Each project's daemon
 tells you over Telegram what was updated and what failed; a waiting major and a failed night
 come first at every `egon host` command, and `egon host list` shows the last night. A new Claude
 Code passes one real session before egon goes on with it.

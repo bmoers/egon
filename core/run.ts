@@ -56,7 +56,7 @@ import { baseCloneProblem, resetWork, workMergeOpen } from './work.ts';
 import { projectLevel, releaseHostLevel } from './host/level.ts';
 import { daemonLabel, defaultSystem } from './host/system.ts';
 import { liveSession } from './live-session.ts';
-import { CLAUDE_RETRY_MS, readToolsSeen, readToolsStatus, toolsAttention, toolsLayout, toolsLine, toolsNews, writeToolsSeen, type HostBehind, type ToolsNews, type ToolsSeen, type ToolsStatus } from './tools.ts';
+import { CLAUDE_RETRY_MS, readToolsSeen, toldMajors, readToolsStatus, toolsAttention, toolsLayout, toolsLine, toolsNews, writeToolsSeen, type HostBehind, type ToolsNews, type ToolsSeen, type ToolsStatus } from './tools.ts';
 import { readVmStatus, vmLayout, vmLow, type VmStatus } from './vm.ts';
 import { Keychain } from './wrap/keychain.ts';
 import { run as runProcess, Stopping } from './wrap/proc.ts';
@@ -597,10 +597,13 @@ async function tellTools(run: Run, tools: ToolsDeps): Promise<void> {
   // egon's Docker VM (§2.12): what failed for this project in its night, and a disk that ran low.
   const night = tools.vmReport?.();
   const vm = night && seen.vm !== night.at ? vmNews(night, hostProject(run.repo.main, run.ctx.config.hostRoot)) : undefined;
-  const { host: _told, ...rest } = seen;
+  // `major` is node's as runs before FR 0022 recorded it: carried into `majors`.
+  const { host: _told, major: _legacy, ...rest } = seen;
+  const majors = toldMajors(seen, status);
   const now: ToolsSeen = {
     ...rest,
-    ...(status ? { report: status.at, ...(status.major.node ? { major: status.major.node.version } : {}) } : {}),
+    ...(status ? { report: status.at } : {}),
+    ...(Object.keys(majors).length > 0 ? { majors } : {}),
     // Once it is not behind any more, the same level is news again should it come back.
     ...(behindKey ? { host: behindKey } : {}),
     ...(night ? { vm: night.at } : {}),

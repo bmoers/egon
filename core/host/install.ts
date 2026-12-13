@@ -13,6 +13,7 @@ import { originRepoName } from '../github/client.ts';
 import { loadLocal, LOCAL_PATH, type LocalSettings } from '../local.ts';
 import { parseProfile, PROFILE_PATH, type Instance } from '../profile.ts';
 import { readAtRef, type Repo } from '../repo.ts';
+import { isBunProject } from '../bun.ts';
 import { claudeConfigDir, compareTags, installedVersion, readPin, runningRelease, type Pin } from '../steps/update.ts';
 import { yourTurn } from '../text.ts';
 import { levelMarker, releaseHostLevel, RESERVED_LABELS } from './level.ts';
@@ -221,6 +222,9 @@ const TOOLS = [
   ['git', ['git'], true],
 ] as const;
 
+/** For a Bun project, Bun (FR 0022): known by Bun's lockfile on the base. */
+const BUN_TOOLS = [['bun', ['bun'], false]] as const;
+
 /** With `instance`: egon's VM and the CLI the agent drives it with, Homebrew's (§2.12). */
 const DOCKER_TOOLS = [
   ['limactl', ['lima'], true],
@@ -233,7 +237,8 @@ const DOCKER_TOOLS = [
  * What `install` refuses without, all of it readable without root, so `egon doctor --autonomous`
  * names the same list in the person's checkout before anyone runs sudo (§2.2, §2.7). What
  * install can do itself is no refusal but a fix it makes first: the person's own open home, and
- * node and claude from Homebrew, as Homebrew's owner (Boris, 2026-12-04).
+ * node and claude from Homebrew, as Homebrew's owner (Boris, 2026-12-04), and bun for a Bun
+ * project (FR 0022).
  */
 export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Promise<Prerequisites> {
   const missing: Prerequisite[] = [];
@@ -255,7 +260,8 @@ export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Prom
   // from an administrative script; it runs as the owner of the prefix, with a clean environment.
   const brew = onPath(sys, 'brew');
   const { base, instance } = await baseOf(ctx, repo);
-  for (const [tool, formula, homebrewOnly] of [...TOOLS, ...(instance ? DOCKER_TOOLS : [])]) {
+  const bun = await isBunProject(ctx, repo, `origin/${base}`);
+  for (const [tool, formula, homebrewOnly] of [...TOOLS, ...(bun ? BUN_TOOLS : []), ...(instance ? DOCKER_TOOLS : [])]) {
     const present = () => (homebrewOnly ? brew !== undefined && existsSync(join(dirname(brew), tool)) : onPath(sys, tool) !== undefined);
     if (present()) continue;
     const fix = `brew install ${formula.join(' ')}`;

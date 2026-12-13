@@ -156,9 +156,13 @@ Ask first how egon is to run for this repository on this Mac:
      - `commands.verify` and `commands.setup`: the project's own scripts (`package.json`
        scripts, a `Makefile`, a `justfile`, `pyproject.toml`). Propose only commands that
        exist there; `verify` runs every deterministic gate (tests, type check, lint) in one
-       command.
+       command. A project with `bun.lock` or `bun.lockb` at its root runs on Bun: propose
+       `bun install --frozen-lockfile` for `setup` and `bun test` or `bun run <script>` for
+       `verify`, never npm. Say that egon gets Bun from Homebrew on an autonomous Mac, and
+       that `egon doctor` warns when `~/.bunfig.toml` holds a registry token as a value.
      - `lockfiles`: the lockfiles that exist in the repository (`package-lock.json`,
-       `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`, `uv.lock`, `poetry.lock`, `go.sum`, …).
+       `bun.lock`, `bun.lockb`, `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`, `uv.lock`,
+       `poetry.lock`, `go.sum`, …).
      - `weakening_patterns`: the ignore comments of the tools the project uses
        (`biome-ignore`, `eslint-disable`, `@ts-expect-error`, `# noqa`, `nosemgrep`, …).
      - `merge`: `auto` only when `egon doctor` reports no problem with `base protection`,

@@ -1,10 +1,10 @@
-// egon-tools 1
+// egon-tools 2
 //
 // The nightly job of an autonomous Mac (ADR-010 §2.10). launchd starts it every night as the
 // owner of Homebrew's prefix, never as root, on Homebrew's node: `node egon-tools.mjs <state>`.
-// It updates what egon runs on (the cask claude-code, git, and node within its major) and writes
-// what it did to <state>/status.json and brew's output to <state>/update.log; every project's
-// daemon reads them and tells its person. `egon host install` copies this file from the release
+// It updates what egon runs on (the cask claude-code, git, node within its major, and bun within
+// its major where a Bun project installed it) and writes what it did to <state>/status.json and
+// brew's output to <state>/update.log; every project's daemon reads them and tells its person. `egon host install` copies this file from the release
 // into /var/egon/_tools/, root's. It imports nothing but Node's own modules: code a core user can
 // change must never run as Homebrew's owner.
 import { spawnSync } from 'node:child_process';
@@ -21,6 +21,10 @@ const TOOLS = [
   { tool: 'git', name: 'git', kind: 'formula', ask: ['git', '--version'] },
   // The formula follows the newest major; a new one waits for a person (a project may refuse it).
   { tool: 'node', name: 'node', kind: 'formula', ask: ['node', '--version'], inMajor: true },
+  // Only where a Bun project had install get it; brew lists no outdated formula it lacks. Its
+  // failures and holds go under `later`, which a release before egon-tools 2 does not read: in
+  // `failed` or `held` that release would take the whole report as none (FR 0022).
+  { tool: 'bun', name: 'bun', kind: 'formula', ask: ['bun', '--version'], inMajor: true, later: true },
 ];
 
 const log = [];
@@ -55,7 +59,9 @@ function main(state) {
   const before = Object.fromEntries(TOOLS.map((t) => [t.tool, version(t.ask)]));
   const failed = [];
   const held = [];
+  const later = { failed: [], held: [] };
   const major = {};
+  const failedOf = (t) => (t.later ? later.failed : failed);
   if (!run(['brew', 'update', '--quiet']).ok) failed.push({ tool: 'brew', step: 'update' });
   else {
     // --greedy-auto-updates: should the cask ever say it updates itself, brew would skip it.
@@ -71,7 +77,7 @@ function main(state) {
       const entry = (t.kind === 'cask' ? outdated.casks : outdated.formulae)?.find((e) => e.name === t.name);
       if (!entry) continue;
       if (entry.pinned) {
-        held.push(t.tool);
+        (t.later ? later.held : held).push(t.tool);
         continue;
       }
       const installed = entry.installed_versions?.[0] ?? before[t.tool];
@@ -80,7 +86,7 @@ function main(state) {
         continue;
       }
       const args = t.kind === 'cask' ? ['brew', 'upgrade', '--cask', '--greedy-auto-updates', t.name] : ['brew', 'upgrade', '--formula', t.name];
-      if (!run(args).ok) failed.push({ tool: t.tool, step: 'upgrade' });
+      if (!run(args).ok) failedOf(t).push({ tool: t.tool, step: 'upgrade' });
     }
   }
   const after = Object.fromEntries(TOOLS.map((t) => [t.tool, version(t.ask)]));
@@ -91,11 +97,12 @@ function main(state) {
     tools: Object.fromEntries(TOOLS.map((t) => [t.tool, { before: before[t.tool], after: after[t.tool] }])),
     failed,
     held,
+    later,
     major,
   };
   publish(join(state, 'update.log'), `${log.join('\n')}\n`);
   publish(join(state, 'status.json'), `${JSON.stringify(status, null, 2)}\n`);
-  return failed.length === 0 ? 0 : 1;
+  return failed.length === 0 && later.failed.length === 0 ? 0 : 1;
 }
 
 const state = process.argv[2];

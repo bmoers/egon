@@ -33,8 +33,9 @@ decides.
   keeps no design and stop; `/egon:setup` turns it on.
 - `egon render` renders with the project's Playwright. Run `${CLAUDE_PLUGIN_ROOT}/bin/egon
   render system` only once there is something to render; when it says the project has no
-  Playwright or no Chromium, name its command and let the person decide (`npm install
-  --save-dev playwright && npx playwright install chromium`).
+  Playwright or no Chromium, name the command it gives and let the person decide (it follows the
+  project's lockfile: `bun add -d playwright && bunx playwright install chromium` with Bun's,
+  else `npm install --save-dev playwright && npx playwright install chromium`).
 - Read what exists: `<paths.design>/system/` and its `README.md`, and for an ID the FR in
   `<paths.features>/draft/` and `<paths.design>/screens/<id>/`.
 
