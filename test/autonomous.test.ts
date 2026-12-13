@@ -233,7 +233,7 @@ test('autonomous: the nightly report is told once; a waiting major is said at ev
   assert.equal((await w.run(undefined, deps)).end, 'idle');
   const told = w.channel.notices.filter((n) => n.event === 'tools');
   assert.equal(told.length, 1, 'once, not at every run');
-  assert.deepEqual(told[0]?.tools, { updated: [{ tool: 'claude', from: '2.1.332', to: '2.1.339' }], failed: [], major: { tool: 'node', version: '27.0.0', running: '26.14.0' } });
+  assert.deepEqual(told[0]?.tools, { updated: [{ tool: 'claude', from: '2.1.332', to: '2.1.339' }], failed: [], majors: [{ tool: 'node', version: '27.0.0', running: '26.14.0' }] });
   assert.equal(told[0]?.next, 'egon host list shows the tools and their last night');
   const major = /^node 27\.0\.0 is out, and egon's tools stay on node 26\.14\.0 until a person takes it: .* as mini: brew upgrade node$/;
   assert.equal(w.ctx.captured.stdout.filter((l) => major.test(l)).length, 2, 'at both starts');

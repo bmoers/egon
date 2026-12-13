@@ -485,6 +485,27 @@ egon from the branch of FR 0021, attended on the owner's Mac, Claude Code 2.1.34
 - Not run live: `egon host env` and an autonomous FR with a `.env` (after the release, on the Mac
   mini).
 
+Bun (FR 0022), from its documentation (bun.com/docs: `pm/npmrc`, `runtime/bunfig`, `pm/cli/install`;
+`oven-sh/setup-bun`'s README; read 2026-12-13) and live on the owner's Mac the same day in
+`bmoers/egon-sandbox-open`, egon from the branch of FR 0022, Bun 1.4.4 through mise, Claude Code
+2.1.346, Sonnet:
+
+- Bun reads the user's `.npmrc` where `NPM_CONFIG_USERCONFIG` points, so the core's `/dev/null`
+  covers it; but also a global `.bunfig.toml`, `$XDG_CONFIG_HOME/.bunfig.toml` when that is set,
+  else `$HOME/.bunfig.toml`, whose `install.registry` and `install.scopes` take a `token` or a
+  `password`, written out or as `$NAME`. A registry token also comes from `BUN_CONFIG_TOKEN`, and
+  `setup-bun` names `BUN_AUTH_TOKEN`. Under the core's env (no `XDG_CONFIG_HOME`), Bun through the
+  person's mise shim ran, and so did `bun install`.
+- `bun install` writes no lockfile for a package without dependencies; with one (`@types/bun`) it
+  writes the text `bun.lock` (`lockfileVersion` 2). `bun test` runs tests written for `node:test`
+  unchanged (9 of 9). Bun loads `.env` itself and says so (`[0.04ms] ".env"`) in the logs of
+  `setup` and `verify`.
+- `egon run --once` merged FR 0005 as #9: the base's and the FR's `setup` and `verify` ran
+  `bun install --frozen-lockfile` and `bun test`; build 21 s and 0.13 USD, review 23 s and 0.20 USD,
+  two minutes from start to merge. CI with `oven-sh/setup-bun@v2`: 6 s.
+- Not run live: an autonomous Mac with Bun (after the release, on the Mac mini), doctor's warning
+  of a token in `~/.bunfig.toml` (the tests have it).
+
 Release `v0.1.0` and its install, checked live on 2026-12-01 (Claude Code 2.1.333; the run's
 sessions already 2.1.334), docs from code.claude.com (plugins: marketplace reference, loading,
 CLI reference):

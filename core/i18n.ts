@@ -579,14 +579,14 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
         const parts = [
           ...(news.updated.length > 0 ? [`egon's tools on this Mac were updated: ${updatedOf(news)}.`] : []),
           ...(news.failed.length > 0 ? [`The nightly update of egon's tools failed: ${failedOf(news)}.`] : []),
-          ...(news.major ? [`${news.major.tool} ${news.major.version} is out; egon stays on ${news.major.tool} ${news.major.running} until a person takes it on this Mac.`] : []),
+          ...(news.majors ?? []).map((mj) => `${mj.tool} ${mj.version} is out; egon stays on ${mj.tool} ${mj.running} until a person takes it on this Mac.`),
           ...(news.check ? [`claude ${news.check.version} failed egon's check of a new Claude Code; no FR goes on until it passes.`] : []),
           ...(news.host ? [`egon host install --yes has to run once more on this Mac, after egon update in the project's checkout (set up at level ${news.host.level}, this egon needs ${news.host.need}).`] : []),
           ...(news.vm && news.vm.failed.length > 0 ? [`The nightly prune of egon's Docker VM failed for this project: ${news.vm.failed.join(', ')}.`] : []),
           ...(news.vm?.freePercent !== undefined ? [`egon's Docker VM has ${news.vm.freePercent} % of its disk free after the night's prune.`] : []),
         ];
         if (parts.length === 0) return undefined;
-        const look = news.failed.length > 0 || news.major || news.check || news.host || news.vm;
+        const look = news.failed.length > 0 || (news.majors?.length ?? 0) > 0 || news.check || news.host || news.vm;
         return [...parts, ...(look ? [`Details on ${machine}: egon host list.`] : [])].join(' ');
       },
       started: (fr, title, machine) => `egon is working on FR ${fr} on ${machine}${title ? `: ${title}` : '.'}`,
@@ -720,14 +720,14 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
         const parts = [
           ...(news.updated.length > 0 ? [`egons Werkzeuge auf diesem Mac sind aktualisiert: ${updatedOf(news)}.`] : []),
           ...(news.failed.length > 0 ? [`Das nächtliche Update von egons Werkzeugen schlug fehl: ${failedOf(news)}.`] : []),
-          ...(news.major ? [`${news.major.tool} ${news.major.version} ist erschienen; egon bleibt bei ${news.major.tool} ${news.major.running}, bis eine Person es auf diesem Mac übernimmt.`] : []),
+          ...(news.majors ?? []).map((mj) => `${mj.tool} ${mj.version} ist erschienen; egon bleibt bei ${mj.tool} ${mj.running}, bis eine Person es auf diesem Mac übernimmt.`),
           ...(news.check ? [`claude ${news.check.version} hat egons Prüfung eines neuen Claude Code nicht bestanden; kein FR geht weiter, bis sie besteht.`] : []),
           ...(news.host ? [`egon host install --yes muss auf diesem Mac noch einmal laufen, nach egon update im Checkout des Projekts (eingerichtet auf Stufe ${news.host.level}, dieses egon braucht ${news.host.need}).`] : []),
           ...(news.vm && news.vm.failed.length > 0 ? [`Das nächtliche Aufräumen von egons Docker-VM schlug für dieses Projekt fehl: ${news.vm.failed.join(', ')}.`] : []),
           ...(news.vm?.freePercent !== undefined ? [`egons Docker-VM hat nach dem Aufräumen der Nacht noch ${news.vm.freePercent} % ihrer Platte frei.`] : []),
         ];
         if (parts.length === 0) return undefined;
-        const look = news.failed.length > 0 || news.major || news.check || news.host || news.vm;
+        const look = news.failed.length > 0 || (news.majors?.length ?? 0) > 0 || news.check || news.host || news.vm;
         return [...parts, ...(look ? [`Details auf ${machine}: egon host list.`] : [])].join(' ');
       },
       started: (fr, title, machine) => `egon arbeitet auf ${machine} an FR ${fr}${title ? `: ${title}` : '.'}`,

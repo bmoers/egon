@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MESSAGES } from '../core/i18n.ts';
-import { parseToolsStatus, toolsAttention, toolsLayout, toolsLine, toolsNews, type ToolsStatus } from '../core/tools.ts';
+import { parseToolsStatus, toldMajors, toolsAttention, toolsLayout, toolsLine, toolsNews, type ToolsStatus } from '../core/tools.ts';
 
 const REPORT = {
   format: 1,
@@ -26,6 +26,14 @@ test('a report is read strictly: a format, a version or a tool egon does not kno
   // Homebrew's revision of a keg is a version too.
   assert.ok(parseToolsStatus({ ...REPORT, major: { node: { version: '27.0.0', running: '26.14.0_2' } } }));
   assert.ok(parseToolsStatus({ ...REPORT, tools: { ...REPORT.tools, git: { before: null, after: '2.56.0' } } }), 'a tool that was missing');
+  // A job before egon-tools 2 names no bun (FR 0022): no version, never no report.
+  assert.deepEqual(parsed(REPORT).tools.bun, { before: null, after: null });
+  assert.deepEqual(parsed({ ...REPORT, tools: { ...REPORT.tools, bun: { before: '1.4.4', after: '1.4.5' } } }).tools.bun, { before: '1.4.4', after: '1.4.5' });
+  assert.ok(parseToolsStatus({ ...REPORT, failed: [{ tool: 'bun', step: 'upgrade' }], held: ['bun'], major: { bun: { version: '2.0.0', running: '1.4.5' } } }));
+  // `later`: bun's failures and holds, where a release before egon-tools 2 does not look; a tool
+  // this reader does not know there is skipped, never the whole report.
+  const later = parsed({ ...REPORT, failed: [{ tool: 'git', step: 'upgrade' }], later: { failed: [{ tool: 'bun', step: 'upgrade' }, { tool: 'deno', step: 'upgrade' }], held: ['bun', 'deno'] } });
+  assert.deepEqual([later.failed, later.held], [[{ tool: 'git', step: 'upgrade' }, { tool: 'bun', step: 'upgrade' }], ['bun']]);
   for (const bad of [
     { ...REPORT, format: 2 },
     { ...REPORT, at: 'yesterday' },
@@ -36,6 +44,10 @@ test('a report is read strictly: a format, a version or a tool egon does not kno
     { ...REPORT, failed: [{ tool: 'python', step: 'upgrade' }] },
     { ...REPORT, held: ['python'] },
     { ...REPORT, major: { node: { version: 'latest', running: '26.14.0' } } },
+    { ...REPORT, major: { bun: { version: '2.0.0', running: 'canary' } } },
+    { ...REPORT, later: { failed: [{ tool: 'bun', step: 'install everything' }], held: [] } },
+    { ...REPORT, later: 'none' },
+    { ...REPORT, tools: { ...REPORT.tools, bun: { before: 'canary', after: '1.4.5' } } },
     [],
     'report',
   ]) {
@@ -52,9 +64,22 @@ test('news: once per report; a major once per version; a quiet night is none', (
   assert.equal(toolsNews(quiet, {}), undefined);
 
   const major = parsed({ ...REPORT, at: '2026-12-09T02:30:00.000Z', tools: quiet.tools, major: { node: { version: '27.0.0', running: '26.14.0' } } });
-  assert.deepEqual(toolsNews(major, {})?.major, { tool: 'node', version: '27.0.0', running: '26.14.0' });
-  assert.equal(toolsNews(major, { major: '27.0.0' }), undefined, 'the same major the night after');
-  assert.ok(toolsNews(parsed({ ...REPORT, at: major.at, tools: quiet.tools, major: { node: { version: '27.1.0', running: '26.14.0' } } }), { major: '27.0.0' })?.major);
+  assert.deepEqual(toolsNews(major, {})?.majors, [{ tool: 'node', version: '27.0.0', running: '26.14.0' }]);
+  assert.equal(toolsNews(major, { majors: { node: '27.0.0' } }), undefined, 'the same major the night after');
+  assert.equal(toolsNews(major, { major: '27.0.0' }), undefined, 'as a run before FR 0022 recorded it');
+  assert.ok(toolsNews(parsed({ ...REPORT, at: major.at, tools: quiet.tools, major: { node: { version: '27.1.0', running: '26.14.0' } } }), { majors: { node: '27.0.0' } })?.majors);
+  // bun's major too (FR 0022), each told once by itself.
+  const both = parsed({ ...REPORT, at: major.at, tools: quiet.tools, major: { node: { version: '27.0.0', running: '26.14.0' }, bun: { version: '2.0.0', running: '1.4.5' } } });
+  assert.deepEqual(toolsNews(both, { majors: { node: '27.0.0' } })?.majors, [{ tool: 'bun', version: '2.0.0', running: '1.4.5' }]);
+  assert.equal(toolsNews(both, { majors: { node: '27.0.0', bun: '2.0.0' } }), undefined);
+  // A night that names no major forgets none told (code review of FR 0022): told on night 1,
+  // a failed brew update on night 2, the same major again on night 3 is no news.
+  const night1 = toldMajors({}, major);
+  const night2 = toldMajors({ majors: night1 }, parsed({ ...REPORT, at: '2026-12-10T02:30:00.000Z', failed: [{ tool: 'brew', step: 'update' }] }));
+  assert.deepEqual(night2, { node: '27.0.0' });
+  assert.equal(toolsNews(parsed({ ...REPORT, at: '2026-12-11T02:30:00.000Z', tools: quiet.tools, major: { node: { version: '27.0.0', running: '26.14.0' } } }), { majors: night2 }), undefined);
+  // As a run before FR 0022 recorded it.
+  assert.deepEqual(toldMajors({ major: '27.0.0' }), { node: '27.0.0' });
 
   const failed = parsed({ ...REPORT, tools: quiet.tools, failed: [{ tool: 'claude', step: 'upgrade' }] });
   assert.deepEqual(toolsNews(failed, {})?.failed, [{ tool: 'claude', step: 'upgrade' }], 'a failure is news every night it happens');

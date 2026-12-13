@@ -115,7 +115,9 @@ export function reservation(name: string): Reservation | undefined {
   if (/^(SSH_AUTH_SOCK|SSH_ASKPASS|GH_|GITHUB_|GH_ENTERPRISE_|GITHUB_ENTERPRISE_)/.test(name)) return never('would bring a GitHub or SSH credential back');
   if (/^(ANTHROPIC_|CLAUDE_)/.test(name)) return never('would change how Claude Code logs in');
   if (/^(AWS_|CLOUDSDK_|GOOGLE_APPLICATION_CREDENTIALS$|KUBECONFIG$|AZURE_)/.test(name)) return { reason: 'would bring a cloud credential back', allowable: true };
-  if (/^(NPM_CONFIG_|NPM_TOKEN$|NODE_AUTH_TOKEN$|DOCKER_|NETRC$)/.test(name)) return { reason: 'would bring a registry credential back', allowable: true };
+  // Bun takes a registry token from BUN_CONFIG_TOKEN, and setup-bun's registries from
+  // BUN_AUTH_TOKEN (FR 0022; bun.com/docs and oven-sh/setup-bun, read 2026-12-13).
+  if (/^(NPM_CONFIG_|NPM_TOKEN$|NODE_AUTH_TOKEN$|BUN_CONFIG_|BUN_AUTH_TOKEN$|DOCKER_|NETRC$)/.test(name)) return { reason: 'would bring a registry credential back', allowable: true };
   return undefined;
 }
 

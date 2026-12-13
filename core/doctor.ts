@@ -31,6 +31,7 @@ import { originRepoName, type RepoName } from './github/client.ts';
 import { connect, localHere, usesApp } from './github/identity.ts';
 import { APP_KEY_SERVICE, CLAUDE_TOKEN_SERVICE, loadLocal, operationOf, readClaudeToken, tokenExpiry, LOCAL_PATH, type LocalSettings, type NotifyMethod, type TelegramSettings } from './local.ts';
 import { findOnPath, LSREGISTER, resolveNotifier } from './local-channel.ts';
+import { bunfigCredentialLines, isBunProject, packageManagerAt, playwrightInstall, sessionBunfig } from './bun.ts';
 import { keeperPaths, specFilePath, specKeeperPaths } from './fr.ts';
 import { liveSession } from './live-session.ts';
 import { formatCompactWindow, formatSize, hasStage, isUnprotectedMerge, PROFILE_PATH, type BuildLimit, type Profile } from './profile.ts';
@@ -289,6 +290,9 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     const l = local;
     await guard('test env', async () => {
       for (const check of await testEnvChecks(ctx, p, l?.operation === 'autonomous' ? agentOf(ctx, r, l) : undefined)) add(check);
+    });
+    await guard('bun', async () => {
+      for (const check of await bunChecks(ctx, r, p, l?.operation === 'autonomous')) add(check);
     });
     if (p.localEnv.length > 0 || p.envAllow.length > 0) {
       await guard('local env', async () => {
@@ -1036,7 +1040,9 @@ export function looksForPlaywright(profile: Pick<Profile, 'paths'>, operation: s
  * browsers.json names in Playwright's cache. A missing one is a warning.
  */
 export function designChecks(top: string, env: Readonly<Record<string, string>>): Check[] {
-  const install = 'npm install --save-dev playwright && npx playwright install chromium';
+  // The project's own package manager, by its lockfile (FR 0022).
+  const pw = playwrightInstall(packageManagerAt(top));
+  const install = `${pw.add} && ${pw.browser}`;
   const pkg = ['playwright', '@playwright/test'].map((name) => join(top, 'node_modules', name, 'package.json')).find((path) => existsSync(path));
   if (!pkg) return [{ area: 'design', level: 'warn', detail: 'no Playwright in node_modules: egon render renders the design with the project\'s own', fix: install }];
   const version = (JSON.parse(readFileSync(pkg, 'utf8')) as { version?: string }).version ?? '?';
@@ -1046,7 +1052,47 @@ export function designChecks(top: string, env: Readonly<Record<string, string>>)
   const found = revision !== undefined && ['chromium_headless_shell', 'chromium'].some((n) => existsSync(join(cache, `${n}-${revision}`)));
   return found
     ? [{ area: 'design', level: 'ok', detail: `Playwright ${version} with its Chromium ${revision}: egon render can render the design` }]
-    : [{ area: 'design', level: 'warn', detail: `Playwright ${version} has no Chromium${revision ? ` ${revision}` : ''} in ${cache}`, fix: 'npx playwright install chromium, in the project' }];
+    : [{ area: 'design', level: 'warn', detail: `Playwright ${version} has no Chromium${revision ? ` ${revision}` : ''} in ${cache}`, fix: `${pw.browser}, in the project` }];
+}
+
+/**
+ * A Bun project (FR 0022): Bun on the PATH its commands run with, and, attended, the global
+ * `.bunfig.toml` a session's Bun reads, warned of when it holds a registry credential as a value
+ * (Boris, 2026-12-13: a warning). Autonomous, the agent's HOME is its own. Nothing for a project
+ * without Bun's lockfile on the base.
+ */
+export async function bunChecks(ctx: Ctx, r: Repo, p: Pick<Profile, 'base' | 'envPass'>, autonomous: boolean): Promise<Check[]> {
+  if (!(await isBunProject(ctx, r, `origin/${p.base}`))) return [];
+  const checks: Check[] = [];
+  const bun = findOnPath('bun', ctx.config.env['PATH'] ?? '');
+  checks.push(
+    bun
+      ? { area: 'bun', level: 'ok', detail: `Bun's lockfile on origin/${p.base}; bun is ${bun}` }
+      : { area: 'bun', level: 'error', detail: `origin/${p.base} has Bun's lockfile, and bun is not on the PATH: the project's commands and its sessions need it`, fix: autonomous ? 'sudo egon host install --yes gets it from Homebrew' : 'brew install bun' },
+  );
+  if (autonomous) return checks;
+  const bunfig = sessionBunfig(ctx.config.env, p.envPass);
+  let text: string | undefined;
+  try {
+    text = bunfig ? readFileSync(bunfig, 'utf8') : undefined;
+  } catch {
+    // Missing or unreadable (a folder, no rights): Bun skips such a file too (bun.com/docs, bunfig).
+    text = undefined;
+  }
+  if (bunfig && text !== undefined) {
+    const lines = bunfigCredentialLines(text);
+    const home = ctx.config.env['HOME'];
+    const shown = home && bunfig.startsWith(`${home}/`) ? `~/${bunfig.slice(home.length + 1)}` : bunfig;
+    for (const line of lines) {
+      checks.push({
+        area: 'bun',
+        level: 'warn',
+        detail: `${shown}:${line} holds a registry credential: a session's bun install and bun publish log in with it`,
+        fix: `write the value as $NAME, a variable egon does not pass to sessions, or keep it out of ${shown}`,
+      });
+    }
+  }
+  return checks;
 }
 
 /** Every secret of the remote `uat` stored (ADR-004 §2.2); a missing one is an error with its command. */

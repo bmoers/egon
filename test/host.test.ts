@@ -323,6 +323,22 @@ test('install refuses before anything: another\'s open home, a tool without Home
   assert.equal(w.mac.ran('brew').length, 0);
 });
 
+// FR 0022, R3.1: a Bun project, known by Bun's lockfile on the base, gets bun from Homebrew too.
+test('install gets bun from Homebrew for a Bun project, and only for one', async (t) => {
+  const w = await world(t);
+  const none = await w.host('install');
+  assert.doesNotMatch(none.out, /bun from Homebrew/);
+  w.repo.write({ 'bun.lock': '{\n  "lockfileVersion": 1\n}\n' });
+  await w.repo.commit('chore: bun');
+  // origin is GitHub's address by now: push to the local one and take its main as origin/main.
+  await w.repo.git.out(['push', '--quiet', w.repo.origin, 'HEAD:main'], { cwd: w.repo.work });
+  await w.repo.git.out(['fetch', '--quiet', w.repo.origin, '+refs/heads/main:refs/remotes/origin/main'], { cwd: w.repo.work });
+  const plan = await w.host('install');
+  assert.equal(plan.code, EXIT.ok, plan.err);
+  assert.match(plan.out, /^would make: bun from Homebrew, as the owner of Homebrew: brew as-brew-user install --yes bun \(not on .*\)$/m);
+  assert.equal(w.mac.ran('brew').length, 0, 'the list changes nothing');
+});
+
 test('install closes the person\'s own home and gets node and claude from Homebrew as its owner, before the plugin needs claude', async (t) => {
   const w = await world(t);
   chmodSync(join(w.users, 'bo'), 0o755);
@@ -906,7 +922,7 @@ test('install sets up the nightly job of the tools once per Mac: its script root
   assert.match(plist, /<key>StartCalendarInterval<\/key><dict><key>Hour<\/key><integer>3<\/integer><key>Minute<\/key><integer>30<\/integer><\/dict>/);
   assert.doesNotMatch(plist, /RunAtLoad|KeepAlive|GroupName/);
   assert.ok(w.mac.loaded.has('system/works.egon.tools'));
-  assert.match(r.out, /^made: .*works\.egon\.tools\.plist: every night at 03:30, brew as bo updates claude, git, and node within its major$/m);
+  assert.match(r.out, /^made: .*works\.egon\.tools\.plist: every night at 03:30, brew as bo updates claude, git, node within its major, and bun within its major where it is installed$/m);
 
   // Again: all kept; a newer release's script stays.
   writeFileSync(script, '// egon-tools 99\n');
@@ -944,6 +960,10 @@ test('the tools: absent leaves the job while another project runs on; list shows
   assert.match(list.out, /^attention: node 27\.0\.0 is out, and egon's tools stay on node 26\.14\.0 until a person takes it: .* as bo: brew upgrade node\n/, 'first');
   assert.match(list.out, /^attention: the nightly update of egon's tools failed \(2026-12-08 02:30 UTC\): git \(brew upgrade\); brew's output is in .*\/_tools\/state\/update\.log, and the next night tries again$/m);
   assert.match(list.out, /^tools: works\.egon\.tools loaded, every night at 03:30; last night 2026-12-08 02:30 UTC as bo: failed; claude 2\.1\.339, git 2\.56\.0, node 26\.14\.0$/m);
+  // bun where a Bun project had install get it (FR 0022).
+  const report = JSON.parse(readFileSync(join(state, 'status.json'), 'utf8')) as { tools: Record<string, unknown> };
+  writeFileSync(join(state, 'status.json'), JSON.stringify({ ...report, tools: { ...report.tools, bun: { before: '1.4.4', after: '1.4.5' } } }));
+  assert.match((await w.host('list')).out, /; claude 2\.1\.339, git 2\.56\.0, node 26\.14\.0, bun 1\.4\.5$/m);
 
   w.setUid(0);
   const r = await w.host('absent', 'o-r', '--yes');
@@ -967,13 +987,13 @@ test('the level (ADR-010 §2.11): install writes it into both LaunchDaemons; a M
   w.setUid(0);
   await w.host('install', '--yes');
   const project = join(w.system.launchDaemons, 'works.egon.o-r.plist');
-  for (const plist of [project, join(w.system.launchDaemons, 'works.egon.tools.plist')]) assert.match(readFileSync(plist, 'utf8'), /^<!-- egon:\S+ \(egon host install, level 6; /m, plist);
+  for (const plist of [project, join(w.system.launchDaemons, 'works.egon.tools.plist')]) assert.match(readFileSync(plist, 'utf8'), /^<!-- egon:\S+ \(egon host install, level 7; /m, plist);
   assert.doesNotMatch((await w.host('list')).out, /^attention:/m);
 
   // As a release before levels left it.
-  writeFileSync(project, readFileSync(project, 'utf8').replace('egon host install, level 6;', 'egon host install;'));
+  writeFileSync(project, readFileSync(project, 'utf8').replace('egon host install, level 7;', 'egon host install;'));
   w.setUid(501);
-  assert.match((await w.host('list')).out, /^attention: this Mac is set up at level 1, and this egon needs level 6: egon host install --yes, in your own terminal in the checkout of o-r \(where it pins an older egon, egon update there first\); it keeps everything else\n/);
+  assert.match((await w.host('list')).out, /^attention: this Mac is set up at level 1, and this egon needs level 7: egon host install --yes, in your own terminal in the checkout of o-r \(where it pins an older egon, egon update there first\); it keeps everything else\n/);
   w.setUid(0);
   const plan = await w.host('install');
   assert.doesNotMatch(plan.out, /^attention:/m, 'install is the way');

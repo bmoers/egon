@@ -3,7 +3,8 @@
 **Status:** Accepted (Boris, 2026-12-03); §2.10 added (Boris, 2026-12-07); §2.11 added (Boris,
 2026-12-08); §2.12 and the secrets of `uat` in §2.3 added (Boris, 2026-12-11) and changed the
 same day after an independent review; §2.12's way decided after a proof of concept and its
-operation checked by a probe, and the VM sized from the projects' `instance` (Boris, 2026-12-11)\
+operation checked by a probe, and the VM sized from the projects' `instance` (Boris, 2026-12-11);
+Bun in §2.10 (Boris, 2026-12-13, FR 0022)\
 **Date:** 2026-12-02\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -363,7 +364,10 @@ how it went, a failure too.
 - **What it updates:** `brew update`, then the cask `claude-code`, `git`, and `node` within its
   major. A new major of `node` (the formula follows the newest) waits for a person: a project may
   not accept it (egon.works on 2026-12-07: `engines` with `engine-strict` refused Node 26, and no
-  FR started). A formula a person pinned (`brew pin`) stays as it is.
+  FR started). A formula a person pinned (`brew pin`) stays as it is. `bun` likewise, within its
+  major, where `install` got it for a Bun project (Boris, 2026-12-13, FR 0022: a project with
+  `bun.lock` or `bun.lockb` at the root of its base); a report of a job before `egon-tools 2`
+  names no `bun` and is read all the same.
 - **Nothing stops for it.** A new `claude` or `git` takes effect from the next session or
   command; `node` within its major keeps its ABI. The daemon itself goes on on the `node` it
   started with; once no FR is open and Homebrew's `node` is another, the run ends and launchd

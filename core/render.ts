@@ -13,6 +13,7 @@ import { IMAGE_FILE, imageName, MANIFEST, PREVIEW, renderManifest, SCREEN_FILE, 
 import { Failure, Refused, step, UsageError } from './errors.ts';
 import type { DesignSettings, Theme, Viewport } from './profile.ts';
 import { viewportName } from './profile.ts';
+import { packageManagerAt, playwrightInstall } from './bun.ts';
 
 /** The made-up origin the design folder is served under; nothing else answers. */
 export const ORIGIN = 'http://design.egon';
@@ -44,8 +45,6 @@ export interface PwChromium {
   executablePath(): string;
 }
 
-const INSTALL = 'npm install --save-dev playwright';
-const BROWSER = 'npx playwright install chromium';
 
 /** The project's Playwright: `playwright`, else `@playwright/test`, from its package.json; never egon's. */
 export function projectChromium(top: string): { chromium: PwChromium; from: string } {
@@ -60,8 +59,10 @@ export function projectChromium(top: string): { chromium: PwChromium; from: stri
     const mod = require(path) as { chromium?: PwChromium };
     if (mod.chromium) return { chromium: mod.chromium, from: name };
   }
+  // The project's own package manager, by its lockfile (FR 0022).
+  const pw = playwrightInstall(packageManagerAt(top));
   throw new UsageError(`the project has no Playwright: egon render renders with the project's own (ADR-007 §2.1)`, {
-    steps: [step('Add it to the project, and its Chromium:', `${INSTALL} && ${BROWSER}`)],
+    steps: [step('Add it to the project, and its Chromium:', `${pw.add} && ${pw.browser}`)],
   });
 }
 
@@ -106,7 +107,7 @@ export async function render(chromium: PwChromium, top: string, design: string, 
   try {
     browser = await chromium.launch();
   } catch (error) {
-    throw new UsageError(`the project's Playwright cannot start its Chromium: ${String(error).split('\n')[0]}`, { steps: [step('Install it, in the project:', BROWSER)] });
+    throw new UsageError(`the project's Playwright cannot start its Chromium: ${String(error).split('\n')[0]}`, { steps: [step('Install it, in the project:', playwrightInstall(packageManagerAt(top)).browser)] });
   }
   try {
     for (const name of html) {
