@@ -1,10 +1,10 @@
 // egon sync: brings the person's checkout to origin/<base> after a merge, so that nobody has to
 // know the order of the steps (Boris, 2026-12-12: no person keeps them all right). It fetches,
-// puts back what egon's merged pull requests proposed from this checkout (drafts, specs, files of
-// the design; drafts.ts), and then follows the base with a fast-forward where that is safe
-// (repo.ts, followBase). It never merges, rebases or overwrites a change of the person's: where
-// it cannot follow, it says why and leaves the checkout. The skills run it first. For a person;
-// refused in a session, like every writing command.
+// puts back what egon's merged pull requests proposed from this checkout (drafts, a blocked FR
+// edited where it lies, specs, files of the design; drafts.ts), and then follows the base with a
+// fast-forward where that is safe (repo.ts, followBase). It never merges, rebases or overwrites a
+// change of the person's: where it cannot follow, it says why and leaves the checkout. The skills
+// run it first. For a person; refused in a session, like every writing command.
 import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';
 import { movedDraftState, settleMovedDrafts } from '../drafts.ts';

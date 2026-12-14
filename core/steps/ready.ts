@@ -3,7 +3,8 @@
 // that moves it to ready/, checked as it will lie there. A person merges that pull request, never
 // egon: which FR egon builds next is the owner's call. egon reads FRs only from origin/<base>, so
 // the merge is what puts the FR into the queue. A blocked FR a person edited goes back the same
-// way, without its Blocked section.
+// way, without its Blocked section; an edit made where it lies stays in this checkout until the
+// merge, and then goes back to this checkout's commit (drafts.ts).
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ctx } from '../context.ts';
@@ -13,7 +14,7 @@ import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
 import { changedOnBaseSince, fetchOrigin, readAtRef, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
-import { rememberMovedDraft, rememberProposedFiles, settleMovedDrafts } from '../drafts.ts';
+import { blobId, headBlob, rememberMovedDraft, rememberProposedFiles, settleMovedDrafts } from '../drafts.ts';
 import { buildFrSet, designAsItWillLie, listFrPaths, loadDesignFiles, loadFrFiles, loadTree, withDesign } from '../store.ts';
 import { folderOf, SCREENS, SYSTEM, systemProblems } from '../design.ts';
 import { freeBranch, propose } from './propose.ts';
@@ -52,7 +53,7 @@ export async function nextId(ctx: Ctx, repo: Repo, profile: Profile): Promise<st
   return String(next).padStart(4, '0');
 }
 
-/** The pull request that moves FR `id` from draft/ to ready/, or the one that is open already. */
+/** The pull request that moves FR `id` from draft/ or blocked/ to ready/, or the one that is open already. */
 export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, id: string): Promise<string[]> {
   await fetchOrigin(ctx, repo, await gh.gitEnv());
   // Drafts an earlier egon ready moved and the base has now: gone from this checkout first.
@@ -140,11 +141,27 @@ export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, 
   });
   if (!proposed.existed && proposedDesign.length > 0) rememberProposedFiles(repo, ctx.now(), 'design', id, branch, proposedDesign);
   // The draft stays until the merge: it is the only copy while the pull request is open, and the
-  // person may change it. egon removes it once the base has it, while it is unchanged.
+  // person may change it. egon removes it once the base has it, while it is unchanged. An edit of
+  // a file this checkout's commit has (a blocked FR edited where it lies) stays the same way, and
+  // goes back to the committed version then: git pull refuses to overwrite a local change.
+  // An open pull request keeps what an earlier egon ready pushed: the file is remembered again
+  // only while the pull request carries exactly its text. One changed since is not in it, and
+  // its record (of what the pull request carries) stays, so the file stays the person's after the
+  // merge, and egon doctor names it.
   const kept: string[] = [];
-  if (localPath && localPath !== basePath) {
-    rememberMovedDraft(repo, ctx.now(), { id, path: localPath, bytes, target, text });
-    kept.push(`the draft in this checkout stays until the pull request is merged; egon removes it then, as long as it's unchanged (${localPath})`);
+  const committed = localPath ? await headBlob(ctx, repo, localPath) : undefined;
+  if (localPath && committed !== blobId(bytes)) {
+    const carried = !proposed.existed || (await readAtRef(ctx, repo, `origin/${branch}`, target))?.equals(Buffer.from(text)) === true;
+    if (carried) {
+      rememberMovedDraft(repo, ctx.now(), { id, path: localPath, bytes, target, text });
+      kept.push(
+        committed === undefined
+          ? `the draft in this checkout stays until the pull request is merged; egon removes it then, as long as it's unchanged (${localPath})`
+          : `your edit of FR ${id} in this checkout stays until the pull request is merged; egon puts back the committed version then, as long as it's unchanged (${localPath})`,
+      );
+    } else {
+      kept.push(`${localPath} in this checkout is not what the open pull request carries: egon leaves it to you; close the pull request, and egon ready ${id} opens a new one with it`);
+    }
   }
   // An open pull request gets nothing pushed: what changed here since is not in it.
   if (proposed.existed) return [...settled, `the PR for FR ${id} is open: ${proposed.url}${designChanged.length > 0 ? `; this checkout's screens and design as they are now are not in it: close it, and egon ready ${id} opens a new one with them` : '; merge it, and egon run takes the FR'}`, ...kept];

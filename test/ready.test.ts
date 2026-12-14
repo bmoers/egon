@@ -1,10 +1,12 @@
 // egon id and egon ready (Boris, 2026-12-02; ADR-003 §2.3): the next free ID for a new FR, and
-// the pull request that moves an FR from draft/ to ready/, which a person merges.
+// the pull request that moves an FR from draft/ or blocked/ to ready/, which a person merges.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Refused, UsageError } from '../core/errors.ts';
+import { sync } from '../core/commands/sync.ts';
+import { draftChecks } from '../core/doctor.ts';
+import { EXIT, Refused, UsageError } from '../core/errors.ts';
 import { GitHub } from '../core/github/client.ts';
 import { parseProfile } from '../core/profile.ts';
 import { locateRepo } from '../core/repo.ts';
@@ -220,4 +222,121 @@ test('a merged draft whose FR moved on to done/ since is still recognised and re
   await w.repo.git.out(['fetch', '--quiet', 'origin'], { cwd: w.repo.work });
   assert.equal((await settleMovedDrafts(w.ctx, w.r, w.profile)).length, 1);
   assert.equal(existsSync(join(w.repo.work, DRAFT_0003)), false);
+});
+
+// A blocked FR edited where it lies (2026-12-14): a change to a tracked file, which kept egon sync
+// from following the base after its ready pull request was merged.
+const BLOCKED_0006 = 'docs/features/blocked/0006-a-small-feature.md';
+const READY_0006 = 'docs/features/ready/0006-a-small-feature.md';
+const REVISED_0006 = frText({ id: '0006', append: BLOCKED }).replace('Input and expectation.', 'Input and the revised expectation.');
+
+/** FR 0006 blocked on the base and in this checkout's commit, edited here without a commit. */
+async function withEditedBlocked(t: TestContext) {
+  const w = await withBlocked(t);
+  writeFileSync(join(w.repo.work, BLOCKED_0006), REVISED_0006);
+  const lines = (await ready(w.ctx, w.r, w.profile, w.gh, '0006')).join('\n');
+  return { ...w, lines };
+}
+
+const syncOut = async (w: Awaited<ReturnType<typeof world>>) => {
+  const ctx = testCtx({ cwd: w.repo.work, env: w.repo.env });
+  assert.equal(await sync.run(ctx, []), EXIT.ok);
+  return ctx.captured.stdout.join('\n');
+};
+
+test('a blocked FR edited where it lies: once its ready PR is merged, egon sync puts back the committed version and fast-forwards', async (t) => {
+  const w = await withEditedBlocked(t);
+  assert.match(w.lines, /your edit of FR 0006 in this checkout stays until the pull request is merged; egon puts back the committed version then, as long as it's unchanged \(docs\/features\/blocked\/0006-a-small-feature\.md\)/);
+  const [entry] = readMovedDrafts(w.r);
+  assert.deepEqual([entry?.id, entry?.path, entry?.target, entry?.kind], ['0006', BLOCKED_0006, READY_0006, undefined], 'a plain entry, as an older egon reads it');
+  // Again while the pull request is open, nothing changed here: the same record, the same line.
+  assert.match((await ready(w.ctx, w.r, w.profile, w.gh, '0006')).join('\n'), /the PR for FR 0006 is open[\s\S]*your edit of FR 0006 in this checkout stays until the pull request is merged/);
+  assert.deepEqual(readMovedDrafts(w.r).map((d) => d.sha256), [entry?.sha256]);
+
+  await mergeReady(w, '0006');
+  assert.deepEqual(
+    (await draftChecks(w.ctx, w.r, w.profile)).map((c) => [c.detail, c.fix]),
+    [[`FR 0006 is still changed in this checkout (${BLOCKED_0006}), and its pull request put your edit on main as ${READY_0006}; git pull refuses to overwrite it`, "egon doctor --fix puts back this checkout's committed version; git pull then brings the merged one"]],
+  );
+  const out = await syncOut(w);
+  assert.match(out, new RegExp(`put back the committed version of FR 0006 in this checkout \\(${BLOCKED_0006}\\): its pull request put your edit on main as ${READY_0006}, and git pull brings it`));
+  assert.match(out, /this checkout is at origin\/main now: 1 commit\(s\) brought in/);
+  assert.equal(await w.repo.git.out(['rev-parse', 'HEAD'], { cwd: w.repo.work }), await w.repo.git.out(['rev-parse', 'origin/main'], { cwd: w.repo.work }));
+  assert.equal(existsSync(join(w.repo.work, BLOCKED_0006)), false, 'blocked/ left with the merge');
+  assert.equal(readFileSync(join(w.repo.work, READY_0006), 'utf8'), REVISED_0006.replace(BLOCKED, ''), 'the edit is in ready/, tracked');
+  assert.equal(await w.repo.git.out(['status', '--porcelain', '--untracked-files=no'], { cwd: w.repo.work }), '');
+  assert.deepEqual(readMovedDrafts(w.r), [], 'forgotten');
+  assert.deepEqual(await draftChecks(w.ctx, w.r, w.profile), []);
+});
+
+test('a blocked FR changed again after egon ready stays the person\'s: egon sync stays where it is, and doctor names it', async (t) => {
+  const w = await withEditedBlocked(t);
+  const again = REVISED_0006.replace('the revised expectation', 'the revised expectation, once more');
+  writeFileSync(join(w.repo.work, BLOCKED_0006), again);
+  await mergeReady(w, '0006');
+  const out = await syncOut(w);
+  assert.doesNotMatch(out, /put back/);
+  assert.match(out, /this checkout stays where it is: the checkout has uncommitted changes/);
+  assert.match(out, /1 file\(s\) changed here since egon proposed them; they are yours, and egon doctor names them/);
+  assert.equal(readFileSync(join(w.repo.work, BLOCKED_0006), 'utf8'), again, "the person's changes stay");
+  assert.deepEqual(
+    (await draftChecks(w.ctx, w.r, w.profile)).map((c) => [c.detail, c.fix]),
+    [[`FR 0006 (${BLOCKED_0006}) changed in this checkout since egon ready, and its pull request put the earlier edit on main as ${READY_0006}; egon sync and git pull refuse to overwrite it`, `drop your changes once you don't need them: git checkout -- ${BLOCKED_0006}`]],
+  );
+});
+
+test('a blocked FR edited where it lies is left alone while its ready PR is open', async (t) => {
+  const w = await withEditedBlocked(t);
+  assert.deepEqual(await settleMovedDrafts(w.ctx, w.r, w.profile), []);
+  const out = await syncOut(w);
+  assert.match(out, /this checkout stays where it is: the checkout has uncommitted changes/);
+  assert.match(out, /1 file\(s\) of this checkout wait in pull requests egon opened/);
+  assert.equal(readFileSync(join(w.repo.work, BLOCKED_0006), 'utf8'), REVISED_0006);
+  assert.deepEqual((await movedDraftState(w.ctx, w.r, w.profile)).pending.map((d) => d.path), [BLOCKED_0006]);
+});
+
+test('another FR 0006 that lands in ready/ puts back nothing of an edited blocked FR', async (t) => {
+  const w = await withEditedBlocked(t);
+  w.repo.write({ [READY_0006]: frText({ id: '0006', append: '\nAnother author.\n' }) });
+  await commitOnly(w, 'docs(fr): another 0006', READY_0006);
+  await w.repo.git.out(['fetch', '--quiet', 'origin'], { cwd: w.repo.work });
+  assert.deepEqual(await settleMovedDrafts(w.ctx, w.r, w.profile), []);
+  assert.equal(readFileSync(join(w.repo.work, BLOCKED_0006), 'utf8'), REVISED_0006, 'the edit stays');
+  assert.deepEqual((await movedDraftState(w.ctx, w.r, w.profile)).pending.map((d) => d.id), ['0006']);
+});
+
+test('a blocked FR this checkout did not change is not remembered by egon ready', async (t) => {
+  const w = await withBlocked(t);
+  const lines = (await ready(w.ctx, w.r, w.profile, w.gh, '0006')).join('\n');
+  assert.doesNotMatch(lines, /stays until the pull request is merged/);
+  assert.deepEqual(readMovedDrafts(w.r), []);
+});
+
+test('a blocked FR edited again after egon ready, and egon ready again on the open PR: the record of what the PR carries stays, and the file stays the person\'s', async (t) => {
+  const w = await withEditedBlocked(t);
+  const [entry] = readMovedDrafts(w.r);
+  const again = REVISED_0006.replace('the revised expectation', 'the revised expectation, once more');
+  writeFileSync(join(w.repo.work, BLOCKED_0006), again);
+  assert.match((await ready(w.ctx, w.r, w.profile, w.gh, '0006')).join('\n'), new RegExp(`${BLOCKED_0006} in this checkout is not what the open pull request carries: egon leaves it to you; close the pull request, and egon ready 0006 opens a new one with it`));
+  assert.deepEqual(readMovedDrafts(w.r), [entry], 'the record of what the pull request carries stays');
+  await mergeReady(w, '0006');
+  const out = await syncOut(w);
+  assert.doesNotMatch(out, /put back|wait in pull requests/);
+  assert.match(out, /1 file\(s\) changed here since egon proposed them/);
+  assert.equal(readFileSync(join(w.repo.work, BLOCKED_0006), 'utf8'), again);
+  assert.equal((await draftChecks(w.ctx, w.r, w.profile)).length, 1, 'doctor names it');
+});
+
+test('a draft on the base edited in place goes back to the committed version once its ready PR is merged, and egon sync fast-forwards', async (t) => {
+  const w = await world(t);
+  const path = 'docs/features/draft/0002-a-small-feature.md';
+  writeFileSync(join(w.repo.work, path), frText({ id: '0002' }).replace('Input and expectation.', 'Input and the edited expectation.'));
+  assert.match((await ready(w.ctx, w.r, w.profile, w.gh, '0002')).join('\n'), /your edit of FR 0002 in this checkout stays until the pull request is merged/);
+  await mergeReady(w, '0002');
+  const out = await syncOut(w);
+  assert.match(out, /put back the committed version of FR 0002 in this checkout \(docs\/features\/draft\/0002-a-small-feature\.md\)/);
+  assert.match(out, /this checkout is at origin\/main now/);
+  assert.equal(existsSync(join(w.repo.work, path)), false);
+  assert.match(readFileSync(join(w.repo.work, 'docs/features/ready/0002-a-small-feature.md'), 'utf8'), /the edited expectation/);
+  assert.equal(await w.repo.git.out(['status', '--porcelain', '--untracked-files=no'], { cwd: w.repo.work }), '');
 });

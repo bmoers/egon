@@ -4,8 +4,15 @@
 // pull request put into ready/, at exactly its path, that pull request is merged, whatever became
 // of the FR since (built, done/); then, while the file is unchanged since `egon ready` read it,
 // egon removes it and says so. Another FR that lands with the same ID removes nothing. A file
-// changed since stays, it is the person's. `egon ready`, `egon run`
+// changed since stays, it is the person's. `egon ready`, `egon run`, `egon sync`
 // and `egon doctor --fix` settle them; `egon doctor` names what is left.
+//
+// A blocked FR a person edited where it lies (ADR-005 §2.2), or a draft on the base edited in
+// place, is a change to a tracked file, not a new one (2026-12-14: an edited blocked FR kept
+// `egon sync` from following the base after its ready pull request was merged). It is remembered
+// the same way, and settled like a spec: egon puts back this checkout's committed version, so that
+// `git pull` brings the merged base. Every remembered file goes back to this checkout's commit, and
+// only one the commit does not have is removed; for a draft written here, that is the same.
 //
 // The specs `egon specs` proposed (ADR-011 §2.6) the same way: a spec the person wrote with
 // /egon:specs stays in this checkout while its pull request is open. Once the base has had
@@ -23,7 +30,7 @@ import { stateDirOf, stateModes, writeAtomic } from './state.ts';
 
 export interface MovedDraft {
   readonly id: string;
-  /** Relative to the root of the checkout. */
+  /** Relative to the root of the checkout: a draft written here, or an FR edited where it lies. */
   readonly path: string;
   /** Of the draft's bytes as `egon ready` read them. */
   readonly sha256: string;
@@ -98,9 +105,21 @@ export function proposedOn(repo: Repo, path: string, bytes: Buffer): string | un
 }
 
 /** The blob id of `path` in this checkout's commit, or undefined where the commit has none. */
-async function headBlob(ctx: Ctx, repo: Repo, path: string): Promise<string | undefined> {
+export async function headBlob(ctx: Ctx, repo: Repo, path: string): Promise<string | undefined> {
   const r = await ctx.git.run(['rev-parse', '--verify', '--quiet', `HEAD:${path}`], { cwd: repo.main });
   return r.code === 0 ? r.stdout.trim() : undefined;
+}
+
+/**
+ * Puts back this checkout's committed version of `path`, or removes it where the commit has none.
+ * Returns whether the commit had it.
+ */
+async function backToCommit(ctx: Ctx, repo: Repo, path: string): Promise<boolean> {
+  const file = join(repo.main, path);
+  const committed = (await headBlob(ctx, repo, path)) === undefined ? undefined : await readAtRef(ctx, repo, 'HEAD', path);
+  if (committed) writeFileSync(file, committed);
+  else rmSync(file, { force: true });
+  return committed !== undefined;
 }
 
 /**
@@ -122,7 +141,7 @@ async function landed(ctx: Ctx, repo: Repo, base: string, d: MovedDraft): Promis
 }
 
 export interface DraftState {
-  /** Its pull request merged, and unchanged here: egon removes these. */
+  /** Its pull request merged, and unchanged here: egon puts these back to this checkout's commit. */
   readonly removable: readonly MovedDraft[];
   /** Its pull request merged, but changed in this checkout since egon ready: the person's call. */
   readonly changed: readonly MovedDraft[];
@@ -142,9 +161,9 @@ export async function movedDraftState(ctx: Ctx, repo: Repo, profile: Profile): P
   for (const d of readMovedDrafts(repo)) {
     const file = join(repo.main, d.path);
     if (!existsSync(file)) continue;
-    // A spec this checkout's commit has as it stands is no local change any more (pulled, or
-    // committed by the person): nothing to settle, and forgotten.
-    if (proposedFile(d) && (await headBlob(ctx, repo, d.path)) === blobId(readFileSync(file))) continue;
+    // A file this checkout's commit has as it stands is no local change any more (pulled, committed
+    // or put back by the person): nothing to settle, and forgotten.
+    if ((await headBlob(ctx, repo, d.path)) === blobId(readFileSync(file))) continue;
     // A record of a version that kept no target cannot prove the merge: it stays a person's.
     if (!d.target || !d.blob || !(await landed(ctx, repo, profile.base, d))) {
       state.pending.push(d);
@@ -157,10 +176,10 @@ export async function movedDraftState(ctx: Ctx, repo: Repo, profile: Profile): P
 }
 
 /**
- * Removes every remembered draft whose FR the base has outside draft/ and whose file is unchanged,
- * and forgets the drafts that are gone; one line for each removed. A proposed spec the base has
- * goes back to this checkout's commit. A changed draft or spec stays and stays remembered, so
- * `egon doctor` names it.
+ * Puts every remembered file whose pull request the base has, and which is unchanged, back to this
+ * checkout's commit (a draft written here, which the commit does not have, is removed), and
+ * forgets the files that are gone; one line for each, the design's files in one. A changed file
+ * stays and stays remembered, so `egon doctor` names it.
  */
 export async function settleMovedDrafts(ctx: Ctx, repo: Repo, profile: Profile): Promise<string[]> {
   if (readMovedDrafts(repo).length === 0) return [];
@@ -168,22 +187,19 @@ export async function settleMovedDrafts(ctx: Ctx, repo: Repo, profile: Profile):
   const lines: string[] = [];
   const design = { back: 0, gone: 0 };
   for (const d of state.removable) {
-    const file = join(repo.main, d.path);
+    const committed = await backToCommit(ctx, repo, d.path);
     if (d.kind === 'design') {
-      const committed = (await headBlob(ctx, repo, d.path)) === undefined ? undefined : await readAtRef(ctx, repo, 'HEAD', d.path);
-      if (committed) writeFileSync(file, committed);
-      else rmSync(file, { force: true });
       design[committed ? 'back' : 'gone'] += 1;
       continue;
     }
     if (d.kind !== 'spec') {
-      rmSync(file, { force: true });
-      lines.push(`removed the draft of FR ${d.id} from this checkout (${d.path}): its pull request put it on ${profile.base} as ${d.target}`);
+      lines.push(
+        committed
+          ? `put back the committed version of FR ${d.id} in this checkout (${d.path}): its pull request put your edit on ${profile.base} as ${d.target}, and git pull brings it`
+          : `removed the draft of FR ${d.id} from this checkout (${d.path}): its pull request put it on ${profile.base} as ${d.target}`,
+      );
       continue;
     }
-    const committed = (await headBlob(ctx, repo, d.path)) === undefined ? undefined : await readAtRef(ctx, repo, 'HEAD', d.path);
-    if (committed) writeFileSync(file, committed);
-    else rmSync(file, { force: true });
     lines.push(
       committed
         ? `put back the committed version of the spec ${d.path} in this checkout: its pull request put yours on ${profile.base}, and git pull brings it`
