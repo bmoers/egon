@@ -7,7 +7,7 @@
 import { createHash, createPrivateKey, createPublicKey, sign, type KeyObject } from 'node:crypto';
 import type { Ctx } from '../context.ts';
 import { Failure, runIt, step, UsageError } from '../errors.ts';
-import { APP_KEY_SERVICE } from '../local.ts';
+import { APP_KEY_SERVICE, LOCAL_PATH } from '../local.ts';
 import { readSecretFile, type SecretSource } from '../secret.ts';
 import type { Keychain } from '../wrap/keychain.ts';
 import type { RepoName } from './client.ts';
@@ -67,7 +67,23 @@ export interface AppInfo {
   readonly id: number;
   readonly slug: string;
   readonly name: string;
+  /**
+   * The login of the user or organization that owns the app; absent for an enterprise's app,
+   * which its organizations may install (REST docs, "Get the authenticated app": a Simple User or
+   * an Enterprise).
+   */
+  readonly owner?: string;
 }
+
+/**
+ * The app is not installed on the repository and belongs to another account. GitHub installs a
+ * private app only on the account that owns it ("Making a GitHub App public or private"), and
+ * the form of appFormUrl registers it private; GET /app does not say whether it is.
+ */
+export class ForeignApp extends UsageError {}
+
+/** GitHub logins are case-insensitive. */
+const sameAccount = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 export interface InstallationToken {
   readonly token: string;
@@ -80,6 +96,7 @@ export class GitHubApp {
   readonly #appId: string;
   readonly #key: () => Promise<KeyObject>;
   #cached: { repo: string; token: InstallationToken } | undefined;
+  #info: AppInfo | undefined;
 
   constructor(ctx: Ctx, appId: string, key: () => Promise<KeyObject>) {
     this.#ctx = ctx;
@@ -91,22 +108,36 @@ export class GitHubApp {
     return appJwt(this.#appId, await this.#key(), this.#ctx.now());
   }
 
-  /** GET /app: proves the key and the App ID belong together. */
+  /** GET /app: proves the key and the App ID belong together. Asked once per instance. */
   async info(): Promise<AppInfo> {
+    if (this.#info) return this.#info;
     const r = await this.#ctx.http.github('GET', 'app', await this.#jwt());
     if (r.status !== 200) {
       throw new Failure(`GitHub App ${this.#appId}: GET /app answered ${r.status}`, {
         steps: [step("Check the App ID and the key: the key must be one of that app's (the app's page on GitHub: Credentials, Key pairs).")],
       });
     }
-    const d = r.data as { id: number; slug: string; name: string };
-    return { id: d.id, slug: d.slug, name: d.name };
+    const d = r.data as { id: number; slug: string; name: string; owner?: { login?: string } | null };
+    this.#info = { id: d.id, slug: d.slug, name: d.name, ...(d.owner?.login ? { owner: d.owner.login } : {}) };
+    return this.#info;
   }
 
   /** The installation on the repository (ADR-006 §2.4). */
   async installation(repo: RepoName): Promise<number> {
     const r = await this.#ctx.http.github('GET', `repos/${repo.owner}/${repo.name}/installation`, await this.#jwt());
     if (r.status === 404) {
+      // An app of another account is installed here only when public: say so, not just "Install
+      // App" (2026-12-14). Should GET /app fail now, the plain "not installed" stays the answer.
+      const owner = await this.info().then((info) => info.owner, () => undefined);
+      if (owner !== undefined && !sameAccount(owner, repo.owner)) {
+        throw new ForeignApp(`GitHub App ${this.#appId} belongs to ${owner}, not to ${repo.owner}`, {
+          steps: [
+            step(
+              `GitHub installs a private app only on the account that owns it, and egon registers its apps private. Register an app that belongs to ${repo.owner} and name its App ID and key in ${LOCAL_PATH}; \`egon doctor\`, run as you with your gh login, gives the filled-in form, /egon:setup guides through it. Only a public app can be installed on ${repo.owner} as it is.`,
+            ),
+          ],
+        });
+      }
       throw new UsageError(`GitHub App ${this.#appId} is not installed on ${repo.owner}/${repo.name}`, {
         steps: [step(`On the app's page on GitHub: Install App, then install it on ${repo.owner}/${repo.name}.`)],
         again: true,

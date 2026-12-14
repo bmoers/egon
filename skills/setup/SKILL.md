@@ -310,8 +310,13 @@ Ask first how egon is to run for this repository on this Mac:
      code owner's approval; the owner's own changes go in through the bypass.
    - **GitHub App,** when the profile says `identity: app` (ADR-006 2.4): one app per account
      or organization, one private key per machine; `identity: user` needs no app. Ask first
-     whether the person has an app for this account or organization already, from another
-     repository or another Mac:
+     whether the person has an app that belongs to the account or organization that owns this
+     repository, from another repository or another Mac. An app of another account does not
+     count, not even the person's own: GitHub installs a private app only on the account that
+     owns it, and egon registers its apps private (an enterprise's app may be installed on its
+     organizations). When the app the person names (or the one doctor reports) belongs to
+     another account, say so and take "No app yet"; never advise to make an app public for
+     this, since anyone could then install it and its key would reach their repositories:
      - **No app yet:** the form URL from doctor's `fix` for `github app` is filled in (name,
        private, no webhook, the permissions) and lies under the organization when an
        organization owns the repository (so the app belongs to the organization, not to a
@@ -326,8 +331,10 @@ Ask first how egon is to run for this repository on this Mac:
        organization's app, the organization's settings), then "Credentials", "Key pairs", "New
        key" (a `.pem` file downloads), and note the App ID the app's page shows; install it here
        too, if it is not: Settings, "Applications", "Installed GitHub Apps", "Configure" next
-       to the app; under "Repository access", "Only select repositories", add this repository
-       under "Select repositories", "Save".
+       to the app (for an organization's app, the organization's settings, "GitHub Apps"); under
+       "Repository access", "Only select repositories", add this repository under "Select
+       repositories", "Save". If doctor then says the app "belongs to" another account, it was
+       the wrong app: take "No app yet" with the form doctor names.
 
      Then write `app_id: "<App ID>"` and `app_key: keychain` into `.claude/egon.local.md` (after
      a yes), and give a block "Your turn" in their own terminal with

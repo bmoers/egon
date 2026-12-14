@@ -8,7 +8,7 @@ import { main, type Command } from '../core/cli.ts';
 import { appKeyCommand } from '../core/commands/app-key.ts';
 import { doctor } from '../core/doctor.ts';
 import { EXIT, UsageError } from '../core/errors.ts';
-import { appFormUrl, appJwt, GitHubApp, keyFingerprint, missingPermissions, privateKey, readAppKey } from '../core/github/app.ts';
+import { appFormUrl, appJwt, ForeignApp, GitHubApp, keyFingerprint, missingPermissions, privateKey, readAppKey } from '../core/github/app.ts';
 import { GitHub } from '../core/github/client.ts';
 import { tokenSource } from '../core/github/identity.ts';
 import { parseLocal } from '../core/local.ts';
@@ -47,14 +47,14 @@ function memoryKeychain() {
 }
 
 /** GitHub's three JWT calls and the CI probe, with what came in. */
-function fakeApi(options: { installed?: boolean; permissions?: Record<string, string>; actions?: number } = {}) {
+function fakeApi(options: { installed?: boolean; owner?: Record<string, string>; app?: number; permissions?: Record<string, string>; actions?: number } = {}) {
   const seen: { method: string; url: string; auth: string; body?: string }[] = [];
   let tokens = 0;
   const http: Fetch = async (url, init) => {
     seen.push({ method: init.method, url, auth: init.headers['Authorization'] ?? '', ...(init.body ? { body: init.body } : {}) });
     const path = url.replace('https://api.github.com/', '');
     const answer = (status: number, body: unknown) => ({ status, text: async () => JSON.stringify(body) });
-    if (path === 'app') return answer(200, { id: 42, slug: 'bmoers-egon', name: 'bmoers egon' });
+    if (path === 'app') return options.app ? answer(options.app, {}) : answer(200, { id: 42, slug: 'bmoers-egon', name: 'bmoers egon', owner: options.owner ?? { login: 'O', type: 'User' } });
     if (/^repos\/o\/r\/installation$/.test(path)) return options.installed === false ? answer(404, { message: 'Not Found' }) : answer(200, { id: 7 });
     if (path === 'app/installations/7/access_tokens') {
       tokens += 1;
@@ -86,7 +86,7 @@ test('the app: info, installation, a token reused until five minutes before its 
   const api = fakeApi();
   const ctx = testCtx({ http: api.http, now: NOW });
   const app = new GitHubApp(ctx, '42', async () => privateKey(PEM));
-  assert.deepEqual(await app.info(), { id: 42, slug: 'bmoers-egon', name: 'bmoers egon' });
+  assert.deepEqual(await app.info(), { id: 42, slug: 'bmoers-egon', name: 'bmoers egon', owner: 'O' });
   const t1 = await app.token({ owner: 'o', name: 'r' });
   assert.equal(t1.token, 'ghs_token1');
   assert.equal((await app.token({ owner: 'o', name: 'r' })).token, 'ghs_token1', 'reused');
@@ -114,6 +114,28 @@ test('the app: info, installation, a token reused until five minutes before its 
     assert.equal(e.turn?.again, true);
     return true;
   });
+
+  // An app of another account: GitHub installs a private app only on its owner's account, so no
+  // "Install App" (2026-12-14: a person's app offered to an organization's repository).
+  const foreign = new GitHubApp(testCtx({ http: fakeApi({ installed: false, owner: { login: 'bmoers', type: 'User' } }).http, now: NOW }), '42', async () => privateKey(PEM));
+  await assert.rejects(foreign.token({ owner: 'o', name: 'r' }), (e: unknown) => {
+    assert.ok(e instanceof ForeignApp);
+    assert.equal(e.message, 'GitHub App 42 belongs to bmoers, not to o');
+    assert.match(e.turn?.steps[0]?.say ?? '', /only on the account that owns it.*Register an app that belongs to o.*Only a public app can be installed on o as it is\.$/);
+    assert.doesNotMatch(e.turn?.steps[0]?.say ?? '', /Install App/);
+    return true;
+  });
+  // An enterprise's app may be installed on its organizations; GET /app failing now hides nothing:
+  // both stay "not installed".
+  for (const api of [fakeApi({ installed: false, owner: { slug: 'acme-ent', name: 'Acme' } }), fakeApi({ installed: false, app: 502 })]) {
+    const plain = new GitHubApp(testCtx({ http: api.http, now: NOW }), '42', async () => privateKey(PEM));
+    await assert.rejects(plain.token({ owner: 'o', name: 'r' }), (e: unknown) => {
+      assert.ok(e instanceof UsageError && !(e instanceof ForeignApp));
+      assert.equal(e.message, 'GitHub App 42 is not installed on o/r');
+      return true;
+    });
+  }
+  assert.equal((await new GitHubApp(testCtx({ http: fakeApi({ owner: { slug: 'acme-ent' } }).http, now: NOW }), '42', async () => privateKey(PEM)).info()).owner, undefined);
 });
 
 test('no key of the app in the Keychain: the line names what is missing, the turn the command that imports it (2026-12-06)', async () => {
@@ -356,3 +378,33 @@ test('doctor without app settings: the form under the organization or the person
     else assert.match(fix, /https:\/\/github\.com\/settings\/apps\/new\?name=acme-egon&/);
   }
 });
+
+test('doctor with an app of another account: the error names its owner and the form for the repository\'s owner', async (t) => {
+  for (const type of ['Organization', 'User'] as const) await foreignDoctor(t, type);
+});
+
+async function foreignDoctor(t: TestContext, type: 'Organization' | 'User') {
+  const repo = await makeRepo(t);
+  repo.write({ '.claude/egon.md': profileText('identity: app\nmerge: manual'), '.github/CODEOWNERS': '.claude/ @o\nCLAUDE.md @o\nAGENTS.md @o\n.mcp.json @o\n' });
+  await repo.commit('docs: profile');
+  await repo.push();
+  mkdirSync(join(repo.work, '.claude'), { recursive: true });
+  writeFileSync(join(repo.work, '.claude', 'egon.local.md'), '---\napp_id: "42"\napp_key: keychain\nclaude_token: keychain\nclaude_token_created: 2026-12-01\n---\n');
+  const kc = memoryKeychain();
+  await kc.keychain.write('egon-github-app-key', '42', Buffer.from(PEM).toString('base64'));
+  await kc.keychain.write('egon-claude-token', 'boris', 'c2stYW50');
+  const gh = fakeRunner(async (call) => {
+    if (call.args[0] === '--version') return result('gh version 2\n');
+    if (call.args[0] === 'api') return result(`HTTP/2.0 200 OK\nContent-Type: application/json\n\n${JSON.stringify({ owner: { login: 'o', type } })}`);
+    return result('');
+  });
+  const api = fakeApi({ installed: false, owner: { login: 'bmoers', type: 'User' } });
+  const ctx = testCtx({ cwd: repo.work, env: { ...repo.env, USER: 'boris' }, gh: gh.runner, claude: fakeRunner(async () => result('2.1.333\n')).runner, http: api.http, now: NOW });
+  const checks = (await doctor(ctx, { keychain: kc.keychain, userSettings: join(tempDir(t), 'none.json'), repoName: { owner: 'o', name: 'r' } })).filter((c) => c.area === 'github app');
+  assert.deepEqual(checks.map((c) => c.level), ['ok', 'error']);
+  assert.equal(checks[1]?.detail, 'GitHub App 42 belongs to bmoers, not to o');
+  // A user's form registers the app for whoever is signed in: the repository's owner makes it.
+  if (type === 'Organization') assert.match(checks[1]?.fix ?? '', /^register an app that belongs to o with https:\/\/github\.com\/organizations\/o\/settings\/apps\/new\?name=o-egon&/);
+  else assert.match(checks[1]?.fix ?? '', /^o registers an app, signed in as o, with https:\/\/github\.com\/settings\/apps\/new\?name=o-egon&/);
+  assert.equal(api.seen.filter((s) => s.url.endsWith('/app')).length, 1, 'GET /app once per doctor run');
+}
