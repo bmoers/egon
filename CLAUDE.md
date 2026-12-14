@@ -64,7 +64,10 @@ ADR-006):
 
 - Merge only through the core's `merge` after `merge-gate`, with `--match-head-commit`. Never
   `--admin`, never a bypass, never an approve. `merge: auto` only on a protected base branch
-  with at least one required check.
+  with at least one required check. On a base without protection only by a value the person
+  sets on purpose, `merge: auto-unprotected` or `auto-unprotected-codeowners`, with the checks
+  named in `required_checks`; the agent configuration then always waits for a person
+  (ADR-006 §2.1).
 - Never touch production, trigger or re-run workflows by hand, create tags, releases or
   deployments.
 - Sessions commit in their worktree and nothing else: the core starts them with deny rules
