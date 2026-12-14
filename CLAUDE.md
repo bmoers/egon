@@ -1198,6 +1198,18 @@ probe, Sonnet, a `SubagentStop` hook in `--settings` that wrote its input to a f
   the brief skips it) through the Skill tool, read from the stream by the tool's name and input,
   over all runs of the session; else the review is Failed. Probe 9 checks the marks too: none
   silent with the report, `general-purpose` silent without it.
+- **A subagent can hand its report back through a tool** (live, 2026-12-14, a client project on
+  the Mac Studio, Claude Code 2.1.332, Opus): an `Explore` subagent the review started for
+  `/security-review` ended with a call of `SubagentHandback` (`message`: its report; answer
+  `{"success":true,"message":"Report delivered to your caller."}`), and the `Agent` call's result
+  said only that the report "was delivered to you as a message … (its SubagentHandback call)". The
+  report reached the session (its summary repeated it), but the last message was the call, so
+  `last_assistant_message` was absent and the hook marked it `.silent`: the review failed
+  although it ended `done`. Its events carry `agent_id`, the ID of the mark. Since then a
+  `.silent` mark does not fail the session when that agent was started by the `Agent` tool and its
+  last tool call was a `SubagentHandback` with a message, answered with `success: true`. A forked
+  skill gets no such exception: its session sees only "Skill execution completed", and whether a
+  handback reaches it is unchecked.
 - The hooks' node: Homebrew removes a formula's old version on an upgrade (`man brew`, unless
   `HOMEBREW_NO_INSTALL_CLEANUP`), and the night's job of an autonomous Mac upgrades node while an
   FR may be open (the daemon restarts on the new node only when none is). A hook bound to

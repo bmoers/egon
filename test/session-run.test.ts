@@ -201,6 +201,36 @@ test('a subagent that ended without a text answer fails the session; the folder 
   assert.equal(out.kind === 'failed' && out.message, '3 subagent(s) or forked skill(s) ended without a text answer, so the session got nothing from them (Explore, general-purpose)');
 });
 
+test('a subagent marked silent that handed its report back through SubagentHandback does not fail the session', async (t) => {
+  // Live, 2026-12-14: an Explore of /security-review ended with SubagentHandback; its last
+  // message was that call, so the hook marked it silent, while the report reached the session.
+  const handback = (agent: string, parent: string) =>
+    [
+      JSON.stringify({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: parent, name: 'Agent', input: { subagent_type: 'Explore' } }] } }),
+      JSON.stringify({ type: 'assistant', parent_tool_use_id: parent, agent_id: agent, message: { content: [{ type: 'tool_use', id: `h-${agent}`, name: 'SubagentHandback', input: { message: 'No findings.' } }] } }),
+      JSON.stringify({ type: 'user', parent_tool_use_id: parent, agent_id: agent, message: { content: [{ type: 'tool_result', tool_use_id: `h-${agent}`, content: [{ type: 'text', text: '{"success":true}' }] }] } }),
+      JSON.stringify({ type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: parent, content: 'report delivered as a message' }] } }),
+      '',
+    ].join('\n');
+  const go = async (marks: string[]) => {
+    const s = await setup(t, {
+      answer: (call) => {
+        for (const name of marks) writeFileSync(join(call.options.env?.['EGON_SUBAGENTS'] ?? '', name), '');
+        return handback('a1', 't1') + stream(DONE);
+      },
+    });
+    const out = await runSession(s.ctx, s.start, { kind: 'build', repo: s.w.r, profile: s.frc.profile, frc: s.frc, round: 0, brief: s.brief, launch: { kind: 'start', sessionId: ID } });
+    return { out, events: readEvents(s.w.r) };
+  };
+  const { out: done, events } = await go(['Explore.a1.silent']);
+  assert.equal(done.kind === 'status' && done.status.status, 'done');
+  // It stays visible in the run's events.
+  assert.ok(events.some((e) => e.event === 'subagent-handback' && e.fr === '0001' && e.detail === 'Explore.a1.silent: marked silent, its report came through SubagentHandback'));
+  // Another one, silent without a handback, still fails it.
+  const { out } = await go(['Explore.a1.silent', 'general-purpose.a2.silent']);
+  assert.equal(out.kind === 'failed' && out.message, '1 subagent(s) or forked skill(s) ended without a text answer, so the session got nothing from them (general-purpose)');
+});
+
 test('subagents that ran without a single mark fail the session: the hook did not run', async (t) => {
   const mark = (call: Call, name: string) => writeFileSync(join(call.options.env?.['EGON_SUBAGENTS'] ?? '', name), '');
   const unmarked = await setup(t, { answer: () => forkedOutput('refused') + stream(DONE) });
