@@ -26,7 +26,7 @@ import { readLocalEnv } from './local-env.ts';
 import { baseProtection, isProtectedForMerge, requiredChecksOf } from './github/ci.ts';
 import { readWorkflows } from './ci-token.ts';
 import { GitHub } from './github/client.ts';
-import { appFormUrl, GitHubApp, keyFingerprint, missingPermissions, readAppKey } from './github/app.ts';
+import { appFormUrl, ForeignApp, GitHubApp, keyFingerprint, missingPermissions, readAppKey } from './github/app.ts';
 import { originRepoName, type RepoName } from './github/client.ts';
 import { connect, localHere, usesApp } from './github/identity.ts';
 import { APP_KEY_SERVICE, CLAUDE_TOKEN_SERVICE, loadLocal, operationOf, readClaudeToken, tokenExpiry, LOCAL_PATH, type LocalSettings, type NotifyMethod, type TelegramSettings } from './local.ts';
@@ -359,11 +359,14 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
         });
         return;
       }
-      if (!app) {
-        // The person's own gh login reads who owns the repository: an organization gets the app.
+      // The person's own gh login reads who owns the repository: an organization gets the app.
+      const appForm = async () => {
         const owner = await new GitHub(ctx, name, async () => undefined).call<{ owner?: { type?: string } }>('GET', `repos/${name.owner}/${name.name}`);
-        const form = appFormUrl(name, owner.owner?.type === 'Organization' ? 'Organization' : 'User', `${name.owner}-egon`);
-        add({ area: 'github app', level: 'error', detail: 'identity: app, but no app_id and app_key in the local settings', fix: `register the app with ${form}, then app_id: "<ID>" and app_key: keychain in ${LOCAL_PATH}; /egon:setup guides through it` });
+        const type = owner.owner?.type === 'Organization' ? 'Organization' : 'User';
+        return { type, url: appFormUrl(name, type, `${name.owner}-egon`) } as const;
+      };
+      if (!app) {
+        add({ area: 'github app', level: 'error', detail: 'identity: app, but no app_id and app_key in the local settings', fix: `register the app with ${(await appForm()).url}, then app_id: "<ID>" and app_key: keychain in ${LOCAL_PATH}; /egon:setup guides through it` });
         return;
       }
       const keychain = options.keychain ?? new Keychain(ctx.config.env);
@@ -371,7 +374,21 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
       const github = new GitHubApp(ctx, app.id, async () => key);
       const info = await github.info();
       add({ area: 'github app', level: 'ok', detail: `${info.name} (${info.slug}, ID ${info.id}); the key ${describeSecret(app.key)} has the fingerprint ${keyFingerprint(key)}; compare it on the app's page (Credentials, Key pairs): one key per machine, a key no machine uses can go` });
-      const token = await github.token(name);
+      let token;
+      try {
+        token = await github.token(name);
+      } catch (error) {
+        if (!(error instanceof ForeignApp)) throw error;
+        // Without a gh login (the core user, autonomous) the form is not known: the error's step.
+        const form = await appForm().catch(() => undefined);
+        // A user's form registers the app for whoever is signed in: only that user can make theirs.
+        const who = form?.type === 'User' ? `${name.owner} registers an app, signed in as ${name.owner},` : `register an app that belongs to ${name.owner}`;
+        const fix = form
+          ? `${who} with ${form.url}, then its app_id: "<ID>" and app_key: keychain in ${LOCAL_PATH}; /egon:setup guides through it. Only a public app can be installed on ${name.owner} as it is`
+          : error.turn && stepsText(error.turn);
+        add({ area: 'github app', level: 'error', detail: error.message, ...(fix ? { fix } : {}) });
+        return;
+      }
       // Deployments: read only with the stage remote: a project without it must not fail on a
       // permission it never uses, and an autonomous daemon loads only once doctor passes.
       const missing = missingPermissions(token.permissions, profile ? hasStage(profile, 'remote') : false);
