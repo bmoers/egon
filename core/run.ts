@@ -9,8 +9,8 @@ import { join } from 'node:path';
 import { agentOf, hostProject, prepareAgent } from './agent.ts';
 import { localEnvProblem } from './local-env.ts';
 import { verifyBase } from './base-verify.ts';
-import { writeBrief, type QuotedText, type ReviewBriefMode } from './brief.ts';
-import { notifyAll, awaitAnswer, type Channel, type Notice } from './channels.ts';
+import { writeBrief, type ReviewBriefMode } from './brief.ts';
+import { notifyAll, awaitAnswer, type Channel, type ChannelAnswer, type Notice } from './channels.ts';
 import { hashFile } from './checks/agent-config.ts';
 import { MESSAGES, type Messages } from './i18n.ts';
 import { changedPaths, head, mergeBase } from './checks/range.ts';
@@ -22,7 +22,7 @@ import { errorText, Failure, UsageError } from './errors.ts';
 import { execProfileCommand, tail, type ExecResult } from './exec.ts';
 import { evidenceItems, ownerChecklist, SECTION, testIds, type Fr } from './fr.ts';
 import { openFr, readyFrAt, type FrContext } from './frctx.ts';
-import { failedJobLog, baseProtection, isProtectedForMerge, requiredChecksOf, waitForChecks } from './github/ci.ts';
+import { baseProtection, checksOf, isProtectedForMerge, requiredChecksOf, waitForChecks } from './github/ci.ts';
 import type { GitHub } from './github/client.ts';
 import { loadLocal, operationOf, readClaudeToken } from './local.ts';
 import type { LookAgain, Sleep } from './look.ts';
@@ -41,7 +41,8 @@ import { appendEvent, clearLastFailure, clearWatch, readHalt, readLastFailure, r
 import type { BuildDone, ReviewDone, StopReport } from './schemas.ts';
 import { runSession, settingsLocalPath, type RunStart, type SessionOutcome } from './session-run.ts';
 import { oneLine } from './text.ts';
-import { readFrState, shareRunState, updateFrState, type FrState, type NextRound, type PendingConflict, type SessionKind, type SessionRecord } from './state.ts';
+import { CORE_QUESTION, readFrState, shareRunState, updateFrState, type CiAction, type CiQuestion, type FrState, type NextRound, type PendingConflict, type SessionKind, type SessionRecord } from './state.ts';
+import { ciComment, ciEvidence, quotedEvidence, redChecks, type RedChecks } from './steps/red-ci.ts';
 import { block, finishBlock, readBlockState } from './steps/block.ts';
 import { finalize } from './steps/finalize.ts';
 import { finish } from './steps/finish.ts';
@@ -49,6 +50,7 @@ import { merge } from './steps/merge.ts';
 import { postMerge } from './steps/post-merge.ts';
 import { publish } from './steps/publish.ts';
 import { remoteUat } from './steps/remote-uat.ts';
+import { doneAt, releaseFr } from './steps/release.ts';
 import { reserve } from './steps/reserve.ts';
 import { designBrief, missingShots, prepareShots, ScreensMissing, screensOf, shotPairs } from './shots.ts';
 import { loadFrSet } from './store.ts';
@@ -739,9 +741,29 @@ export async function drive(run: Run, id: string): Promise<Driven> {
   }
 }
 
+/**
+ * An FR whose work a person merged by hand lies in done/ on the base: egon lets it go instead of
+ * holding the queue on its closed PR (a client project, 2026-12-14). Not when egon merged it
+ * itself: then post_merge and finish follow as always.
+ */
+async function releaseIfDone(run: Run, id: string): Promise<Driven | undefined> {
+  const { ctx, repo, gh } = run;
+  const state = readFrState(repo, id);
+  const b = readBlockState(repo, id);
+  if (!state && !b) return undefined;
+  const { profile } = await loadBaseProfile(ctx, repo);
+  if (!(await doneAt(ctx, repo, `origin/${profile.base}`, profile.paths.features, id))) return undefined;
+  if (!b && state?.pr && (await gh.pr(state.pr.number)).state === 'MERGED') return undefined;
+  const released = await releaseFr(ctx, repo, gh, id, `FR ${id} lies in done/ on ${profile.base}, merged without egon; egon lets it go.`);
+  await run.notify({ event: 'info', fr: id, line: run.deps.m.releasedDone(id, profile.base, released.archive), next: run.deps.m.queueGoesOn });
+  return NEXT;
+}
+
 /** The steps of one FR, until it ends or waits. */
 async function driveSteps(run: Run, id: string): Promise<Driven> {
   const { ctx, repo } = run;
+  const released = await releaseIfDone(run, id);
+  if (released) return released;
   for (let steps = 0; steps < 200; steps += 1) {
     const blockState = readBlockState(repo, id);
     if (blockState) return driveBlock(run, id);
@@ -768,7 +790,7 @@ async function driveSteps(run: Run, id: string): Promise<Driven> {
       }
       if (pr.state === 'CLOSED') {
         const line = run.deps.m.prClosed(state.pr.number);
-        await run.notify({ event: 'info', fr: id, line, next: run.deps.m.personDecidesNothing });
+        await run.notify({ event: 'info', fr: id, line, next: run.deps.m.decideClosed(id, operationOf(repo) === 'autonomous'), closedPr: state.pr.number });
         return { next: false, end: 'closed', message: line };
       }
     }
@@ -806,9 +828,18 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
       m: run.deps.m,
     });
     if (!answered.answered) {
+      if (question.ci) {
+        return stopFr(run, frc, {
+          condition: '11',
+          evidence: `The question about a red check stayed open for ${frc.profile.limits.answerHours} hours:\n${question.text}\n\n${ciEvidence(question.ci)}`,
+          needed: 'A person finds out why the check is red, changes the FR or the project, then moves the FR back to ready/.',
+        });
+      }
       return stopFr(run, frc, { condition: '11', evidence: `The question stayed open for ${frc.profile.limits.answerHours} hours:\n${question.text}`, needed: 'Answer the question in the FR, then move it back to ready/.' });
     }
     updateFrState(repo, id, (s) => ({ ...s, status: 'running' }), ctx.now());
+    // The core's own question about a red check: egon does what the answer says (Boris, 2026-12-14).
+    if (question.ci) return answerCi(run, frc, question.ci, question.options, answered.answer, answered.channel);
     const record = state.sessions.find((s) => s.id === question.session);
     const kind = record?.kind ?? 'build';
     return handle(run, frc, kind, record?.round ?? state.fixRound, await session(run, frc, kind, record?.round ?? state.fixRound, { kind: 'resume', sessionId: question.session, answer: answered.answer.text }));
@@ -831,7 +862,10 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   }
 
   // 5. Build, for the current round.
-  const built = state.sessions.some((s) => s.kind === 'build' && s.round === state.fixRound && s.outcome === 'done');
+  // A round whose build ended in a question about red CI, answered with a re-run, is built too.
+  const built =
+    state.sessions.some((s) => s.kind === 'build' && s.round === state.fixRound && s.outcome === 'done') ||
+    state.questions.some((q) => q.ci?.round === state.fixRound && q.ci.why === 'unchanged' && q.answer !== undefined);
   if (!built) return handle(run, frc, 'build', state.fixRound, await session(run, frc, 'build', state.fixRound, { kind: 'start', sessionId: run.deps.newId() }));
 
   // 5b. The merge a conflict round left to the session: it holds, or the round is lost.
@@ -947,19 +981,33 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   // 11. CI on exactly this commit.
   // The protection's required checks and the profile's (ADR-006 §2.1): each must come.
   const expected = requiredChecksOf(await baseProtection(gh, frc.profile.base), frc.profile);
+  // A person re-runs red jobs (an answer to the core's question): their old runs count as not run.
+  const rerun = state.rerun?.sha === sha ? state.rerun : undefined;
   const ci = await waitForChecks(ctx, gh, sha, {
     minutes: frc.profile.limits.ciMinutes,
     expected,
     expectChecks: expected.length > 0,
     sleep: run.deps.sleep,
     pollSeconds: run.deps.pollSeconds,
+    ...(rerun ? { stale: rerun.ids } : {}),
   });
+  if (rerun && ci.verdict === 'timeout') {
+    const left = ci.checks.filter((c) => c.id !== undefined && rerun.ids.includes(c.id)).map((c) => c.name);
+    if (left.length > 0) return fail(run, id, `${left.join(', ')} on ${sha.slice(0, 7)} did not run again within limits.ci_minutes after the answer to re-run it; re-run the failed jobs on GitHub, then egon resume ${id}`);
+  }
+  if (state.rerun) {
+    updateFrState(repo, id, (s) => {
+      const { rerun: _done, ...rest } = s;
+      return rest;
+    });
+  }
   if (ci.verdict === 'red') {
-    const quoted: QuotedText[] = [];
-    for (const check of ci.checks.filter((c) => c.result === 'red')) {
-      quoted.push({ title: `CI check ${check.name}: ${check.detail}`, link: check.url, text: (await failedJobLog(gh, check)) ?? '(no log)' });
-    }
-    return fixRound(run, frc, state, { findings: [], scope: [], quoted });
+    const red = await redChecks(ctx, repo, gh, id, ci.checks.filter((c) => c.result === 'red'), state.verified?.sha === sha);
+    // Egon asks rather than guess (Boris, 2026-12-14): a round without the log works blind, and
+    // with the rounds used up a person decides, not a stop.
+    if (red.unread) return askCi(run, frc, { why: 'unread', sha, red, round: state.fixRound });
+    if (state.fixRound >= roundsAllowed(frc, state)) return askCi(run, frc, { why: 'rounds', sha, red, round: state.fixRound });
+    return fixRound(run, frc, state, { findings: [], scope: [], quoted: red.quoted, ci: { sha } });
   }
   if (ci.verdict === 'no_result' || ci.verdict === 'timeout') {
     // A required check that never came on the head is named: the profile or the CI is wrong.
@@ -1172,7 +1220,14 @@ async function handle(run: Run, frc: FrContext, kind: SessionKind, round: number
     return 'again';
   }
   const status = out.status;
-  if (status.status === 'stop') return stopFr(run, frc, status.stop);
+  // A fix round for red CI alone that ended without a commit: the person decides, never a guess
+  // of the session's about the CI (Boris, 2026-12-14). Its stop goes along into the question.
+  const ciRound = kind === 'build' && status.status !== 'question' ? readFrState(repo, id)?.next?.ci : undefined;
+  const unchanged = ciRound !== undefined && (await head(ctx, frc.worktree)) === ciRound.sha ? ciRound : undefined;
+  if (status.status === 'stop') {
+    if (unchanged) return askCiAgain(run, frc, unchanged.sha, round, { stop: status.stop });
+    return stopFr(run, frc, status.stop);
+  }
   if (status.status === 'question') {
     const now = ctx.now();
     updateFrState(
@@ -1205,18 +1260,115 @@ async function handle(run: Run, frc: FrContext, kind: SessionKind, round: number
       },
       ctx.now(),
     );
+    if (unchanged) return askCiAgain(run, frc, unchanged.sha, round, { summary: (status.done as BuildDone).summary });
   }
   return 'again';
 }
 
+/** Fix rounds allowed: the profile's, and those a person granted by answering about red CI. */
+function roundsAllowed(frc: FrContext, state: FrState): number {
+  return frc.profile.limits.fixRounds + (state.granted ?? 0);
+}
+
+/** After a CI round without a commit: the checks of that commit again, with their logs, then the question. */
+async function askCiAgain(run: Run, frc: FrContext, sha: string, round: number, session: NonNullable<CiQuestion['session']>): Promise<'again'> {
+  const { ctx, repo, gh } = run;
+  const state = readFrState(repo, frc.id) as FrState;
+  const checks = (await checksOf(gh, sha)).filter((c) => c.result === 'red');
+  // Green since (someone re-ran it): nothing to ask, the CI step goes on.
+  if (checks.length === 0) return 'again';
+  const red = await redChecks(ctx, repo, gh, frc.id, checks, state.verified?.sha === sha);
+  return askCi(run, frc, { why: 'unchanged', sha, red, round, session });
+}
+
+/**
+ * Puts a red check egon cannot explain or fix alone to a person (ADR-008 §2.1): the question goes
+ * over the channels with the run's link, the log's lines go to the PR (no log leaves the machine
+ * over a channel, §2.2), and the PR stays open until the answer. Re-run is offered only for jobs
+ * of GitHub Actions; egon never re-runs one itself (ADR-006 §2.7), a person does.
+ */
+async function askCi(run: Run, frc: FrContext, ask: { why: CiQuestion['why']; sha: string; red: RedChecks; round: number; session?: CiQuestion['session'] }): Promise<'again'> {
+  const { ctx, repo, gh } = run;
+  const m = run.deps.m;
+  const state = readFrState(repo, frc.id) as FrState;
+  // Re-run only when every red check is a job a person can re-run: another red one (a commit
+  // status) would end the wait at once (code review).
+  const rerunnable = ask.red.runIds.length > 0 && ask.red.runIds.length === ask.red.names.length;
+  const actions: CiAction[] = [...(rerunnable ? (['rerun'] as const) : []), 'round', 'block'];
+  const ci: CiQuestion = { why: ask.why, sha: ask.sha, checks: ask.red.quoted, runIds: ask.red.runIds, actions, round: ask.round, ...(ask.session ? { session: ask.session } : {}) };
+  if (state.pr) await gh.call('POST', gh.path(`issues/${state.pr.number}/comments`), { body: ciComment(ci) }, [201]);
+  const names = ask.red.names.join(', ') || 'no check';
+  const runs = [...new Set(ask.red.quoted.map((q) => q.link).filter((l): l is string => l !== undefined))].join(' ') || '-';
+  const now = ctx.now();
+  updateFrState(
+    repo,
+    frc.id,
+    (s) => {
+      // What the round was for stays, for a follow-up review; a new round sets its own.
+      const { next, ...rest } = s;
+      return {
+        ...rest,
+        ...(next ? { lastRound: next } : {}),
+        status: 'waiting_input',
+        questions: [
+          ...s.questions,
+          {
+            session: CORE_QUESTION,
+            stage: s.stage,
+            askedAt: now.toISOString(),
+            text: m.ci.question(ask.why, names, ask.sha.slice(0, 7), ask.round, ask.session?.stop?.condition),
+            context: m.ci.context(runs, state.pr?.url ?? '-'),
+            options: actions.map((a) => m.ci.options[a]),
+            ci,
+          },
+        ],
+      };
+    },
+    now,
+  );
+  appendEvent(repo, now, { event: 'ci-question', fr: frc.id, detail: `${ask.why}: ${names} on ${ask.sha.slice(0, 7)}` });
+  return 'again';
+}
+
+/**
+ * Does what the person's answer says: a button by its action, any other text a hint for one more
+ * fix round. Each answer is the person's decision, carried out by the core (Boris, 2026-12-14).
+ */
+async function answerCi(run: Run, frc: FrContext, ci: CiQuestion, options: readonly string[], answer: ChannelAnswer, channel: string): Promise<Driven | 'again'> {
+  const { ctx, repo } = run;
+  const index = options.indexOf(answer.text.trim());
+  const action: CiAction = (index >= 0 ? ci.actions[index] : undefined) ?? 'round';
+  const hint = index >= 0 ? undefined : answer.text.trim();
+  appendEvent(repo, ctx.now(), { event: 'ci-answer', fr: frc.id, detail: `${action}${hint ? ' with a hint' : ''}` });
+  if (action === 'block') {
+    return stopFr(run, frc, {
+      condition: '12',
+      evidence: ciEvidence(ci),
+      needed: ci.session?.stop?.needed ?? 'A person finds out why the check is red, changes the FR or the project, then moves the FR back to ready/.',
+    });
+  }
+  if (action === 'rerun') {
+    updateFrState(repo, frc.id, (s) => ({ ...s, rerun: { sha: ci.sha, ids: ci.runIds, at: ctx.now().toISOString() } }));
+    return 'again';
+  }
+  // One more round, beyond limits.fix_rounds when they are used up: the person granted it.
+  const state = updateFrState(repo, frc.id, (s) => (s.fixRound >= roundsAllowed(frc, s) ? { ...s, granted: (s.granted ?? 0) + 1 } : s));
+  const by = answer.by ? `${channel}, ${answer.by}` : channel;
+  const quoted = [...ci.checks, ...(hint ? [{ title: `A hint from the person who answered egon's question about the red check (${by})`, text: hint }] : [])];
+  return fixRound(run, frc, state, { findings: [], scope: [], quoted, ci: { sha: ci.sha } });
+}
+
 /** Findings send the FR back to build, unless the fix rounds are used up (stop 7). */
 async function fixRound(run: Run, frc: FrContext, state: FrState, next: NextRound): Promise<Driven | 'again'> {
-  if (state.fixRound >= frc.profile.limits.fixRounds) {
+  if (state.fixRound >= roundsAllowed(frc, state)) {
     const evidence =
       [
         ...next.findings.filter((f) => f.level !== 'polish').map((f) => `${f.source}, ${f.where}: ${f.text}`),
         ...next.scope,
-        ...next.quoted.map((q) => q.title),
+        // A red check with its link and last lines, not the title alone (2026-12-14). Only what
+        // has a link: a CI log is on GitHub already, a local command's output goes into no file
+        // of the repository.
+        ...next.quoted.map((q) => (q.link ? quotedEvidence(q) : q.title)),
         ...(next.conflict ? [`merging the base at ${next.conflict.base.slice(0, 7)} conflicts in ${next.conflict.files.join(', ')}${next.conflict.lost ? ` (last round lost: ${next.conflict.lost})` : ''}`] : []),
       ].join('\n') || 'findings remain';
     return stopFr(run, frc, { condition: '7', evidence: `After ${state.fixRound} fix round(s):\n${evidence}`, needed: 'A person looks at the findings and changes the FR or the code.' });
@@ -1332,7 +1484,7 @@ async function driveBlock(run: Run, id: string): Promise<Driven> {
   }
   if (pr.state === 'CLOSED') {
     const line = run.deps.m.blockingPrClosed(b.pr.number);
-    await run.notify({ event: 'info', fr: id, line, next: run.deps.m.personDecides });
+    await run.notify({ event: 'info', fr: id, line, next: run.deps.m.decideClosed(id, operationOf(repo) === 'autonomous'), closedPr: b.pr.number });
     return { next: false, end: 'closed', message: line };
   }
   const { profile } = await loadBaseProfile(ctx, repo);

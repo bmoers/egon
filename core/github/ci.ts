@@ -125,6 +125,11 @@ export interface WaitOptions {
   readonly graceMinutes?: number;
   readonly pollSeconds?: number;
   readonly sleep?: (ms: number) => Promise<void>;
+  /**
+   * Check runs a person is to re-run: until GitHub has a new attempt of them (a new ID under the
+   * same name), they count as pending, not as the red they still are.
+   */
+  readonly stale?: readonly number[];
 }
 
 export interface WaitResult {
@@ -138,8 +143,9 @@ export async function waitForChecks(ctx: Ctx, gh: GitHub, sha: string, options: 
   const start = ctx.now().getTime();
   const limit = start + options.minutes * 60_000;
   const grace = start + (options.graceMinutes ?? 3) * 60_000;
+  const stale = new Set(options.stale ?? []);
   for (;;) {
-    const checks = await checksOf(gh, sha);
+    const checks = (await checksOf(gh, sha)).map((c) => (c.id !== undefined && stale.has(c.id) ? { ...c, result: 'pending' as const } : c));
     const verdict = verdictOf(checks, options.expected);
     const now = ctx.now().getTime();
     if (verdict === 'none') {
@@ -155,15 +161,106 @@ export async function waitForChecks(ctx: Ctx, gh: GitHub, sha: string, options: 
 }
 
 /**
- * The last lines of a failed GitHub Actions job, for the fix brief (ADR-004 §2.7: name, result,
- * link and at most 200 lines, marked as a quote by whoever builds the brief).
+ * The log of a job, or why there is none (ADR-004 §2.7). `none`: not a GitHub Actions job, whose
+ * log the core cannot read by design; `unreadable`: the call failed, with gh's or GitHub's reason.
+ * Never an empty text for a log that could not be read: "(no output)" told a build session that
+ * the job had printed nothing, while gh had kept the log back (live 2026-12-14).
  */
-export async function failedJobLog(gh: GitHub, check: CheckInfo, lines = 200): Promise<string | undefined> {
-  if (check.kind !== 'check_run' || check.app !== 'github-actions' || check.id === undefined) return undefined;
-  const r = await gh.request<string>('GET', gh.path(`actions/jobs/${check.id}/logs`));
-  if (r.status !== 200 || typeof r.data !== 'string') return undefined;
-  const all = r.data.replace(/\n$/, '').split('\n');
-  return all.slice(-lines).join('\n');
+export type JobLog = { readonly kind: 'log'; readonly text: string } | { readonly kind: 'unreadable'; readonly reason: string } | { readonly kind: 'none' };
+
+/** At most this many lines of a log go into a brief (ADR-004 §2.7). */
+export const LOG_LINES = 200;
+const LINE_CHARS = 500;
+
+/**
+ * A log as plain text: escape sequences (CSI, OSC, two-character ones, their C1 forms) and other
+ * control characters go, line ends become `\n`, and the time Actions puts before every line goes
+ * with them. What is left can go into a brief and a pull request without driving a terminal.
+ */
+export function plainLog(text: string): string {
+  return text
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/\u001b\][^\u0007\u001b\u009c\n]*(?:\u0007|\u001b\\|\u009c)?/g, '')
+    .replace(/\u009d[^\u0007\u001b\u009c\n]*(?:\u0007|\u001b\\|\u009c)?/g, '')
+    .replace(/(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\u001b[ -/]*[0-~]/g, '')
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '')
+    .replace(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z ?/gm, '');
+}
+
+/** Lines that mark where a job failed, in the forms test runners and Actions print. */
+const ERROR_MARKS: readonly RegExp[] = [/##\[error\]/, /\bnot ok\b/, /[✖✗]/, /\bFAIL(?:ED)?\b/, /\b[Uu]nhandled\b/, /\b[A-Za-z]*(?:Error|Exception)\b:/, /\bpanic:/, /\bTraceback\b/];
+const BEFORE_MARK = 3;
+const AFTER_MARK = 12;
+
+/**
+ * At most `max` lines of a log for a brief: the places that look like the failure first, each with
+ * a few lines around it, then the end, where runners print their summary. Only the end was not
+ * enough: an unhandled error stood in the middle, and the end said only "1 error" (2026-12-14).
+ * Left-out parts are named with how many lines they hold; a line longer than 500 characters is
+ * cut.
+ */
+export function logExcerpt(log: string, max = LOG_LINES): string {
+  const all = log.replace(/\n+$/, '').split('\n');
+  const cut = (line: string) => (line.length > LINE_CHARS ? `${line.slice(0, LINE_CHARS - 1)}…` : line);
+  if (all.length <= max) return all.map(cut).join('\n');
+  const tail = Math.floor(max / 2);
+  const keep = new Set<number>();
+  for (let i = all.length - tail; i < all.length; i += 1) keep.add(i);
+  for (let i = 0; i < all.length - tail && keep.size < max; i += 1) {
+    if (!ERROR_MARKS.some((mark) => mark.test(all[i] ?? ''))) continue;
+    for (let j = Math.max(0, i - BEFORE_MARK); j <= i + AFTER_MARK && j < all.length && keep.size < max; j += 1) keep.add(j);
+  }
+  // What the marks left of the budget goes to the end.
+  for (let i = all.length - tail - 1; i >= 0 && keep.size < max; i -= 1) keep.add(i);
+  const out: string[] = [];
+  let skipped = 0;
+  for (let i = 0; i < all.length; i += 1) {
+    if (!keep.has(i)) {
+      skipped += 1;
+      continue;
+    }
+    if (skipped > 0) out.push(`[… ${skipped} lines left out]`);
+    skipped = 0;
+    out.push(cut(all[i] ?? ''));
+  }
+  return out.join('\n');
+}
+
+/**
+ * The log of a GitHub Actions job as plain text, for the fix brief and the question about a red
+ * check: name, result, link and at most 200 lines, quoted by whoever uses it (ADR-004 §2.7). gh
+ * refuses a raw body with escape sequences since 2.97.0 unless asked to hand it over; the core
+ * takes it and neutralizes them (`plainLog`).
+ */
+export async function failedJobLog(gh: GitHub, check: CheckInfo, lines = LOG_LINES): Promise<JobLog> {
+  if (check.kind !== 'check_run' || check.app !== 'github-actions' || check.id === undefined) return { kind: 'none' };
+  let r;
+  try {
+    r = await gh.request<unknown>('GET', gh.path(`actions/jobs/${check.id}/logs`), undefined, { allowEscapes: true });
+  } catch (error) {
+    if (!(error instanceof Failure)) throw error;
+    return { kind: 'unreadable', reason: error.message };
+  }
+  if (r.status !== 200) return { kind: 'unreadable', reason: `GitHub answered HTTP ${r.status}${errorMessage(r.data)}` };
+  // A log that happens to be JSON was parsed: it is still the log.
+  const text = typeof r.data === 'string' ? r.data : JSON.stringify(r.data);
+  return { kind: 'log', text: logExcerpt(plainLog(text), lines) };
+}
+
+/** For doctor: the log of the newest finished job on `base`, read as a red check's would be. */
+export async function probeJobLog(gh: GitHub, base: string): Promise<{ readonly kind: 'none' } | { readonly kind: 'read'; readonly job: string; readonly lines: number } | { readonly kind: 'unreadable'; readonly reason: string }> {
+  const runs = await gh.request<{ workflow_runs?: { id: number }[] }>('GET', gh.path(`actions/runs?branch=${encodeURIComponent(base)}&status=completed&per_page=1`));
+  if (runs.status !== 200) return { kind: 'unreadable', reason: `listing the runs: HTTP ${runs.status}${errorMessage(runs.data)}` };
+  const id = runs.data.workflow_runs?.[0]?.id;
+  if (id === undefined) return { kind: 'none' };
+  const jobs = await gh.call<{ jobs?: { id: number; name: string }[] }>('GET', gh.path(`actions/runs/${id}/jobs?per_page=1`));
+  const job = jobs.jobs?.[0];
+  if (!job) return { kind: 'none' };
+  const log = await failedJobLog(gh, { name: job.name, kind: 'check_run', result: 'red', detail: '', url: '', id: job.id, app: 'github-actions' });
+  if (log.kind === 'log') return { kind: 'read', job: JSON.stringify(job.name), lines: log.text === '' ? 0 : log.text.split('\n').length };
+  return { kind: 'unreadable', reason: log.kind === 'unreadable' ? log.reason : 'not a GitHub Actions job' };
 }
 
 /** Required status checks of the base: classic protection and rulesets (ADR-006 §2.2). */

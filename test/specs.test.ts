@@ -354,6 +354,8 @@ test('a fix round that changes only a spec named in touches gets a review again,
   const body = REQUIREMENTS_BODY.replace(/## Requirements\n[\s\S]*?(?=## Stop conditions)/, `## Requirements\n\n${req(1, 'Wording', 'none')}\n`);
   const w = await makeWorld(t, { frs: { 'docs/features/ready/0001-a-small-feature.md': frText({ body, touches: '[src/, docs/specs/jobs/]' }), 'docs/specs/jobs/spec.md': JOBS } });
   w.fake.defaultChecks = [{ name: 'quality', conclusion: 'failure' }];
+  // A log the core can read: a fix round; without it the core would ask (ADR-004 §2.7).
+  w.fake.jobLogs.set(1000, 'not ok 1 - the spec says when');
   const review = { status: 'done', clean: true, title: 'docs(jobs): wording', evidence: [{ requirement: 'R1', evidence: 'docs/specs/jobs/spec.md' }], tests: [{ id: 'R1.1', where: 'src/a.test.ts' }], findings: [], triaged: [], weakening: [] };
   let builds = 0;
   w.script = async (s) => {

@@ -23,7 +23,7 @@ import type { Ctx } from './context.ts';
 import { EgonError, stepsText } from './errors.ts';
 import { envFileNames, gitIdentity, reservation } from './env.ts';
 import { readLocalEnv } from './local-env.ts';
-import { baseProtection, isProtectedForMerge, requiredChecksOf } from './github/ci.ts';
+import { baseProtection, probeJobLog, isProtectedForMerge, requiredChecksOf } from './github/ci.ts';
 import { readWorkflows } from './ci-token.ts';
 import { GitHub } from './github/client.ts';
 import { appFormUrl, ForeignApp, GitHubApp, keyFingerprint, missingPermissions, readAppKey } from './github/app.ts';
@@ -99,6 +99,8 @@ const HOST = EGON_HOST;
 
 const MIN_NODE = [22, 18] as const;
 const MIN_GIT = [2, 38] as const;
+/** `gh api --allow-escape-sequences`: without it gh 2.97.0 and later keep a CI log back. */
+const MIN_GH = [2, 97] as const;
 
 export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Check[]> {
   const checks: Check[] = [];
@@ -137,6 +139,12 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
       return;
     }
     const name = version.stdout.split('\n')[0] ?? 'gh';
+    // Only a version that reads as one is judged.
+    const v = /([0-9]+)\.([0-9]+)\.[0-9]+/.exec(name);
+    if (v && (Number(v[1]) < MIN_GH[0] || (Number(v[1]) === MIN_GH[0] && Number(v[2]) < MIN_GH[1]))) {
+      add({ area: 'gh', level: 'error', detail: `${name}: egon needs gh 2.97 or later, which hands a CI log with escape sequences over on request (--allow-escape-sequences)`, fix: 'brew upgrade gh' });
+      return;
+    }
     // Autonomous, the core user has no login of its own (ADR-010 §2.2); the app is checked below.
     // Settings that do not parse are the finding of 'local settings', not of gh.
     if ((await localHere(ctx).catch(() => undefined))?.local.operation === 'autonomous') {
@@ -402,13 +410,6 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
               fix: `add ${missing.length > 1 ? 'them' : 'it'} on the app's page (Permissions & events, Repository permissions, then Save changes), then accept the new permissions on the installation (Settings, Applications, Configure)`,
             },
       );
-      // CI logs (the fix brief) need Actions: read; ADR-006 leaves that to this probe.
-      const runs = await ctx.http.github('GET', `repos/${name.owner}/${name.name}/actions/runs?per_page=1`, token.token);
-      add(
-        runs.status === 200
-          ? { area: 'github app', level: 'ok', detail: 'CI logs are readable (Actions: read)' }
-          : { area: 'github app', level: 'warn', detail: `CI logs are not readable (HTTP ${runs.status}); a red CI reaches the fix round without its log`, fix: "Actions: read on the app's page" },
-      );
     });
   }
 
@@ -629,6 +630,36 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
           add({ area: 'ci token', level: 'warn', detail: `could not check the workflows of ${p.base}: ${(error as Error).message}`, fix: 'egon doctor again' });
         }
       }
+    });
+  }
+
+  // --- CI logs: read one as a red check's would be (ADR-004 §2.7) ------------------------
+  // Not only the permission: "CI logs are readable (Actions: read)" stood while gh kept every log
+  // with escape sequences back (2026-12-14).
+  if (profile) {
+    const p = profile;
+    await guard('ci logs', async () => {
+      // Only the reading of logs is at stake: a failure here is a warning, never an error that
+      // keeps a daemon from starting (code review).
+      let probe: Awaited<ReturnType<typeof probeJobLog>>;
+      try {
+        const gh = await (options.connect ?? ((x: Profile) => connect(ctx, r, x)))(p);
+        probe = await probeJobLog(gh, p.base);
+      } catch (error) {
+        probe = { kind: 'unreadable', reason: (error as Error).message.split('\n')[0] ?? String(error) };
+      }
+      add(
+        probe.kind === 'none'
+          ? { area: 'ci logs', level: 'ok', detail: `no finished GitHub Actions run on ${p.base} yet: no log to read` }
+          : probe.kind === 'read'
+            ? { area: 'ci logs', level: 'ok', detail: `read the log of job ${probe.job} on ${p.base} as a red check's would be (${probe.lines} lines in the brief)` }
+            : {
+                area: 'ci logs',
+                level: 'warn',
+                detail: `the log of a job on ${p.base} could not be read: ${probe.reason}; for a red check egon would ask a person instead of giving a fix round`,
+                fix: "gh 2.97 or later; with identity app, Actions: read on the app's page",
+              },
+      );
     });
   }
 

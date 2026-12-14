@@ -1,7 +1,7 @@
 # ADR-008: Questions and channels
 
 **Status:** Accepted; changed on 2026-12-09 (Boris): `telegram` in a group of several people
-(§2.2)\
+(§2.2); on 2026-12-14 (Boris): the core asks about red CI it cannot explain or fix (§2.1)\
 **Date:** 2026-12-01\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -61,6 +61,13 @@ counts from the first question (Boris, 2026-12-01).
 requirement were needed, the session reports stop condition 2; the human changes the FR.
 
 Waiting costs no quota: the session has ended, only the core waits.
+
+**The core asks too, about red CI** (Boris, 2026-12-14). When a check is red and egon can
+neither explain nor fix it (ADR-004 §2.7), the core puts it to a person instead of deciding
+alone: a question with the checks, the commit, the run's link and fixed options (re-run, one
+more fix round, block). It goes the same way as a session's, with the same deadline and stop 11.
+The answer resumes no session: the core does what it says, a reply in words being a hint for
+one more fix round. The log's lines go into a comment on the PR, not into the question (2.2).
 
 ### 2.2 Channels: one interface, replaceable adapters
 
@@ -255,7 +262,7 @@ question over in the same chat before one of them answers.
 
 | Event              | When                                                                                                          |
 | ------------------ | ------------------------------------------------------------------------------------------------------------- |
-| `question`         | a session asks (through `ask`, not `notify`)                                                                  |
+| `question`         | a session asks, or the core about red CI (through `ask`, not `notify`)                                        |
 | `started`          | the run reserved an FR and begins on it, once per FR; with its title and its file on GitHub                   |
 | `stopped`          | stop condition carried out                                                                                    |
 | `waiting_approval` | a code owner's review, `merge: manual`, `main` without protection; with `## Owner checklist`, if there is one |

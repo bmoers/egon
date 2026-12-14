@@ -4,14 +4,14 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { Failure, Refused } from '../core/errors.ts';
-import { baseProtection, verdictOf, waitForChecks, failedJobLog, checksOf, type CheckInfo } from '../core/github/ci.ts';
+import { baseProtection, verdictOf, waitForChecks, failedJobLog, checksOf, logExcerpt, LOG_LINES, plainLog, type CheckInfo } from '../core/github/ci.ts';
 import { GitHub, parseIncluded } from '../core/github/client.ts';
 import { locateRepo } from '../core/repo.ts';
 import { readFrState, updateFrState } from '../core/state.ts';
 import { parseProfile } from '../core/profile.ts';
 import { publish, titleProblem } from '../core/steps/publish.ts';
 import { reserve } from '../core/steps/reserve.ts';
-import { testCtx } from './helpers/ctx.ts';
+import { result, testCtx } from './helpers/ctx.ts';
 import { FakeGitHub } from './helpers/fake-github.ts';
 import { frText, profileText } from './helpers/fr.ts';
 import { makeRepo } from './helpers/repo.ts';
@@ -178,9 +178,61 @@ test('the failed job log: last lines of an Actions job, nothing for other apps',
   const w = await world(t);
   w.fake.jobLogs.set(7, Array.from({ length: 300 }, (_, i) => `line ${i + 1}`).join('\n'));
   const log = await failedJobLog(w.gh, { name: 'ci', kind: 'check_run', result: 'red', detail: '', url: '', id: 7, app: 'github-actions' });
-  assert.equal(log?.split('\n').length, 200);
-  assert.match(log ?? '', /^line 101\n/);
-  assert.equal(await failedJobLog(w.gh, { name: 'x', kind: 'check_run', result: 'red', detail: '', url: '', id: 7, app: 'circleci' }), undefined);
+  assert.equal(log.kind, 'log');
+  const text = log.kind === 'log' ? log.text : '';
+  // No line marks a failure: the end, and one line that says what was left out.
+  assert.equal(text.split('\n').length, 201);
+  assert.match(text, /^\[… 100 lines left out\]\nline 101\n/);
+  assert.deepEqual(await failedJobLog(w.gh, { name: 'x', kind: 'check_run', result: 'red', detail: '', url: '', id: 7, app: 'circleci' }), { kind: 'none' });
+});
+
+test('a job log with escape sequences: gh is asked to hand it over, and it reaches egon without them', async (t) => {
+  // gh 2.97.0 and later keep such a body back unless asked (live, gh 2.106.0, 2026-12-14): until
+  // then the core read an empty log, and the brief said "(no output)".
+  const w = await world(t);
+  w.fake.jobLogs.set(8, '\uFEFF2026-12-14T15:20:01.1234567Z \u001b[36;1mnpm test\u001b[0m\r\n2026-12-14T15:20:09.5Z \u001b[31m✖ 1 error\u001b[0m\n\u001b]8;;https://x.test\u0007link\u001b]8;;\u0007 \u009b1mbold\n');
+  const log = await failedJobLog(w.gh, { name: 'verify', kind: 'check_run', result: 'red', detail: '', url: '', id: 8, app: 'github-actions' });
+  assert.deepEqual(log, { kind: 'log', text: 'npm test\n✖ 1 error\nlink bold' });
+  const call = w.fake.calls.find((c) => c.args[4]?.endsWith('actions/jobs/8/logs'));
+  assert.ok(call?.args.includes('--allow-escape-sequences'));
+});
+
+test('a log gh keeps back is unreadable with its reason, never an empty log; request() fails on it', async (t) => {
+  const w = await world(t);
+  w.fake.jobLogs.set(9, '\u001b[31mred\u001b[0m');
+  // Without the flag, as every gh call before: exit 1 with HTTP 200 and no body.
+  await assert.rejects(w.gh.request('GET', w.gh.path('actions/jobs/9/logs')), /gh api GET repos\/o\/r\/actions\/jobs\/9\/logs: exit code 1 after HTTP 200: the response contains terminal escape sequences/);
+  // With the flag, gh may still fail: the reason reaches the caller.
+  const ghFails = new GitHub(testCtx({ cwd: w.repo.work, env: w.repo.env, gh: async () => result('HTTP/2.0 200 OK\n\n', 1, 'gh: stream error\n') }), { owner: 'o', name: 'r' }, async () => undefined);
+  const log = await failedJobLog(ghFails, { name: 'verify', kind: 'check_run', result: 'red', detail: '', url: '', id: 9, app: 'github-actions' });
+  assert.equal(log.kind, 'unreadable');
+  assert.match(log.kind === 'unreadable' ? log.reason : '', /exit code 1 after HTTP 200: gh: stream error/);
+  // 404 is GitHub's answer, read as such.
+  assert.deepEqual(await failedJobLog(w.gh, { name: 'verify', kind: 'check_run', result: 'red', detail: '', url: '', id: 10, app: 'github-actions' }), { kind: 'unreadable', reason: 'GitHub answered HTTP 404 Not Found' });
+  // A status from 400 on still comes back as a status: gh ends with 1 there by design.
+  assert.equal((await w.gh.request('GET', w.gh.path('actions/jobs/10/logs'))).status, 404);
+});
+
+test('the excerpt of a log: places that look like the failure first, then the end', () => {
+  const lines = Array.from({ length: 1000 }, (_, i) => `line ${i}`);
+  lines[300] = "✖ 'unhandledRejection' was emitted after the test ended";
+  lines[301] = 'Error: Connection terminated';
+  lines[999] = '# pass 312, fail 0, 1 error';
+  const out = logExcerpt(lines.join('\n')).split('\n');
+  assert.ok(out.includes('Error: Connection terminated'), 'the error in the middle is in it');
+  assert.ok(out.includes('line 297') && out.includes('line 313') && !out.includes('line 296'), 'with three lines before and twelve after');
+  assert.equal(out.at(-1), '# pass 312, fail 0, 1 error');
+  assert.equal(out.filter((l) => !l.startsWith('[…')).length, LOG_LINES);
+  assert.match(out[0] ?? '', /^\[… 297 lines left out\]$/);
+  assert.equal(logExcerpt('a\nb\n'), 'a\nb');
+  assert.equal(logExcerpt('x'.repeat(600)), `${'x'.repeat(499)}…`);
+});
+
+test('plain log: escape sequences, control characters and the time before each line go', () => {
+  assert.equal(plainLog('\u001b[1;31mA\u001b[0m\u0007\tB\u001b(B\r\nC\rD\u001b]0;title\u001b\\E\u0090F'), 'A\tB\nC\nDEF');
+  assert.equal(plainLog('2026-12-14T15:20:01.1234567Z x\n2026-12-14T15:20:01Z y'), 'x\ny');
+  // An OSC without its end takes the rest of its line, never the next one.
+  assert.equal(plainLog('a\u001b]8;;no end\nb'), 'a\nb');
 });
 
 test('base protection: classic required checks and rulesets', async (t) => {

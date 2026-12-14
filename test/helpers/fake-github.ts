@@ -78,6 +78,8 @@ export class FakeGitHub {
   /** Called when egon lists an environment's deployments without a commit: after uat, for one that came between. */
   onDeploymentsListed: ((environment: string) => void) | undefined;
   readonly jobLogs = new Map<number, string>();
+  /** Finished workflow runs of the base, newest first, with their jobs (doctor reads one log). */
+  readonly workflowRuns: { id: number; jobs: { id: number; name: string }[] }[] = [];
   protection: { protected: boolean; requiredChecks: string[] } = { protected: false, requiredChecks: [] };
   /** 'plan': 403 as GitHub answers a private repository on GitHub Free. */
   rules: { type: string; parameters?: unknown }[] | 'not-found' | 'plan' = [];
@@ -248,7 +250,21 @@ export class FakeGitHub {
     const job = /^actions\/jobs\/([0-9]+)\/logs$/.exec(rest);
     if (method === 'GET' && job) {
       const log = this.jobLogs.get(Number(job[1]));
-      return log === undefined ? this.#answer(404, { message: 'Not Found' }) : this.#answer(200, log);
+      if (log === undefined) return this.#answer(404, { message: 'Not Found' });
+      // As gh 2.97.0 and later: a raw body with escape sequences only on request; else the headers
+      // alone, exit 1 and a word on stderr (live, gh 2.106.0, 2026-12-14).
+      if (/[\u001b\u0080-\u009f]/.test(log) && !args.includes('--allow-escape-sequences')) {
+        return result('HTTP/2.0 200 OK\nContent-Type: text/plain\n\n', 1, 'the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway\n');
+      }
+      return this.#answer(200, log);
+    }
+    if (method === 'GET' && rest === 'actions/runs') {
+      return this.#answer(200, { total_count: this.workflowRuns.length, workflow_runs: this.workflowRuns.slice(0, 1).map((r) => ({ id: r.id })) });
+    }
+    const runJobs = /^actions\/runs\/([0-9]+)\/jobs$/.exec(rest);
+    if (method === 'GET' && runJobs) {
+      const run = this.workflowRuns.find((r) => r.id === Number(runJobs[1]));
+      return run ? this.#answer(200, { total_count: run.jobs.length, jobs: run.jobs }) : this.#answer(404, { message: 'Not Found' });
     }
     if (method === 'GET' && /^branches\/[^/]+\/protection\/required_pull_request_reviews$/.test(rest)) {
       if (this.reviewProtection === 'forbidden') return this.#answer(403, { message: 'Resource not accessible by integration' });

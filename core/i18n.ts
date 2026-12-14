@@ -81,8 +81,10 @@ export interface Messages {
   readonly restoreOrDelete: string;
   readonly prClosed: (n: number) => string;
   readonly blockingPrClosed: (n: number) => string;
-  readonly personDecides: string;
-  readonly personDecidesNothing: string;
+  /** A PR of an FR in ready/ was closed without a merge: the person's two ways (Boris, 2026-12-14). */
+  readonly decideClosed: (id: string, autonomous: boolean) => string;
+  /** The FR lies in done/ on the base, merged by a person: egon lets it go. */
+  readonly releasedDone: (id: string, base: string, archive: string) => string;
   /** `watching`: run waits and looks again by itself; else the person starts it again. */
   readonly afterApprovalOrMerge: (url: string, watching: boolean) => string;
   readonly afterApproval: (url: string, watching: boolean) => string;
@@ -109,6 +111,16 @@ export interface Messages {
   /** While a PR waits for a person, before the merge. */
   readonly checklistBeforeMerge: string;
   readonly stillOpen: (text: string) => string;
+  /**
+   * The core's question about a red check (ADR-008 §2.1): the check, the commit and why egon asks;
+   * the context names the run's link and the PR, where the log's lines are (no log leaves the
+   * machine over a channel, §2.2). `stop`: the condition the build session reported.
+   */
+  readonly ci: {
+    readonly question: (why: 'unread' | 'rounds' | 'unchanged', checks: string, sha: string, round: number, stop?: string) => string;
+    readonly context: (runs: string, pr: string) => string;
+    readonly options: { readonly rerun: string; readonly round: string; readonly block: string };
+  };
   /** The run took an FR (started): the line on the terminal and the page, and how to follow it. */
   readonly started: (title: string) => string;
   readonly startedNext: (id: string) => string;
@@ -125,6 +137,8 @@ export interface Messages {
     readonly started: (fr: string, title: string, machine: string) => string;
     /** A reminder: the same failure since then (UTC). */
     readonly sameSince: (since: string) => string;
+    /** A PR of the FR was closed without a merge, the FR in ready/: the queue waits for the person's decision. */
+    readonly closedPr: (fr: string, pr: number, machine: string, autonomous: boolean) => string;
     /** egon installed the pinned release itself (updated). */
     readonly updated: (release: string) => string;
     /** The tools of an autonomous Mac: tool names and versions only (ADR-010 §2.10). */
@@ -550,12 +564,25 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     restoreOrDelete: 'a person decides: restore the run state, or delete the branch',
     prClosed: (n) => `PR #${n} was closed without a merge`,
     blockingPrClosed: (n) => `the blocking PR #${n} was closed without a merge`,
-    personDecides: 'a person decides',
-    personDecidesNothing: 'a person decides; the run does nothing with this FR',
+    decideClosed: (id, autonomous) => {
+      const egon = autonomous ? 'egon host do resume' : 'egon resume';
+      return `the queue waits for a person: ${egon} ${id} --rebuild builds it anew from the base, ${egon} ${id} --block blocks it`;
+    },
+    releasedDone: (id, base, archive) => `FR ${id} lies in done/ on ${base}: egon lets it go (worktree and branches removed, run state kept as ${archive})`,
     afterApprovalOrMerge: (url, w) => `${url}; ${w ? 'egon is watching and continues after the approval or the merge' : 'after the approval or the merge, start egon run again'}`,
     afterApproval: (url, w) => `${url}; ${w ? 'egon is watching and continues after the approval' : 'after the approval, start egon run again'}`,
     afterMerge: (url, w) => `${url}; ${w ? 'egon is watching and continues after the merge' : 'after the merge, start egon run again'}`,
     stopped: (c, pr) => `stop condition ${c}; the FR goes to blocked/ with PR #${pr}`,
+    ci: {
+      question: (why, checks, sha, round, stop) =>
+        why === 'unread'
+          ? `CI is red on ${sha} (${checks}), and egon could not read the log. How should egon go on?`
+          : why === 'rounds'
+            ? `CI is still red on ${sha} (${checks}) after ${round} fix round(s). How should egon go on?`
+            : `CI is red on ${sha} (${checks}), and the build session of fix round ${round} changed nothing${stop ? ` and reported stop condition ${stop}` : ''}. How should egon go on?`,
+      context: (runs, pr) => `Run: ${runs}. The log's lines and what egon tried: ${pr}. The PR stays open until you answer. A reply instead of a button is a hint for one more fix round.`,
+      options: { rerun: 'Re-run: I start the job, egon waits', round: 'One more fix round', block: 'Block the FR' },
+    },
     toGoOn: (url, needed) => `${url}; to continue: ${needed}`,
     blockingCi: (n, v) => `CI on the blocking PR #${n} is ${v}`,
     personLooks: (url) => `${url}; a person looks`,
@@ -574,6 +601,10 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     startedEvent: (id, title) => `FR ${id} started${title ? `: ${title}` : ''}`,
     tg: {
       sameSince: (since) => `The same since ${since.slice(0, 16).replace('T', ' ')} UTC.`,
+      closedPr: (fr, pr, machine, autonomous) => {
+        const egon = autonomous ? 'egon host do resume' : 'egon resume';
+        return `PR #${pr} of FR ${fr} was closed without a merge; the queue on ${machine} waits for you: ${egon} ${fr} --rebuild builds it anew, ${egon} ${fr} --block blocks it.`;
+      },
       updated: (release) => `egon follows the pin and runs ${release} from now on.`,
       tools: (news, machine = 'the machine') => {
         const parts = [
@@ -691,12 +722,25 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     restoreOrDelete: 'ein Mensch entscheidet: Laufzustand wiederherstellen oder den Branch löschen',
     prClosed: (n) => `PR #${n} wurde ohne Merge geschlossen`,
     blockingPrClosed: (n) => `der Blockier-PR #${n} wurde ohne Merge geschlossen`,
-    personDecides: 'ein Mensch entscheidet',
-    personDecidesNothing: 'ein Mensch entscheidet; der Lauf tut mit diesem FR nichts',
+    decideClosed: (id, autonomous) => {
+      const egon = autonomous ? 'egon host do resume' : 'egon resume';
+      return `die Warteschlange wartet auf einen Menschen: ${egon} ${id} --rebuild baut ihn neu von der Basis, ${egon} ${id} --block blockiert ihn`;
+    },
+    releasedDone: (id, base, archive) => `FR ${id} liegt auf ${base} in done/: egon lässt ihn los (Worktree und Branches entfernt, Laufzustand aufbewahrt als ${archive})`,
     afterApprovalOrMerge: (url, w) => `${url}; ${w ? 'egon wartet und macht nach der Freigabe oder dem Merge weiter' : 'nach der Freigabe oder dem Merge egon run neu starten'}`,
     afterApproval: (url, w) => `${url}; ${w ? 'egon wartet und macht nach der Freigabe weiter' : 'nach der Freigabe egon run neu starten'}`,
     afterMerge: (url, w) => `${url}; ${w ? 'egon wartet und macht nach dem Merge weiter' : 'nach dem Merge egon run neu starten'}`,
     stopped: (c, pr) => `Stoppbedingung ${c}; der FR geht mit PR #${pr} nach blocked/`,
+    ci: {
+      question: (why, checks, sha, round, stop) =>
+        why === 'unread'
+          ? `CI ist rot auf ${sha} (${checks}), und egon konnte das Log nicht lesen. Wie soll egon weitermachen?`
+          : why === 'rounds'
+            ? `CI ist nach ${round} Fix-Runde(n) noch rot auf ${sha} (${checks}). Wie soll egon weitermachen?`
+            : `CI ist rot auf ${sha} (${checks}), und die Build-Sitzung der Fix-Runde ${round} hat nichts geändert${stop ? ` und Stoppbedingung ${stop} gemeldet` : ''}. Wie soll egon weitermachen?`,
+      context: (runs, pr) => `Lauf: ${runs}. Die Zeilen des Logs und was egon versucht hat: ${pr}. Der PR bleibt offen, bis du antwortest. Eine Antwort statt eines Buttons ist ein Hinweis für eine weitere Fix-Runde.`,
+      options: { rerun: 'Neu starten: ich starte den Job, egon wartet', round: 'Noch eine Fix-Runde', block: 'FR blockieren' },
+    },
     toGoOn: (url, needed) => `${url}; zum Weitermachen: ${needed}`,
     blockingCi: (n, v) => `CI auf dem Blockier-PR #${n} ist ${v}`,
     personLooks: (url) => `${url}; ein Mensch schaut nach`,
@@ -715,6 +759,10 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     startedEvent: (id, title) => `FR ${id} gestartet${title ? `: ${title}` : ''}`,
     tg: {
       sameSince: (since) => `Gleich seit ${since.slice(0, 16).replace('T', ' ')} UTC.`,
+      closedPr: (fr, pr, machine, autonomous) => {
+        const egon = autonomous ? 'egon host do resume' : 'egon resume';
+        return `PR #${pr} von FR ${fr} wurde ohne Merge geschlossen; die Warteschlange auf ${machine} wartet auf dich: ${egon} ${fr} --rebuild baut ihn neu, ${egon} ${fr} --block blockiert ihn.`;
+      },
       updated: (release) => `egon folgt dem Pin und läuft ab jetzt mit ${release}.`,
       tools: (news, machine = 'dem Rechner') => {
         const parts = [

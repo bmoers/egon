@@ -36,6 +36,11 @@ export interface Notice {
   readonly release?: string;
   /** The tools of an autonomous Mac (tools): names and versions, may leave the machine. */
   readonly tools?: ToolsNews;
+  /**
+   * An info about a PR closed without a merge, the FR in ready/ (Boris, 2026-12-14): the PR's
+   * number, so that a channel that leaves the machine says it with the person's two ways.
+   */
+  readonly closedPr?: number;
 }
 
 export interface AskedQuestion {

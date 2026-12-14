@@ -66,11 +66,11 @@ prompt: you can talk a session out of an instruction, not out of a stop conditio
 | Unclear requirements          | Guessing             | The session asks you. If the answer does not settle it, or does not come in time, egon stops the FR.                                       |
 | A requirement needs to change | Moving the goalposts | egon stops: only you change the FR. The reviewer sees every edit to the tests after they were written.                                     |
 | Changes outside the scope     | Wandering off        | Each FR lists the files it may touch and the dependencies it may add. Anything beyond, or a change to the agent's configuration, stops it. |
-| Fix rounds used up            | Fixing forever       | Review findings go back to the builder, two rounds by default. Then egon stops and hands you the findings.                                 |
+| Fix rounds used up            | Fixing forever       | Review findings go back to the builder, two rounds by default. Then egon stops; red CI it cannot fix or explain, it asks you about.        |
 | Security issues in the code   | Grading its own work | A fresh session reviews with `/code-review` and `/security-review`. A leaked secret, or an issue it cannot fix, stops the FR.              |
 | `main` goes red after a merge | Breaking `main`      | Only the core merges, through your branch protection, never with `--admin`. A red `main` halts the queue until it is fixed.                |
 
-All eleven are in [ADR-005](docs/architecture/ADR-005-stop-conditions.md).
+All twelve are in [ADR-005](docs/architecture/ADR-005-stop-conditions.md).
 
 ## Two ways to run
 

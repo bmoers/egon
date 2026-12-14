@@ -1,9 +1,12 @@
-// egon resume [<id>] [--accept-red]
+// egon resume [<id>] [--accept-red | --rebuild | --block]
 //
 // Without an ID: lifts the halt of the queue after stop condition 9 (ADR-005 §2.2); after red
 // checks only once the merge commit is green again, or with --accept-red. With an ID:
-// lifts Failed of that FR after a person fixed the cause; its counters stay (ADR-001). Only a
-// person runs it; inside a session it is refused, and the core never calls it itself.
+// lifts Failed of that FR after a person fixed the cause; its counters stay (ADR-001). With an
+// ID and --rebuild or --block: the person's decision about an FR in ready/ whose PR or blocking
+// PR they closed without a merge (Boris, 2026-12-14): --rebuild lets it go, so that the next run
+// takes it anew from the base, counters at zero; --block opens a blocking PR. Only a person runs
+// it; inside a session it is refused, and the core never calls it itself.
 import { frIdArg, parse } from '../args.ts';
 import type { Command } from '../cli.ts';
 import { EXIT, Refused, UsageError } from '../errors.ts';
@@ -12,22 +15,38 @@ import { fetchOrigin, loadBaseProfile, locateRepo } from '../repo.ts';
 import { appendEvent, clearHalt, readHalt, withLock } from '../runstate.ts';
 import { haltStillRed } from '../steps/post-merge.ts';
 import { readFrState, updateFrState } from '../state.ts';
+import { block, dropBlockBranch, readBlockState, writeBlockState } from '../steps/block.ts';
+import { frFoldersAt, releaseFr } from '../steps/release.ts';
+import { readyFrAt } from '../frctx.ts';
+import type { Ctx } from '../context.ts';
+import type { Repo } from '../repo.ts';
+import type { GitHub } from '../github/client.ts';
 
 export const resume: Command = {
   name: 'resume',
-  usage: 'resume [<id>] [--accept-red]',
-  summary: 'lift the halt (stop condition 9), or with an ID lift Failed of that FR; people only',
+  usage: 'resume [<id>] [--accept-red | --rebuild | --block]',
+  summary: 'lift the halt (stop condition 9), or with an ID lift Failed of that FR, or decide on an FR whose PR was closed; people only',
   writes: true,
   async run(ctx, args) {
-    const { positionals, flags } = parse('resume', args, { 'accept-red': { type: 'boolean' } }, { min: 0, max: 1 });
+    const { positionals, flags } = parse('resume', args, { 'accept-red': { type: 'boolean' }, rebuild: { type: 'boolean' }, block: { type: 'boolean' } }, { min: 0, max: 1 });
     const acceptRed = flags['accept-red'] === true;
+    const decision = flags['rebuild'] === true ? 'rebuild' : flags['block'] === true ? 'block' : undefined;
+    if (flags['rebuild'] === true && flags['block'] === true) throw new UsageError('--rebuild or --block, not both');
     const repo = await locateRepo(ctx);
+    if (decision && positionals[0] === undefined) throw new UsageError(`--${decision} needs the FR's ID`);
     if (positionals[0] !== undefined) {
       if (acceptRed) throw new UsageError('--accept-red is for the halt after stop condition 9, not for an FR');
       const id = frIdArg(positionals[0]);
+      if (decision) {
+        ctx.out.print(await withLock(repo, 'resume', ctx.now(), () => decideClosed(ctx, repo, id, decision)));
+        return EXIT.ok;
+      }
       const failure = await withLock(repo, 'resume', ctx.now(), async () => {
         const state = readFrState(repo, id);
-        if (state?.status !== 'failed') throw new Refused(`FR ${id} is not Failed${state ? ` (it is ${state.status})` : ''}; nothing to lift`);
+        if (state?.status !== 'failed') {
+          const closed = state || readBlockState(repo, id) ? ` If its PR or blocking PR was closed without a merge: egon resume ${id} --rebuild or --block` : '';
+          throw new Refused(`FR ${id} is not Failed${state ? ` (it is ${state.status})` : ''}; nothing to lift.${closed}`);
+        }
         const now = ctx.now();
         updateFrState(
           repo,
@@ -78,3 +97,51 @@ export const resume: Command = {
     return EXIT.ok;
   },
 };
+
+/**
+ * The person's decision about an FR in ready/ whose PR or blocking PR was closed without a merge;
+ * anything else is refused, so that the command never undoes egon's own work in progress.
+ */
+export async function decideClosed(ctx: Ctx, repo: Repo, id: string, decision: 'rebuild' | 'block', github?: GitHub): Promise<string> {
+  const state = readFrState(repo, id);
+  const b = readBlockState(repo, id);
+  if (!state && !b) throw new Refused(`FR ${id} has no run state; nothing to decide`);
+  await fetchOrigin(ctx, repo);
+  const { profile } = await loadBaseProfile(ctx, repo);
+  const ref = `origin/${profile.base}`;
+  const folders = await frFoldersAt(ctx, repo, ref, profile.paths.features, id);
+  if (folders.length !== 1 || folders[0] !== 'ready') {
+    const where = folders.length === 0 ? 'no folder' : folders.map((f) => `${f}/`).join(' and ');
+    throw new Refused(`FR ${id} lies in ${where} on ${ref}, not in ready/ alone; ${folders.length === 1 && folders[0] === 'done' ? 'egon run lets it go by itself' : 'nothing to decide'}`);
+  }
+  const gh = github ?? (await connect(ctx, repo, profile));
+  const pr = b ? b.pr : state?.pr;
+  if (!pr) throw new Refused(`FR ${id} has no pull request yet; nothing was closed`);
+  const now = (await gh.pr(pr.number)).state;
+  if (now !== 'CLOSED') throw new Refused(`${b ? 'the blocking PR' : 'PR'} #${pr.number} of FR ${id} is ${now.toLowerCase()}, not closed without a merge; nothing to decide`);
+  if (decision === 'rebuild') {
+    const r = await releaseFr(ctx, repo, gh, id, `A person decided to build FR ${id} anew (egon resume --rebuild).`);
+    return `FR ${id} let go (run state kept as ${r.archive}${r.keptBranch ? `, its work on ${r.keptBranch}` : ''}); the next egon run takes it anew from ${profile.base}, counters at zero`;
+  }
+  const fr = await readyFrAt(ctx, repo, ref, profile, id);
+  // A closed blocking PR: its branch goes, and a new one is opened with the same stop.
+  if (b) await dropBlockBranch(ctx, repo, gh, b);
+  const reason = b
+    ? {
+        condition: b.condition,
+        evidence: `The blocking PR #${b.pr.number} was closed without a merge; a person blocked FR ${id} again (egon resume --block).`,
+        needed: state?.stop?.needed ?? 'A person changes the FR and moves it back to ready/.',
+      }
+    : {
+        condition: '12',
+        evidence: `PR #${pr.number} was closed without a merge; a person chose to block FR ${id} (egon resume --block).`,
+        needed: 'A person changes the FR or the project, then moves it back to ready/.',
+      };
+  const r = await block(ctx, repo, gh, profile, fr, reason);
+  // The work kept when the FR was first blocked stays with this block.
+  const kept = r.keptBranch ?? b?.keptBranch;
+  const written = readBlockState(repo, id);
+  if (kept && !r.keptBranch && written) writeBlockState(repo, id, { ...written, keptBranch: kept });
+  appendEvent(repo, ctx.now(), { event: 'resumed', fr: id, detail: `block: ${r.pr.url}` });
+  return `FR ${id}: blocking PR #${r.pr.number} opened (${r.pr.url}); egon run merges it after its checks`;
+}

@@ -15,6 +15,7 @@ export const GENERAL_STOPS: Readonly<Record<string, string>> = {
   '9': 'a check after the merge failed, or a run on the base after the merge is red',
   '10': 'a UI would need a component, token or screen the design system has not confirmed',
   '11': 'a question stayed unanswered until limits.answer_hours',
+  '12': 'a person chose to block the FR: a check stayed red that egon could neither explain nor fix, or its pull request was closed without a merge',
 };
 
 /** The text of a stop condition; `fr-<n>` names the FR's own condition n. */
@@ -23,7 +24,7 @@ export function stopTitle(condition: string): string {
   if (general) return general;
   const own = /^fr-([1-9][0-9]*)$/.exec(condition)?.[1];
   if (own) return `stop condition ${own} of the FR`;
-  throw new UsageError(`unknown stop condition '${condition}': 1 to 11, or fr-<n> for the FR's own`);
+  throw new UsageError(`unknown stop condition '${condition}': 1 to 12, or fr-<n> for the FR's own`);
 }
 
 /** Stops that move an FR to blocked/. Number 9 happens after the merge and halts the queue instead. */

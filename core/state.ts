@@ -84,7 +84,38 @@ export interface SessionRecord {
   readonly skills?: readonly string[];
 }
 
+/** What an answer to a question about a red check does, in the order of its options. */
+export type CiAction = 'rerun' | 'round' | 'block';
+
+/**
+ * A red check the core cannot explain or fix by itself, put to a person (ADR-008 §2.1, Boris
+ * 2026-12-14): the core asks it, no session. The PR stays open until the answer.
+ */
+export interface CiQuestion {
+  /**
+   * `unread`: a red job's log could not be read; `rounds`: the fix rounds are used up and red CI
+   * is what is left; `unchanged`: a fix round for red CI ended without a commit.
+   */
+  readonly why: 'unread' | 'rounds' | 'unchanged';
+  /** The commit whose checks are red. */
+  readonly sha: string;
+  /** The red checks: name, link and the lines of their logs, or why there are none. */
+  readonly checks: readonly QuotedRecord[];
+  /** Check run IDs of the red GitHub Actions jobs: a re-run gives a job a new one. */
+  readonly runIds: readonly number[];
+  /** What each option does, in the order of the question's options. */
+  readonly actions: readonly CiAction[];
+  /** The fix round the question comes after. */
+  readonly round: number;
+  /** What the build session of that round said: its summary, or the stop it reported. */
+  readonly session?: { readonly summary?: string; readonly stop?: { readonly condition: string; readonly evidence: string; readonly needed: string } };
+}
+
+/** The session ID of a question the core asks itself. */
+export const CORE_QUESTION = 'core';
+
 export interface QuestionRecord {
+  /** The session that asked; `core` (CORE_QUESTION) for a question of the core about a red check. */
   readonly session: string;
   readonly stage: Stage;
   /** When the session asked; answer_hours count from here, also across runs. */
@@ -96,6 +127,8 @@ export interface QuestionRecord {
   readonly text: string;
   readonly context: string;
   readonly options: readonly string[];
+  /** A question of the core about a red check, with what it needs to act on the answer. */
+  readonly ci?: CiQuestion;
   readonly answer?: {
     readonly text: string;
     readonly sender: string;
@@ -108,9 +141,14 @@ export interface QuestionRecord {
 
 /** Text from outside the core, quoted in a brief. */
 export interface QuotedRecord {
+  /** For example `verify: FAILED (exit code 1)` or `CI check quality: failure`. */
   readonly title: string;
   readonly link?: string;
   readonly text: string;
+  /** The core's own sentence about it, not quoted: that verify was green on the same commit. */
+  readonly note?: string;
+  /** Why the core has no text: a CI log it could not read, with gh's or GitHub's reason. */
+  readonly unread?: string;
 }
 
 export interface NextRound {
@@ -119,6 +157,8 @@ export interface NextRound {
   readonly quoted: readonly QuotedRecord[];
   /** A merge of the base that stopped on conflicts: the session resolves it (ADR-006 §2.1). */
   readonly conflict?: ConflictRound;
+  /** The round is for red CI on this commit and nothing else: a round without a commit is asked about. */
+  readonly ci?: { readonly sha: string };
 }
 
 export interface ConflictRound {
@@ -173,6 +213,13 @@ export interface FrState {
   /** Time spent in PAUSES before the current status, in ms; the duration leaves it out. */
   readonly pausedMs?: number;
   readonly fixRound: number;
+  /** Fix rounds a person granted beyond limits.fix_rounds, by answering a question about a red check. */
+  readonly granted?: number;
+  /**
+   * A person re-runs red jobs of this commit: check runs with these IDs count as not run yet,
+   * until GitHub has a new attempt of them. Since `at`.
+   */
+  readonly rerun?: { readonly sha: string; readonly ids: readonly number[]; readonly at: string };
   readonly testsCommit?: string;
   readonly verified?: { readonly sha: string; readonly at: string };
   /**

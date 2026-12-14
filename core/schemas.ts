@@ -234,7 +234,7 @@ export function readStatus<K extends SessionKind>(
       const condition = s['condition'];
       try {
         stopTitle(condition);
-        if (['7', '9', '11'].includes(condition)) problems.push(`stop condition ${condition} is found by the core, not reported by a session`);
+        if (['7', '9', '11', '12'].includes(condition)) problems.push(`stop condition ${condition} is found by the core, not reported by a session`);
       } catch (error) {
         problems.push((error as Error).message);
       }

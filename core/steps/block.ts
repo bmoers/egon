@@ -22,7 +22,7 @@ import { blockedPath } from './gate.ts';
 import type { PrRef } from './publish.ts';
 
 export interface BlockReason {
-  /** 1 to 11 (not 9), or fr-<n>. */
+  /** 1 to 12 (not 9), or fr-<n>. */
   readonly condition: string;
   /** What the session saw, in its words; quoted in the FR. */
   readonly evidence: string;
@@ -56,6 +56,37 @@ export function blockedSection(reason: BlockReason): string {
   ].join('\n');
 }
 
+/**
+ * The FR's own work when egon lets it go: its worktree and the agent's clone go when clean (else
+ * they stay, as an event), and the local branch fr/<id> stays as fr/<id>-blocked-<n>, whose
+ * commits may exist nowhere else. Returns that name, when there was a branch.
+ */
+export async function keepWork(ctx: Ctx, repo: Repo, id: string, worktreePath?: string): Promise<string | undefined> {
+  const worktree = worktreePath ?? join(repo.worktreesDir, id);
+  // The PR is closed and the branch deleted on origin by now: a folder that cannot go stays,
+  // like a worktree with changes, and the move to blocked/ goes on.
+  try {
+    const left = await removeWorktree(ctx, repo, worktree);
+    if (left.length > 0) appendEvent(repo, ctx.now(), { event: 'worktree-kept', fr: id, detail: `${worktree}: ${left.slice(0, 10).join(', ')}` });
+  } catch (error) {
+    if (!(error instanceof Failure)) throw error;
+    appendEvent(repo, ctx.now(), { event: 'worktree-kept', fr: id, detail: errorText(error) });
+  }
+  // The agent's clone likewise; what the session left uncommitted stays there for a person.
+  const work = workPath(agentOf(ctx, repo), id);
+  try {
+    const left = await removeWork(ctx, agentOf(ctx, repo), work);
+    if (left.length > 0) appendEvent(repo, ctx.now(), { event: 'clone-kept', fr: id, detail: `${work}: ${left.slice(0, 10).join(', ')}` });
+  } catch (error) {
+    if (!(error instanceof Failure)) throw error;
+    appendEvent(repo, ctx.now(), { event: 'clone-kept', fr: id, detail: errorText(error) });
+  }
+  if (!(await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/fr/${id}`], { cwd: repo.main }))) return undefined;
+  const kept = `fr/${id}-blocked-${await nextBlockedNumber(ctx, repo, id)}`;
+  await ctx.git.out(['branch', '-m', `fr/${id}`, kept], { cwd: existsSync(worktree) ? worktree : repo.main });
+  return kept;
+}
+
 /** The next free number n for fr/<id>-blocked-<n>. */
 async function nextBlockedNumber(ctx: Ctx, repo: Repo, id: string): Promise<number> {
   const out = await ctx.git.out(['for-each-ref', '--format=%(refname:short)', `refs/heads/fr/${id}-blocked-*`], { cwd: repo.main });
@@ -77,33 +108,7 @@ export async function block(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, 
   if (![204, 404, 422].includes(deleted.status)) throw new Failure(`deleting fr/${id} on origin: HTTP ${deleted.status}`);
 
   // The FR's own work: the worktree goes when clean, the branch stays under another name.
-  let keptBranch: string | undefined;
-  const worktree = state?.worktree ?? join(repo.worktreesDir, id);
-  // The PR is closed and the branch deleted on origin by now: a folder that cannot go stays,
-  // like a worktree with changes, and the move to blocked/ goes on.
-  try {
-    await removeWorktree(ctx, repo, worktree);
-  } catch (error) {
-    if (!(error instanceof Failure)) throw error;
-    appendEvent(repo, ctx.now(), { event: 'worktree-kept', fr: id, detail: errorText(error) });
-  }
-  // The agent's clone likewise; what the session left uncommitted stays there for a person.
-  const work = workPath(agentOf(ctx, repo), id);
-  try {
-    const left = await removeWork(ctx, agentOf(ctx, repo), work);
-    if (left.length > 0) appendEvent(repo, ctx.now(), { event: 'clone-kept', fr: id, detail: `${work}: ${left.slice(0, 10).join(', ')}` });
-  } catch (error) {
-    if (!(error instanceof Failure)) throw error;
-    appendEvent(repo, ctx.now(), { event: 'clone-kept', fr: id, detail: errorText(error) });
-  }
-  if (await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/fr/${id}`], { cwd: repo.main })) {
-    keptBranch = `fr/${id}-blocked-${await nextBlockedNumber(ctx, repo, id)}`;
-    if (existsSync(worktree)) {
-      await ctx.git.out(['branch', '-m', `fr/${id}`, keptBranch], { cwd: worktree });
-    } else {
-      await ctx.git.out(['branch', '-m', `fr/${id}`, keptBranch], { cwd: repo.main });
-    }
-  }
+  const keptBranch = await keepWork(ctx, repo, id, state?.worktree);
 
   // The blocking PR, from the base.
   await fetchOrigin(ctx, repo, await gh.gitEnv());
@@ -182,18 +187,32 @@ export function readBlockState(repo: Repo, id: string): BlockState | undefined {
 export async function finishBlock(ctx: Ctx, repo: Repo, gh: GitHub, id: string): Promise<void> {
   const b = readBlockState(repo, id);
   if (!b) throw new Failure(`FR ${id} has no blocking PR in the run state`);
+  await dropBlockBranch(ctx, repo, gh, b);
+  const archive = archiveRunState(repo, id, b.keptBranch);
+  appendEvent(repo, ctx.now(), { event: 'block_finished', fr: id, detail: archive });
+}
+
+/** The blocking PR's worktree and its branch, here and on origin; a worktree with changes stays. */
+export async function dropBlockBranch(ctx: Ctx, repo: Repo, gh: GitHub, b: BlockState): Promise<void> {
   if ((await removeWorktree(ctx, repo, b.worktree)).length > 0) throw new Failure(`worktree ${b.worktree} has uncommitted changes; not removed`);
   if (await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/${b.branch}`], { cwd: repo.main })) {
     await ctx.git.out(['branch', '-D', b.branch], { cwd: repo.main });
   }
   const deleted = await gh.request('DELETE', gh.path(`git/refs/heads/${b.branch}`));
   if (![204, 404, 422].includes(deleted.status)) throw new Failure(`deleting ${b.branch} on origin: HTTP ${deleted.status}`);
-  // Same number as the kept branch, so state and work belong together; else the next free one.
+}
+
+/**
+ * Moves the FR's run state aside as <id>-blocked-<n>, so that the FR starts afresh from the base
+ * when it is taken again (ADR-005 §2.2). The same number as the kept branch, so state and work
+ * belong together; else the next free one. Returns the archive's path.
+ */
+export function archiveRunState(repo: Repo, id: string, keptBranch: string | undefined): string {
   const dir = frStateDir(repo, id);
   const taken = readdirSync(join(dir, '..')).filter((name) => name.startsWith(`${id}-blocked-`));
-  const n = b.keptBranch ? (/-blocked-([0-9]+)$/.exec(b.keptBranch)?.[1] ?? '') : String(taken.length + 1);
+  const n = keptBranch ? (/-blocked-([0-9]+)$/.exec(keptBranch)?.[1] ?? '') : String(taken.length + 1);
   const archive = `${dir}-blocked-${n}`;
   if (existsSync(archive)) throw new Failure(`cannot archive the run state of FR ${id}: ${archive} exists`);
   renameSync(dir, archive);
-  appendEvent(repo, ctx.now(), { event: 'block_finished', fr: id, detail: archive });
+  return archive;
 }
