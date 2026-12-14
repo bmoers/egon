@@ -50,6 +50,7 @@ import { merge } from './steps/merge.ts';
 import { postMerge } from './steps/post-merge.ts';
 import { publish } from './steps/publish.ts';
 import { remoteUat } from './steps/remote-uat.ts';
+import { doneAt, releaseFr } from './steps/release.ts';
 import { reserve } from './steps/reserve.ts';
 import { designBrief, missingShots, prepareShots, ScreensMissing, screensOf, shotPairs } from './shots.ts';
 import { loadFrSet } from './store.ts';
@@ -740,9 +741,29 @@ export async function drive(run: Run, id: string): Promise<Driven> {
   }
 }
 
+/**
+ * An FR whose work a person merged by hand lies in done/ on the base: egon lets it go instead of
+ * holding the queue on its closed PR (a client project, 2026-12-14). Not when egon merged it
+ * itself: then post_merge and finish follow as always.
+ */
+async function releaseIfDone(run: Run, id: string): Promise<Driven | undefined> {
+  const { ctx, repo, gh } = run;
+  const state = readFrState(repo, id);
+  const b = readBlockState(repo, id);
+  if (!state && !b) return undefined;
+  const { profile } = await loadBaseProfile(ctx, repo);
+  if (!(await doneAt(ctx, repo, `origin/${profile.base}`, profile.paths.features, id))) return undefined;
+  if (!b && state?.pr && (await gh.pr(state.pr.number)).state === 'MERGED') return undefined;
+  const released = await releaseFr(ctx, repo, gh, id, `FR ${id} lies in done/ on ${profile.base}, merged without egon; egon lets it go.`);
+  await run.notify({ event: 'info', fr: id, line: run.deps.m.releasedDone(id, profile.base, released.archive), next: run.deps.m.queueGoesOn });
+  return NEXT;
+}
+
 /** The steps of one FR, until it ends or waits. */
 async function driveSteps(run: Run, id: string): Promise<Driven> {
   const { ctx, repo } = run;
+  const released = await releaseIfDone(run, id);
+  if (released) return released;
   for (let steps = 0; steps < 200; steps += 1) {
     const blockState = readBlockState(repo, id);
     if (blockState) return driveBlock(run, id);
@@ -769,7 +790,7 @@ async function driveSteps(run: Run, id: string): Promise<Driven> {
       }
       if (pr.state === 'CLOSED') {
         const line = run.deps.m.prClosed(state.pr.number);
-        await run.notify({ event: 'info', fr: id, line, next: run.deps.m.personDecidesNothing });
+        await run.notify({ event: 'info', fr: id, line, next: run.deps.m.decideClosed(id, operationOf(repo) === 'autonomous'), closedPr: state.pr.number });
         return { next: false, end: 'closed', message: line };
       }
     }
@@ -1463,7 +1484,7 @@ async function driveBlock(run: Run, id: string): Promise<Driven> {
   }
   if (pr.state === 'CLOSED') {
     const line = run.deps.m.blockingPrClosed(b.pr.number);
-    await run.notify({ event: 'info', fr: id, line, next: run.deps.m.personDecides });
+    await run.notify({ event: 'info', fr: id, line, next: run.deps.m.decideClosed(id, operationOf(repo) === 'autonomous'), closedPr: b.pr.number });
     return { next: false, end: 'closed', message: line };
   }
   const { profile } = await loadBaseProfile(ctx, repo);

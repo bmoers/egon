@@ -4,7 +4,8 @@
 **Date:** 2026-11-30\
 **Updated:** 2026-12-01, after the concept review;
 2026-12-11, the test stages of ADR-004 §2.2 in 2.3 and 2.4; merging without protection in 2.3;
-2026-12-14, red CI egon cannot explain or fix is a question first; stop 12 (2.1, 2.3; Boris)\
+2026-12-14, red CI egon cannot explain or fix is a question first; stop 12; an FR done by hand
+is let go, and a closed PR waits for `resume --rebuild` or `--block` (2.1, 2.2, 2.3; Boris)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -46,8 +47,9 @@ condition with its number and evidence; the core carries it out.
 10. A UI would need a component, a token or a screen that is not confirmed in the design
     system (ADR-007).
 11. A question stays unanswered for `limits.answer_hours` (ADR-008).
-12. A check stays red that egon could neither explain nor fix, and a person chose to block the
-    FR in answer to the core's question (2.3). Only the core sets it, like 7, 9 and 11.
+12. A person chose to block the FR: in answer to the core's question about a check that stays
+    red and that egon could neither explain nor fix, or with `egon resume <id> --block` after
+    closing its pull request without a merge (2.2, 2.3). Only the core sets it, like 7, 9 and 11.
 
 ### 2.2 What a stop triggers
 
@@ -73,6 +75,17 @@ at this FR.
   the checks of the merge commit first: while one is red or still running, it refuses and says
   so. `egon resume --accept-red` lifts the halt anyway, for a red that only a later FR can fix
   (Boris, 2026-12-02). After a red `post_merge` command, the person's word counts.
+- **An FR done by hand is let go** (Boris, 2026-12-14). When an FR with run state lies in
+  `done/` on the base and egon did not merge it, the run closes its open PRs with a word why,
+  removes its worktree, clone and blocking PR's branches, deletes `fr/<id>` on origin, keeps the
+  local branch as `fr/<id>-blocked-<n>` and the run state beside it, as after a blocking PR, says
+  so in one line and goes on with the queue. Until then such an FR held the queue on its closed
+  PR, every round, and no command let it go (a client project, 2026-12-14).
+- **A PR closed without a merge, the FR still in `ready/`:** the queue waits, and the notice names
+  the person's two ways. `egon resume <id> --rebuild` lets the FR go as above, and the next run
+  takes it anew from the base, counters at zero. `egon resume <id> --block` opens a blocking PR:
+  stop 12 after a closed code PR, the stop it had after a closed blocking PR. Both refuse an FR
+  whose PR is open or merged, or that lies elsewhere than in `ready/`.
 - A human lifts an FR's `Failed` after fixing the cause: `egon resume <id>`. The counters
   stay. As long as an FR is `Failed`, `run` refuses and says how to go on; in autonomous
   operation, this keeps every launchd tick from trying again (Boris, 2026-12-01).

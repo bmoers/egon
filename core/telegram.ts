@@ -301,6 +301,8 @@ export class TelegramChannel implements Channel {
           ? this.#m.tg.started(n.fr, n.title ?? '', machine)
           : n.event === 'tools'
             ? n.tools && this.#m.tg.tools(n.tools, machine)
+            : n.event === 'info' && n.fr && n.closedPr !== undefined
+              ? this.#m.tg.closedPr(n.fr, n.closedPr, machine, operationOf(this.#repo) === 'autonomous')
             : this.#m.tg.notice(n.event, n.fr, operationOf(this.#repo) === 'autonomous' ? this.#m.hostStatus : undefined, machine);
     if (line === undefined) return;
     const text = n.since ? `${line} ${this.#m.tg.sameSince(n.since)}` : line;

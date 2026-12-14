@@ -52,7 +52,7 @@ test('the Blocked section: condition, quoted evidence, what it takes; unknown co
   );
   assert.match(blockedSection({ ...reason, condition: 'fr-3' }), /Stop condition fr-3: stop condition 3 of the FR\./);
   assert.throws(() => blockedSection({ ...reason, condition: '9' }), UsageError);
-  assert.match(blockedSection({ ...reason, condition: '12' }), /Stop condition 12: a check stayed red that egon could neither explain nor fix, and a person chose to block the FR\./);
+  assert.match(blockedSection({ ...reason, condition: '12' }), /Stop condition 12: a person chose to block the FR: a check stayed red that egon could neither explain nor fix, or its pull request was closed without a merge\./);
   assert.throws(() => blockedSection({ ...reason, condition: '13' }), UsageError);
 });
 

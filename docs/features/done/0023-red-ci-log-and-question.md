@@ -1,6 +1,6 @@
 ---
 id: "0023"
-title: The CI log reaches the fix round, and red CI egon cannot explain is a question
+title: The CI log reaches the fix round, red CI egon cannot explain is a question, and an FR egon did not end is let go
 origin: owner
 depends_on: []
 touches:
@@ -38,6 +38,11 @@ body with terminal escape sequences back (exit 1, the headers with HTTP 200, no 
 asked with `--allow-escape-sequences`. Nearly every Actions log has colour codes. `request()` read
 it as an empty answer, `failedJobLog` returned `""`, and the brief made "(no output)" of it.
 doctor said "CI logs are readable (Actions: read)": it checked the permission, not the reading.
+
+After both were blocked, the owner merged their work by hand from `refs/pull/<n>/head` and
+closed the blocking PR of FR 0005 unmerged. The run then took FR 0005 first in every round, found
+its blocking PR closed and ended ("a person decides"): the daemon took no other FR, and no command
+let it go.
 
 Besides, the build session of FR 0005 noted that its `git fetch` set `origin/main` back, and put
 it right with `git update-ref`. The clone's `origin` is the core's repository, and git's refspec of
@@ -121,7 +126,27 @@ The build skill says what a session reports for a CI round it cannot reproduce (
 commit, never a guess about the CI), and that it never moves a ref. A plain `git fetch` in a clone
 gets what the core fetches.
 
-### R6: Checks
+### R6: An FR egon did not end itself
+
+An FR with run state that lies in `done/` on the base, not merged by egon, is let go: open PRs
+closed with a word why, worktree, clone and the blocking PR's branches removed, `fr/<id>` deleted
+on origin, the local branch kept as `fr/<id>-blocked-<n>`, the run state archived beside it, one
+line, and the queue goes on. With a PR or blocking PR closed and the FR in `ready/`, the notice
+names `egon resume <id> --rebuild` (let it go, built anew from the base) and `--block` (a blocking
+PR: stop 12, or the earlier stop after a closed blocking PR).
+
+#### R6.1: Done by hand
+
+- **WHEN** a person merged an FR's work by hand and closed its PR or blocking PR
+- **THEN** the run lets it go and takes the next FR
+
+#### R6.2: Closed, still in ready/
+
+- **WHEN** a person closed the FR's PR and runs `egon resume <id> --rebuild` or `--block`
+- **THEN** the next run builds it anew from the base, or a blocking PR is opened; an open or
+  merged PR, or an FR elsewhere than in `ready/`, is refused
+
+### R7: Checks
 
 `npm test`, the type check in `dev/` and `claude plugin validate .` are green.
 
@@ -149,3 +174,7 @@ gets what the core fetches.
   `FrState.rerun`; `waitForChecks` takes `stale` check run IDs as pending. Stop 12 is the core's.
 - **Clone** (R5): `remote.origin.fetch` of a clone is set to the core's two refspecs on every
   prepare.
+- **Letting go** (R6): `releaseFr` in `core/steps/release.ts` with `keepWork`, `dropBlockBranch`
+  and `archiveRunState` taken out of `core/steps/block.ts`; `releaseIfDone` at the start of
+  `driveSteps`; `decideClosed` in `core/commands/resume.ts`. Stop 12 covers both decisions of a
+  person.

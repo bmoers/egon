@@ -81,7 +81,7 @@ test('a log that cannot be read is a question, not a blind fix round; the PR sta
   assert.match(events(w), /"event":"ci-log-unreadable","fr":"0001","detail":"quality: GitHub answered HTTP 404 Not Found"/);
   assert.match(events(w), /"event":"ci-answer","fr":"0001","detail":"block"/);
   const blocked = await blockedFr(w);
-  assert.match(blocked, /Stop condition 12: a check stayed red that egon could neither explain nor fix, and a person chose to block the FR\./);
+  assert.match(blocked, /Stop condition 12: a person chose to block the FR: a check stayed red that egon could neither explain nor fix, or its pull request was closed without a merge\./);
   assert.ok(blocked.includes(`> ${LINK}`), 'the link in the evidence');
   assert.match(blocked, /> The log could not be read: GitHub answered HTTP 404 Not Found/);
 });
