@@ -211,8 +211,12 @@ from `egon id` (one above every ID on the base, in the checkout and on the branc
 and writes the FR to `draft/`. `egon ready <id>`, or `/egon:ready`, opens the pull request
 `docs(fr): <id> to ready` that moves the FR to `ready/`, checked as it will lie there and
 without its review record. It takes a blocked FR a person edited the same way, from `draft/` or
-from where it lies in `blocked/`, and without its `## Blocked`. A person merges it, never egon: which FR egon builds next is the
-owner's call. It takes no run lock, so FRs can be added while a run watches.
+from where it lies in `blocked/`, and without its `## Blocked`. A person merges it, never egon:
+which FR egon builds next is the owner's call. It takes no run lock, so FRs can be added while a
+run watches. The draft, or the edit of a file the checkout's commit has (a blocked FR edited where
+it lies), stays in the checkout until the merge; then, while it is unchanged, egon removes the
+draft or puts back the committed version, so that `git pull` brings the base (Boris, 2026-12-06;
+the edit since 2026-12-14).
 
 The text is in the language set by `language`; **headings and keys stay English**, whatever
 the language, because the core reads them. egon also writes notes, blocking reasons, PR titles

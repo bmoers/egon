@@ -37,7 +37,7 @@ import { liveSession } from './live-session.ts';
 import { formatCompactWindow, formatSize, hasStage, isUnprotectedMerge, PROFILE_PATH, type BuildLimit, type Profile } from './profile.ts';
 import { personDockerHost } from './cycle.ts';
 import { fetchOrigin, loadBaseProfile, readAtRef, locateRepo, type Repo } from './repo.ts';
-import { movedDraftState, settleMovedDrafts } from './drafts.ts';
+import { headBlob, movedDraftState, settleMovedDrafts } from './drafts.ts';
 import { describeSecret } from './secret.ts';
 import { readHalt, readLock } from './runstate.ts';
 import { findShortcut, shimNumber, shimTemplate } from './shortcut.ts';
@@ -449,40 +449,11 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     add({ area: 'git identity', level: 'ok', detail: `${who.name} <${who.email}>, author of the sessions' commits` });
   });
 
-  // Drafts egon ready moved that the base has now (2026-12-06): egon doctor --fix removes the
-  // unchanged ones; a changed one is the person's to remove.
+  // Drafts egon ready moved that the base has now (draftChecks).
   if (profile) {
     const p = profile;
     await guard('drafts', async () => {
-      const state = await movedDraftState(ctx, r, p);
-      const designWaiting = state.removable.filter((d) => d.kind === 'design');
-      if (designWaiting.length > 0) {
-        add({ area: 'drafts', level: 'warn', detail: `${designWaiting.length} file(s) of the design are still changed in this checkout, and their pull request put them on ${p.base}; git pull refuses to overwrite them`, fix: "egon doctor --fix puts back this checkout's committed version; git pull then brings the merged one" });
-      }
-      for (const d of state.removable.filter((x) => x.kind !== 'design')) {
-        add(
-          d.kind === 'spec'
-            ? { area: 'drafts', level: 'warn', detail: `the spec ${d.path} is still changed in this checkout, and its pull request put it on ${p.base}; git pull refuses to overwrite it`, fix: "egon doctor --fix puts back this checkout's committed version; git pull then brings the merged one" }
-            : { area: 'drafts', level: 'warn', detail: `the draft of FR ${d.id} is still in this checkout (${d.path}), and its pull request put it on ${p.base} as ${d.target}`, fix: 'egon doctor --fix removes it' },
-        );
-      }
-      for (const d of state.gone) {
-        add({
-          area: 'drafts',
-          level: 'warn',
-          detail: `the ${d.kind === 'design' ? 'design file' : 'spec'} ${d.path} was proposed on ${d.branch}, which is gone from origin, and ${p.base} does not have it as proposed`,
-          fix: `if its pull request was merged, drop your copy (git checkout -- ${d.path}, or remove a new file) and git pull; if it was closed, ${d.kind === 'design' ? (d.id === 'system' ? 'egon design' : `egon ready ${d.id}`) : 'egon specs'} proposes it again`,
-        });
-      }
-      for (const d of state.changed) {
-        add(
-          d.kind === 'design'
-            ? { area: 'drafts', level: 'warn', detail: `the design file ${d.path} changed in this checkout since its pull request put the earlier version on ${p.base}`, fix: 'your changes are yours: render and propose them again once the checkout has the merged version, or drop them' }
-            : d.kind === 'spec'
-            ? { area: 'drafts', level: 'warn', detail: `the spec ${d.path} changed in this checkout since egon specs, and its pull request put the earlier version on ${p.base}`, fix: 'your changes are yours: propose them with egon specs once the checkout has the merged version, or drop them' }
-            : { area: 'drafts', level: 'warn', detail: `the draft of FR ${d.id} (${d.path}) changed in this checkout since egon ready, and its pull request put the FR on ${p.base} as ${d.target}`, fix: `remove it once you don't need your changes: rm ${d.path}` },
-        );
-      }
+      for (const check of await draftChecks(ctx, r, p)) add(check);
     });
   }
 
@@ -1484,4 +1455,50 @@ async function notifierPermission(tn: string, method: NotifyMethod, runner: Runn
     return { area: 'notifications', level: 'warn', detail: `${way}: allowed, but its alert style is none, so nothing shows`, fix: banners };
   }
   return { area: 'notifications', level: 'ok', detail: `${way}, and the bell; macOS: authorized, alert style ${d.alertStyle}` };
+}
+
+/**
+ * Drafts egon ready moved that the base has now (2026-12-06): egon doctor --fix removes the
+ * unchanged ones, and puts an FR edited where it lies back to the commit (2026-12-14); a changed
+ * one is the person's.
+ */
+export async function draftChecks(ctx: Ctx, r: Repo, p: Profile): Promise<Check[]> {
+  const checks: Check[] = [];
+  const state = await movedDraftState(ctx, r, p);
+  const designWaiting = state.removable.filter((d) => d.kind === 'design');
+  if (designWaiting.length > 0) {
+    checks.push({ area: 'drafts', level: 'warn', detail: `${designWaiting.length} file(s) of the design are still changed in this checkout, and their pull request put them on ${p.base}; git pull refuses to overwrite them`, fix: "egon doctor --fix puts back this checkout's committed version; git pull then brings the merged one" });
+  }
+  for (const d of state.removable.filter((x) => x.kind !== 'design')) {
+    // An FR edited where it lies (a blocked one) is a change to a file this checkout's commit has.
+    const edited = !d.kind && (await headBlob(ctx, r, d.path)) !== undefined;
+    checks.push(
+      d.kind === 'spec'
+        ? { area: 'drafts', level: 'warn', detail: `the spec ${d.path} is still changed in this checkout, and its pull request put it on ${p.base}; git pull refuses to overwrite it`, fix: "egon doctor --fix puts back this checkout's committed version; git pull then brings the merged one" }
+        : edited
+        ? { area: 'drafts', level: 'warn', detail: `FR ${d.id} is still changed in this checkout (${d.path}), and its pull request put your edit on ${p.base} as ${d.target}; git pull refuses to overwrite it`, fix: "egon doctor --fix puts back this checkout's committed version; git pull then brings the merged one" }
+        : { area: 'drafts', level: 'warn', detail: `the draft of FR ${d.id} is still in this checkout (${d.path}), and its pull request put it on ${p.base} as ${d.target}`, fix: 'egon doctor --fix removes it' },
+    );
+  }
+  for (const d of state.gone) {
+    checks.push({
+      area: 'drafts',
+      level: 'warn',
+      detail: `the ${d.kind === 'design' ? 'design file' : 'spec'} ${d.path} was proposed on ${d.branch}, which is gone from origin, and ${p.base} does not have it as proposed`,
+      fix: `if its pull request was merged, drop your copy (git checkout -- ${d.path}, or remove a new file) and git pull; if it was closed, ${d.kind === 'design' ? (d.id === 'system' ? 'egon design' : `egon ready ${d.id}`) : 'egon specs'} proposes it again`,
+    });
+  }
+  for (const d of state.changed) {
+    const edited = !d.kind && (await headBlob(ctx, r, d.path)) !== undefined;
+    checks.push(
+      d.kind === 'design'
+        ? { area: 'drafts', level: 'warn', detail: `the design file ${d.path} changed in this checkout since its pull request put the earlier version on ${p.base}`, fix: 'your changes are yours: render and propose them again once the checkout has the merged version, or drop them' }
+        : d.kind === 'spec'
+        ? { area: 'drafts', level: 'warn', detail: `the spec ${d.path} changed in this checkout since egon specs, and its pull request put the earlier version on ${p.base}`, fix: 'your changes are yours: propose them with egon specs once the checkout has the merged version, or drop them' }
+        : edited
+        ? { area: 'drafts', level: 'warn', detail: `FR ${d.id} (${d.path}) changed in this checkout since egon ready, and its pull request put the earlier edit on ${p.base} as ${d.target}; egon sync and git pull refuse to overwrite it`, fix: `drop your changes once you don't need them: git checkout -- ${d.path}` }
+        : { area: 'drafts', level: 'warn', detail: `the draft of FR ${d.id} (${d.path}) changed in this checkout since egon ready, and its pull request put the FR on ${p.base} as ${d.target}`, fix: `remove it once you don't need your changes: rm ${d.path}` },
+    );
+  }
+  return checks;
 }

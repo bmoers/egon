@@ -31,8 +31,10 @@ this work from the base (then ask).
    dependencies are done. An FR with `design: true` takes `<paths.design>/screens/<id>/` and the
    changes to `<paths.design>/system/` into the same pull request, checked with the images and the
    manifest (ADR-007 §2.2); the person reviews the images there. Ask, and on a yes run `${CLAUDE_PLUGIN_ROOT}/bin/egon ready <id>`.
-5. Report what it printed. When it says the draft stays in this checkout, offer to delete that
-   file once the pull request is merged, on a yes only.
+5. Report what it printed. When it says the draft or the edit stays in this checkout, say that
+   `egon sync` puts it right once the pull request is merged, as long as the file is unchanged:
+   it removes the draft, or puts back the committed version of a blocked FR edited where it lies.
+   Leave the file as it is.
 
 ## Never
 

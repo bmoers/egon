@@ -27,7 +27,7 @@ export const id: Command = {
 export const ready: Command = {
   name: 'ready',
   usage: 'ready <id>',
-  summary: 'open the pull request that moves an FR from draft/ to ready/, checked as it will lie there; a person merges it',
+  summary: 'open the pull request that moves an FR from draft/ or blocked/ to ready/, checked as it will lie there; a person merges it',
   writes: true,
   async run(ctx, args) {
     const fr = frIdArg(parse('ready', args, {}, { min: 1, max: 1 }).positionals[0]);
