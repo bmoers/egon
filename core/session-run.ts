@@ -290,8 +290,14 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
   // Every subagent and forked skill must give the session a text answer, whatever kept it from
   // one: the hook marked each as it stopped (2026-12-12, Boris). Subagents that ran without a
   // single mark mean the hook did not run, and a silent one would go unseen.
+  // One that gave its report through SubagentHandback ended with that call, not with text, and
+  // is marked silent all the same: the stream shows the report was delivered (2026-12-14).
   const marks = [...(await agentFileNames(ctx, agent, subagents))];
-  const silent = marks.filter((name) => name.endsWith('.silent')).sort();
+  const handedBack = marks.filter((name) => name.endsWith('.silent') && out.handedBack.includes(name.split('.')[1] ?? '')).sort();
+  if (handedBack.length > 0) {
+    appendEvent(repo, ctx.now(), { event: 'subagent-handback', ...(id ? { fr: id } : {}), detail: `${handedBack.join(', ')}: marked silent, its report came through SubagentHandback` });
+  }
+  const silent = marks.filter((name) => name.endsWith('.silent') && !handedBack.includes(name)).sort();
   if (silent.length > 0) {
     const types = [...new Set(silent.map((name) => name.split('.')[0]))].join(', ');
     return failed(`${silent.length} subagent(s) or forked skill(s) ended without a text answer, so the session got nothing from them (${types})`);

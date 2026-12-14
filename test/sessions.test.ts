@@ -9,6 +9,7 @@ import {
   claudeArgs,
   DENY_RULES,
   hookNode,
+  markId,
   parseStream,
   sessionConfigDir,
   sessionSettings,
@@ -106,6 +107,13 @@ test('settings: a hook marks every subagent that ended without a text answer, by
   }
   assert.deepEqual(readdirSync(dir).sort(), ['Explore.a2.silent', 'egon-x----y.a3.silent', 'general-purpose.a1.silent', 'general-purpose.a4.text']);
   assert.equal(readFileSync(join(dir, 'Explore.a2.silent'), 'utf8'), '', 'a name only, nothing of the session');
+  // The core names an agent as the hook does (markId), to match a handback to its mark.
+  for (const agentId of ['a6c3e18b00981317f', 'x/../y.z', 'ü ö', 'a'.repeat(70), '']) {
+    const own = mkdtempSync(join(tmpdir(), 'egon-subagents-'));
+    stop({ agent_id: agentId, agent_type: 'Explore' }, { EGON_SUBAGENTS: own });
+    assert.deepEqual(readdirSync(own), [`Explore.${markId(agentId)}.silent`], agentId);
+    rmSync(own, { recursive: true, force: true });
+  }
   // Without the folder (a probe, doctor's session) it marks nothing and lets the stop pass.
   const none = stop({ agent_id: 'a5', agent_type: 'general-purpose' }, {});
   assert.equal(none.status, 0);
@@ -199,6 +207,49 @@ test('stream: init, tool calls and the result', () => {
   assert.equal(out.result?.isError, false);
   assert.equal(out.result?.tokens, 116);
   assert.deepEqual(out.result?.denials, [{ tool: 'Bash', input: { command: 'git push' } }]);
+});
+
+test('stream: a subagent of the Agent tool whose last call handed its report back, by its ID as the mark has it', () => {
+  // Live, 2026-12-14 (Claude Code 2.1.332): an Explore subagent of /security-review ended with
+  // SubagentHandback, not with text; the report reached the session, the hook marked it silent.
+  const call = (id: string, name: string, input: unknown, parent: string | null = null, agent?: string) => ({
+    type: 'assistant',
+    parent_tool_use_id: parent,
+    ...(agent ? { agent_id: agent } : {}),
+    message: { content: [{ type: 'tool_use', id, name, input }] },
+  });
+  const answer = (id: string, parent: string, text: string, isError = false) => ({
+    type: 'user',
+    parent_tool_use_id: parent,
+    message: { content: [{ type: 'tool_result', tool_use_id: id, is_error: isError, content: [{ type: 'text', text }] }] },
+  });
+  const OK = '{"success":true,"message":"Report delivered to your caller."}';
+  // An agent started by `start` (Agent, Task or Skill) whose calls are `then`.
+  const agent = (n: string, start: string, then: (p: string, a: string) => unknown[], startError = false) => [
+    call(`t${n}`, start, { prompt: 'p' }),
+    ...then(`t${n}`, `ag/${n}`),
+    { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: `t${n}`, is_error: startError, content: 'delivered as a message' }] } },
+  ];
+  const handback = (n: string, message = 'No findings.', text = OK, isError = false) => (p: string, a: string) => [call(`h${n}`, 'SubagentHandback', { message }, p, a), answer(`h${n}`, p, text, isError)];
+  const out = parseStream(
+    lines(
+      ...agent('1', 'Agent', handback('1')),
+      ...agent('2', 'Task', handback('2')),
+      // Not handed back: a blank message, a refused call, an answer without success, none at all.
+      ...agent('3', 'Agent', handback('3', '  \n')),
+      ...agent('4', 'Agent', handback('4', 'x', OK, true)),
+      ...agent('5', 'Agent', handback('5', 'x', '{"success":false,"message":"no caller"}')),
+      ...agent('6', 'Agent', (p, a) => [call('h6', 'SubagentHandback', { message: 'x' }, p, a)]),
+      // A handback that was not its last call: a note on the way.
+      ...agent('7', 'Agent', (p, a) => [...handback('7')(p, a), call('r7', 'Read', { file_path: 'x' }, p, a), answer('r7', p, 'text')]),
+      // A forked skill: the session gets only "Skill execution completed".
+      ...agent('8', 'Skill', handback('8')),
+      // The Agent call itself ended with an error.
+      ...agent('9', 'Agent', handback('9'), true),
+    ),
+  );
+  assert.deepEqual(out.handedBack, ['ag-1', 'ag-2']);
+  assert.deepEqual(parseStream(lines({ type: 'assistant', message: { content: [] } })).handedBack, []);
 });
 
 test('stream: a call of a subagent or forked skill is marked by its parent_tool_use_id', () => {

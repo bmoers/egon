@@ -53,6 +53,11 @@ export const SUBAGENT_OUTPUT_REFUSAL = 'StructuredOutput is for the session itse
  */
 export const SUBAGENT_OUTPUT_HOOK = `let d="";process.stdin.on("data",(c)=>{d+=c}).on("end",()=>{if(JSON.parse(d).agent_id){process.stderr.write(${JSON.stringify(SUBAGENT_OUTPUT_REFUSAL)});process.exitCode=2}})`;
 
+/** An agent's ID or type as the hook writes it into a mark's name (its `w`). */
+export function markId(v: string): string {
+  return v.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 64) || 'unknown';
+}
+
 /**
  * The hook's script, for `node -e`: it marks every subagent that stops with an empty file
  * `<agent_type>.<agent_id>.text`, or `.silent` when it ended without a text answer, in the folder
@@ -250,6 +255,13 @@ export interface SessionOutput {
   readonly tools: readonly ToolCall[];
   /** Subagents and forked skills that ran: the distinct `parent_tool_use_id` of the events. */
   readonly subagentRuns: number;
+  /**
+   * Subagents of the Agent tool whose last tool call was `SubagentHandback` with a message,
+   * answered with success, by their ID as the hook's mark carries it (`markId`). Their last message
+   * is that call, not text, so the hook marks them `.silent` although the report reached the
+   * session (live, 2026-12-14, Claude Code 2.1.332: an `Explore` of `/security-review`).
+   */
+  readonly handedBack: readonly string[];
 }
 
 type Obj = Record<string, unknown>;
@@ -352,6 +364,11 @@ export function parseStream(stdout: string): SessionOutput {
   let result: SessionResult | undefined;
   const parents = new Set<string>();
   const calls = new Map<string, { tool: string; target: string; output: string; error: boolean; subagent: boolean; answered: boolean; skill?: { name: string; args: string } }>();
+  // Each subagent's last tool call, and the SubagentHandback calls that delivered a report.
+  const lastCall = new Map<string, string>();
+  // SubagentHandback calls with a message, by call ID: the tool call that started the agent.
+  const handbacks = new Map<string, string>();
+  const delivered = new Set<string>();
   for (const line of stdout.split('\n')) {
     if (line.trim() === '') continue;
     let e: unknown;
@@ -375,6 +392,8 @@ export function parseStream(stdout: string): SessionOutput {
         const input = isObj(item['input']) ? item['input'] : {};
         const target = str(input['command']) || str(input['file_path']) || str(input['path']) || JSON.stringify(input);
         const tool = str(item['name']);
+        if (str(e['agent_id']) !== '') lastCall.set(str(e['agent_id']), str(item['id']));
+        if (tool === 'SubagentHandback' && str(input['message']).trim() !== '') handbacks.set(str(item['id']), str(e['parent_tool_use_id']));
         calls.set(str(item['id']), {
           tool,
           target,
@@ -392,8 +411,32 @@ export function parseStream(stdout: string): SessionOutput {
         call.output = text.slice(0, 400);
         call.error = item['is_error'] === true;
         call.answered = true;
+        if (call.tool === 'SubagentHandback' && !call.error && handbackSucceeded(item['content'])) delivered.add(str(item['tool_use_id']));
       }
     }
   }
-  return { init, result, tools: [...calls.values()], subagentRuns: parents.size };
+  // A subagent handed its report back when its last tool call was a SubagentHandback with a
+  // message that Claude Code answered with success, and it was started by the Agent tool, whose
+  // result, without an error, points the session at the report (live, 2026-12-14). Not a forked skill: the session
+  // gets only "Skill execution completed" there, and whether a handback reaches it is unchecked.
+  const handedBack = [...lastCall]
+    .filter(([, id]) => {
+      const parent = calls.get(handbacks.get(id) ?? '');
+      return delivered.has(id) && (parent?.tool === 'Agent' || parent?.tool === 'Task') && parent.answered && !parent.error;
+    })
+    .map(([agent]) => markId(agent));
+  return { init, result, tools: [...calls.values()], subagentRuns: parents.size, handedBack };
+}
+
+/** The answer to a SubagentHandback call says `success: true` (live: `{"success":true,…}`). */
+function handbackSucceeded(content: unknown): boolean {
+  const texts = typeof content === 'string' ? [content] : Array.isArray(content) ? content.filter(isObj).map((c) => str(c['text'])) : [];
+  return texts.some((text) => {
+    try {
+      const answer: unknown = JSON.parse(text);
+      return isObj(answer) && answer['success'] === true;
+    } catch {
+      return false;
+    }
+  });
 }
