@@ -321,8 +321,13 @@ Ask first how egon is to run for this repository on this Mac:
        private, no webhook, the permissions) and lies under the organization when an
        organization owns the repository (so the app belongs to the organization, not to a
        person), else under the person's account. Open it with `open` after a yes. Then a block
-       "Your turn" in your browser, three steps: create the app with "Create GitHub App" at the
-       bottom of the form, and note the App ID the app's page shows; make this Mac's key under
+       "Your turn" in your browser, four steps: create the app with "Create GitHub App" at the
+       bottom of the form, and note the App ID the app's page shows; give it egon's logo on that
+       page under "Display information": "Upload a logo...", the file
+       `${CLAUDE_PLUGIN_ROOT}/assets/app-icon.png` (write out the full path; after a yes,
+       `open -R` on it shows it in Finder, to drag it onto the page), "Set new avatar", then
+       `#0c0816` under "Badge background color" (the field shows only after the upload and saves
+       itself); make this Mac's key under
        "Credentials", then "Key pairs", "New key" (a `.pem` file downloads); install the app on
        this repository only: "Install App", "Install" next to the account, "Only select
        repositories", this repository under "Select repositories", "Install".
