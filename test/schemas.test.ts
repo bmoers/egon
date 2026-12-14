@@ -63,7 +63,7 @@ test('a review of an FR with design gives every pair of its brief a verdict, cle
   assert.ok(plain.ok && plain.status.status === 'done' && plain.status.done.screens === undefined);
 });
 
-test('question and stop: only with their status; stops 7, 9 and 11 are the core\'s', () => {
+test('question and stop: only with their status; stops 7, 9, 11 and 12 are the core\'s', () => {
   assert.equal(readStatus('build', { status: 'question', question: { text: 'Default length?', context: 'T3', options: ['40', '80'] } }).ok, true);
   assert.equal(readStatus('build', { status: 'stop', stop: { condition: 'fr-2', evidence: 'x', needed: 'y' } }).ok, true);
   const bad = (value: unknown) => {
@@ -74,7 +74,8 @@ test('question and stop: only with their status; stops 7, 9 and 11 are the core\
   assert.match(bad({ status: 'question' }).join(), /question needs text/);
   assert.match(bad({ status: 'stop', stop: { condition: '7', evidence: 'x', needed: 'y' } }).join(), /condition 7 is found by the core/);
   assert.match(bad({ status: 'stop', stop: { condition: '9', evidence: 'x', needed: 'y' } }).join(), /condition 9 is found by the core/);
-  assert.match(bad({ status: 'stop', stop: { condition: '12', evidence: 'x', needed: 'y' } }).join(), /unknown stop condition/);
+  assert.match(bad({ status: 'stop', stop: { condition: '12', evidence: 'x', needed: 'y' } }).join(), /condition 12 is found by the core/);
+  assert.match(bad({ status: 'stop', stop: { condition: '13', evidence: 'x', needed: 'y' } }).join(), /unknown stop condition '13': 1 to 12/);
   assert.match(bad(undefined).join(), /without a status/);
   assert.match(bad({ status: 'finished' }).join(), /done, question or stop/);
   assert.match(bad({ status: 'done' }).join(), /summary is missing/);

@@ -6,18 +6,13 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Finding, ReviewDone } from './schemas.ts';
-import { frStateDir, stateDirOf, stateModes, type ConflictRound, type NextRound, type ResolvedConflict } from './state.ts';
+import { frStateDir, stateDirOf, stateModes, type ConflictRound, type NextRound, type QuotedRecord, type ResolvedConflict } from './state.ts';
 import type { Repo } from './repo.ts';
 import type { DesignBrief, ShotPair } from './shots.ts';
 import { quote } from './steps/files.ts';
 
 /** Text from outside the core, with where it comes from. */
-export interface QuotedText {
-  /** For example `verify: FAILED (exit code 1)` or `CI check quality: failure`. */
-  readonly title: string;
-  readonly link?: string;
-  readonly text: string;
-}
+export type QuotedText = QuotedRecord;
 
 export interface BuildBrief {
   readonly kind: 'build';
@@ -95,8 +90,15 @@ export interface PickBrief {
 
 export type Brief = BuildBrief | ReviewBrief | PickBrief;
 
+/**
+ * One quoted text. A log the core could not read says so, with the reason, and never "(no
+ * output)": that told a build session the job had printed nothing (2026-12-14).
+ */
 function quotedSection(q: QuotedText): string {
-  return [`### ${q.title}`, '', ...(q.link ? [`Link: ${q.link}`, ''] : []), quote(q.text === '' ? '(no output)' : q.text)].join('\n');
+  const lines = [`### ${q.title}`, '', ...(q.link ? [`Link: ${q.link}`, ''] : []), ...(q.note ? [q.note, ''] : [])];
+  if (q.unread !== undefined) lines.push('The core could not read its log. Why, quoted:', '', quote(q.unread));
+  else if (q.text !== '' || !q.note) lines.push(quote(q.text === '' ? '(no output)' : q.text));
+  return lines.join('\n').trimEnd();
 }
 
 /**

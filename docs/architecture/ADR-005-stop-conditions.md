@@ -3,7 +3,8 @@
 **Status:** Accepted\
 **Date:** 2026-11-30\
 **Updated:** 2026-12-01, after the concept review;
-2026-12-11, the test stages of ADR-004 §2.2 in 2.3 and 2.4; merging without protection in 2.3\
+2026-12-11, the test stages of ADR-004 §2.2 in 2.3 and 2.4; merging without protection in 2.3;
+2026-12-14, red CI egon cannot explain or fix is a question first; stop 12 (2.1, 2.3; Boris)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -35,7 +36,8 @@ condition with its number and evidence; the core carries it out.
 5. A dependency, including an indirect one, has a license outside the project's allowed list.
 6. A path outside `touches` would have to change, or the branch has changed the agent's
    configuration (ADR-004 2.3).
-7. The fix loop is exhausted (ADR-004).
+7. The fix loop is exhausted (ADR-004). Not when red CI is what is left: the core asks a
+   person first (2.3).
 8. A secret is in the diff that the FR does not require as test data, or the security review
    has a finding that survives triage against the FR and cannot be fixed within the FR
    (ADR-004 2.6).
@@ -44,6 +46,8 @@ condition with its number and evidence; the core carries it out.
 10. A UI would need a component, a token or a screen that is not confirmed in the design
     system (ADR-007).
 11. A question stays unanswered for `limits.answer_hours` (ADR-008).
+12. A check stays red that egon could neither explain nor fix, and a person chose to block the
+    FR in answer to the core's question (2.3). Only the core sets it, like 7, 9 and 11.
 
 ### 2.2 What a stop triggers
 
@@ -78,6 +82,7 @@ at this FR.
 | Case                                                                                                               | Status                                                                                           |
 | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
 | A session asks a question                                                                                          | Waiting for Input; the question goes over the channels, the answer resumes the session (ADR-008) |
+| Red CI egon cannot explain or fix: no log, the fix rounds used up, a CI round without a commit (ADR-004 §2.7)      | Waiting for Input; the core asks (re-run, one more round, block), the PR stays open              |
 | The PR waits for a code owner's review                                                                             | Waiting for Approval; after the approval the merge gate again, then the merge                    |
 | `merge: manual`, or `main` without protection (ADR-006)                                                            | Waiting for Approval; the human merges                                                           |
 | `auto-unprotected*` on a base without protection: a path of the agent configuration, or of CODEOWNERS (ADR-006)    | Waiting for Approval; the human merges (CODEOWNERS paths not with `auto-unprotected-codeowners`) |

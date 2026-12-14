@@ -26,7 +26,7 @@ import { secretFile, secretsDir } from './helpers/secret.ts';
 
 const LOCAL_OK = '---\nclaude_token: keychain\nclaude_token_created: 2026-12-01\nchannels:\n  local:\n    notify: "off"\n---\n';
 
-async function setup(t: TestContext, options: { local?: string; profile?: string; files?: Record<string, string>; exclude?: boolean; token?: string; http?: Fetch; env?: Record<string, string>; ghLogin?: boolean } = {}) {
+async function setup(t: TestContext, options: { local?: string; profile?: string; files?: Record<string, string>; exclude?: boolean; token?: string; http?: Fetch; env?: Record<string, string>; ghLogin?: boolean; ghVersion?: string } = {}) {
   const repo = await makeRepo(t);
   repo.write({
     '.claude/egon.md': options.profile ?? profileText('commands:\n  verify: "true"'),
@@ -44,7 +44,7 @@ async function setup(t: TestContext, options: { local?: string; profile?: string
   const fake = new FakeGitHub(repo.origin, repo.env);
   fake.protection = { protected: true, requiredChecks: ['test'] };
   const gh = fakeRunner(async (call) => {
-    if (call.args[0] === '--version') return result('gh version 2.106.0\n');
+    if (call.args[0] === '--version') return result(`gh version ${options.ghVersion ?? '2.106.0'}\n`);
     if (call.args[0] === 'auth') return options.ghLogin === false ? result('', 1, 'You are not logged into any GitHub hosts.') : result('');
     return fake.runner(call.command, call.args, call.options);
   });
@@ -63,6 +63,35 @@ async function setup(t: TestContext, options: { local?: string; profile?: string
 }
 
 const find = (checks: readonly Check[], area: string) => checks.filter((c) => c.area === area);
+
+test('ci logs: doctor reads a real log as a red check\'s would be read, not only the permission', async (t) => {
+  // "CI logs are readable (Actions: read)" stood while gh kept every log with escape sequences
+  // back (2026-12-14).
+  const s = await setup(t);
+  const run = async () => find(await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect }), 'ci logs');
+  assert.deepEqual(await run(), [{ area: 'ci logs', level: 'ok', detail: 'no finished GitHub Actions run on main yet: no log to read' }]);
+  s.fake.workflowRuns.push({ id: 31, jobs: [{ id: 41, name: 'test' }] });
+  s.fake.jobLogs.set(41, '\u001b[32mok 1\u001b[0m\nok 2\n');
+  assert.deepEqual(await run(), [{ area: 'ci logs', level: 'ok', detail: 'read the log of job "test" on main as a red check\'s would be (2 lines in the brief)' }]);
+  s.fake.jobLogs.delete(41);
+  const [unread] = await run();
+  assert.equal(unread?.level, 'warn');
+  assert.match(unread?.detail ?? '', /^the log of a job on main could not be read: GitHub answered HTTP 404 Not Found; for a red check egon would ask a person/);
+  // A call that fails is a warning too, never an error that keeps a daemon from starting.
+  const failing = async () => {
+    throw new Error('network down');
+  };
+  const [down] = find(await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: failing }), 'ci logs');
+  assert.deepEqual([down?.level, down?.detail.startsWith('the log of a job on main could not be read: network down')], ['warn', true]);
+});
+
+test('gh: 2.97 or later, which hands a CI log with escape sequences over on request', async (t) => {
+  const old = await setup(t, { ghVersion: '2.96.0' });
+  const [gh] = find(await doctor(old.ctx, { keychain: old.keychain, userSettings: old.userSettings, connect: old.connect }), 'gh');
+  assert.equal(gh?.level, 'error');
+  assert.match(gh?.detail ?? '', /^gh version 2\.96\.0: egon needs gh 2\.97 or later/);
+  assert.equal(gh?.fix, 'brew upgrade gh');
+});
 
 test('keychain: locked where nothing may ask (over SSH) is an error with its fix; settings with files only need none', async (t) => {
   const s = await setup(t);

@@ -25,6 +25,27 @@ test('prepareWork: a clone of its own on fr/<id> at the core\'s commit, origin/<
   assert.equal(await git(['worktree', 'list', '--porcelain'], w.r.main).then((l) => l.includes('.egon/work/')), false);
 });
 
+test('a plain git fetch in the clone gets what the core fetches: origin/<base> is never set back to the core\'s local main', async (t) => {
+  // A session's `git fetch` set origin/main back to where the core's repository was made, and the
+  // session put it right with update-ref (a client project, 2026-12-14): git's refspec of a clone
+  // maps the source's local branches.
+  const w = await makeFrWorktree(t, { state: true });
+  const frc = await w.open();
+  const git = (args: string[], cwd = frc.work) => w.repo.git.out(args, { cwd });
+  // The core's origin/main goes on; its local main stays where it was.
+  const ahead = await git(['commit-tree', 'origin/main^{tree}', '-p', 'origin/main', '-m', 'elsewhere'], w.r.main);
+  await git(['update-ref', 'refs/remotes/origin/main', ahead], w.r.main);
+  assert.notEqual(await git(['rev-parse', 'refs/heads/main'], w.r.main), ahead);
+  await prepareWork(w.ctx, frc);
+  assert.equal(await git(['config', '--get-all', 'remote.origin.fetch']), '+refs/heads/fr/0001:refs/remotes/origin/fr/0001\n+refs/remotes/origin/main:refs/remotes/origin/main');
+  await git(['fetch', '--quiet']);
+  assert.equal(await git(['rev-parse', 'refs/remotes/origin/main']), ahead);
+  assert.equal(await git(['rev-parse', 'refs/remotes/origin/fr/0001']), await git(['rev-parse', 'fr/0001'], w.r.main));
+  // Again on the next prepare: the same two, not more.
+  await prepareWork(w.ctx, frc);
+  assert.equal((await git(['config', '--get-all', 'remote.origin.fetch'])).split('\n').length, 2);
+});
+
 test('the core went on (finalize, catch-up): the clone follows on the next prepare', async (t) => {
   const w = await makeFrWorktree(t, { state: true });
   const frc = await w.open();

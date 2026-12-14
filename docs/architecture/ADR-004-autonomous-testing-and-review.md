@@ -18,7 +18,9 @@ runs, a deployment that came between judged by its URL, the data as the project'
 grace period of the group and the Bash time limit as numbers (§2.2; Boris);
 2026-12-12, for FR 0018: the images of `EGON_SHOTS` under the FR's ID, made and listed as the
 agent, and none for `remote` (§2.8; Boris);
-2026-12-12, the project's local env files in every clone (§2.2; FR 0021, Boris)\
+2026-12-12, the project's local env files in every clone (§2.2; FR 0021, Boris);
+2026-12-14, red CI egon cannot explain or fix is a question to a person, and the CI log in a
+brief is read whole and shown by its failures first (§2.7; Boris)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -407,16 +409,55 @@ The result goes to the PR as a comment and, when switched on, to `<reviews>/<id>
     change inside reviewed files gets the follow-up, which still reads those files in full.
   - The reason: in a client project every fix round ran the whole review again, at 3 to 4 USD
     and 6 to 8 minutes, even for a fix of one line (2026-12-02).
-- At most `limits.fix_rounds` rounds per FR (default 2), counted in the run state. After that,
-  the stop condition "fix loop exhausted".
+- At most `limits.fix_rounds` rounds per FR (default 2), counted in the run state, and those a
+  person granted (below). After that, the stop condition "fix loop exhausted", unless red CI is
+  what is left.
+- **Red CI egon cannot explain or fix is a question** (Boris, 2026-12-14). In a client project two
+  FRs were blocked by a red check no test failed in (an unhandled error between the tests,
+  fixed in the project later): one by stop 7 five minutes after the result, with nothing but the
+  check's title as evidence; the other after a fix round whose brief had no log, where the build
+  session guessed at GitHub Actions and reported stop 4. The core asks over the channels
+  (ADR-008 §2.1), and the PR stays open, when:
+  - the log of a red GitHub Actions job could not be read: a round would work blind;
+  - the fix rounds are used up and red CI is what is left;
+  - a round for red CI alone ended without a commit, with `done` or with a stop: the session
+    could not make it fail or saw nothing to fix (the build skill says to end so, never with a
+    guess about the CI). Its summary or its stop goes into the question.
+
+  The question names the checks, the commit and the run's link; the log's lines (as in the
+  brief), the session's words and why egon asks go into a comment on the PR, since no log
+  leaves the machine over a channel (ADR-008 §2.2). Its options:
+  - **Re-run**, only for jobs of GitHub Actions: the person re-runs the failed jobs on GitHub, and
+    the core waits for the checks of the same commit, the old check runs counting as not run
+    until GitHub has a new attempt (a new ID under the same name). Green goes on, red is judged
+    anew. No new attempt within `limits.ci_minutes`: `Failed`, and `egon resume` waits again.
+    egon never re-runs a job itself (ADR-006 §2.7): its app has `actions: read`, and
+    `actions: write` would also let it start any workflow, deploy and release included.
+  - **One more fix round**, also beyond `limits.fix_rounds`: the person grants it, counted as
+    `granted`. A reply in words instead of a button is such a round with the reply as a quoted
+    hint in the brief.
+  - **Block**: stop condition 12, with the checks, their links and last lines as evidence, and
+    the session's stop when it reported one.
+  - No answer within `limits.answer_hours`: stop condition 11, with the same evidence.
+
+  A red check with a log that could be read goes to a fix round as before, also when `verify`
+  was green on the same commit; the brief says so. A real CI-only failure (a linter, another
+  Node version) is the session's to fix.
 - **Never in the fix loop:** anything that is a general stop condition or one named in the FR.
   Whether a red command is a stop condition is decided by the session that sees it, and it
   reports it with number and evidence. The core never decides it itself.
 - **Against prompt injection:**
   - The brief is a file in the run state. As its prompt, the session gets only the fixed
     command with the FR's number.
-  - From the CI, the brief holds: the check's name and result, the link, and at most the
-    last 200 lines of the failed step, marked as a quote.
+  - From the CI, the brief holds: the check's name and result, the link, and at most 200 lines
+    of the job's log, marked as a quote: the places that look like the failure first, each with
+    a few lines around it, then the end, where runners print their summary. The end alone was
+    not enough: an unhandled error stood in the middle of a log whose end said only "1 error"
+    (2026-12-14). Escape sequences and control characters are removed. A log the core could
+    not read is named so, with gh's or GitHub's reason, never as an empty output: since gh
+    2.97.0 `gh api` keeps a raw body with escape sequences back unless asked
+    (`--allow-escape-sequences`), and "(no output)" made a session take an unread log for
+    an empty one.
   - From `uat` and from a deployment, the same: at most the last 200 lines of the output, a
     deployment status's description and log URL, each marked as a quote, with the secrets of
     `uat` replaced by their names (§2.2).

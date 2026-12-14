@@ -51,6 +51,18 @@ async function ensureClone(ctx: Ctx, repo: Repo, agent: Agent, path: string): Pr
   return true;
 }
 
+/**
+ * A plain `git fetch` in the clone gets what the core's own fetch gets, under the same names.
+ * git's refspec of a clone maps the source's local branches, and the core's repository keeps a
+ * local main where it was made: a session's `git fetch` set origin/main back to it, and the
+ * session put it right with `git update-ref` (a client project, 2026-12-14).
+ */
+async function fetchLikeTheCore(ctx: Ctx, agent: Agent, path: string, refspecs: readonly [string, ...string[]]): Promise<void> {
+  const [first, ...rest] = refspecs;
+  await agentGitOut(ctx, agent, path, ['config', '--replace-all', 'remote.origin.fetch', first]);
+  for (const refspec of rest) await agentGitOut(ctx, agent, path, ['config', '--add', 'remote.origin.fetch', refspec]);
+}
+
 /** Fetches the clone's fr/<id> into the core's repository (takenRef); returns its commit. */
 async function fetchWork(ctx: Ctx, frc: FrContext): Promise<string> {
   const ref = takenRef(frc.id);
@@ -71,7 +83,9 @@ export async function prepareWork(ctx: Ctx, frc: FrContext): Promise<string> {
   const made = await ensureClone(ctx, frc.repo, agent, work);
   // The core's branch and its base, under the names they have in the core: origin/<base> means
   // in the clone what it means to the core.
-  await agentGitOut(ctx, agent, work, ['fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`, `+refs/remotes/${frc.baseRef}:refs/remotes/${frc.baseRef}`]);
+  const refspecs = [`+refs/heads/${branch}:refs/remotes/origin/${branch}`, `+refs/remotes/${frc.baseRef}:refs/remotes/${frc.baseRef}`] as const;
+  await fetchLikeTheCore(ctx, agent, work, refspecs);
+  await agentGitOut(ctx, agent, work, ['fetch', '--quiet', '--no-tags', 'origin', ...refspecs]);
   if (made) await agentGitOut(ctx, agent, work, ['checkout', '--quiet', '-B', branch, `refs/remotes/origin/${branch}`]);
   const on = (await agentGit(ctx, agent, work, ['symbolic-ref', '--quiet', 'HEAD'])).stdout.trim();
   if (on !== `refs/heads/${branch}`) throw new Failure(`the clone ${work} is on ${on || 'a detached HEAD'}, not on ${branch}; a person looks`);
@@ -189,7 +203,9 @@ export async function removeWork(ctx: Ctx, agent: Agent, path: string): Promise<
 export async function prepareBaseWork(ctx: Ctx, repo: Repo, agent: Agent, baseRef: string, sha: string, profile?: Pick<Profile, 'envAllow' | 'localEnv'>): Promise<string> {
   const path = baseWorkPath(agent);
   await ensureClone(ctx, repo, agent, path);
-  await agentGitOut(ctx, agent, path, ['fetch', '--quiet', '--no-tags', 'origin', `+refs/remotes/${baseRef}:refs/remotes/${baseRef}`]);
+  const refspec = `+refs/remotes/${baseRef}:refs/remotes/${baseRef}`;
+  await fetchLikeTheCore(ctx, agent, path, [refspec]);
+  await agentGitOut(ctx, agent, path, ['fetch', '--quiet', '--no-tags', 'origin', refspec]);
   // --force: the clone is the agent's own; what setup or verify changed there goes.
   const r = await agentGit(ctx, agent, path, ['checkout', '--quiet', '--force', '--detach', sha]);
   if (r.code !== 0) throw new Failure(`cannot check out ${sha.slice(0, 7)} in ${path}: ${r.stderr.trim()}`);

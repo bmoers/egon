@@ -37,7 +37,10 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   `/code-review` on the exact range (level from the size of the diff) and `/security-review`
   (skipped for documentation only), triaged against the FR; findings `fix`, `polish` (form
   only, never a round of its own) and `note`; fix rounds up to the limit, each followed by a
-  follow-up review of the fix when the review has seen every file it changed.
+  follow-up review of the fix when the review has seen every file it changed. Red CI egon can
+  neither explain nor fix (a log it could not read, the rounds used up, a CI round without a
+  commit) is a question to a person, with the PR open: re-run by the person, one more round, or
+  block (stop 12; ADR-004 §2.7, Boris, 2026-12-14).
 - **Merge** (ADR-006): the merge gate with code PRs and blocking PRs; squash with
   `--match-head-commit`, never `--admin`; `merge: auto` only on a protected base with a required
   check and the dismissal of stale approvals; `merge: manual` stops before the merge; a conflict
@@ -238,6 +241,10 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   and checked as the agent on the Mac mini, not yet in an autonomous run with Docker (that needs
   the release pinned).
   The paths `builds` and `reviews` are `off` only.
+- The question about red CI (ADR-004 §2.7) has not run live; its answers are covered by tests.
+  That a re-run comes as a new check run, with a new ID under the same name, is not checked
+  live: the core keeps waiting while the list (GitHub's default `filter=latest`, "the most
+  recent check runs") still shows the old one, either way.
 - No FRs written by egon itself (ADR-009 is not written), no parallel builds, no adapter for the
   `command` channel.
 - `telegram` in a group (ADR-008 §2.2) ran live with one person (sandbox #73, 2026-12-09): a
@@ -280,7 +287,7 @@ approve or reject on the page: egon never approves.
 | 002 | Orchestration: the core drives, sessions judge | `egon run` as a loop without a model; sessions `pick`, `build`, `review` as `claude -p`; deny rules; attended or autonomous    | Accepted               |
 | 003 | Feature request as a file, storage and profile | `docs/features/<status>/NNNN-x.md`, syntax of `touches`, profile from `origin/<base>`, limits                                  | Accepted               |
 | 004 | Autonomous testing and independent review      | commands instead of frameworks, review before the first push, triage against the FR, the core checks, the session judges       | Accepted               |
-| 005 | Stop conditions, status and cleanup            | eleven general stops; status instead of a stop; `finish`, `resume`                                                             | Accepted               |
+| 005 | Stop conditions, status and cleanup            | twelve general stops; status instead of a stop; `finish`, `resume`                                                             | Accepted               |
 | 006 | Merge, release and permissions                 | merge gate with three kinds of PR, `merge: auto` only with a protected base, `auto-unprotected*` by the gate alone; GitHub App | Accepted               |
 | 007 | Design in egon                                 | `/egon:design` with a person; the system and the screens as HTML, CSS, rendered images; `build` builds them                    | Accepted, from phase 4 |
 | 008 | Questions and channels                         | the core as the messenger, `--resume` with the answer; adapters `local`, `telegram`, `command`                                 | Accepted               |

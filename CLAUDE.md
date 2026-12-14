@@ -434,6 +434,23 @@ before, from `egon doctor` in a client project):
   nothing there, whatever the 403 means; on a protected branch it stays an error with GitHub's
   message. The core never decides by the message's wording.
 
+gh and CI logs, checked live on 2026-12-14 (gh 2.106.0, a job log of egon's own CI; gh's source
+`pkg/cmd/api/api.go` at v2.96.0, v2.97.0 and `trunk`, and its release notes):
+
+- Since gh 2.97.0 (2026-07-31, GHSA-3m3g-3wcr-px46) `gh api` refuses a raw body that is not JSON
+  and holds terminal escape sequences, also when stdout is no terminal: exit 1, the headers with
+  `HTTP/1.1 200 OK` and no body, and on stderr "the response contains terminal escape sequences;
+  pass --allow-escape-sequences to output it anyway". Nearly every Actions log has colour codes.
+  2.106.0 counts C1 control characters too. JSON answers are sanitized by gh's transport and not
+  refused.
+- `--allow-escape-sequences` (from 2.97.0; 2.96.0 does not know it) hands the body over (342 KB
+  of that log). The core asks for it for job logs only and removes the sequences itself.
+- Until then `request()` read exit 1 with HTTP 200 as an empty answer: in a client project a
+  build session got "(no output)" for a red check, guessed that GitHub Actions itself failed and
+  reported stop 4, and another FR was blocked by stop 7 with the check's title as all its
+  evidence. Since then `request()` fails on an end other than 0 below HTTP 400 (gh ends with 1
+  on every status from 400 on, which the core reads), and doctor reads a real log.
+
 Under a ruleset (not classic branch protection), `reviewDecision` of a PR stays empty
 (`gh pr view` and GraphQL both) even while a required code owner review is pending; GitHub
 shows it only as `mergeStateStatus: BLOCKED` with the code owner in `reviewRequests` (checked

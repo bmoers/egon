@@ -47,7 +47,7 @@ function memoryKeychain() {
 }
 
 /** GitHub's three JWT calls and the CI probe, with what came in. */
-function fakeApi(options: { installed?: boolean; owner?: Record<string, string>; app?: number; permissions?: Record<string, string>; actions?: number } = {}) {
+function fakeApi(options: { installed?: boolean; owner?: Record<string, string>; app?: number; permissions?: Record<string, string> } = {}) {
   const seen: { method: string; url: string; auth: string; body?: string }[] = [];
   let tokens = 0;
   const http: Fetch = async (url, init) => {
@@ -64,7 +64,6 @@ function fakeApi(options: { installed?: boolean; owner?: Record<string, string>;
         permissions: options.permissions ?? { contents: 'write', pull_requests: 'write', workflows: 'write', checks: 'read', statuses: 'read', metadata: 'read', actions: 'read' },
       });
     }
-    if (path.startsWith('repos/o/r/actions/runs')) return answer(options.actions ?? 200, { total_count: 0 });
     return answer(404, {});
   };
   return { http, seen, tokenCount: () => tokens };
@@ -274,7 +273,7 @@ test('autonomous: git reaches origin with the app\'s token from the first call, 
   assert.deepEqual(token(broken.calls, 'ls-remote'), [undefined]);
 });
 
-test('doctor with identity app: the app, its installation, the token permissions and the CI probe', async (t) => {
+test('doctor with identity app: the app, its installation and the token permissions', async (t) => {
   const repo = await makeRepo(t);
   repo.write({ '.claude/egon.md': profileText('identity: app\nmerge: manual'), '.github/CODEOWNERS': '.claude/ @o\nCLAUDE.md @o\nAGENTS.md @o\n.mcp.json @o\n' });
   await repo.commit('docs: profile');
@@ -284,16 +283,16 @@ test('doctor with identity app: the app, its installation, the token permissions
   const kc = memoryKeychain();
   await kc.keychain.write('egon-github-app-key', '42', Buffer.from(PEM).toString('base64'));
   await kc.keychain.write('egon-claude-token', 'boris', 'c2stYW50');
-  const api = fakeApi({ actions: 403, permissions: { contents: 'write', pull_requests: 'write', workflows: 'write', checks: 'read', statuses: 'read', metadata: 'read' } });
+  const api = fakeApi({ permissions: { contents: 'write', pull_requests: 'write', workflows: 'write', checks: 'read', statuses: 'read', metadata: 'read' } });
   const gh = fakeRunner(async (call) => (call.args[0] === '--version' ? result('gh version 2\n') : result('')));
   const ctx = testCtx({ cwd: repo.work, env: { ...repo.env, USER: 'boris' }, gh: gh.runner, claude: fakeRunner(async () => result('2.1.333\n')).runner, http: api.http, now: NOW });
   const checks = (await doctor(ctx, { keychain: kc.keychain, userSettings: join(tempDir(t), 'none.json'), repoName: { owner: 'o', name: 'r' } })).filter((c) => c.area === 'github app');
-  assert.deepEqual(checks.map((c) => c.level), ['ok', 'ok', 'warn']);
+  // CI logs are read in an area of their own, through gh as the run reads them ('ci logs').
+  assert.deepEqual(checks.map((c) => c.level), ['ok', 'ok']);
   assert.match(checks[0]?.detail ?? '', /bmoers egon \(bmoers-egon, ID 42\); the key in the Keychain has the fingerprint SHA256:[A-Za-z0-9+/]{43}=; compare it on the app's page/);
   assert.ok(checks[0]?.detail.includes(keyFingerprint(privateKey(PEM))));
   assert.ok(!JSON.stringify(checks).includes('PRIVATE KEY'), 'nothing of the private key');
   assert.match(checks[1]?.detail ?? '', /installed on o\/r; token with contents: write/);
-  assert.match(checks[2]?.detail ?? '', /CI logs are not readable \(HTTP 403\)/);
   assert.ok(!JSON.stringify(checks).includes('ghs_'), 'the token is never shown');
 });
 

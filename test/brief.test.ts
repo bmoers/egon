@@ -125,3 +125,18 @@ test('the review brief lists every pair with the build\'s images of the round, i
     assert.equal(text.match(/^- `list-[a-z]+\.[0-9x]+\.(light|dark)\.png`/gm)?.length, 8);
   }
 });
+
+test('a CI log the core could not read says so with the reason, never "(no output)"; a note of the core is not quoted', () => {
+  const brief = renderBrief({
+    kind: 'build', id: '0042', frPath: 'p', worktree: '/w', base: 'main', baseSha: 'b', round: 1, fixRounds: 2, commands: [], findings: [], scope: [],
+    quoted: [
+      { title: 'CI check verify: failure', link: 'https://github.test/run/1', text: '', unread: 'gh api GET …/logs: exit code 1 after HTTP 200: the response contains terminal escape sequences' },
+      { title: 'CI check deploy: failure', link: 'https://ci.test', text: '', note: 'Not a GitHub Actions job: the core reads no log of it; the link leads to it.' },
+      { title: 'verify: FAILED (exit code 1)', text: '' },
+    ],
+  });
+  assert.match(brief, /### CI check verify: failure\n\nLink: https:\/\/github\.test\/run\/1\n\nThe core could not read its log\. Why, quoted:\n\n> gh api GET …\/logs: exit code 1 after HTTP 200: the response contains terminal escape sequences\n/);
+  assert.match(brief, /### CI check deploy: failure\n\nLink: https:\/\/ci\.test\n\nNot a GitHub Actions job: the core reads no log of it; the link leads to it\.\n\n### verify/);
+  // An output that was empty is still said so.
+  assert.match(brief, /### verify: FAILED \(exit code 1\)\n\n> \(no output\)/);
+});

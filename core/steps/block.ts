@@ -22,7 +22,7 @@ import { blockedPath } from './gate.ts';
 import type { PrRef } from './publish.ts';
 
 export interface BlockReason {
-  /** 1 to 11 (not 9), or fr-<n>. */
+  /** 1 to 12 (not 9), or fr-<n>. */
   readonly condition: string;
   /** What the session saw, in its words; quoted in the FR. */
   readonly evidence: string;

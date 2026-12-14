@@ -109,6 +109,16 @@ export interface Messages {
   /** While a PR waits for a person, before the merge. */
   readonly checklistBeforeMerge: string;
   readonly stillOpen: (text: string) => string;
+  /**
+   * The core's question about a red check (ADR-008 §2.1): the check, the commit and why egon asks;
+   * the context names the run's link and the PR, where the log's lines are (no log leaves the
+   * machine over a channel, §2.2). `stop`: the condition the build session reported.
+   */
+  readonly ci: {
+    readonly question: (why: 'unread' | 'rounds' | 'unchanged', checks: string, sha: string, round: number, stop?: string) => string;
+    readonly context: (runs: string, pr: string) => string;
+    readonly options: { readonly rerun: string; readonly round: string; readonly block: string };
+  };
   /** The run took an FR (started): the line on the terminal and the page, and how to follow it. */
   readonly started: (title: string) => string;
   readonly startedNext: (id: string) => string;
@@ -556,6 +566,16 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     afterApproval: (url, w) => `${url}; ${w ? 'egon is watching and continues after the approval' : 'after the approval, start egon run again'}`,
     afterMerge: (url, w) => `${url}; ${w ? 'egon is watching and continues after the merge' : 'after the merge, start egon run again'}`,
     stopped: (c, pr) => `stop condition ${c}; the FR goes to blocked/ with PR #${pr}`,
+    ci: {
+      question: (why, checks, sha, round, stop) =>
+        why === 'unread'
+          ? `CI is red on ${sha} (${checks}), and egon could not read the log. How should egon go on?`
+          : why === 'rounds'
+            ? `CI is still red on ${sha} (${checks}) after ${round} fix round(s). How should egon go on?`
+            : `CI is red on ${sha} (${checks}), and the build session of fix round ${round} changed nothing${stop ? ` and reported stop condition ${stop}` : ''}. How should egon go on?`,
+      context: (runs, pr) => `Run: ${runs}. The log's lines and what egon tried: ${pr}. The PR stays open until you answer. A reply instead of a button is a hint for one more fix round.`,
+      options: { rerun: 'Re-run: I start the job, egon waits', round: 'One more fix round', block: 'Block the FR' },
+    },
     toGoOn: (url, needed) => `${url}; to continue: ${needed}`,
     blockingCi: (n, v) => `CI on the blocking PR #${n} is ${v}`,
     personLooks: (url) => `${url}; a person looks`,
@@ -697,6 +717,16 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     afterApproval: (url, w) => `${url}; ${w ? 'egon wartet und macht nach der Freigabe weiter' : 'nach der Freigabe egon run neu starten'}`,
     afterMerge: (url, w) => `${url}; ${w ? 'egon wartet und macht nach dem Merge weiter' : 'nach dem Merge egon run neu starten'}`,
     stopped: (c, pr) => `Stoppbedingung ${c}; der FR geht mit PR #${pr} nach blocked/`,
+    ci: {
+      question: (why, checks, sha, round, stop) =>
+        why === 'unread'
+          ? `CI ist rot auf ${sha} (${checks}), und egon konnte das Log nicht lesen. Wie soll egon weitermachen?`
+          : why === 'rounds'
+            ? `CI ist nach ${round} Fix-Runde(n) noch rot auf ${sha} (${checks}). Wie soll egon weitermachen?`
+            : `CI ist rot auf ${sha} (${checks}), und die Build-Sitzung der Fix-Runde ${round} hat nichts geändert${stop ? ` und Stoppbedingung ${stop} gemeldet` : ''}. Wie soll egon weitermachen?`,
+      context: (runs, pr) => `Lauf: ${runs}. Die Zeilen des Logs und was egon versucht hat: ${pr}. Der PR bleibt offen, bis du antwortest. Eine Antwort statt eines Buttons ist ein Hinweis für eine weitere Fix-Runde.`,
+      options: { rerun: 'Neu starten: ich starte den Job, egon wartet', round: 'Noch eine Fix-Runde', block: 'FR blockieren' },
+    },
     toGoOn: (url, needed) => `${url}; zum Weitermachen: ${needed}`,
     blockingCi: (n, v) => `CI auf dem Blockier-PR #${n} ist ${v}`,
     personLooks: (url) => `${url}; ein Mensch schaut nach`,

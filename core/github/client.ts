@@ -5,6 +5,7 @@
 import type { Ctx } from '../context.ts';
 import { Failure, UsageError } from '../errors.ts';
 import type { Repo } from '../repo.ts';
+import { describeEnd } from '../wrap/proc.ts';
 
 export interface RepoName {
   readonly owner: string;
@@ -81,15 +82,28 @@ export class GitHub {
     return token === undefined ? {} : { token };
   }
 
-  /** One REST call; returns any HTTP status. A missing answer (network, gh) is a Failure. */
-  async request<T>(method: string, path: string, body?: unknown): Promise<ApiResponse<T>> {
+  /**
+   * One REST call; returns any HTTP status. A missing answer (network, gh) is a Failure, and so is
+   * an answer gh did not hand over: gh ends with 1 on every status from 400 on, which the core
+   * reads itself, but an end other than 0 below 400 means gh kept the body back (a raw body with
+   * terminal escape sequences since gh 2.97.0, a CI log; live 2026-12-14), and an empty body read
+   * as an answer said "there is nothing" where gh said "you get nothing".
+   * `allowEscapes`: the body may carry escape sequences, the caller neutralizes them.
+   */
+  async request<T>(method: string, path: string, body?: unknown, options: { readonly allowEscapes?: boolean } = {}): Promise<ApiResponse<T>> {
     const args = ['api', '-i', '--method', method, path];
+    if (options.allowEscapes) args.push('--allow-escape-sequences');
     if (body !== undefined) args.push('--input', '-');
     const result = await this.#ctx.gh.run(args, {
       ...(await this.#tokenOption()),
       ...(body === undefined ? {} : { input: JSON.stringify(body) }),
     });
     if (result.timedOut) throw new Failure(`gh api ${method} ${path}: time limit reached`);
+    const shown = /^HTTP\/[0-9.]+ ([0-9]{3})/.exec(result.stdout)?.[1];
+    if (result.code !== 0 && (shown === undefined || Number(shown) < 400)) {
+      const said = result.stderr.trim().split('\n').slice(-3).join(' ') || '(gh said nothing)';
+      throw new Failure(`gh api ${method} ${path}: ${describeEnd(result)}${shown ? ` after HTTP ${shown}` : ''}: ${said}`);
+    }
     const { status, body: text } = parseIncluded(result.stdout);
     let data: unknown = text;
     if (text.trim() !== '') {
