@@ -47,7 +47,9 @@ test('catalogs: no mark after a command or a URL at the end of a line, in both l
     all.push([`${lang}.tg.tools`, m.tg.tools(news as unknown as Parameters<typeof m.tg.tools>[0]) ?? '']);
     // What a run waits for: every case.
     const waits: Parameters<typeof m.tg.waiting>[0][] = [
-      { for: 'base', base: 'main' },
+      { for: 'base', base: 'main', tries: 1, then: 'again' },
+      { for: 'base', base: 'main', tries: 1, then: 'run' },
+      { for: 'base', base: 'main', tries: 3, then: 'commit' },
       { for: 'pin', base: 'main', pinned: 'v1.1.0', running: 'v1.0.0' },
       { for: 'install', pinned: 'v1.1.0', running: 'v1.0.0' },
       { for: 'local_env' },

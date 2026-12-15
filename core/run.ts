@@ -8,9 +8,9 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { agentOf, hostProject, prepareAgent } from './agent.ts';
 import { localEnvProblem } from './local-env.ts';
-import { verifyBase } from './base-verify.ts';
+import { nextTryAt, triesOf, verifyBase } from './base-verify.ts';
 import { writeBrief, type ReviewBriefMode } from './brief.ts';
-import { notifyAll, awaitAnswer, type Channel, type ChannelAnswer, type Notice, type Waiting } from './channels.ts';
+import { notifyAll, awaitAnswer, type BaseThen, type Channel, type ChannelAnswer, type Notice, type Waiting } from './channels.ts';
 import { hashFile } from './checks/agent-config.ts';
 import { MESSAGES, type Messages } from './i18n.ts';
 import { changedPaths, head, mergeBase } from './checks/range.ts';
@@ -544,8 +544,15 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     }
     const verified = await verifyBase(ctx, repo, base, baseSha);
     if (!verified.ok) {
-      const line = m.baseRed(ref, baseSha.slice(0, 7), verified.ended);
-      await notify({ event: 'failed', line, next: m.fixBase(base.base), path: verified.log, waiting: { for: 'base', base: base.base } });
+      // Red, and tried again on the same commit until every try is used (ADR-004 §2.4). A run
+      // that watches does so by itself: its line stays the same from try to try, without how
+      // the try ended, so the person hears it once, and once more at the end. A run that ends
+      // here says that the next one tries again, never that egon does so by itself.
+      const due = nextTryAt(verified);
+      const then: BaseThen = due === undefined ? 'commit' : watching ? 'again' : 'run';
+      const tries = triesOf(verified);
+      const line = m.baseRed(ref, baseSha.slice(0, 7), verified.ended, then, tries);
+      await notify({ event: 'failed', line, next: m.fixBase(base.base, then, autonomous, due?.toISOString()), path: verified.log, waiting: { for: 'base', base: base.base, tries, then } });
       const ended = await settle('base_red', line);
       if (ended) return ended;
       continue;

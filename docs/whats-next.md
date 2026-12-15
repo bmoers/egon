@@ -33,7 +33,8 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   context is compacted only at `sessions.compact_window`, by default 1M (Boris, 2026-12-09:
   Claude Code 2.1.334 lowered its own default to about 400k without notice).
 - **Testing and review** (ADR-004): the project's commands instead of frameworks; tests before
-  code; `verify` on the base once per base commit; review before the first push with
+  code; `verify` on the base per base commit, a red one tried again up to three times; review
+  before the first push with
   `/code-review` on the exact range (level from the size of the diff) and `/security-review`
   (skipped for documentation only), triaged against the FR; findings `fix`, `polish` (form
   only, never a round of its own) and `note`; fix rounds up to the limit, each followed by a

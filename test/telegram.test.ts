@@ -297,14 +297,33 @@ test('the start of an FR: its title, this Mac\'s name and the FR\'s file on GitH
 test('verify red on the base: the notice names the base branch and that the run waits for a new commit, not that it failed', async (t) => {
   const s = await setup(t);
   const channel = s.channel();
-  const red = { event: 'failed', line: 'verify is red on origin/main at abc1234 (verify: exit code 1); no FR starts', next: 'fix main; a new commit there runs verify again', path: '/tmp/base-verify.log', waiting: { for: 'base', base: 'main' } } as const;
+  const red = { event: 'failed', line: 'verify is red on origin/main at abc1234 (verify: exit code 1); no FR starts', next: 'fix main; a new commit there runs verify again', path: '/tmp/base-verify.log', waiting: { for: 'base', base: 'main', tries: 1, then: 'again' } } as const;
   await channel.notify(red);
   await channel.notify({ ...red, since: '2026-12-15T20:51:00.000Z' });
-  const said = 'verify ist auf main rot. egon startet keinen FR, bis ein neuer Commit auf main verify besteht. Details auf test-mac: egon status';
-  assert.deepEqual(s.bot.messages(), [said, `${said} Gleich seit 2026-12-15 20:51 UTC.`]);
+  // With every try on the commit used, the run says that it no longer tries by itself.
+  await channel.notify({ ...red, line: 'verify stayed red on origin/main at abc1234 in 3 tries (verify: exit code 1); no FR starts', waiting: { for: 'base', base: 'main', tries: 3, then: 'commit' } });
+  const said = 'verify ist auf main rot. egon prüft verify von selbst erneut, startet aber so lange keinen neuen FR, bis verify dort besteht. Details auf test-mac: egon status';
+  assert.deepEqual(s.bot.messages(), [
+    said,
+    `${said} Gleich seit 2026-12-15 20:51 UTC.`,
+    'verify ist auf main nach 3 Versuchen rot. egon prüft nicht mehr von selbst und startet keinen FR, bis ein neuer Commit auf main verify besteht. Details auf test-mac: egon status',
+  ]);
   assert.equal(
-    MESSAGES.en.tg.waiting({ for: 'base', base: 'main' }, 'egon host do status', 'Mac-mini'),
-    'verify is red on main. egon starts no FR until a new commit on main passes verify. Details on Mac-mini: egon host do status',
+    MESSAGES.en.tg.waiting({ for: 'base', base: 'main', tries: 1, then: 'again' }, 'egon host do status', 'Mac-mini'),
+    'verify is red on main. egon runs verify again by itself, but starts no new FR until verify passes there. Details on Mac-mini: egon host do status',
+  );
+  // A run that ends here does not try again by itself: the next one does.
+  assert.equal(
+    MESSAGES.en.tg.waiting({ for: 'base', base: 'main', tries: 1, then: 'run' }),
+    'verify is red on main. egon starts no FR until verify passes there; the next egon run tries again. Details on the machine: egon status',
+  );
+  assert.equal(
+    MESSAGES.de.tg.waiting({ for: 'base', base: 'main', tries: 1, then: 'run' }),
+    'verify ist auf main rot. egon startet keinen FR, bis verify dort besteht; der nächste egon run prüft erneut. Details auf dem Rechner: egon status',
+  );
+  assert.equal(
+    MESSAGES.en.tg.waiting({ for: 'base', base: 'main', tries: 3, then: 'commit' }, 'egon host do status', 'Mac-mini'),
+    'verify is still red on main after 3 tries. egon no longer runs it again by itself and starts no FR until a new commit on main passes verify. Details on Mac-mini: egon host do status',
   );
 });
 

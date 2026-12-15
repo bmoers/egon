@@ -183,8 +183,10 @@ Implementation of `telegram` (Boris, 2026-12-01):
   or command output. No `parse_mode`: plain text.
 - **A red base names its branch** (Boris, 2026-12-15). When `verify` is red on the base
   (ADR-004 §2.4 no. 1), the notice says so with the base branch's name from the profile
-  (letters, digits and `._/-` only, as the profile checks it), and that no FR starts until a
-  new commit there passes `verify`. The commit and how `verify` ended stay local. Before, the
+  (letters, digits and `._/-` only, as the profile checks it), and that no FR starts until
+  `verify` passes there: first that egon runs it again by itself, and once every try is used
+  (ADR-004 §2.4 no. 1, 2026-12-16), how many there were and that only a new commit runs it
+  again. The commit and how `verify` ended stay local. Before, the
   notice was the one of a failed run: live in a client project, "Der Lauf ist Failed" reached
   the person while the run was watching, after a test had timed out on a Mac under load and CI
   was green for the same commit.

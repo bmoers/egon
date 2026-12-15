@@ -537,11 +537,114 @@ test('verify red on the base: no session, a state of the queue; a new base commi
   assert.equal(r.end, 'base_red');
   assert.equal(w.sessions.length, 0);
   assert.equal(readFrState(w.r, '0001'), undefined, 'no FR is Failed');
-  assert.deepEqual(w.channel.notices.map((n) => n.waiting), [{ for: 'base', base: 'main' }], 'the notice says what the run waits for, for a channel that leaves the machine');
-  assert.equal((await w.run()).end, 'base_red', 'the same base commit is not verified again');
+  assert.deepEqual(w.channel.notices.map((n) => n.waiting), [{ for: 'base', base: 'main', tries: 1, then: 'run' }], 'the notice says what the run waits for, for a channel that leaves the machine');
+  assert.equal((await w.run()).end, 'base_red');
+  assert.equal(readBaseVerify(w.r)?.tries, 1, 'the same base commit is not verified again at once');
   await w.pushToBase({ 'status.txt': 'green\n' }, 'fix: base is green');
   assert.equal((await w.run()).end, 'idle');
   assert.equal(w.fake.prs[0]?.state, 'MERGED');
+});
+
+test('verify red on the base: the same commit is tried again after 2 and 30 minutes, then stays red until a person starts over', async (t) => {
+  const w = await makeWorld(t, { profile: profileText(`commands:\n  verify: "! grep -q red status.txt 2>/dev/null"`), frs: { 'docs/features/ready/0001-a-small-feature.md': frText(), 'status.txt': 'red\n' } });
+  const tries = () => readBaseVerify(w.r)?.tries;
+  assert.equal((await w.run()).end, 'base_red');
+  assert.equal(tries(), 1);
+  // This run ends here: the next one tries again, and the notice never says that egon does so by itself.
+  assert.match(w.channel.notices.at(-1)?.line ?? '', /^verify is red on origin\/main at [0-9a-f]{7} \(verify: exit code 1\); no FR starts$/);
+  assert.equal(w.channel.notices.at(-1)?.next, 'egon run tries the same commit again from 2026-12-01T09:02:00.000Z; a new commit on main is checked at once');
+
+  // egon status names the try and when the next one is due.
+  const shown = async () => {
+    w.ctx.captured.stdout.length = 0;
+    assert.equal(await main(['status'], w.ctx), EXIT.ok);
+    return w.ctx.captured.stdout.join('\n');
+  };
+  assert.match(await shown(), /^verify on the base: [0-9a-f]{7} red \(verify: exit code 1\), try 1 of 3, .*base-verify-[0-9a-f]{12}\.log\n {2}next: egon tries this commit again from 2026-12-01T09:02:00\.000Z; a new commit on the base is checked at once$/m);
+
+  w.clock.t += 2 * 60_000;
+  assert.equal((await w.run()).end, 'base_red');
+  assert.equal(tries(), 2, 'tried again after two minutes');
+  assert.deepEqual(w.channel.notices.at(-1)?.waiting, { for: 'base', base: 'main', tries: 2, then: 'run' });
+  w.clock.t += 29 * 60_000;
+  await w.run();
+  assert.equal(tries(), 2, 'the third try waits 30 minutes');
+
+  w.clock.t += 60_000;
+  assert.equal((await w.run()).end, 'base_red');
+  assert.equal(tries(), 3);
+  const last = w.channel.notices.at(-1);
+  assert.match(last?.line ?? '', /^verify stayed red on origin\/main at [0-9a-f]{7} in 3 tries \(verify: exit code 1\); no FR starts$/);
+  assert.match(last?.next ?? '', /if the cause was on the machine, start over with egon resume --verify-base$/);
+  assert.deepEqual(last?.waiting, { for: 'base', base: 'main', tries: 3, then: 'commit' });
+  // Every try of the commit is in its log.
+  const log = readFileSync(readBaseVerify(w.r)?.log ?? '', 'utf8');
+  assert.match(log, /^# try 1 of 3, .*\n\$ verify\n[^]*\n\n# try 2 of 3, [^]*\n\n# try 3 of 3, /);
+
+  assert.match(await shown(), /^verify on the base: [0-9a-f]{7} red \(verify: exit code 1\), try 3 of 3, .*\n {2}next: fix the base \(a new commit is checked at once\); if the cause was on the machine, start over with egon resume --verify-base$/m);
+
+  w.clock.t += 24 * 3_600_000;
+  await w.run();
+  assert.equal(tries(), 3, 'with every try used, the commit stays red');
+  assert.equal(w.sessions.length, 0);
+
+  // A person starts over; an FR or the halt is not what it is for, and a green base has nothing to forget.
+  assert.equal(await main(['resume', '0001', '--verify-base'], w.ctx), EXIT.usage);
+  assert.equal(await main(['resume', '--verify-base'], w.ctx), EXIT.ok);
+  assert.match(w.ctx.captured.stdout.join('\n'), /verify on the base runs again at [0-9a-f]{7}, starting with the first try; it was red \(verify: exit code 1\)\.\nStart egon run to run it\./);
+  assert.equal(readBaseVerify(w.r), undefined);
+  assert.equal(await main(['resume', '--verify-base'], w.ctx), EXIT.refused);
+  assert.equal((await w.run()).end, 'base_red');
+  assert.equal(tries(), 1);
+  // The log keeps the tries from before the person started over.
+  assert.match(readFileSync(readBaseVerify(w.r)?.log ?? '', 'utf8'), /# try 3 of 3, [^]*\n\n# try 1 of 3, /);
+
+  await w.pushToBase({ 'status.txt': 'green\n' }, 'fix: base is green');
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(readBaseVerify(w.r)?.tries, 1, 'a new commit starts with its first try');
+  assert.equal(await main(['resume', '--verify-base'], w.ctx), EXIT.refused, 'a green base has nothing to run again');
+});
+
+test('verify red on the base while the run watches: it tries again by itself and says so once, and once more when every try is used', async (t) => {
+  const worse = join(tempDir(t), 'worse');
+  const w = await makeWorld(t, { profile: profileText(`commands:\n  verify: "if test -e ${worse}; then exit 2; else exit 1; fi"`) });
+  let pauses = 0;
+  const r = await w.run(undefined, {
+    once: false,
+    sleep: async (ms) => {
+      w.clock.t += ms;
+      if (ms !== 120_000) return;
+      pauses += 1;
+      // The second try ends in another way than the first: still the same notice, not a new one.
+      if (pauses === 1) writeFileSync(worse, '');
+    },
+    stopWatching: () => pauses >= 18,
+  });
+  assert.equal(r.end, 'base_red');
+  assert.equal(readBaseVerify(w.r)?.tries, 3);
+  const said = w.channel.notices.filter((n) => n.waiting?.for === 'base');
+  assert.deepEqual(said.map((n) => n.waiting), [{ for: 'base', base: 'main', tries: 1, then: 'again' }, { for: 'base', base: 'main', tries: 3, then: 'commit' }]);
+  assert.match(said[0]?.line ?? '', /^verify is red on origin\/main at [0-9a-f]{7}; no FR starts, and egon runs verify again by itself$/);
+  assert.match(said[0]?.next ?? '', /^nothing to do yet: egon tries the same commit again; a new commit on main is checked at once$/);
+  assert.match(said[1]?.line ?? '', /^verify stayed red on origin\/main at [0-9a-f]{7} in 3 tries \(verify: exit code 2\); no FR starts$/);
+  const events = readFileSync(join(w.r.stateDir, 'events.jsonl'), 'utf8');
+  assert.match(events, /red \(verify: exit code 1\), try 1 of 3"[^]*red \(verify: exit code 2\), try 2 of 3"[^]*red \(verify: exit code 2\), try 3 of 3"/);
+  assert.equal(w.sessions.length, 0);
+});
+
+test('verify red on the base from the state of the machine: green at the second try on the same commit, and the FR starts', async (t) => {
+  const flag = join(tempDir(t), 'down');
+  writeFileSync(flag, '');
+  const w = await makeWorld(t, { profile: profileText(`commands:\n  verify: "test ! -e ${flag}"`) });
+  assert.equal((await w.run()).end, 'base_red');
+  rmSync(flag);
+  w.clock.t += 2 * 60_000;
+  assert.equal((await w.run()).end, 'idle');
+  assert.deepEqual({ ok: readBaseVerify(w.r)?.ok, tries: readBaseVerify(w.r)?.tries }, { ok: true, tries: 2 });
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+  const events = readFileSync(join(w.r.stateDir, 'events.jsonl'), 'utf8');
+  assert.match(events, /"event":"base-verify","detail":"[0-9a-f]{7}: red \(verify: exit code 1\), try 1 of 3"/);
+  assert.match(events, /"event":"base-verify","detail":"[0-9a-f]{7}: green \(verify: exit code 0\), try 2 of 3"/);
 });
 
 test('a build session the run lost is resumed with the fixed text; review starts anew', async (t) => {

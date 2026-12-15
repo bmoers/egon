@@ -4,7 +4,7 @@
 // own frame is translated; technical detail (git and GitHub messages) and what sessions wrote
 // stay as they are. Headings and keys in FR files are read by the core and stay English.
 
-import type { NoticeEvent, Waiting } from './channels.ts';
+import type { BaseThen, NoticeEvent, Waiting } from './channels.ts';
 import type { Stage, Status } from './state.ts';
 import type { ToolsNews } from './tools.ts';
 
@@ -62,8 +62,13 @@ export interface Messages {
   readonly moveToReady: string;
   /** While run watches: what the person can do, and that egon takes it on its own. */
   readonly watchingNext: string;
-  readonly baseRed: (ref: string, sha: string, ended: string) => string;
-  readonly fixBase: (base: string) => string;
+  /**
+   * `verify` red on the base. While the run tries again by itself (`again`), the line leaves out
+   * how it ended: it stays the same from try to try, so the person hears it once.
+   */
+  readonly baseRed: (ref: string, sha: string, ended: string, then: BaseThen, tries: number) => string;
+  /** What comes next for a red base; `due`: from when the next run tries again (`run`). */
+  readonly fixBase: (base: string, then: BaseThen, autonomous: boolean, due?: string) => string;
   readonly seeStatusRunAgain: string;
   /** Autonomous the run state is the core user's, in /var/egon (ADR-010): a person sees it so. */
   readonly hostStatus: string;
@@ -549,8 +554,18 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     fixRefused: 'fix the FR and merge the fix; egon validate shows why',
     moveToReady: 'move an FR to ready/ and start egon run again',
     watchingNext: 'move an FR to ready/; egon is watching and takes it within a few minutes',
-    baseRed: (ref, sha, ended) => `verify is red on ${ref} at ${sha} (${ended}); no FR starts`,
-    fixBase: (base) => `fix ${base}; a new commit there runs verify again`,
+    baseRed: (ref, sha, ended, then, tries) =>
+      then === 'again'
+        ? `verify is red on ${ref} at ${sha}; no FR starts, and egon runs verify again by itself`
+        : then === 'run'
+          ? `verify is red on ${ref} at ${sha} (${ended}); no FR starts`
+          : `verify stayed red on ${ref} at ${sha} in ${tries} tries (${ended}); no FR starts`,
+    fixBase: (base, then, autonomous, due) =>
+      then === 'again'
+        ? `nothing to do yet: egon tries the same commit again; a new commit on ${base} is checked at once`
+        : then === 'run'
+          ? `egon run tries the same commit again from ${due}; a new commit on ${base} is checked at once`
+          : `fix ${base}: a new commit there runs verify again; if the cause was on the machine, start over with ${autonomous ? 'egon host do resume --verify-base' : 'egon resume --verify-base'}`,
     seeStatusRunAgain: 'see egon status; start egon run again',
     hostStatus: 'egon host do status',
     seeHostStatus: 'see egon host do status',
@@ -612,7 +627,11 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
         const details = `Details on ${machine}: ${status}`;
         switch (w.for) {
           case 'base':
-            return `verify is red on ${w.base}. egon starts no FR until a new commit on ${w.base} passes verify. ${details}`;
+            return w.then === 'again'
+              ? `verify is red on ${w.base}. egon runs verify again by itself, but starts no new FR until verify passes there. ${details}`
+              : w.then === 'run'
+                ? `verify is red on ${w.base}. egon starts no FR until verify passes there; the next egon run tries again. ${details}`
+                : `verify is still red on ${w.base} after ${w.tries} tries. egon no longer runs it again by itself and starts no FR until a new commit on ${w.base} passes verify. ${details}`;
           case 'pin':
             return `${w.base} pins egon ${w.pinned}, and ${w.running} is running here. egon starts no FR until ${w.pinned} is installed. ${details}`;
           case 'install':
@@ -726,8 +745,18 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     fixRefused: 'den FR korrigieren und die Korrektur mergen; egon validate zeigt, warum',
     moveToReady: 'einen FR nach ready/ legen und egon run neu starten',
     watchingNext: 'einen FR nach ready/ legen; egon wartet und nimmt ihn in wenigen Minuten',
-    baseRed: (ref, sha, ended) => `verify ist rot auf ${ref} bei ${sha} (${ended}); kein FR startet`,
-    fixBase: (base) => `${base} reparieren; ein neuer Commit dort prüft verify neu`,
+    baseRed: (ref, sha, ended, then, tries) =>
+      then === 'again'
+        ? `verify ist rot auf ${ref} bei ${sha}; kein FR startet, und egon prüft verify von selbst erneut`
+        : then === 'run'
+          ? `verify ist rot auf ${ref} bei ${sha} (${ended}); kein FR startet`
+          : `verify blieb rot auf ${ref} bei ${sha} in ${tries} Versuchen (${ended}); kein FR startet`,
+    fixBase: (base, then, autonomous, due) =>
+      then === 'again'
+        ? `noch nichts zu tun: egon prüft denselben Commit erneut; ein neuer Commit auf ${base} wird sofort geprüft`
+        : then === 'run'
+          ? `egon run prüft denselben Commit ab ${due} erneut; ein neuer Commit auf ${base} wird sofort geprüft`
+          : `${base} reparieren: ein neuer Commit dort prüft verify neu; lag die Ursache an der Maschine, von vorn beginnen mit ${autonomous ? 'egon host do resume --verify-base' : 'egon resume --verify-base'}`,
     seeStatusRunAgain: 'siehe egon status; egon run neu starten',
     hostStatus: 'egon host do status',
     seeHostStatus: 'siehe egon host do status',
@@ -789,7 +818,11 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
         const details = `Details auf ${machine}: ${status}`;
         switch (w.for) {
           case 'base':
-            return `verify ist auf ${w.base} rot. egon startet keinen FR, bis ein neuer Commit auf ${w.base} verify besteht. ${details}`;
+            return w.then === 'again'
+              ? `verify ist auf ${w.base} rot. egon prüft verify von selbst erneut, startet aber so lange keinen neuen FR, bis verify dort besteht. ${details}`
+              : w.then === 'run'
+                ? `verify ist auf ${w.base} rot. egon startet keinen FR, bis verify dort besteht; der nächste egon run prüft erneut. ${details}`
+                : `verify ist auf ${w.base} nach ${w.tries} Versuchen rot. egon prüft nicht mehr von selbst und startet keinen FR, bis ein neuer Commit auf ${w.base} verify besteht. ${details}`;
           case 'pin':
             return `${w.base} pinnt egon ${w.pinned}, hier läuft ${w.running}. egon startet keinen FR, bis ${w.pinned} installiert ist. ${details}`;
           case 'install':
