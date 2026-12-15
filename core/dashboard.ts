@@ -132,6 +132,8 @@ const NOTICES: Readonly<Record<NoticeEvent, { readonly tone: string; readonly ic
   question: { tone: 'waiting-input', icon: 'waiting-input', loud: true },
   started: { tone: 'running', icon: 'running' },
   waiting_approval: { tone: 'waiting-approval', icon: 'waiting-approval', loud: true },
+  // Nothing starts until something changes, as with a halted queue; the clock says it waits.
+  waiting: { tone: 'blocked', icon: 'clock' },
   failed: { tone: 'failed', icon: 'failed' },
   merged: { tone: 'complete', icon: 'merged' },
   halted: { tone: 'blocked', icon: 'halted' },
@@ -368,10 +370,40 @@ function sessionLines(id: string, s: PageSession, data: DashboardData, m: Messag
   ];
 }
 
-/** The link of a notice: a pull request by its number, anything else by its address. */
-function noticeLink(url: string, m: Messages): string {
+/**
+ * A link by a short name, never by its address: a long address does not break, and pushed the
+ * notice's text under its time (Boris, 2026-12-16). A pull request by its number, the file of
+ * the notice's FR as that, anything else by its host.
+ */
+function noticeLink(url: string, m: Messages, fr?: string): string {
   const pr = /\/pull\/([0-9]+)$/.exec(url)?.[1];
-  return `<a class="link--ext" ${external(url)}>${icon(pr ? 'pr' : 'external')}${e(pr ? m.page.pr(Number(pr)) : url)}</a>`;
+  const name = pr ? m.page.pr(Number(pr)) : fr && url.includes('/blob/') ? m.page.frOnGitHub(fr) : hostOf(url);
+  return `<a class="link--ext" ${external(url)}>${icon(pr ? 'pr' : 'external')}${e(name)}</a>`;
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host || url;
+  } catch {
+    return url;
+  }
+}
+
+/** An address on GitHub, up to a mark that ends the sentence around it. */
+const GITHUB_URL = /https:\/\/github\.com\/[^\s<>"']*[^\s<>"'.,;:!?)]/g;
+
+/**
+ * Text of a notice: an address on GitHub in it becomes a link by its short name; any other
+ * address stays text, since the text may come from a session or a check (data, not ours to link).
+ */
+function noticeText(text: string, m: Messages): string {
+  const parts: string[] = [];
+  let from = 0;
+  for (const found of text.matchAll(GITHUB_URL)) {
+    parts.push(wrapping(text.slice(from, found.index)), noticeLink(found[0], m));
+    from = found.index + found[0].length;
+  }
+  return [...parts, wrapping(text.slice(from))].join('');
 }
 
 /**
@@ -417,9 +449,9 @@ function noticeItem(p: PageNotice, data: DashboardData, m: Messages, loud = true
     `<li class="notice tone-${look.tone}${look.loud && loud ? ' notice--loud' : ''}">`,
     `<span class="notice__icon">${icon(look.icon)}</span>`,
     '<div class="notice__body">',
-    `<span><span class="notice__kind">${e(m.page.kind[n.event] ?? n.event)}</span>${n.fr ? ` <span class="id">FR ${e(n.fr)}</span>` : ''} ${wrapping(n.line)}</span>`,
-    ...(n.next.trim() !== '' ? [`<span class="next"><span class="next__label">${e(m.page.nextStep)}</span><span>${wrapping(n.next)}</span></span>`] : []),
-    ...(n.link ? [`<span>${noticeLink(n.link, m)}</span>`] : []),
+    `<span><span class="notice__kind">${e(m.page.kind[n.event] ?? n.event)}</span>${n.fr ? ` <span class="id">FR ${e(n.fr)}</span>` : ''} ${noticeText(n.line, m)}</span>`,
+    ...(n.next.trim() !== '' ? [`<span class="next"><span class="next__label">${e(m.page.nextStep)}</span><span>${noticeText(n.next, m)}</span></span>`] : []),
+    ...(n.link ? [`<span>${noticeLink(n.link, m, n.fr)}</span>`] : []),
     '</div>',
     `<span class="notice__time">${clock(p.at, m, data.now)}</span>`,
     '</li>',

@@ -297,7 +297,7 @@ test('the start of an FR: its title, this Mac\'s name and the FR\'s file on GitH
 test('verify red on the base: the notice names the base branch and that the run waits for a new commit, not that it failed', async (t) => {
   const s = await setup(t);
   const channel = s.channel();
-  const red = { event: 'failed', line: 'verify is red on origin/main at abc1234 (verify: exit code 1); no FR starts', next: 'fix main; a new commit there runs verify again', path: '/tmp/base-verify.log', waiting: { for: 'base', base: 'main', tries: 1, then: 'again' } } as const;
+  const red = { event: 'waiting', line: 'verify is red on origin/main at abc1234 (verify: exit code 1); no FR starts', next: 'fix main; a new commit there runs verify again', path: '/tmp/base-verify.log', waiting: { for: 'base', base: 'main', tries: 1, then: 'again' } } as const;
   await channel.notify(red);
   await channel.notify({ ...red, since: '2026-12-15T20:51:00.000Z' });
   // With every try on the commit used, the run says that it no longer tries by itself.
@@ -330,7 +330,7 @@ test('verify red on the base: the notice names the base branch and that the run 
 test('a run that takes no FR and waits says what it waits for, not that it failed; file names and error text stay on the machine', async (t) => {
   const s = await setup(t);
   const channel = s.channel();
-  const failed = { event: 'failed', next: 'x' } as const;
+  const failed = { event: 'waiting', next: 'x' } as const;
   await channel.notify({ ...failed, line: 'main pins egon v0.40.0; this run is egon v0.39.4', waiting: { for: 'pin', base: 'main', pinned: 'v0.40.0', running: 'v0.39.4' } });
   await channel.notify({ ...failed, line: 'the pin requires egon v0.40.0, but installing it failed: secret detail', waiting: { for: 'install', pinned: 'v0.40.0', running: 'v0.39.4' } });
   await channel.notify({ ...failed, line: 'local_env names .env.secret, which is not in /var/egon/p/env', waiting: { for: 'local_env' } });

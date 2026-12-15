@@ -10,7 +10,11 @@ import { readFrState, updateFrState, type QuestionRecord, type Stage } from './s
 import type { ToolsNews } from './tools.ts';
 
 /** ADR-008 §2.3. */
-export type NoticeEvent = 'question' | 'started' | 'stopped' | 'waiting_approval' | 'failed' | 'merged' | 'halted' | 'report' | 'info' | 'updated' | 'tools';
+/**
+ * `waiting`: the run takes no FR and waits for something a notice names (`Notice.waiting`); it
+ * has not failed (Boris, 2026-12-16: the local page titled these "Failed").
+ */
+export type NoticeEvent = 'question' | 'started' | 'stopped' | 'waiting_approval' | 'waiting' | 'failed' | 'merged' | 'halted' | 'report' | 'info' | 'updated' | 'tools';
 
 /**
  * How a red base goes on: `again`, the run watches and tries the same commit again by itself;
@@ -67,8 +71,8 @@ export interface Notice {
    */
   readonly closedPr?: number;
   /**
-   * The run takes no FR and waits (Boris, 2026-12-15): what for, so that a channel that leaves
-   * the machine says that, not that the run failed.
+   * With the event `waiting` (Boris, 2026-12-15): what the run waits for, so that a channel that
+   * leaves the machine says that, not that the run failed.
    */
   readonly waiting?: Waiting;
 }

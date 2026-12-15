@@ -255,6 +255,8 @@ export interface PageMessages {
   readonly noFixRound: string;
   readonly noPr: string;
   readonly pr: (n: number) => string;
+  /** The name of a link to an FR's file on GitHub. */
+  readonly frOnGitHub: (id: string) => string;
   readonly tokens: string;
   /** Tokens a session read from the prompt cache, apart from the others. */
   readonly cacheReads: string;
@@ -339,7 +341,7 @@ const PAGE_EN: PageMessages = {
   stepDone: ' (done)',
   stepCurrent: ' (current)',
   stepFailed: ' (failed)',
-  kind: { question: 'Question', started: 'Started', waiting_approval: 'Needs approval', failed: 'Failed', merged: 'Merged', halted: 'Halted', stopped: 'Stopped', report: 'Report', info: 'Info', updated: 'Updated', tools: 'Tools' },
+  kind: { question: 'Question', started: 'Started', waiting_approval: 'Needs approval', waiting: 'Waiting', failed: 'Failed', merged: 'Merged', halted: 'Halted', stopped: 'Stopped', report: 'Report', info: 'Info', updated: 'Updated', tools: 'Tools' },
   openQuestions: 'Open questions',
   openCount: (n) => `${n} open, soonest deadline first`,
   inProgress: 'In progress',
@@ -385,6 +387,7 @@ const PAGE_EN: PageMessages = {
   noFixRound: 'No fix round yet',
   noPr: 'No pull request yet',
   pr: (n) => `Pull request #${n}`,
+  frOnGitHub: (id) => `FR ${id} on GitHub`,
   tokens: 'Tokens',
   cacheReads: 'Cache reads',
   cost: 'Cost',
@@ -434,7 +437,7 @@ const PAGE_DE: PageMessages = {
   stepDone: ' (erledigt)',
   stepCurrent: ' (aktuell)',
   stepFailed: ' (fehlgeschlagen)',
-  kind: { question: 'Frage', started: 'Gestartet', waiting_approval: 'Braucht Freigabe', failed: 'Fehlgeschlagen', merged: 'Gemergt', halted: 'Angehalten', stopped: 'Gestoppt', report: 'Bericht', info: 'Info', updated: 'Aktualisiert', tools: 'Werkzeuge' },
+  kind: { question: 'Frage', started: 'Gestartet', waiting_approval: 'Braucht Freigabe', waiting: 'Wartet', failed: 'Fehlgeschlagen', merged: 'Gemergt', halted: 'Angehalten', stopped: 'Gestoppt', report: 'Bericht', info: 'Info', updated: 'Aktualisiert', tools: 'Werkzeuge' },
   openQuestions: 'Offene Fragen',
   openCount: (n) => `${n} offen, früheste Frist zuerst`,
   inProgress: 'In Arbeit',
@@ -480,6 +483,7 @@ const PAGE_DE: PageMessages = {
   noFixRound: 'Noch keine Fix-Runde',
   noPr: 'Noch kein Pull Request',
   pr: (n) => `Pull Request #${n}`,
+  frOnGitHub: (id) => `FR ${id} auf GitHub`,
   tokens: 'Tokens',
   cacheReads: 'Cache-Reads',
   cost: 'Kosten',
@@ -513,6 +517,7 @@ const EVENTS_DE: Record<string, string> = {
   failed: 'fehlgeschlagen',
   halted: 'Warteschlange angehalten',
   waiting_approval: 'wartet auf Freigabe',
+  waiting: 'wartet',
   merged: 'gemergt',
 };
 

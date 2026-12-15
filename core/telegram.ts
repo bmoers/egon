@@ -306,7 +306,7 @@ export class TelegramChannel implements Channel {
             ? n.tools && this.#m.tg.tools(n.tools, machine)
             : n.event === 'info' && n.fr && n.closedPr !== undefined
               ? this.#m.tg.closedPr(n.fr, n.closedPr, machine, operationOf(this.#repo) === 'autonomous')
-              : n.event === 'failed' && n.waiting !== undefined
+              : n.event === 'waiting' && n.waiting !== undefined
                 ? this.#m.tg.waiting(n.waiting, status, machine)
                 : this.#m.tg.notice(n.event, n.fr, status, machine);
     if (line === undefined) return;
