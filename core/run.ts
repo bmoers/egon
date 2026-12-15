@@ -10,7 +10,7 @@ import { agentOf, hostProject, prepareAgent } from './agent.ts';
 import { localEnvProblem } from './local-env.ts';
 import { verifyBase } from './base-verify.ts';
 import { writeBrief, type ReviewBriefMode } from './brief.ts';
-import { notifyAll, awaitAnswer, type Channel, type ChannelAnswer, type Notice } from './channels.ts';
+import { notifyAll, awaitAnswer, type Channel, type ChannelAnswer, type Notice, type Waiting } from './channels.ts';
 import { hashFile } from './checks/agent-config.ts';
 import { MESSAGES, type Messages } from './i18n.ts';
 import { changedPaths, head, mergeBase } from './checks/range.ts';
@@ -382,7 +382,9 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
   for (;;) {
     const refusal = runRefusal(repo);
     if (!refusal) break;
-    await notify({ event: readHalt(repo) ? 'halted' : 'failed', line: refusal.split('\n')[0] ?? refusal, next: seeStatus(m, repo, false) });
+    // Without a halt, the refusal is the FRs that are Failed: they wait for egon resume.
+    const waiting: Waiting | undefined = readHalt(repo) ? undefined : { for: 'failed_frs', frs: frStates(repo).filter((s) => s.status === 'failed').map((s) => s.id) };
+    await notify({ event: waiting ? 'failed' : 'halted', line: refusal.split('\n')[0] ?? refusal, next: seeStatus(m, repo, false), ...(waiting ? { waiting } : {}) });
     if (!autonomous || deps.once) return { end: 'refused', message: refusal };
     await pause('refused', refusal);
     if (deps.stopWatching?.()) return { end: 'refused', message: refusal };
@@ -436,14 +438,14 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
         return { end: 'updated', message: line };
       } catch (error) {
         const line = m.selfUpdateFailed(pinned.pinned, errorText(error).split('\n')[0] ?? '');
-        await notify({ event: 'failed', line, next: m.updateByHand });
+        await notify({ event: 'failed', line, next: m.updateByHand, waiting: { for: 'install', pinned: pinned.pinned, running: pinned.running } });
         const ended = await settle('refused', line);
         if (ended) return ended;
         continue;
       }
     }
     if (pinned) {
-      await notify({ event: 'failed', line: pinned.message, next: m.updateThenRun });
+      await notify({ event: 'failed', line: pinned.message, next: m.updateThenRun, waiting: { for: 'pin', base: forPin.base, pinned: pinned.pinned, running: pinned.running } });
       const ended = autonomous ? await settle('refused', pinned.message) : { end: 'refused' as const, message: pinned.message };
       if (ended) return ended;
       continue;
@@ -472,7 +474,7 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     // does not allow keeps every clone from coming up, so the run says so and takes nothing.
     const envProblem = localEnvProblem(repo, agentOf(ctx, repo), base);
     if (envProblem) {
-      await notify({ event: 'failed', line: envProblem, next: autonomous ? m.localEnvNextHost : m.localEnvNext });
+      await notify({ event: 'failed', line: envProblem, next: autonomous ? m.localEnvNextHost : m.localEnvNext, waiting: { for: 'local_env' } });
       const ended = await settle('refused', envProblem);
       if (ended) return ended;
       continue;
@@ -535,7 +537,7 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     // reserved, as the files' own problems are above (FR 0021).
     const notIgnored = await baseCloneProblem(ctx, repo, agentOf(ctx, repo), ref, baseSha, base);
     if (notIgnored) {
-      await notify({ event: 'failed', line: notIgnored, next: m.localEnvIgnoreNext });
+      await notify({ event: 'failed', line: notIgnored, next: m.localEnvIgnoreNext, waiting: { for: 'ignore' } });
       const ended = await settle('refused', notIgnored);
       if (ended) return ended;
       continue;
@@ -543,7 +545,7 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     const verified = await verifyBase(ctx, repo, base, baseSha);
     if (!verified.ok) {
       const line = m.baseRed(ref, baseSha.slice(0, 7), verified.ended);
-      await notify({ event: 'failed', line, next: m.fixBase(base.base), path: verified.log, baseRed: base.base });
+      await notify({ event: 'failed', line, next: m.fixBase(base.base), path: verified.log, waiting: { for: 'base', base: base.base } });
       const ended = await settle('base_red', line);
       if (ended) return ended;
       continue;

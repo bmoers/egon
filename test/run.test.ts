@@ -255,6 +255,7 @@ test('a session that fails is started once more; twice is Failed, run refuses un
   const refused = await v.run();
   assert.equal(refused.end, 'refused');
   assert.match(refused.message, /FR 0001 has been Failed since .*After fixing it, run egon resume 0001/);
+  assert.deepEqual(v.channel.notices.at(-1)?.waiting, { for: 'failed_frs', frs: ['0001'] }, 'the notice names the Failed FR, not a failed run');
 
   assert.equal(await main(['resume', '0001'], v.ctx), EXIT.ok);
   // What it lifted, the failure apart on its own line, and how to go on attended.
@@ -364,6 +365,7 @@ test('T5 (FR 0013): an installed release the base does not pin refuses to run, a
   assert.match(r.message, /main pins egon v0\.1\.10; this run is egon v0\.1\.5/);
   const notice = w.channel.notices.at(-1);
   assert.equal(notice?.next, 'egon update, then egon run');
+  assert.deepEqual(notice?.waiting, { for: 'pin', base: 'main', pinned: 'v0.1.10', running: 'v0.1.5' });
   assert.equal(readFrState(w.r, '0001'), undefined, 'no FR reserved');
   assert.deepEqual(w.sessions, []);
 });
@@ -535,7 +537,7 @@ test('verify red on the base: no session, a state of the queue; a new base commi
   assert.equal(r.end, 'base_red');
   assert.equal(w.sessions.length, 0);
   assert.equal(readFrState(w.r, '0001'), undefined, 'no FR is Failed');
-  assert.deepEqual(w.channel.notices.map((n) => n.baseRed), ['main'], 'the notice names the base branch for a channel that leaves the machine');
+  assert.deepEqual(w.channel.notices.map((n) => n.waiting), [{ for: 'base', base: 'main' }], 'the notice says what the run waits for, for a channel that leaves the machine');
   assert.equal((await w.run()).end, 'base_red', 'the same base commit is not verified again');
   await w.pushToBase({ 'status.txt': 'green\n' }, 'fix: base is green');
   assert.equal((await w.run()).end, 'idle');

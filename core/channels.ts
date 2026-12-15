@@ -12,6 +12,24 @@ import type { ToolsNews } from './tools.ts';
 /** ADR-008 §2.3. */
 export type NoticeEvent = 'question' | 'started' | 'stopped' | 'waiting_approval' | 'failed' | 'merged' | 'halted' | 'report' | 'info' | 'updated' | 'tools';
 
+/**
+ * Why a run takes no FR and waits, for a channel that leaves the machine (ADR-008 §2.2). It holds
+ * only what may leave the machine: the base branch's name, release tags and FR IDs.
+ */
+export type Waiting =
+  /** `verify` is red on the base; a new commit there runs it again (ADR-004 §2.4). */
+  | { readonly for: 'base'; readonly base: string }
+  /** The base pins another release than the one that runs. */
+  | { readonly for: 'pin'; readonly base: string; readonly pinned: string; readonly running: string }
+  /** The daemon could not install the pinned release itself. */
+  | { readonly for: 'install'; readonly pinned: string; readonly running: string }
+  /** A local env file is missing, cannot be read or has a name the profile does not allow. */
+  | { readonly for: 'local_env' }
+  /** A local env file git does not ignore in a clone of the base. */
+  | { readonly for: 'ignore' }
+  /** FRs that are Failed and wait for `egon resume`. */
+  | { readonly for: 'failed_frs'; readonly frs: readonly string[] };
+
 export interface Notice {
   readonly event: NoticeEvent;
   readonly fr?: string;
@@ -42,10 +60,10 @@ export interface Notice {
    */
   readonly closedPr?: number;
   /**
-   * `verify` is red on the base (Boris, 2026-12-15): the base branch's name, so that a channel
-   * that leaves the machine says that the run waits for a new commit there, not that it failed.
+   * The run takes no FR and waits (Boris, 2026-12-15): what for, so that a channel that leaves
+   * the machine says that, not that the run failed.
    */
-  readonly baseRed?: string;
+  readonly waiting?: Waiting;
 }
 
 export interface AskedQuestion {

@@ -45,6 +45,17 @@ test('catalogs: no mark after a command or a URL at the end of a line, in both l
       vm: { failed: ['prune'], freePercent: 9 },
     };
     all.push([`${lang}.tg.tools`, m.tg.tools(news as unknown as Parameters<typeof m.tg.tools>[0]) ?? '']);
+    // What a run waits for: every case.
+    const waits: Parameters<typeof m.tg.waiting>[0][] = [
+      { for: 'base', base: 'main' },
+      { for: 'pin', base: 'main', pinned: 'v1.1.0', running: 'v1.0.0' },
+      { for: 'install', pinned: 'v1.1.0', running: 'v1.0.0' },
+      { for: 'local_env' },
+      { for: 'ignore' },
+      { for: 'failed_frs', frs: ['0001'] },
+      { for: 'failed_frs', frs: ['0001', '0002'] },
+    ];
+    for (const w of waits) all.push([`${lang}.tg.waiting(${w.for})`, m.tg.waiting(w)]);
     const marked = all.flatMap(([path, text]) => text.split('\n').filter((line) => COMMAND_OR_URL_THEN_MARK.test(line.trimEnd())).map((line) => `${path}: ${line}`));
     assert.deepEqual(marked, []);
   }

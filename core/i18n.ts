@@ -4,7 +4,7 @@
 // own frame is translated; technical detail (git and GitHub messages) and what sessions wrote
 // stay as they are. Headings and keys in FR files are read by the core and stay English.
 
-import type { NoticeEvent } from './channels.ts';
+import type { NoticeEvent, Waiting } from './channels.ts';
 import type { Stage, Status } from './state.ts';
 import type { ToolsNews } from './tools.ts';
 
@@ -129,7 +129,7 @@ export interface Messages {
   /**
    * Telegram (ADR-008): what leaves the machine is catalog text, FR and PR link only; the FR's
    * title and the Mac's name for `started` and where the details lie (Boris, 2026-12-10); the
-   * base branch's name for a red base (Boris, 2026-12-15).
+   * base branch's name and release tags where a run waits (Boris, 2026-12-15).
    */
   readonly tg: {
     /** `status`: the command that shows the details on the machine; `machine`: its name. */
@@ -140,8 +140,8 @@ export interface Messages {
     readonly sameSince: (since: string) => string;
     /** A PR of the FR was closed without a merge, the FR in ready/: the queue waits for the person's decision. */
     readonly closedPr: (fr: string, pr: number, machine: string, autonomous: boolean) => string;
-    /** `verify` is red on the base branch `base`: the run waits for a new commit there, it has not failed. */
-    readonly baseRed: (base: string, status?: string, machine?: string) => string;
+    /** The run takes no FR and waits: what for and until when; it has not failed. */
+    readonly waiting: (w: Waiting, status?: string, machine?: string) => string;
     /** egon installed the pinned release itself (updated). */
     readonly updated: (release: string) => string;
     /** The tools of an autonomous Mac: tool names and versions only (ADR-010 §2.10). */
@@ -608,8 +608,25 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
         const egon = autonomous ? 'egon host do resume' : 'egon resume';
         return `PR #${pr} of FR ${fr} was closed without a merge; the queue on ${machine} is waiting for you: ${egon} ${fr} --rebuild rebuilds it, ${egon} ${fr} --block blocks it.`;
       },
-      baseRed: (base, status = 'egon status', machine = 'the machine') =>
-        `verify is red on ${base}. egon starts no FR until a new commit on ${base} passes verify. Details on ${machine}: ${status}`,
+      waiting: (w, status = 'egon status', machine = 'the machine') => {
+        const details = `Details on ${machine}: ${status}`;
+        switch (w.for) {
+          case 'base':
+            return `verify is red on ${w.base}. egon starts no FR until a new commit on ${w.base} passes verify. ${details}`;
+          case 'pin':
+            return `${w.base} pins egon ${w.pinned}, and ${w.running} is running here. egon starts no FR until ${w.pinned} is installed. ${details}`;
+          case 'install':
+            return `egon could not install ${w.pinned} and keeps running ${w.running}. egon starts no FR until ${w.pinned} is installed. ${details}`;
+          case 'local_env':
+            return `A local env file is missing, cannot be read or has a name the profile does not allow. egon starts no FR until it is fixed. ${details}`;
+          case 'ignore':
+            return `A local env file is not in .gitignore. egon starts no FR until a pull request adds it there. ${details}`;
+          case 'failed_frs':
+            return w.frs.length === 1
+              ? `FR ${w.frs[0]} is Failed. egon starts no FR until it is resumed. ${details}`
+              : `FR ${w.frs.join(', ')} are Failed. egon starts no FR until they are resumed. ${details}`;
+        }
+      },
       updated: (release) => `egon follows the pin and runs ${release} from now on.`,
       tools: (news, machine = 'the machine') => {
         const parts = [
@@ -768,8 +785,25 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
         const egon = autonomous ? 'egon host do resume' : 'egon resume';
         return `PR #${pr} von FR ${fr} wurde ohne Merge geschlossen; die Warteschlange auf ${machine} wartet auf dich: ${egon} ${fr} --rebuild baut ihn neu, ${egon} ${fr} --block blockiert ihn.`;
       },
-      baseRed: (base, status = 'egon status', machine = 'dem Rechner') =>
-        `verify ist auf ${base} rot. egon startet keinen FR, bis ein neuer Commit auf ${base} verify besteht. Details auf ${machine}: ${status}`,
+      waiting: (w, status = 'egon status', machine = 'dem Rechner') => {
+        const details = `Details auf ${machine}: ${status}`;
+        switch (w.for) {
+          case 'base':
+            return `verify ist auf ${w.base} rot. egon startet keinen FR, bis ein neuer Commit auf ${w.base} verify besteht. ${details}`;
+          case 'pin':
+            return `${w.base} pinnt egon ${w.pinned}, hier läuft ${w.running}. egon startet keinen FR, bis ${w.pinned} installiert ist. ${details}`;
+          case 'install':
+            return `egon konnte ${w.pinned} nicht installieren und läuft weiter mit ${w.running}. egon startet keinen FR, bis ${w.pinned} installiert ist. ${details}`;
+          case 'local_env':
+            return `Eine lokale Env-Datei fehlt, ist nicht lesbar oder enthält einen Namen, den das Profil nicht zulässt. egon startet keinen FR, bis sie korrigiert ist. ${details}`;
+          case 'ignore':
+            return `Eine lokale Env-Datei steht nicht in .gitignore. egon startet keinen FR, bis ein Pull Request sie dort aufnimmt. ${details}`;
+          case 'failed_frs':
+            return w.frs.length === 1
+              ? `FR ${w.frs[0]} ist Failed. egon startet keinen FR, bis er mit resume wieder freigegeben ist. ${details}`
+              : `FR ${w.frs.join(', ')} sind Failed. egon startet keinen FR, bis sie mit resume wieder freigegeben sind. ${details}`;
+        }
+      },
       updated: (release) => `egon folgt dem Pin und läuft ab jetzt mit ${release}.`,
       tools: (news, machine = 'dem Rechner') => {
         const parts = [

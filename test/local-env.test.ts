@@ -151,7 +151,7 @@ test('run: a verify that reads .env passes, since the clones of the base and the
   assert.equal(out.end, 'refused');
   assert.match(out.message, /local_env names \.env, which is not in /);
   // It says so, with what to do; no FR was taken.
-  assert.ok(none.channel.notices.some((n) => n.event === 'failed' && /egon run again/.test(n.next)));
+  assert.ok(none.channel.notices.some((n) => n.event === 'failed' && /egon run again/.test(n.next) && n.waiting?.for === 'local_env'));
   assert.equal(none.sessions.length, 0);
 });
 
@@ -163,7 +163,7 @@ test('run: a local env file the base does not ignore keeps every FR from being t
   const out = await w.run();
   assert.equal(out.end, 'refused');
   assert.match(out.message, /^\.env is not ignored by git in .*: a copy could land in a commit/);
-  assert.ok(w.channel.notices.some((n) => n.event === 'failed' && /\.gitignore through a pull request/.test(n.next)));
+  assert.ok(w.channel.notices.some((n) => n.event === 'failed' && /\.gitignore through a pull request/.test(n.next) && n.waiting?.for === 'ignore'));
   assert.equal(w.sessions.length, 0);
   assert.equal(readFrState(w.r, '0001'), undefined);
   assert.equal(await w.repo.git.out(['ls-remote', '--heads', 'origin', 'fr/0001'], { cwd: w.repo.work }), '');

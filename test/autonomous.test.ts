@@ -190,6 +190,7 @@ test('autonomous: an install of the pin that fails is said, and the run waits; e
   assert.equal(failed.length, 1, 'said once while it waits');
   assert.equal(failed[0]?.line, 'the pin requires egon v0.1.10, but installing it failed: claude plugin update egon@egon --scope project failed (exit 1): network');
   assert.equal(failed[0]?.next, 'egon host do update tries it manually; egon host do status shows the run');
+  assert.deepEqual(failed[0]?.waiting, { for: 'install', pinned: 'v0.1.10', running: 'v0.1.5' });
   assert.deepEqual(w.sessions, []);
 });
 
