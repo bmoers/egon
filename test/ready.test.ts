@@ -256,7 +256,7 @@ test('a blocked FR edited where it lies: once its ready PR is merged, egon sync 
   await mergeReady(w, '0006');
   assert.deepEqual(
     (await draftChecks(w.ctx, w.r, w.profile)).map((c) => [c.detail, c.fix]),
-    [[`FR 0006 is still changed in this checkout (${BLOCKED_0006}), and its pull request put your edit on main as ${READY_0006}; git pull refuses to overwrite it`, "egon doctor --fix puts back this checkout's committed version; git pull then brings the merged one"]],
+    [[`FR 0006 is still modified in this checkout (${BLOCKED_0006}), and its pull request put your edit on main as ${READY_0006}; git pull refuses to overwrite it`, "egon doctor --fix puts back this checkout's committed version; git pull then brings the merged one"]],
   );
   const out = await syncOut(w);
   assert.match(out, new RegExp(`put back the committed version of FR 0006 in this checkout \\(${BLOCKED_0006}\\): its pull request put your edit on main as ${READY_0006}, and git pull brings it`));
@@ -281,7 +281,7 @@ test('a blocked FR changed again after egon ready stays the person\'s: egon sync
   assert.equal(readFileSync(join(w.repo.work, BLOCKED_0006), 'utf8'), again, "the person's changes stay");
   assert.deepEqual(
     (await draftChecks(w.ctx, w.r, w.profile)).map((c) => [c.detail, c.fix]),
-    [[`FR 0006 (${BLOCKED_0006}) changed in this checkout since egon ready, and its pull request put the earlier edit on main as ${READY_0006}; egon sync and git pull refuse to overwrite it`, `drop your changes once you don't need them: git checkout -- ${BLOCKED_0006}`]],
+    [[`FR 0006 (${BLOCKED_0006}) has changed in this checkout since egon ready, and its pull request put the earlier edit on main as ${READY_0006}; egon sync and git pull refuse to overwrite it`, `drop your changes once you don't need them: git checkout -- ${BLOCKED_0006}`]],
   );
 });
 

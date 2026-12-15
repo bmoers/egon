@@ -142,7 +142,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     // Only a version that reads as one is judged.
     const v = /([0-9]+)\.([0-9]+)\.[0-9]+/.exec(name);
     if (v && (Number(v[1]) < MIN_GH[0] || (Number(v[1]) === MIN_GH[0] && Number(v[2]) < MIN_GH[1]))) {
-      add({ area: 'gh', level: 'error', detail: `${name}: egon needs gh 2.97 or later, which hands a CI log with escape sequences over on request (--allow-escape-sequences)`, fix: 'brew upgrade gh' });
+      add({ area: 'gh', level: 'error', detail: `${name}: egon needs gh 2.97 or later, which returns a CI log with escape sequences when asked (--allow-escape-sequences)`, fix: 'brew upgrade gh' });
       return;
     }
     // Autonomous, the core user has no login of its own (ADR-010 §2.2); the app is checked below.
@@ -195,7 +195,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     profile = loaded.profile;
     add({ area: 'profile', level: 'ok', detail: `${PROFILE_PATH} on ${loaded.ref}: base ${profile.base}, merge ${profile.merge}, identity ${profile.identity}, language ${profile.language}` });
     if (profile.areas.length > 0) {
-      add({ area: 'areas', level: 'ok', detail: `${profile.areas.join(', ')}: FRs in draft/ and ready/ lie in one of them; a new module is a line in areas` });
+      add({ area: 'areas', level: 'ok', detail: `${profile.areas.join(', ')}: FRs in draft/ and ready/ are in one of them; a new module needs a line in areas` });
     }
   });
 
@@ -236,7 +236,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
         add({
           area: 'specs',
           level: 'warn',
-          detail: `missing on origin/${p.base}: ${missing.join(', ')}; without it the folder of the specs is not there before the first FR writes one`,
+          detail: `missing on origin/${p.base}: ${missing.join(', ')}; without it the specs folder does not exist until the first FR writes one`,
           fix: 'add these empty files through a pull request; /egon:setup does it',
         });
       }
@@ -248,7 +248,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
               level: 'ok',
               detail:
                 all.length === 0
-                  ? `none in ${specs}/ yet: an FR's requirements start them, /egon:specs writes them for what is there`
+                  ? `none in ${specs}/ yet: an FR's requirements start them, /egon:specs writes them for what already exists`
                   : `${all.length} in ${specs}/, each readable${open === 0 ? '' : `; ${open} not complete yet (a line "Started by FR …"): /egon:specs completes them`}${
                       unwritten === 0 ? '' : `; ${unwritten} without a purpose yet: /egon:specs writes it`
                     }`,
@@ -287,7 +287,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
           area: 'keychain',
           level: 'error',
           detail: 'the login keychain is locked, and this terminal cannot ask to unlock it (as over SSH): nothing in it can be read or stored',
-          fix: 'security unlock-keychain in the terminal egon runs in; it asks for your login password. Every SSH login keeps its own: for Claude Code, /exit, unlock, then claude --continue',
+          fix: 'security unlock-keychain in the terminal egon runs in; it asks for your login password. Each SSH login needs its own unlock: for Claude Code, /exit, unlock, then claude --continue',
         });
       } else if (state === 'open') add({ area: 'keychain', level: 'ok', detail: 'the login keychain is open' });
     });
@@ -332,7 +332,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
       const agent = agentOf(ctx, r, l);
       const work = await agentProbe(ctx, agent, '-w', agent.workDir);
       if (work.code !== 0) {
-        add({ area: 'agent', level: 'error', detail: `${agent.user} cannot write ${agent.workDir} through sudo -n (${work.stderr.trim() || `exit ${work.code}`})`, fix: 'the agent user, its sudo rule and its folders as ADR-010 §2.2 and §2.5 describe them' });
+        add({ area: 'agent', level: 'error', detail: `${agent.user} cannot write to ${agent.workDir} through sudo -n (${work.stderr.trim() || `exit ${work.code}`})`, fix: 'set up the agent user, its sudo rule and its folders as ADR-010 §2.2 and §2.5 describe them' });
         return;
       }
       const files = [l.claudeToken?.source, l.app?.key, l.telegram?.token].flatMap((source) => (source?.kind === 'file' ? [source.path] : []));
@@ -345,7 +345,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
       for (const path of files) if ((await agentProbe(ctx, agent, '-r', path)).code === 0) readable.push(path);
       add(
         readable.length === 0
-          ? { area: 'agent', level: 'ok', detail: `${agent.user} works in ${agent.workDir}; it reads none of the ${files.length} secret file(s)` }
+          ? { area: 'agent', level: 'ok', detail: `${agent.user} works in ${agent.workDir}; it can read none of the ${files.length} secret file(s)` }
           : { area: 'agent', level: 'error', detail: `${agent.user} can read ${readable.join(', ')}`, fix: 'chmod 600 the file and chmod 700 its folder, owned by the core user (ADR-010 §2.3)' },
       );
     });
@@ -363,7 +363,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
           area: 'github app',
           level: 'error',
           detail: `the Keychain holds the key of GitHub App ${kept.account} (${APP_KEY_SERVICE}), but ${LOCAL_PATH} names no app`,
-          fix: `note it in ${LOCAL_PATH}: app_id: "${kept.account}" and app_key: keychain; /egon:setup does it after a yes`,
+          fix: `record it in ${LOCAL_PATH}: app_id: "${kept.account}" and app_key: keychain; /egon:setup does it after a yes`,
         });
         return;
       }
@@ -374,14 +374,14 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
         return { type, url: appFormUrl(name, type, `${name.owner}-egon`) } as const;
       };
       if (!app) {
-        add({ area: 'github app', level: 'error', detail: 'identity: app, but no app_id and app_key in the local settings', fix: `register the app with ${(await appForm()).url}, then app_id: "<ID>" and app_key: keychain in ${LOCAL_PATH}; /egon:setup guides through it` });
+        add({ area: 'github app', level: 'error', detail: 'identity: app, but no app_id and app_key in the local settings', fix: `register the app with ${(await appForm()).url}, then app_id: "<ID>" and app_key: keychain in ${LOCAL_PATH}; /egon:setup guides you through it` });
         return;
       }
       const keychain = options.keychain ?? new Keychain(ctx.config.env);
       const key = await readAppKey(keychain, app);
       const github = new GitHubApp(ctx, app.id, async () => key);
       const info = await github.info();
-      add({ area: 'github app', level: 'ok', detail: `${info.name} (${info.slug}, ID ${info.id}); the key ${describeSecret(app.key)} has the fingerprint ${keyFingerprint(key)}; compare it on the app's page (Credentials, Key pairs): one key per machine, a key no machine uses can go` });
+      add({ area: 'github app', level: 'ok', detail: `${info.name} (${info.slug}, ID ${info.id}); the key ${describeSecret(app.key)} has the fingerprint ${keyFingerprint(key)}; compare it on the app's page (Credentials, Key pairs): one key per machine; a key no machine uses can be deleted` });
       let token;
       try {
         token = await github.token(name);
@@ -392,7 +392,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
         // A user's form registers the app for whoever is signed in: only that user can make theirs.
         const who = form?.type === 'User' ? `${name.owner} registers an app, signed in as ${name.owner},` : `register an app that belongs to ${name.owner}`;
         const fix = form
-          ? `${who} with ${form.url}, then its app_id: "<ID>" and app_key: keychain in ${LOCAL_PATH}; /egon:setup guides through it. Only a public app can be installed on ${name.owner} as it is`
+          ? `${who} with ${form.url}, then its app_id: "<ID>" and app_key: keychain in ${LOCAL_PATH}; /egon:setup guides you through it. Only a public app can be installed on ${name.owner} as it is`
           : error.turn && stepsText(error.turn);
         add({ area: 'github app', level: 'error', detail: error.message, ...(fix ? { fix } : {}) });
         return;
@@ -425,7 +425,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
               area: 'claude token',
               level: 'error',
               detail: `the Keychain holds a Claude token (${CLAUDE_TOKEN_SERVICE}, account ${user}${kept.stored ? `, stored ${kept.stored}` : ''}), but ${LOCAL_PATH} does not name it`,
-              fix: `note it in ${LOCAL_PATH}: claude_token: keychain and claude_token_created: "${kept.stored ?? 'YYYY-MM-DD'}" (the day the token was made); /egon:setup does it after a yes`,
+              fix: `record it in ${LOCAL_PATH}: claude_token: keychain and claude_token_created: "${kept.stored ?? 'YYYY-MM-DD'}" (the day the token was made); /egon:setup does it after a yes`,
             }
           : {
               area: 'claude token',
@@ -576,7 +576,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
       area: 'notifications',
       level: better ? 'warn' : 'ok',
       detail: `${notifier.description}, and the bell`,
-      ...(better ? { fix: 'brew install terminal-notifier (own icon, opens the page on a click), then egon doctor: macOS asks for its permission once' } : {}),
+      ...(better ? { fix: 'brew install terminal-notifier (its own icon, opens the page when clicked), then egon doctor: macOS asks for its permission once' } : {}),
     });
   });
 
@@ -595,7 +595,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
           area: 'base protection',
           level: 'warn',
           detail: `${p.base} has no protection${protection.protected ? ' with a required check' : ''}; egon merges by its own gate alone, with the checks ${checks.join(', ')} (merge: ${p.merge})`,
-          fix: `protect ${p.base} with at least one required check where the plan allows it; until then the profile's required_checks and egon's gate decide`,
+          fix: `protect ${p.base} with at least one required check if your GitHub plan allows it; until then the profile's required_checks and egon's gate decide`,
         });
       } else {
         add({
@@ -627,7 +627,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
         try {
           for (const c of await ciTokenChecks(ctx, r, gh, p.base)) add(c);
         } catch (error) {
-          add({ area: 'ci token', level: 'warn', detail: `could not check the workflows of ${p.base}: ${(error as Error).message}`, fix: 'egon doctor again' });
+          add({ area: 'ci token', level: 'warn', detail: `could not check the workflows of ${p.base}: ${(error as Error).message}`, fix: 'run egon doctor again' });
         }
       }
     });
@@ -652,11 +652,11 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
         probe.kind === 'none'
           ? { area: 'ci logs', level: 'ok', detail: `no finished GitHub Actions run on ${p.base} yet: no log to read` }
           : probe.kind === 'read'
-            ? { area: 'ci logs', level: 'ok', detail: `read the log of job ${probe.job} on ${p.base} as a red check's would be (${probe.lines} lines in the brief)` }
+            ? { area: 'ci logs', level: 'ok', detail: `read the log of job ${probe.job} on ${p.base} as egon would for a red check (${probe.lines} lines in the brief)` }
             : {
                 area: 'ci logs',
                 level: 'warn',
-                detail: `the log of a job on ${p.base} could not be read: ${probe.reason}; for a red check egon would ask a person instead of giving a fix round`,
+                detail: `the log of a job on ${p.base} could not be read: ${probe.reason}; for a red check egon would ask a person instead of starting a fix round`,
                 fix: "gh 2.97 or later; with identity app, Actions: read on the app's page",
               },
       );
@@ -677,7 +677,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
       const name = markedProject(marked, pre.repoName);
       if (!name) {
         if (pre.missing.length === 0) {
-          add({ area: 'autonomous', level: 'warn', detail: `${pre.repoName} is not an autonomous project on this Mac yet`, fix: `in your own terminal: ${HOST} install; it lists what it makes, and --yes makes it` });
+          add({ area: 'autonomous', level: 'warn', detail: `${pre.repoName} is not an autonomous project on this Mac yet`, fix: `in your own terminal: ${HOST} install; it lists what it would make, and --yes makes it` });
         }
         return;
       }
@@ -688,7 +688,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
         return;
       }
       if (agent && (await daemonStopped(sys, p))) {
-        add({ area: 'autonomous', level: 'warn', detail: `project ${p.project} is stopped (${HOST} stop); it does not run, also after a restart`, fix: `in your own terminal: ${HOST} start ${p.project}` });
+        add({ area: 'autonomous', level: 'warn', detail: `project ${p.project} is stopped (${HOST} stop); it does not run, even after a restart`, fix: `in your own terminal: ${HOST} start ${p.project}` });
         return;
       }
       add({
@@ -789,7 +789,7 @@ export async function ciTokenChecks(ctx: Ctx, r: Repo, gh: GitHub, base: string)
     checks.push({
       area: 'ci token',
       level: 'ok',
-      detail: running.length === 0 ? `no workflow on ${base} runs a branch's code` : `the workflows that run a branch's code read only: ${running.map((w) => w.file).join(', ')}`,
+      detail: running.length === 0 ? `no workflow on ${base} runs a branch's code` : `the workflows that run a branch's code have read-only tokens: ${running.map((w) => w.file).join(', ')}`,
     });
   }
   return checks;
@@ -876,7 +876,7 @@ async function worktreeTrouble(ctx: Ctx, repo: Repo, state: FrState): Promise<Wo
     const on = (await ctx.git.run(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: path })).stdout.trim();
     if (on === branch) return undefined;
     const why = `worktree ${path} is on '${on}', not on ${branch}`;
-    return { detail: `: ${why}`, fix: 'a person looks at the worktree; egon doctor --fix does not change it', why };
+    return { detail: `: ${why}`, fix: 'a person needs to look at the worktree; egon doctor --fix does not change it', why };
   }
   if (present) {
     const stray = strayFiles(path);
@@ -888,7 +888,7 @@ async function worktreeTrouble(ctx: Ctx, repo: Repo, state: FrState): Promise<Wo
   // finish removes the worktree first, then the branches: cut off anywhere in between, the next
   // run ends it, whatever branch is left (never a worktree recreated for a merged FR).
   if (state.postMerged?.ok === true) {
-    return { detail: ` is merged and post_merge is green; its worktree is gone already, as finish removes it: the next run finishes it`, fix: '', finishing: true };
+    return { detail: ` is merged and post_merge is green; its worktree is already gone, as finish removes it: the next run finishes it`, fix: '', finishing: true };
   }
   const local = await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: repo.main });
   const remote = !local && (await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`], { cwd: repo.main }));
@@ -932,7 +932,7 @@ export async function repairRunState(ctx: Ctx, repo: Repo): Promise<string[]> {
         ? ['worktree', 'add', '--quiet', '--no-track', '-b', branch, s.worktree, `refs/remotes/origin/${branch}`]
         : ['worktree', 'add', '--quiet', s.worktree, branch];
       await ctx.git.out(add, { cwd: repo.main });
-      lines.push(`fixed: FR ${s.id}: worktree ${relative(repo.main, s.worktree)} again on ${branch} (from ${trouble.from.label})`);
+      lines.push(`fixed: FR ${s.id}: worktree ${relative(repo.main, s.worktree)} recreated on ${branch} (from ${trouble.from.label})`);
     } catch (error) {
       lines.push(`not fixed: FR ${s.id}: ${((error as Error).message.split('\n')[0] ?? '').trim()}`);
     }
@@ -980,7 +980,7 @@ export async function testEnvChecks(ctx: Ctx, p: Profile, autonomous: Agent | un
     checks.push({
       area: 'test env',
       level: 'ok',
-      detail: `remote: the deployment of a PR's head in the environment ${p.deployEnvironment}, within ${p.limits.deployMinutes} min, at a URL of ${p.deployUrl.join(', ')}; ${p.uatSecrets.length === 0 ? 'no secrets of uat' : `uat gets ${p.uatSecrets.join(', ')}`}`,
+      detail: `remote: the deployment of a PR's head in the environment ${p.deployEnvironment}, within ${p.limits.deployMinutes} min, at a URL of ${p.deployUrl.join(', ')}; ${p.uatSecrets.length === 0 ? 'no uat secrets' : `uat gets ${p.uatSecrets.join(', ')}`}`,
     });
   }
   if (!local) return checks;
@@ -1028,7 +1028,7 @@ async function vmChecks(ctx: Ctx, p: Profile, agent: Agent): Promise<Check[]> {
           area: 'test env',
           level: 'error',
           detail: `${agent.user ?? 'the agent'} gets no answer from ${agent.dockerHost}: ${(r.stderr || r.stdout).trim().split('\n').slice(-1)[0] ?? `exit ${r.code}`}`,
-          fix: `${install}; it sets up the daemon again and changes nothing that is right`,
+          fix: `${install}; it sets up the daemon again and changes nothing that is already correct`,
         },
   ];
   const l = vmLayout(ctx.config.hostRoot);
@@ -1040,7 +1040,7 @@ async function vmChecks(ctx: Ctx, p: Profile, agent: Agent): Promise<Check[]> {
     const free = night.disk ? `${Math.floor((night.disk.free / night.disk.total) * 100)} % of the VM's disk free` : "the VM's disk not read";
     // Each on its own: a failed prune is often why the disk ran low.
     const low = night.disk !== undefined && vmLow(night);
-    if (low) checks.push({ area: 'test env', level: 'warn', detail: `${free} after the prune of ${night.at.slice(0, 16).replace('T', ' ')} UTC`, fix: `less than a tenth: the night pruned unused images and the build cache too; more disk for the VM: a larger instance.disk in the profile, then ${install}` });
+    if (low) checks.push({ area: 'test env', level: 'warn', detail: `${free} after the prune of ${night.at.slice(0, 16).replace('T', ' ')} UTC`, fix: `less than a tenth free: the nightly prune already removed unused images and the build cache; for more disk: a larger instance.disk in the profile, then ${install}` });
     if (mine.length > 0) checks.push({ area: 'test env', level: 'warn', detail: `the prune of ${night.at.slice(0, 16).replace('T', ' ')} UTC failed for this project (${mine.map((f) => f.step).join(', ')})`, fix: `${l.log} has its output` });
     if (!low && mine.length === 0) checks.push({ area: 'test env', level: 'ok', detail: `the prune of ${night.at.slice(0, 16).replace('T', ' ')} UTC: ${free}` });
   }
@@ -1119,7 +1119,7 @@ export async function uatSecretChecks(store: UatStore, names: readonly string[])
   const missing: string[] = [];
   for (const name of names) if ((await readUatSecret(store, name)) === undefined) missing.push(name);
   const where = store.kind === 'files' ? `files in ${store.dir}` : `the Keychain (${UAT_SECRET_SERVICE})`;
-  if (missing.length === 0) return [{ area: 'test env', level: 'ok', detail: `the secrets of uat (${names.join(', ')}) are in ${where} (not shown); only the remote uat gets them` }];
+  if (missing.length === 0) return [{ area: 'test env', level: 'ok', detail: `the uat secrets (${names.join(', ')}) are in ${where} (not shown); only the remote uat gets them` }];
   return missing.map((name) => {
     const s = storeStep(store, name);
     return { area: 'test env', level: 'error', detail: `the uat secret ${name} is not stored (${where})`, fix: `${s.say} ${s.copy.join('; ')}` };
@@ -1205,7 +1205,7 @@ export function formatChecks(checks: readonly Check[], options: FormatOptions = 
       ...yourTurn({
         where: 'In Claude Code, in this checkout:',
         steps: [{ say: `/egon:setup goes through the ${count(errors.length, 'error')} and ${count(warnings.length, 'warning')} with you, one at a time:`, copy: ['/egon:setup'] }],
-        after: 'Or fix each as its fix: line says, then check again with egon doctor.',
+        after: 'Or fix each as its fix: line says, then check again with egon doctor',
       }),
     );
   }
@@ -1498,16 +1498,16 @@ export async function draftChecks(ctx: Ctx, r: Repo, p: Profile): Promise<Check[
   const state = await movedDraftState(ctx, r, p);
   const designWaiting = state.removable.filter((d) => d.kind === 'design');
   if (designWaiting.length > 0) {
-    checks.push({ area: 'drafts', level: 'warn', detail: `${designWaiting.length} file(s) of the design are still changed in this checkout, and their pull request put them on ${p.base}; git pull refuses to overwrite them`, fix: "egon doctor --fix puts back this checkout's committed version; git pull then brings the merged one" });
+    checks.push({ area: 'drafts', level: 'warn', detail: `${designWaiting.length} file(s) of the design are still modified in this checkout, and their pull request put them on ${p.base}; git pull refuses to overwrite them`, fix: "egon doctor --fix puts back this checkout's committed version; git pull then brings the merged one" });
   }
   for (const d of state.removable.filter((x) => x.kind !== 'design')) {
     // An FR edited where it lies (a blocked one) is a change to a file this checkout's commit has.
     const edited = !d.kind && (await headBlob(ctx, r, d.path)) !== undefined;
     checks.push(
       d.kind === 'spec'
-        ? { area: 'drafts', level: 'warn', detail: `the spec ${d.path} is still changed in this checkout, and its pull request put it on ${p.base}; git pull refuses to overwrite it`, fix: "egon doctor --fix puts back this checkout's committed version; git pull then brings the merged one" }
+        ? { area: 'drafts', level: 'warn', detail: `the spec ${d.path} is still modified in this checkout, and its pull request put it on ${p.base}; git pull refuses to overwrite it`, fix: "egon doctor --fix puts back this checkout's committed version; git pull then brings the merged one" }
         : edited
-        ? { area: 'drafts', level: 'warn', detail: `FR ${d.id} is still changed in this checkout (${d.path}), and its pull request put your edit on ${p.base} as ${d.target}; git pull refuses to overwrite it`, fix: "egon doctor --fix puts back this checkout's committed version; git pull then brings the merged one" }
+        ? { area: 'drafts', level: 'warn', detail: `FR ${d.id} is still modified in this checkout (${d.path}), and its pull request put your edit on ${p.base} as ${d.target}; git pull refuses to overwrite it`, fix: "egon doctor --fix puts back this checkout's committed version; git pull then brings the merged one" }
         : { area: 'drafts', level: 'warn', detail: `the draft of FR ${d.id} is still in this checkout (${d.path}), and its pull request put it on ${p.base} as ${d.target}`, fix: 'egon doctor --fix removes it' },
     );
   }
@@ -1523,12 +1523,12 @@ export async function draftChecks(ctx: Ctx, r: Repo, p: Profile): Promise<Check[
     const edited = !d.kind && (await headBlob(ctx, r, d.path)) !== undefined;
     checks.push(
       d.kind === 'design'
-        ? { area: 'drafts', level: 'warn', detail: `the design file ${d.path} changed in this checkout since its pull request put the earlier version on ${p.base}`, fix: 'your changes are yours: render and propose them again once the checkout has the merged version, or drop them' }
+        ? { area: 'drafts', level: 'warn', detail: `the design file ${d.path} has changed in this checkout since its pull request put the earlier version on ${p.base}`, fix: 'your changes are yours: render and propose them again once the checkout has the merged version, or drop them' }
         : d.kind === 'spec'
-        ? { area: 'drafts', level: 'warn', detail: `the spec ${d.path} changed in this checkout since egon specs, and its pull request put the earlier version on ${p.base}`, fix: 'your changes are yours: propose them with egon specs once the checkout has the merged version, or drop them' }
+        ? { area: 'drafts', level: 'warn', detail: `the spec ${d.path} has changed in this checkout since egon specs, and its pull request put the earlier version on ${p.base}`, fix: 'your changes are yours: propose them with egon specs once the checkout has the merged version, or drop them' }
         : edited
-        ? { area: 'drafts', level: 'warn', detail: `FR ${d.id} (${d.path}) changed in this checkout since egon ready, and its pull request put the earlier edit on ${p.base} as ${d.target}; egon sync and git pull refuse to overwrite it`, fix: `drop your changes once you don't need them: git checkout -- ${d.path}` }
-        : { area: 'drafts', level: 'warn', detail: `the draft of FR ${d.id} (${d.path}) changed in this checkout since egon ready, and its pull request put the FR on ${p.base} as ${d.target}`, fix: `remove it once you don't need your changes: rm ${d.path}` },
+        ? { area: 'drafts', level: 'warn', detail: `FR ${d.id} (${d.path}) has changed in this checkout since egon ready, and its pull request put the earlier edit on ${p.base} as ${d.target}; egon sync and git pull refuse to overwrite it`, fix: `drop your changes once you don't need them: git checkout -- ${d.path}` }
+        : { area: 'drafts', level: 'warn', detail: `the draft of FR ${d.id} (${d.path}) has changed in this checkout since egon ready, and its pull request put the FR on ${p.base} as ${d.target}`, fix: `remove it once you don't need your changes: rm ${d.path}` },
     );
   }
   return checks;

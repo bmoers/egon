@@ -72,7 +72,7 @@ test('ci logs: doctor reads a real log as a red check\'s would be read, not only
   assert.deepEqual(await run(), [{ area: 'ci logs', level: 'ok', detail: 'no finished GitHub Actions run on main yet: no log to read' }]);
   s.fake.workflowRuns.push({ id: 31, jobs: [{ id: 41, name: 'test' }] });
   s.fake.jobLogs.set(41, '\u001b[32mok 1\u001b[0m\nok 2\n');
-  assert.deepEqual(await run(), [{ area: 'ci logs', level: 'ok', detail: 'read the log of job "test" on main as a red check\'s would be (2 lines in the brief)' }]);
+  assert.deepEqual(await run(), [{ area: 'ci logs', level: 'ok', detail: 'read the log of job "test" on main as egon would for a red check (2 lines in the brief)' }]);
   s.fake.jobLogs.delete(41);
   const [unread] = await run();
   assert.equal(unread?.level, 'warn');
@@ -103,7 +103,7 @@ test('keychain: locked where nothing may ask (over SSH) is an error with its fix
       area: 'keychain',
       level: 'error',
       detail: 'the login keychain is locked, and this terminal cannot ask to unlock it (as over SSH): nothing in it can be read or stored',
-      fix: 'security unlock-keychain in the terminal egon runs in; it asks for your login password. Every SSH login keeps its own: for Claude Code, /exit, unlock, then claude --continue',
+      fix: 'security unlock-keychain in the terminal egon runs in; it asks for your login password. Each SSH login needs its own unlock: for Claude Code, /exit, unlock, then claude --continue',
     },
   ]);
   assert.ok(checks.findIndex((c) => c.area === 'keychain') < checks.findIndex((c) => c.area === 'claude token'), 'before what reads from it');
@@ -258,7 +258,7 @@ test('settings lost, Keychain kept (a fresh clone): doctor names the lines for t
       area: 'claude token',
       level: 'error',
       detail: 'the Keychain holds a Claude token (egon-claude-token, account boris, stored 2026-12-05), but .claude/egon.local.md does not name it',
-      fix: 'note it in .claude/egon.local.md: claude_token: keychain and claude_token_created: "2026-12-05" (the day the token was made); /egon:setup does it after a yes',
+      fix: 'record it in .claude/egon.local.md: claude_token: keychain and claude_token_created: "2026-12-05" (the day the token was made); /egon:setup does it after a yes',
     },
   ]);
   assert.deepEqual(find(checks, 'github app'), [
@@ -266,7 +266,7 @@ test('settings lost, Keychain kept (a fresh clone): doctor names the lines for t
       area: 'github app',
       level: 'error',
       detail: 'the Keychain holds the key of GitHub App 6011685 (egon-github-app-key), but .claude/egon.local.md names no app',
-      fix: 'note it in .claude/egon.local.md: app_id: "6011685" and app_key: keychain; /egon:setup does it after a yes',
+      fix: 'record it in .claude/egon.local.md: app_id: "6011685" and app_key: keychain; /egon:setup does it after a yes',
     },
   ]);
   assert.ok(calls.filter((c) => c.args[0] === 'find-generic-password').every((c) => !c.args.includes('-w')), 'what is said about the items, never their values');
@@ -298,7 +298,7 @@ test('doctor for a person: errors end in the block "Your turn", with /egon:setup
   const turn = yourTurn({
     where: 'In Claude Code, in this checkout:',
     steps: [{ say: '/egon:setup goes through the 1 error and 1 warning with you, one at a time:', copy: ['/egon:setup'] }],
-    after: 'Or fix each as its fix: line says, then check again with egon doctor.',
+    after: 'Or fix each as its fix: line says, then check again with egon doctor',
   });
   assert.ok(formatChecks(checks, { turn: true }).endsWith(`1 error, 1 warning\n${turn.join('\n')}`), formatChecks(checks, { turn: true }));
   // The core's doctor in an autonomous project: egon host install says what comes next.
@@ -376,7 +376,7 @@ test('specs: doctor says how many, and names one the core cannot read (ADR-011)'
   const areas = await setup(t, { profile: profileText('commands:\n  verify: "true"\nareas: [web]'), files: { 'docs/features/draft/web/.gitkeep': '', 'docs/features/ready/web/.gitkeep': '' } });
   const keep = find(await doctor(areas.ctx, { keychain: areas.keychain, userSettings: areas.userSettings, connect: areas.connect }), 'specs');
   assert.equal(keep[0]?.level, 'warn');
-  assert.match(keep[0]?.detail ?? '', /^missing on origin\/main: docs\/specs\/web\/\.gitkeep; without it the folder of the specs is not there/);
+  assert.match(keep[0]?.detail ?? '', /^missing on origin\/main: docs\/specs\/web\/\.gitkeep; without it the specs folder does not exist/);
   assert.match(keep[0]?.fix ?? '', /\/egon:setup does it/);
 });
 
@@ -685,7 +685,7 @@ async function ciToken(t: TestContext, workflow: string, options: { profile?: st
 // R3.1, R3.4
 test('ci token: workflows that read, or the default read, are one ok', async (t) => {
   const read = await ciToken(t, 'on: pull_request\npermissions: { contents: read }\njobs:\n  ci: { runs-on: x }\n');
-  assert.deepEqual(read.map((c) => [c.level, c.detail]), [['ok', "the workflows that run a branch's code read only: .github/workflows/ci.yml"]]);
+  assert.deepEqual(read.map((c) => [c.level, c.detail]), [['ok', "the workflows that run a branch's code have read-only tokens: .github/workflows/ci.yml"]]);
   const byDefault = await ciToken(t, 'on: pull_request\njobs:\n  ci: { runs-on: x }\n', { defaults: 'read' });
   assert.deepEqual(byDefault.map((c) => c.level), ['ok']);
 });
@@ -823,7 +823,7 @@ test('T1: an FR in progress without its worktree is an error naming --fix; --fix
   assert.equal(before[0]?.fix, 'egon doctor --fix recreates it from fr/0001');
   assert.equal(existsSync(w.path), false, 'doctor alone changes nothing');
   const lines = await repairRunState(w.ctx, w.r);
-  assert.deepEqual(lines, ['fixed: FR 0001: worktree .egon/worktrees/0001 again on fr/0001 (from the local branch)']);
+  assert.deepEqual(lines, ['fixed: FR 0001: worktree .egon/worktrees/0001 recreated on fr/0001 (from the local branch)']);
   assert.equal(await branchAt(w), 'fr/0001');
   assert.ok(existsSync(join(w.path, 'a.ts')), 'the work of the branch is there');
   assert.deepEqual(find(await w.checks(), 'run state').filter((c) => c.level === 'error'), []);
@@ -857,7 +857,7 @@ test('T2: only origin/fr/<id> left: --fix creates the local branch at its commit
   await w.lose();
   await w.git(['branch', '-D', 'fr/0001']);
   const lines = await repairRunState(w.ctx, w.r);
-  assert.deepEqual(lines, ['fixed: FR 0001: worktree .egon/worktrees/0001 again on fr/0001 (from origin/fr/0001)']);
+  assert.deepEqual(lines, ['fixed: FR 0001: worktree .egon/worktrees/0001 recreated on fr/0001 (from origin/fr/0001)']);
   assert.equal(await w.git(['rev-parse', 'refs/heads/fr/0001']), remote);
   assert.equal(await branchAt(w), 'fr/0001');
 });

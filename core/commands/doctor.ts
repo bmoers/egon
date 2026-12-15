@@ -19,14 +19,14 @@ import { withLock } from '../runstate.ts';
 export const doctor: Command = {
   name: 'doctor',
   usage: 'doctor [--json] [--live] [--fix] [--autonomous]',
-  summary: 'check machine and repository for a run, and say how to fix what is missing; --fix repairs the run state',
+  summary: 'check this machine and repository for what a run needs, and say how to fix what is missing; --fix repairs the run state',
   // Without --fix it only reads; --fix refuses inside a session itself.
   writes: false,
   async run(ctx, args) {
     const { flags } = parse('doctor', args, { json: { type: 'boolean' }, live: { type: 'boolean' }, fix: { type: 'boolean' }, autonomous: { type: 'boolean' } }, { min: 0, max: 0 });
     let repairs: string[] | undefined;
     if (flags['fix'] === true) {
-      if (ctx.config.session !== '') throw new Refused(`--fix is refused inside a session (${ctx.config.session}); only a person runs it`);
+      if (ctx.config.session !== '') throw new Refused(`--fix is refused inside a session (${ctx.config.session}); only a person may run it`);
       const repo = await locateRepo(ctx);
       repairs = await withLock(repo, 'doctor --fix', ctx.now(), () => repairRunState(ctx, repo));
     }
