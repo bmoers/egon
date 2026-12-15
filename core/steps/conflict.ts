@@ -146,11 +146,11 @@ export async function dropRound(ctx: Ctx, worktree: string, id: string, c: Pendi
   const now = await head(ctx, cwd);
   if (now === c.head) return undefined;
   if (!(await ctx.git.ok(['merge-base', '--is-ancestor', c.head, now], { cwd }))) {
-    throw new Failure(`the worktree left the FR head ${c.head.slice(0, 7)}; a person looks`);
+    throw new Failure(`the worktree is no longer at the FR head ${c.head.slice(0, 7)}; a person needs to look at it`);
   }
   await ctx.git.out(['update-ref', `refs/egon/dropped/${id}/${now}`, now], { cwd });
   await ctx.git.out(['reset', '--quiet', '--hard', c.head], { cwd });
   const left = await uncommitted(ctx, cwd);
-  if (left.length > 0) throw new Failure(`files the lost conflict round left behind: ${left.slice(0, 10).join(', ')}; a person looks`);
+  if (left.length > 0) throw new Failure(`files the lost conflict round left behind: ${left.slice(0, 10).join(', ')}; a person needs to look at them`);
   return now;
 }

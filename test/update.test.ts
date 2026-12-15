@@ -180,7 +180,7 @@ test('egon update: where the clone stands, what it did, and the one step left (F
   assert.equal(existsSync(join(w.r.worktreesDir, 'chore-pin-egon-v0.1.10')), false, 'no worktree left behind');
 
   // T2: again: the open PR, the same next step.
-  assert.deepEqual((await w.run()).slice(3), [`The PR for v0.1.10 is open: ${url}.`, ...merge]);
+  assert.deepEqual((await w.run()).slice(3), [`The PR for v0.1.10 is open: ${url}`, ...merge]);
   assert.equal(w.fake.prs.length, 1);
 
   // T3: after the merge: installed here, the checkout follows the base, and the other clone.
@@ -286,14 +286,14 @@ test('installPinned, the daemon following the pin: exactly the release the base 
     installPinned(w.ctx, w.r, profile, { configDir: w.configDir }),
     (e: unknown) =>
       e instanceof Failure &&
-      e.message === 'the pin names o/egon, and this daemon came from no source it can read: a new source is installed by a person' &&
+      e.message === 'the pin names o/egon, and this daemon came from no source it can read: a new source must be installed by a person' &&
       errorText(e).endsWith('; Install it: egon host do update'),
   );
   const registry = (repo: string) => writeFileSync(join(w.configDir, 'plugins', 'known_marketplaces.json'), JSON.stringify({ egon: { source: { source: 'github', repo, ref: 'v0.1.5' } } }));
   registry('someone/else');
   await assert.rejects(installPinned(w.ctx, w.r, profile, { configDir: w.configDir }), /the pin names o\/egon, and this daemon came from someone\/else/);
   registry('o/egon');
-  assert.deepEqual(await installPinned(w.ctx, w.r, profile, { configDir: w.configDir }), [], 'the pin runs already');
+  assert.deepEqual(await installPinned(w.ctx, w.r, profile, { configDir: w.configDir }), [], 'the pin runs');
   assert.equal(w.calls.length, 0);
 
   // A person merged a pin PR to v0.1.7; v0.1.10 is out too. The run has fetched.
@@ -313,7 +313,7 @@ test('installPinned, the daemon following the pin: exactly the release the base 
   await w.repo.push();
   await w.repo.git.out(['fetch', '--quiet', 'origin'], { cwd: w.repo.work });
   const before = w.calls.length;
-  await assert.rejects(installPinned(w.ctx, w.r, profile, { configDir: w.configDir }), /the pin names '--evil', which is no GitHub repository owner\/name/);
+  await assert.rejects(installPinned(w.ctx, w.r, profile, { configDir: w.configDir }), /the pin names '--evil', which is not a GitHub repository as owner\/name/);
   assert.equal(w.calls.length, before);
 });
 

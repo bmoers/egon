@@ -114,7 +114,7 @@ export async function block(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, 
   await fetchOrigin(ctx, repo, await gh.gitEnv());
   const branch = `fr/${id}-block`;
   const blockTree = join(repo.worktreesDir, `${id}-block`);
-  if (existsSync(blockTree)) throw new Failure(`the worktree ${blockTree} exists already`);
+  if (existsSync(blockTree)) throw new Failure(`the worktree ${blockTree} already exists`);
   await ctx.git.out(['worktree', 'add', '--quiet', '-B', branch, blockTree, `origin/${profile.base}`], { cwd: repo.main });
   const target = blockedPath(fr, profile);
   await moveFile(ctx, blockTree, fr.path, target);

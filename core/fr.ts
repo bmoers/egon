@@ -290,7 +290,7 @@ export function parseRequirements(section: Section, source: string): { requireme
     const r = REQUIREMENT_HEADING.exec(text);
     if (r) {
       const n = Number(r[1]);
-      if (n !== requirements.length + 1) problems.push(`${at(line)}: requirement R${n} where R${requirements.length + 1} comes next; requirements are numbered R1..Rn in order`);
+      if (n !== requirements.length + 1) problems.push(`${at(line)}: requirement R${n} where R${requirements.length + 1} is expected; requirements are numbered R1..Rn in order`);
       requirements.push({ id: `R${n}`, n, name: r[2] ?? '', line, text: [], scenarios: [] });
       return;
     }
@@ -303,7 +303,7 @@ export function parseRequirements(section: Section, source: string): { requireme
         return;
       }
       const expected = `${current.id}.${current.scenarios.length + 1}`;
-      if (n !== current.n || m !== current.scenarios.length + 1) problems.push(`${at(line)}: scenario R${n}.${m} where ${expected} comes next; the scenarios of ${current.id} are numbered ${current.id}.1.. in order`);
+      if (n !== current.n || m !== current.scenarios.length + 1) problems.push(`${at(line)}: scenario R${n}.${m} where ${expected} is expected; the scenarios of ${current.id} are numbered ${current.id}.1.. in order`);
       current.scenarios.push({ id: `R${n}.${m}`, m, name: s[3] ?? '', line, body: [] });
       return;
     }
@@ -316,11 +316,11 @@ export function parseRequirements(section: Section, source: string): { requireme
     if (spec && current && !scenario && current.text.every((l) => l.trim() === '')) {
       const target = parseSpecLine(spec[1] ?? '');
       if (typeof target === 'string') problems.push(`${at(line)}: ${current.id}: ${target}`);
-      else if (current.spec) problems.push(`${at(line)}: ${current.id} has two lines 'Spec:'`);
+      else if (current.spec) problems.push(`${at(line)}: ${current.id} has two 'Spec:' lines`);
       else current.spec = target;
       return;
     }
-    if (spec && current) problems.push(`${at(line)}: the line 'Spec:' of ${current.id} comes first, right below its heading`);
+    if (spec && current) problems.push(`${at(line)}: the 'Spec:' line of ${current.id} comes first, right below its heading`);
     into(text);
   });
 
@@ -329,7 +329,7 @@ export function parseRequirements(section: Section, source: string): { requireme
     if (r.name === '') problems.push(`${at(r.line)}: requirement ${r.id} has no name ('### ${r.id}: <name>')`);
     const key = r.name.toLowerCase();
     const before = seen.get(key);
-    if (r.name !== '' && before) problems.push(`${at(r.line)}: requirement ${r.id} has the name of ${before}; names are unique`);
+    if (r.name !== '' && before) problems.push(`${at(r.line)}: requirement ${r.id} has the same name as ${before}; names must be unique`);
     else seen.set(key, r.id);
     if (r.text.every((l) => l.trim() === '')) problems.push(`${at(r.line)}: requirement ${r.id} has no text below its heading`);
     for (const sc of r.scenarios) {
@@ -342,7 +342,7 @@ export function parseRequirements(section: Section, source: string): { requireme
   if (requirements.length === 0) {
     problems.push(`${at(section.line)}: ## ${SECTION.requirements} has no requirement ('### R1: <name>')`);
   } else if (requirements.every((r) => r.scenarios.length === 0)) {
-    problems.push(`${at(section.line)}: ## ${SECTION.requirements} has no scenario ('#### R1.1: <name>'); the build session writes the tests first`);
+    problems.push(`${at(section.line)}: ## ${SECTION.requirements} has no scenario ('#### R1.1: <name>'); the build session writes its tests from the scenarios first`);
   }
   return {
     requirements: requirements.map((r) => ({
@@ -412,7 +412,7 @@ export function parseNewSpecs(section: Section, source: string): { specs: NewSpe
     }
     into(text);
   });
-  if (stray !== undefined) problems.push(`${at(stray)}: text before the first '### <capability>' in ## ${SECTION.newSpecs}; each purpose stands below the capability it is for`);
+  if (stray !== undefined) problems.push(`${at(stray)}: text before the first '### <capability>' in ## ${SECTION.newSpecs}; each purpose goes below the capability it is for`);
   for (const s of specs) {
     if (s.purpose.every((l) => l.trim() === '')) problems.push(`${at(s.line)}: '${s.capability}' has no purpose below its heading in ## ${SECTION.newSpecs}`);
   }
@@ -601,9 +601,9 @@ export function checkFr(fr: Fr, profile: Profile): string[] {
   if (fr.status === 'draft' || fr.status === 'ready') {
     const listed = profile.areas.join(', ');
     if (profile.areas.length === 0 && fr.area !== undefined) {
-      problems.push(`${fr.path}: lies in the area ${fr.area}/, but the profile sets no areas`);
+      problems.push(`${fr.path}: is in the area ${fr.area}/, but the profile sets no areas`);
     } else if (profile.areas.length > 0 && fr.area === undefined) {
-      problems.push(`${fr.path}: lies in no area; with areas in the profile (${listed}), an FR in draft/ and ready/ lies in one of them`);
+      problems.push(`${fr.path}: is in no area; with areas in the profile (${listed}), an FR in draft/ and ready/ must be in one of them`);
     } else if (fr.area !== undefined && !profile.areas.includes(fr.area)) {
       problems.push(`${fr.path}: area '${fr.area}' is not in areas of the profile (${listed}); add it to areas in .claude/egon.md`);
     }
@@ -648,7 +648,7 @@ export function checkFr(fr: Fr, profile: Profile): string[] {
   // Only for FRs still to be built: a done one may carry the earlier list form of the field.
   if (fr.meta.design !== undefined && (fr.status === 'draft' || fr.status === 'ready')) {
     if (fr.meta.design !== 'true') problems.push(`${fr.path}: design must be true, or left out (ADR-007 §2.3)`);
-    else if (profile.paths.design === 'off') problems.push(`${fr.path}: design: true needs paths.design, which the profile has off`);
+    else if (profile.paths.design === 'off') problems.push(`${fr.path}: design: true needs paths.design, which is off in the profile`);
     else if (!hasStage(profile, 'local')) problems.push(`${fr.path}: design: true needs the stage local in test_env, where uat saves the build's images (ADR-007 §2.4)`);
   }
 
@@ -684,12 +684,12 @@ function specLineProblems(fr: Fr, profile: Profile): string[] {
   if (requirements.length === 0) {
     // With `## Requirements` but none readable in it, its own problem says so.
     const section = fr.sections.find((s) => s.title === SECTION.newSpecs);
-    return section && !fr.sections.some((s) => s.title === SECTION.requirements) ? [`${fr.path}:${section.line}: section '## ${SECTION.newSpecs}' belongs to an FR with '## ${SECTION.requirements}' and their lines 'Spec:'`] : [];
+    return section && !fr.sections.some((s) => s.title === SECTION.requirements) ? [`${fr.path}:${section.line}: section '## ${SECTION.newSpecs}' belongs to an FR with '## ${SECTION.requirements}' and their 'Spec:' lines`] : [];
   }
   const problems: string[] = [];
   const specs = profile.paths.specs;
   if (specs === 'off') {
-    for (const r of requirements.filter((r) => r.spec)) problems.push(`${fr.path}:${r.line}: ${r.id} has a line 'Spec:', but paths.specs is off in the profile`);
+    for (const r of requirements.filter((r) => r.spec)) problems.push(`${fr.path}:${r.line}: ${r.id} has a 'Spec:' line, but paths.specs is off in the profile`);
     const section = fr.sections.find((s) => s.title === SECTION.newSpecs);
     if (section) problems.push(`${fr.path}:${section.line}: section '## ${SECTION.newSpecs}', but paths.specs is off in the profile`);
     return problems;
@@ -697,14 +697,14 @@ function specLineProblems(fr: Fr, profile: Profile): string[] {
   const kinds = new Map<string, Set<SpecChange>>();
   for (const r of requirements) {
     if (!r.spec) {
-      problems.push(`${fr.path}:${r.line}: ${r.id} has no line 'Spec:' below its heading: 'Spec: <capability>, <${SPEC_CHANGES.join('|')}>', or 'Spec: none' for what is no behaviour of the system`);
+      problems.push(`${fr.path}:${r.line}: ${r.id} has no 'Spec:' line below its heading: 'Spec: <capability>, <${SPEC_CHANGES.join('|')}>', or 'Spec: none' for what is not behaviour of the system`);
       continue;
     }
     if (r.spec.kind === 'none') continue;
     const { capability, change } = r.spec;
     const area = capability.split('/')[0] ?? '';
     if (profile.areas.length > 0 && !profile.areas.includes(area)) {
-      problems.push(`${fr.path}:${r.line}: ${r.id}: capability '${capability}' lies in no area; with areas in the profile (${profile.areas.join(', ')}), its first segment is one`);
+      problems.push(`${fr.path}:${r.line}: ${r.id}: capability '${capability}' is in no area; with areas in the profile (${profile.areas.join(', ')}), its first segment must be one of them`);
     }
     kinds.set(capability, new Set([...(kinds.get(capability) ?? []), change]));
     const file = specFilePath(specs, capability);

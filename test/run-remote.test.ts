@@ -104,7 +104,7 @@ test('remote: a test system that does not answer is Failed, without a fix round'
   const { w, run } = await remoteWorld(t, { answer: () => 503 });
   const r = await run();
   assert.equal(r.end, 'failed');
-  assert.match(r.message, /the test system at https:\/\/pr-1\.test\.example\.com did not answer below 500 .*last 503/);
+  assert.match(r.message, /the test system at https:\/\/pr-1\.test\.example\.com did not answer with a status below 500 .*last 503/);
   assert.equal(readFrState(w.r, '0001')?.fixRound, 0);
 });
 

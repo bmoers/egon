@@ -68,21 +68,21 @@ async function findProject(ctx: Ctx, sys: HostSystem, name: string | undefined):
   const marked = await markedAccounts(sys);
   if (name !== undefined) {
     const core = marked.find((m) => m.role === 'core' && m.name === `_egon_${name}`);
-    if (!core) throw new UsageError(`no project ${name} of egon on this Mac`, runIt('See the projects:', `${EGON_HOST} list`));
+    if (!core) throw new UsageError(`egon has no project ${name} on this Mac`, runIt('See the projects:', `${EGON_HOST} list`));
     return project(ctx, sys, name, core.repoName);
   }
   if ((await ctx.git.run(['rev-parse', '--git-dir'], { cwd: ctx.config.cwd })).code !== 0) {
     const cores = marked.filter((m) => m.role === 'core');
     const only = cores.length === 1 ? cores[0] : undefined;
     if (only) return project(ctx, sys, only.name.replace(/^_egon_/, ''), only.repoName);
-    if (cores.length === 0) throw new UsageError('no autonomous project of egon on this Mac', runIt('Set one up, in its checkout; it lists what it would make first:', `${EGON_HOST} install`));
+    if (cores.length === 0) throw new UsageError('no autonomous egon project on this Mac', runIt('Set one up, in its checkout; it lists what it would make first:', `${EGON_HOST} install`));
     const names = cores.map((m) => `${m.name.replace(/^_egon_/, '')} (${m.repoName})`).join(', ');
     throw new UsageError(`${cores.length} autonomous projects on this Mac, and this folder is in none: name one of ${names}`, runIt('See them with their daemons:', `${EGON_HOST} list`));
   }
   const repo = await locateRepo(ctx);
   const repoName = Object.values(await originRepoName(ctx, repo)).join('/');
   const known = markedProject(marked, repoName);
-  if (!known) throw new UsageError(`${repoName} is no autonomous project on this Mac`, runIt('Set it up; it lists what it would make first:', `${EGON_HOST} install`));
+  if (!known) throw new UsageError(`${repoName} is not an autonomous project on this Mac`, runIt('Set it up; it lists what it would make first:', `${EGON_HOST} install`));
   return project(ctx, sys, known, repoName);
 }
 
@@ -146,7 +146,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           const plan = await installPlan(ctx, repo, sys, name === undefined ? {} : { name });
           const refused = plan.items.filter((i) => i.state === 'refuse');
           if (refused.length > 0) {
-            const turn = yourTurn({ where: inCheckout(plan), steps: [{ say: 'Fix what is refused above; each line says how. Then look again:', copy: [installAgain(plan, false)] }] });
+            const turn = yourTurn({ where: inCheckout(plan), steps: [{ say: 'Fix what is refused above; each line says how. Then check again:', copy: [installAgain(plan, false)] }] });
             ctx.out.print([...refused.map((i) => line(i, 'refused')), 'Nothing was changed.', ...turn].join('\n'));
             return EXIT.refused;
           }
@@ -191,7 +191,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           const marked = await markedAccounts(sys);
           const cores = marked.filter((m) => m.role === 'core');
           if (cores.length === 0) {
-            ctx.out.print('No autonomous project of egon on this Mac.');
+            ctx.out.print('No autonomous egon project on this Mac.');
             return EXIT.ok;
           }
           for (const core of cores) {
@@ -227,7 +227,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           const p = await findProject(ctx, sys, rest[0]);
           const wasLoaded = await loaded(sys, p);
           if (!wasLoaded && (await stopped(sys, p))) {
-            ctx.out.print(`${p.label} is stopped already; ${EGON_HOST} start ${p.project} starts it.`);
+            ctx.out.print(`${p.label} is already stopped; ${EGON_HOST} start ${p.project} starts it.`);
             return EXIT.ok;
           }
           await sh(sys, 'launchctl', ['disable', `system/${p.label}`]);
@@ -235,7 +235,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           if (wasLoaded) await sh(sys, 'launchctl', ['bootout', `system/${p.label}`]);
           ctx.out.print(
             [
-              `stopped: ${p.label}${wasLoaded ? '; the run ended' : ''}. It stays stopped, also after a restart of this Mac. Users, folders, secrets and an FR in progress stay as they are; the other projects of this Mac run on.`,
+              `stopped: ${p.label}${wasLoaded ? '; the run ended' : ''}. It stays stopped, even after this Mac restarts. Users, folders, secrets and an FR in progress stay as they are; the other projects of this Mac keep running.`,
               ...yourTurn({ where: 'In your own terminal, when the project should run again:', steps: [{ say: 'Start it again; it checks the project with egon doctor first:', copy: [`${EGON_HOST} start ${p.project}`] }] }),
             ].join('\n'),
           );
@@ -247,7 +247,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           asRoot(sys, args);
           const p = await findProject(ctx, sys, rest[0]);
           if (await loaded(sys, p)) {
-            ctx.out.print(`${p.label} runs already; ${EGON_HOST} do status shows its run.`);
+            ctx.out.print(`${p.label} is already running; ${EGON_HOST} do status shows its run.`);
             return EXIT.ok;
           }
           // An install that did not get as far as the daemon: install finishes it, not start.
@@ -275,7 +275,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           }
           await sh(sys, 'launchctl', ['enable', `system/${p.label}`]);
           await sh(sys, 'launchctl', ['bootstrap', 'system', p.plist]);
-          ctx.out.print(`started: ${p.label}; it runs egon run as ${p.coreUser} again, also after a restart. ${EGON_HOST} do status shows its run.`);
+          ctx.out.print(`started: ${p.label}; it runs egon run as ${p.coreUser} again, even after a restart. ${EGON_HOST} do status shows its run.`);
           return EXIT.ok;
         }
 
@@ -286,7 +286,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           const p = await findProject(ctx, sys, rest[0]);
           const plan = await absentPlan(ctx, sys, p);
           const refused = plan.items.filter((i) => i.state === 'refuse');
-          const work = plan.work.map((w) => `work that may be nowhere else: ${w}`);
+          const work = plan.work.map((w) => `work that may exist nowhere else: ${w}`);
           if (!apply || refused.length > 0) {
             ctx.out.print(
               [
@@ -313,8 +313,8 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           const name = flag('project');
           asRoot(sys, args);
           const command = rest[0];
-          if (command === undefined) throw new UsageError('egon host do takes the command of egon to run, such as status or resume');
-          if (NOT_THROUGH_DO.includes(command)) throw new UsageError(`egon host do does not run ${command}: ${command === 'host' ? 'it is a command of the person' : 'the daemon runs it'}`);
+          if (command === undefined) throw new UsageError('egon host do takes the egon command to run, such as status or resume');
+          if (NOT_THROUGH_DO.includes(command)) throw new UsageError(`egon host do does not run ${command}: ${command === 'host' ? 'it is for a person to run' : 'the daemon runs it'}`);
           const p = await findProject(ctx, sys, name);
           // The daemon holds the run's lock while it runs: a writing command needs it stopped.
           const writes = (WRITING_COMMANDS as readonly string[]).includes(command) || (command === 'doctor' && rest.includes('--fix'));
@@ -361,7 +361,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
             try {
               privateKey(value);
             } catch {
-              throw new UsageError('that is no private key in PEM form; the app\'s key file from GitHub is one');
+              throw new UsageError('that is not a private key in PEM form; the app\'s key file from GitHub is one');
             }
           }
           const path = join(p.secrets, SECRET_FILES[which]);
@@ -378,7 +378,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
         }
 
         default:
-          throw new UsageError(`egon host knows install, list, stop, start, absent, do, secret and env; usage: egon ${USAGE}`);
+          throw new UsageError(`egon host takes install, list, stop, start, absent, do, secret and env; usage: egon ${USAGE}`);
       }
     },
   };
@@ -436,7 +436,7 @@ export async function storeLocalEnv(ctx: Ctx, sys: HostSystem, p: Pick<Project, 
     let text: string;
     try {
       const at = realpathSync(path);
-      if (!at.startsWith(`${real}/`)) throw new UsageError(`${path} leads out of ${main}; nothing stored`);
+      if (!at.startsWith(`${real}/`)) throw new UsageError(`${path} points outside ${main}; nothing stored`);
       text = readOwn(at).toString('utf8');
     } catch (error) {
       if (error instanceof UsageError) throw error;

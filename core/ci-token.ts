@@ -97,7 +97,7 @@ export async function readWorkflows(ctx: Ctx, repo: Repo, ref: string, base: str
     const file = `.github/workflows/${name}`;
     const bytes = await readAtRef(ctx, repo, ref, file);
     if (!bytes) {
-      unreadable.push({ file, problem: `git gave no content of it on ${ref}` });
+      unreadable.push({ file, problem: `git returned no content for it on ${ref}` });
       continue;
     }
     try {

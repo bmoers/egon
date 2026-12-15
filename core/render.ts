@@ -90,7 +90,7 @@ export async function render(chromium: PwChromium, top: string, design: string, 
   if (html.length === 0) throw new UsageError(`${rel}/ has no HTML file to render`);
   const badNames = html.filter((n) => target.kind === 'screens' && !SCREEN_FILE.test(n));
   if (badNames.length > 0) {
-    throw new Refused(`${badNames.map((n) => `${rel}/${n}`).join(', ')}: a screen's name has lower case letters, digits and - only, and no other dot than the one before html`);
+    throw new Refused(`${badNames.map((n) => `${rel}/${n}`).join(', ')}: a screen's name has only lower-case letters, digits and -, and no dot other than the one before html`);
   }
   for (const n of html) if (!existsSync(join(folder, n))) throw new UsageError(`${rel}/${n} is missing`);
   const out = target.kind === 'system' ? join(folder, 'preview') : folder;

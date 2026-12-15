@@ -53,7 +53,7 @@ export const reserve: Command = {
     const repo = await locateRepo(ctx);
     return withLock(repo, 'reserve', ctx.now(), async () => {
       const halt = readHalt(repo);
-      if (halt) throw new Refused(`the queue is halted since ${halt.at} (FR ${halt.fr}: ${halt.reason})`, runIt('Once the cause is fixed, lift the halt:', 'egon resume'));
+      if (halt) throw new Refused(`the queue has been halted since ${halt.at} (FR ${halt.fr}: ${halt.reason})`, runIt('Once the cause is fixed, lift the halt:', 'egon resume'));
       await fetchOrigin(ctx, repo);
       const { profile, ref } = await loadBaseProfile(ctx, repo);
       const view = queueView(await loadFrSet(ctx, repo, ref, profile), await remoteFrBranches(ctx, repo));

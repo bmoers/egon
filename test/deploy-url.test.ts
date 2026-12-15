@@ -26,7 +26,7 @@ test('deploy_url: what is no origin', () => {
   assert.match(deployUrlProblem('https://a.*.example.com') ?? '', /needs 3 fixed labels/);
   assert.match(deployUrlProblem('https://*.*.example.com') ?? '', /\* in one label only/);
   assert.match(deployUrlProblem('https://Test.example.com') ?? '', /lower case/);
-  assert.match(deployUrlProblem('https://te_st.example.com') ?? '', /no host label/);
+  assert.match(deployUrlProblem('https://te_st.example.com') ?? '', /not a host label/);
   assert.match(deployUrlProblem('https://user@test.example.com') ?? '', /must be an origin/);
   // A URL's origin leaves :443 out: an entry with it would match nothing (review).
   assert.match(deployUrlProblem('https://test.example.com:443') ?? '', /leave out the default port/);

@@ -53,8 +53,8 @@ test('the groups of reserved names: which the profile may allow', () => {
 
 test('local_env: files relative to the root, none twice', () => {
   assert.deepEqual(parseProfile(profileText('local_env: [.env, apps/api/.env.local]')).localEnv, ['.env', 'apps/api/.env.local']);
-  for (const bad of ['/etc/env', '../.env', 'a/./b', '.git/x', 'dir/', 'a//b', '.GIT/hooks/pre-commit', 'vendor/lib/.git/config']) fails(`local_env: ['${bad}']`, /local_env '.*' is no file relative to the repository's root, outside \.git/);
-  for (const config of ['.claude/settings.local.json', 'CLAUDE.md', 'apps/api/.mcp.json']) fails(`local_env: ['${config}']`, /local_env '.*' lies in the agent configuration, which only a human changes/);
+  for (const bad of ['/etc/env', '../.env', 'a/./b', '.git/x', 'dir/', 'a//b', '.GIT/hooks/pre-commit', 'vendor/lib/.git/config']) fails(`local_env: ['${bad}']`, /local_env '.*' is not a file relative to the repository's root, outside \.git/);
+  for (const config of ['.claude/settings.local.json', 'CLAUDE.md', 'apps/api/.mcp.json']) fails(`local_env: ['${config}']`, /local_env '.*' is in the agent configuration, which only a human changes/);
   fails('local_env: [.env, .env]', /local_env '\.env' is named twice/);
 });
 
@@ -200,7 +200,7 @@ test('egon host env writes 0640 files in 0750 folders below env/, and refuses a 
   assert.equal(statSync(env).mode & 0o777, 0o750);
   const out = mkdtempSync(join(tmpdir(), 'egon-out-'));
   symlinkSync(out, join(env, 'out'));
-  await assert.rejects(writeSharedAs(sys, { user: 'x', sudo: 'sudo' }, env, 'out/deeper/.env', 'B=2\n'), /lies past a link/);
+  await assert.rejects(writeSharedAs(sys, { user: 'x', sudo: 'sudo' }, env, 'out/deeper/.env', 'B=2\n'), /is behind a link/);
   assert.equal(existsSync(join(out, 'deeper')), false, 'no folder made past the link');
   // A key file as it is, byte for byte.
   const bytes = Buffer.from([0x30, 0x82, 0xff, 0x00, 0xc3]);
@@ -259,7 +259,7 @@ test('egon host env stores the files, moves the key files, and leaves nothing be
   writeFileSync(secret, 'X=1\n');
   spawnSync('/bin/rm', ['-f', join(main, '.env')]);
   symlinkSync(secret, join(main, '.env'));
-  await assert.rejects(storeLocalEnv(ctx, sys, p, main, profile), /\.env leads out of .*; nothing stored/);
+  await assert.rejects(storeLocalEnv(ctx, sys, p, main, profile), /\.env points outside .*; nothing stored/);
 
   // Root reads only the person's own files: a key file of someone else's is refused, the file
   // judged as opened (here: the person behind sudo is someone else).

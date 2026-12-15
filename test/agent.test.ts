@@ -105,7 +105,7 @@ test('removeAgentFolder: only a folder right below the work folder', async (t) =
   const ctx = testCtx();
   const agent = { workDir: join(root, 'work'), claudeConfigDir: '', sudo: '' };
   for (const path of [root, join(root, 'work'), join(root, 'work', 'a', 'b'), join(root, 'elsewhere')]) {
-    await assert.rejects(removeAgentFolder(ctx, agent, path), /is no folder of the agent's/, path);
+    await assert.rejects(removeAgentFolder(ctx, agent, path), /is not a folder of the agent's/, path);
   }
   mkdirSync(join(root, 'work', '0001'), { recursive: true });
   await removeAgentFolder(ctx, agent, join(root, 'work', '0001'));
@@ -123,8 +123,8 @@ test('emptyAgentFolder and agentFileNames: below the work folder only, names of 
     rmSync(workDir, { recursive: true, force: true });
     const folder = join(workDir, '0001', '.git', 'egon', 'shots', '0');
     for (const path of [workDir, root, join(root, 'elsewhere', 'x'), join(workDir, '..', 'secret')]) {
-      await assert.rejects(emptyAgentFolder(ctx, agent, path), /is no folder of the agent's below/, path);
-      await assert.rejects(agentFileNames(ctx, agent, path), /is no folder of the agent's below/, path);
+      await assert.rejects(emptyAgentFolder(ctx, agent, path), /is not a folder of the agent's below/, path);
+      await assert.rejects(agentFileNames(ctx, agent, path), /is not a folder of the agent's below/, path);
     }
     // What a round before left goes; a folder that is not there yet is made.
     mkdirSync(join(folder, '0001'), { recursive: true });
@@ -166,7 +166,7 @@ test('emptyAgentFolder and agentFileNames: a link above the folder is refused or
   mkdirSync(join(workDir, '0001', '.git', 'egon'), { recursive: true });
   symlinkSync(outside, shots);
   const attended: Agent = { workDir, claudeConfigDir: '', sudo: '' };
-  await assert.rejects(emptyAgentFolder(ctx, attended, join(shots, '0')), /shots is a link: .* lies in the clone's own folders or nowhere/);
+  await assert.rejects(emptyAgentFolder(ctx, attended, join(shots, '0')), /shots is a link: .* is in the clone's own folders or nowhere/);
   assert.equal(readFileSync(join(outside, '0', '0001', 'a.png'), 'utf8'), 'keep', 'the target stays');
   assert.deepEqual([...(await agentFileNames(ctx, attended, join(shots, '0', '0001')))], []);
 

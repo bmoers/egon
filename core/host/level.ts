@@ -89,5 +89,5 @@ export interface MacBehind {
  */
 export function macBehindLine(b: MacBehind): string {
   const where = b.projects.length === 1 ? `the checkout of ${b.projects[0]}` : `the checkout of ${b.each ? 'each of' : 'any one of'} ${b.projects.join(', ')}`;
-  return `this Mac is set up at level ${b.level}, and this egon needs level ${b.need}: egon host install --yes, in your own terminal in ${where} (where it pins an older egon, egon update there first); it keeps everything else`;
+  return `this Mac is set up at level ${b.level}, and this egon needs level ${b.need}: egon host install --yes, in your own terminal in ${where} (if it pins an older egon, run egon update there first); it keeps everything else`;
 }

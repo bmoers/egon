@@ -42,7 +42,7 @@ async function ensureClone(ctx: Ctx, repo: Repo, agent: Agent, path: string): Pr
   if (existsSync(join(path, '.git'))) return false;
   if (existsSync(path)) {
     const stray = strayFiles(path);
-    if (stray.length > 0) throw new Failure(`${path} is no clone, but holds files: ${stray.slice(0, 10).join(', ')}; a person looks`);
+    if (stray.length > 0) throw new Failure(`${path} is not a clone, but holds files: ${stray.slice(0, 10).join(', ')}; a person needs to look at it`);
     await removeAgentFolder(ctx, agent, path);
   }
   // The agent's own folder in autonomous operation is `egon host install`'s.
@@ -88,7 +88,7 @@ export async function prepareWork(ctx: Ctx, frc: FrContext): Promise<string> {
   await agentGitOut(ctx, agent, work, ['fetch', '--quiet', '--no-tags', 'origin', ...refspecs]);
   if (made) await agentGitOut(ctx, agent, work, ['checkout', '--quiet', '-B', branch, `refs/remotes/origin/${branch}`]);
   const on = (await agentGit(ctx, agent, work, ['symbolic-ref', '--quiet', 'HEAD'])).stdout.trim();
-  if (on !== `refs/heads/${branch}`) throw new Failure(`the clone ${work} is on ${on || 'a detached HEAD'}, not on ${branch}; a person looks`);
+  if (on !== `refs/heads/${branch}`) throw new Failure(`the clone ${work} is on ${on || 'a detached HEAD'}, not on ${branch}; a person needs to look at it`);
   // The project's local env files, anew before every session and command (FR 0021).
   await placeLocalEnv(ctx, frc.repo, agent, frc.profile, work);
 
@@ -104,7 +104,7 @@ export async function prepareWork(ctx: Ctx, frc: FrContext): Promise<string> {
     appendEvent(frc.repo, ctx.now(), { event: 'work-taken', fr: id, detail: `${core.slice(0, 7)} -> ${theirs.slice(0, 7)}` });
     return theirs;
   }
-  throw new Failure(`the clone ${work} and the worktree ${frc.worktree} went apart (${theirs.slice(0, 7)} and ${core.slice(0, 7)}); a person looks`);
+  throw new Failure(`the clone ${work} and the worktree ${frc.worktree} diverged (${theirs.slice(0, 7)} and ${core.slice(0, 7)}); a person needs to look at it`);
 }
 
 /**
@@ -118,10 +118,10 @@ export async function takeWork(ctx: Ctx, frc: FrContext, synced: string): Promis
   const core = await head(ctx, frc.worktree);
   if (theirs === core) return core;
   if (core !== synced) {
-    throw new Failure(`the worktree ${frc.worktree} moved from ${synced.slice(0, 7)} to ${core.slice(0, 7)} while the session ran; a person looks`);
+    throw new Failure(`the worktree ${frc.worktree} moved from ${synced.slice(0, 7)} to ${core.slice(0, 7)} while the session ran; a person needs to look at it`);
   }
   const own = await workInProgress(ctx, frc.worktree);
-  if (own.length > 0) throw new Failure(`the worktree ${frc.worktree} has changes of its own: ${own.slice(0, 10).join(', ')}; a person looks`);
+  if (own.length > 0) throw new Failure(`the worktree ${frc.worktree} has changes of its own: ${own.slice(0, 10).join(', ')}; a person needs to look at it`);
   await ctx.git.out(['reset', '--quiet', '--hard', theirs], { cwd: frc.worktree });
   return theirs;
 }
@@ -178,7 +178,7 @@ export async function resetWork(ctx: Ctx, frc: FrContext, sha: string): Promise<
   }
   await agentGitOut(ctx, agent, work, ['reset', '--quiet', '--hard', sha]);
   const left = (await workState(ctx, frc)).changes;
-  if (left.length > 0) throw new Failure(`files the lost conflict round left in the clone ${work}: ${left.slice(0, 10).join(', ')}; a person looks`);
+  if (left.length > 0) throw new Failure(`files the lost conflict round left in the clone ${work}: ${left.slice(0, 10).join(', ')}; a person needs to look at it`);
 }
 
 /**
@@ -193,7 +193,7 @@ export async function removeWork(ctx: Ctx, agent: Agent, path: string): Promise<
     if (changes.length > 0) return [...changes];
   } else {
     const stray = strayFiles(path);
-    if (stray.length > 0) throw new Failure(`${path} is no clone, but holds files; not removed: ${stray.slice(0, 10).join(', ')}`);
+    if (stray.length > 0) throw new Failure(`${path} is not a clone, but holds files; not removed: ${stray.slice(0, 10).join(', ')}`);
   }
   await removeAgentFolder(ctx, agent, path);
   return [];

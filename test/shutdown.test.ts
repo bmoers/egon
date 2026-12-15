@@ -71,7 +71,7 @@ test('SIGTERM: the lasting cleanups (down) run first, nothing new starts meanwhi
   assert.equal(code, 143);
   assert.equal(readFileSync(p('down'), 'utf8').trim(), 'down');
   assert.equal(readFileSync(p('cleaned'), 'utf8'), 'after down');
-  assert.match(readFileSync(p('refused'), 'utf8'), /egon is stopping \(SIGTERM\): true does not start/);
+  assert.match(readFileSync(p('refused'), 'utf8'), /egon is stopping \(SIGTERM\): true is not started/);
   assert.throws(() => process.kill(up, 0), /ESRCH/, 'the instance\'s group got SIGTERM and is gone');
 });
 

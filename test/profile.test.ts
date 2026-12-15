@@ -166,7 +166,7 @@ test('the stage local needs up and uat', () => {
 
 // FR 0014 R1.3
 test('env_url is gone: the URL comes from the stage', () => {
-  fails('commands:\n  env_url: echo http://x', /commands\.env_url is gone: the URL of a test system now comes from its stage/);
+  fails('commands:\n  env_url: echo http://x', /commands\.env_url has been removed: the URL of a test system now comes from its stage/);
   // The template before FR 0014 wrote it empty: such a profile, and its snapshot, still read.
   assert.equal(parseProfile(profileText('commands:\n  env_url: ""\n  up: ""\n  uat: ""\n  down: ""')).commands.up, '');
 });

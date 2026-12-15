@@ -153,7 +153,7 @@ test('failed: no result, an error, a broken status, another session ID, the time
   const cases: [string, RegExp, boolean?][] = [
     ['Error: crashed before the first event', /without a result/],
     [stream(DONE, { is_error: true, subtype: 'success', result: 'API Error: 401' }), /reported an error \(success\): API Error: 401/],
-    [stream({ status: 'done' }), /status does not hold: build: summary is missing/],
+    [stream({ status: 'done' }), /status is not valid: build: summary is missing/],
     [stream({ status: 'stop', stop: { condition: '7', evidence: 'e', needed: 'n' } }), /condition 7 is found by the core/],
     [stream(DONE, { session_id: 'other' }), /reported ID other/],
     [forkedOutput('accepted') + stream(DONE), /a subagent or forked skill ended with StructuredOutput 1 time\(s\), so its result never reached the session; the hook .* did not refuse it: managed settings that turn hooks off/],

@@ -345,7 +345,7 @@ test('a network error or a second poller never ends the run: logged without the 
   await channel.poll(QUESTION);
   s.clock.t += 10_000;
   await channel.poll(QUESTION);
-  const told = s.ctx.captured.stdout.filter((l) => /another process polls the bot @sandbox_bot \(HTTP 409\)/.test(l));
+  const told = s.ctx.captured.stdout.filter((l) => /another process is polling the bot @sandbox_bot \(HTTP 409\)/.test(l));
   assert.equal(told.length, 1);
 });
 
@@ -396,7 +396,7 @@ test('local settings for a group: chat_id and people by name; each ID once; not 
   const fails = (body: string, pattern: RegExp) => assert.throws(() => parseLocal(`---\nchannels:\n  telegram:\n${body}---\n`), pattern);
   fails('    chat_id: "1005"\n    people:\n      bo: "4242"\n', /chat_id must be the numeric chat ID of a group/);
   fails('    chat_id: "-1005"\n', /people must name who may answer in the group/);
-  fails('    chat_id: "-1005"\n    people:\n      bo: "4242"\n      bob: "4242"\n', /people\.bob has the user ID of bo already/);
+  fails('    chat_id: "-1005"\n    people:\n      bo: "4242"\n      bob: "4242"\n', /people\.bob has the same user ID as bo/);
   fails('    chat_id: "-1005"\n    people:\n      bo: "me"\n', /people\.bo must be the numeric Telegram user ID/);
   fails('    chat_id: "-1005"\n    people:\n      "b o": "4242"\n', /must be a short name/);
   fails('    user_id: "4242"\n    chat_id: "-1005"\n    people:\n      bo: "4242"\n', /user_id is for the private chat/);

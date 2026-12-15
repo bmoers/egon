@@ -128,11 +128,11 @@ export async function toolsListLine(ctx: Ctx, sys: HostSystem): Promise<string> 
   if (!loaded && !existsSync(layout.dir)) return `tools: no nightly job on this Mac yet; ${EGON_HOST} install --yes sets it up and keeps everything else`;
   const status = readToolsStatus(layout.status);
   const parts = [`tools: ${TOOLS_LABEL} ${loaded ? `loaded, every night at ${AT}` : 'not loaded'}`];
-  if (!status) parts.push('no night yet');
+  if (!status) parts.push('no nightly run yet');
   else {
     // bun only where a Bun project had install get it (FR 0022).
     const versions = TOOL_NAMES.filter((t) => t !== 'bun' || status.tools.bun.after !== null).map((t) => `${t} ${status.tools[t].after ?? '?'}`).join(', ');
-    parts.push(`last night ${status.at.slice(0, 16).replace('T', ' ')} UTC as ${status.owner}: ${status.failed.length > 0 ? 'failed' : 'ok'}; ${versions}`);
+    parts.push(`last run ${status.at.slice(0, 16).replace('T', ' ')} UTC as ${status.owner}: ${status.failed.length > 0 ? 'failed' : 'ok'}; ${versions}`);
     if (status.held.length > 0) parts.push(`held by brew pin: ${status.held.join(', ')}`);
   }
   return parts.join('; ');

@@ -82,16 +82,16 @@ test('requirements: the approach comes after the scope and before the requiremen
 test('requirements: numbers, names, text and scenarios are checked', () => {
   const scenario = (id: string, name = 'S') => `#### ${id}: ${name}\n\n- **WHEN** x\n- **THEN** y\n`;
   const cases: [string, RegExp][] = [
-    [`### R1: A\n\nText.\n\n${scenario('R1.1')}\n### R3: C\n\nText.\n`, /requirement R3 where R2 comes next/],
-    [`### R1: A\n\nText.\n\n${scenario('R1.2')}`, /scenario R1\.2 where R1\.1 comes next/],
-    [`### R1: A\n\nText.\n\n${scenario('R2.1')}`, /scenario R2\.1 where R1\.1 comes next/],
+    [`### R1: A\n\nText.\n\n${scenario('R1.1')}\n### R3: C\n\nText.\n`, /requirement R3 where R2 is expected/],
+    [`### R1: A\n\nText.\n\n${scenario('R1.2')}`, /scenario R1\.2 where R1\.1 is expected/],
+    [`### R1: A\n\nText.\n\n${scenario('R2.1')}`, /scenario R2\.1 where R1\.1 is expected/],
     [`${scenario('R1.1')}\n### R1: A\n\nText.\n\n${scenario('R1.1')}`, /scenario R1\.1 comes before any requirement/],
     [`### R1:\n\nText.\n\n${scenario('R1.1')}`, /requirement R1 has no name/],
     [`### R1: A\n\n${scenario('R1.1')}`, /requirement R1 has no text below its heading/],
     [`### R1: A\n\nText.\n\n${scenario('R1.1', '')}`, /scenario R1\.1 has no name/],
     [`### R1: A\n\nText.\n\n#### R1.1: S\n\n- **WHEN** x\n`, /scenario R1\.1 needs a WHEN line and a THEN line/],
-    [`### R1: A\n\nText.\n\n${scenario('R1.1')}\n### R2: a\n\nText.\n`, /requirement R2 has the name of R1; names are unique/],
-    [`### R1: A\n\nText.\n`, /has no scenario \('#### R1\.1: <name>'\); the build session writes the tests first/],
+    [`### R1: A\n\nText.\n\n${scenario('R1.1')}\n### R2: a\n\nText.\n`, /requirement R2 has the same name as R1; names must be unique/],
+    [`### R1: A\n\nText.\n`, /has no scenario \('#### R1\.1: <name>'\); the build session writes its tests from the scenarios first/],
     ['Only text.\n', /has no requirement \('### R1: <name>'\)/],
     [`### R1: A\n\nText.\n\n${scenario('R1.1')}\n### Notes\n\nx\n`, /'### Notes' in ## Requirements: a requirement is '### R<n>: <name>'/],
   ];

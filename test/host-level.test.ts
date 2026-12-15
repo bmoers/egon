@@ -76,7 +76,7 @@ test('a Mac behind: the projects whose checkouts run install; any one of them wh
   assert.equal(behindOn({ projects: [{ project: 'a', level: 2 }], tools: 2 }, 2), undefined);
   const own = behindOn({ projects: [{ project: 'a', level: 2 }, { project: 'b', level: 1 }], tools: 2 }, 2);
   assert.deepEqual(own, { level: 1, need: 2, projects: ['b'], each: true });
-  assert.equal(own && macBehindLine(own), 'this Mac is set up at level 1, and this egon needs level 2: egon host install --yes, in your own terminal in the checkout of b (where it pins an older egon, egon update there first); it keeps everything else');
+  assert.equal(own && macBehindLine(own), 'this Mac is set up at level 1, and this egon needs level 2: egon host install --yes, in your own terminal in the checkout of b (if it pins an older egon, run egon update there first); it keeps everything else');
   const job = behindOn({ projects: [{ project: 'a', level: 2 }, { project: 'b', level: 2 }], tools: 0 }, 2);
-  assert.equal(job && macBehindLine(job), 'this Mac is set up at level 0, and this egon needs level 2: egon host install --yes, in your own terminal in the checkout of any one of a, b (where it pins an older egon, egon update there first); it keeps everything else');
+  assert.equal(job && macBehindLine(job), 'this Mac is set up at level 0, and this egon needs level 2: egon host install --yes, in your own terminal in the checkout of any one of a, b (if it pins an older egon, run egon update there first); it keeps everything else');
 });

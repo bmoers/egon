@@ -241,7 +241,7 @@ export async function writeSecretAs(sys: HostSystem, asUser: { readonly user: st
  */
 export async function writeSharedAs(sys: HostSystem, asUser: { readonly user: string; readonly sudo: string }, env: string, rel: string, value: string | Buffer): Promise<void> {
   const r = await sys.runner('/bin/sh', ['-c', WRITE_SHARED, 'egon-env', env, rel], { env: { PATH: '/usr/bin:/bin' }, input: value, timeoutMs: 60_000, asUser });
-  if (r.code === 3) throw new UsageError(`${join(env, rel)} lies past a link or not in a folder of egon's; nothing stored`);
+  if (r.code === 3) throw new UsageError(`${join(env, rel)} is behind a link or not in a folder of egon's; nothing stored`);
   if (r.code !== 0) throw new Failure(`writing ${join(env, rel)} as ${asUser.user}: ${describeEnd(r)}: ${(r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ')}`);
 }
 

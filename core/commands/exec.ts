@@ -62,7 +62,7 @@ async function cycle(ctx: Ctx, frc: FrContext): Promise<ExitCode> {
   const log = r.uat?.log ? `; log: ${r.uat.log}` : '';
   ctx.out.print(`uat: ${r.ok ? 'passed' : 'FAILED'}: ${r.summary}${log}`);
   if (shots) ctx.out.print(`images of the screens: ${join(shots, frc.id)}/`);
-  if (r.down && !r.down.ok) ctx.out.print(`down: FAILED (${r.down.ended}); the result of uat stands; log: ${r.down.log}`);
+  if (r.down && !r.down.ok) ctx.out.print(`down: FAILED (${r.down.ended}); the uat result stands; log: ${r.down.log}`);
   if (r.uat?.timedOut) return EXIT.failed;
   return r.ok ? EXIT.ok : EXIT.refused;
 }

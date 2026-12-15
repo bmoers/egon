@@ -59,7 +59,7 @@ test('reserve: taken when fr/<id> exists; other HTTP answers are failures, never
   const main = await w.fake.refSha('refs/heads/main');
   await w.fake.git.out(['update-ref', 'refs/heads/fr/0001', main ?? ''], { cwd: w.repo.origin });
   const taken = await reserve(w.ctx, w.r, w.gh, w.profile, '0001');
-  assert.deepEqual(taken, { reserved: false, reason: 'fr/0001 exists on origin already (HTTP 422)' });
+  assert.deepEqual(taken, { reserved: false, reason: 'fr/0001 already exists on origin (HTTP 422)' });
   assert.equal(readFrState(w.r, '0001'), undefined);
 
   w.fake.forceRefStatus = 403;
@@ -69,7 +69,7 @@ test('reserve: taken when fr/<id> exists; other HTTP answers are failures, never
 test('reserve: leftovers of an earlier attempt are never reset', async (t) => {
   const w = await world(t);
   await w.repo.git.out(['branch', 'fr/0001'], { cwd: w.repo.work });
-  await assert.rejects(reserve(w.ctx, w.r, w.gh, w.profile, '0001'), /local branch fr\/0001 exists already/);
+  await assert.rejects(reserve(w.ctx, w.r, w.gh, w.profile, '0001'), /local branch fr\/0001 already exists/);
   assert.equal(await w.fake.refSha('refs/heads/fr/0001'), undefined);
 });
 

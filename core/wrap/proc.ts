@@ -124,7 +124,7 @@ export function killAll(signal: NodeJS.Signals = 'SIGTERM'): void {
 export const run: Runner = (command, args, options = {}) =>
   new Promise((resolve, reject) => {
     if (stopping !== undefined && !options.whileStopping) {
-      reject(new Stopping(`egon is stopping (${stopping}): ${command} does not start`));
+      reject(new Stopping(`egon is stopping (${stopping}): ${command} is not started`));
       return;
     }
     const how = options.asUser ? sudoCommand(options.asUser, command, args, options.env ?? {}) : { command, args, env: options.env };

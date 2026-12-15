@@ -127,7 +127,7 @@ test('env_pass: names only, never a credential or a value of the core', () => {
     (e: unknown) =>
       e instanceof UsageError &&
       /GH_TOKEN would bring a GitHub or SSH credential back/.test(e.message) &&
-      /PATH is passed anyway/.test(e.message) &&
+      /PATH is always passed/.test(e.message) &&
       /'A-B' is not a variable name/.test(e.message) &&
       /AWS_PROFILE would bring a cloud credential back/.test(e.message),
   );

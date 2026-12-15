@@ -316,7 +316,7 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
   if (ran.length > 0) update((s) => ({ ...s, skills: [...new Set([...(s.skills ?? []), ...ran])] }));
 
   const read = readStatus(kind, out.result.structured, req.expect);
-  if (!read.ok) return failed(`the status does not hold: ${read.problems.join('; ')}`);
+  if (!read.ok) return failed(`the status is not valid: ${read.problems.join('; ')}`);
   if (read.status.status === 'done') {
     const missing = expected.map(skillText).filter((text) => !(current.skills ?? []).includes(text));
     if (missing.length > 0) return failed(`the session ended with done without running ${missing.join(' and ')} through the Skill tool as its brief says, or the call ended with an error`);
@@ -327,7 +327,7 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
     const reviewed = readFrState(repo, frc.id)?.finalized?.sha;
     const after = await workState(ctx, frc);
     if (reviewed !== undefined && after.head !== reviewed) return failed(`the review moved HEAD from ${reviewed} to ${after.head}; the clone stays as it is`);
-    if (after.branch !== `fr/${frc.id}`) return failed(`the review left fr/${frc.id} for ${after.branch || 'a detached HEAD'}; the clone stays as it is`);
+    if (after.branch !== `fr/${frc.id}`) return failed(`the review switched from fr/${frc.id} to ${after.branch || 'a detached HEAD'}; the clone stays as it is`);
     if (after.changes.length > 0) return failed(`the review left changes in the clone: ${after.changes.slice(0, 5).join(', ')}; the clone stays as it is`);
   }
 

@@ -274,7 +274,7 @@ export async function gitIdentity(ctx: Ctx, repo: Repo): Promise<GitIdentity> {
   const name = await ctx.git.userConfig('user.name', repo.main);
   const email = await ctx.git.userConfig('user.email', repo.main);
   if (name === '' || email === '') {
-    throw new UsageError('git user.name or user.email is not set for the main checkout, and sessions and profile commands commit under them', {
+    throw new UsageError('git user.name or user.email is not set for the main checkout; sessions and profile commands need them to commit', {
       where: `In your own terminal, in ${repo.main}:`,
       steps: [step('Set both:', 'git config user.name "<your name>"', 'git config user.email "<your email>"')],
       again: true,

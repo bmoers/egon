@@ -31,7 +31,7 @@ export function uatSecretsDir(secrets: string): string {
 
 /** Why `name` is no name of a secret of `uat`, or undefined. */
 export function uatNameProblem(name: string): string | undefined {
-  return UAT_SECRET_NAME.test(name) ? undefined : `'${name}' is no name of a secret of uat: capital letters, digits and _, as uat_secrets lists it`;
+  return UAT_SECRET_NAME.test(name) ? undefined : `'${name}' is not a name of a uat secret: capital letters, digits and _, as uat_secrets lists it`;
 }
 
 /** Why `value` cannot be a secret of `uat`, or undefined. */
@@ -91,7 +91,7 @@ export async function readUatSecrets(store: UatStore, names: readonly string[]):
   const values: Record<string, string> = {};
   for (const name of names) {
     const value = await readUatSecret(store, name);
-    if (value === undefined) throw new UsageError(`the secret ${name} of uat is not stored`, { steps: [storeStep(store, name)] });
+    if (value === undefined) throw new UsageError(`the uat secret ${name} is not stored`, { steps: [storeStep(store, name)] });
     values[name] = value;
   }
   return values;

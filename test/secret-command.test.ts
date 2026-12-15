@@ -101,7 +101,7 @@ test('secret claude-token: a renewed token changes only the date in its line; co
   const today = await world(t, text('"2026-12-05"'));
   await today.run(['claude-token'], CLAUDE);
   assert.equal(today.settings(), text('"2026-12-05"'), 'not touched');
-  assert.match(today.out(), /\.claude\/egon\.local\.md says so already: claude_token: keychain, claude_token_created: 2026-12-05\.\nNothing left to do here/);
+  assert.match(today.out(), /\.claude\/egon\.local\.md already says so: claude_token: keychain, claude_token_created: 2026-12-05\.\nNothing left to do here/);
 });
 
 test('secret claude-token: settings it cannot change safely stay as they are, and the lines go to the person', async (t) => {
@@ -113,8 +113,8 @@ test('secret claude-token: settings it cannot change safely stay as they are, an
   assert.ok(
     w.out().endsWith(
       yourTurn({
-        where: 'In .claude/egon.local.md; egon could not change it safely, so by hand:',
-        steps: [{ say: 'Note that the token is in the Keychain and when it was made, so egon warns before it expires:', copy: ['claude_token: keychain', 'claude_token_created: "2026-12-05"'] }],
+        where: 'In .claude/egon.local.md; egon could not change it safely, so do it by hand:',
+        steps: [{ say: 'Record that the token is in the Keychain and when it was made, so egon warns before it expires:', copy: ['claude_token: keychain', 'claude_token_created: "2026-12-05"'] }],
       }).join('\n'),
     ),
     w.out(),
@@ -129,13 +129,13 @@ test('secret: what is no token is refused before anything is stored', async (t) 
     w.run(['claude-token'], 'claude setup-token printed this: sk-ant-oat01-x'),
     (e: unknown) =>
       e instanceof UsageError &&
-      e.message === 'that is no token from claude setup-token (one word, it begins with sk-ant-); nothing stored' &&
+      e.message === 'that is not a token from claude setup-token (one word that begins with sk-ant-); nothing stored' &&
       e.turn?.steps[0]?.copy?.[0] === 'claude setup-token' &&
       e.turn.again === true,
   );
   await assert.rejects(
     w.run(['telegram-token'], 'sandbox_bot'),
-    (e: unknown) => e instanceof UsageError && /^that is no bot token from @BotFather \(digits, a colon, then letters\); nothing stored$/.test(e.message) && /@BotFather/.test(e.turn?.steps[0]?.say ?? '') && e.turn?.again === true,
+    (e: unknown) => e instanceof UsageError && /^that is not a bot token from @BotFather \(digits, a colon, then letters\); nothing stored$/.test(e.message) && /@BotFather/.test(e.turn?.steps[0]?.say ?? '') && e.turn?.again === true,
   );
   assert.deepEqual(w.kc.calls.map((c) => c.args[0]), ['show-keychain-info', 'show-keychain-info', 'show-keychain-info'], 'nothing stored');
   await assert.rejects(
@@ -317,7 +317,7 @@ test('secret uat: stored as base64 under the repository and the name, never show
   assert.equal(w.kc.items.get('egon-uat-secret o/r/TEST_PASSWORD'), Buffer.from(value).toString('base64'));
   assert.ok(w.kc.calls.every((c) => !c.args.join(' ').includes('wörd')), 'never an argument');
   assert.doesNotMatch(w.out(), /wörd/);
-  assert.match(w.out(), /Stored the secret TEST_PASSWORD of uat in the Keychain \(egon-uat-secret, account o\/r\/TEST_PASSWORD\)/);
+  assert.match(w.out(), /Stored the uat secret TEST_PASSWORD in the Keychain \(egon-uat-secret, account o\/r\/TEST_PASSWORD\)/);
 });
 
 // FR 0015 R2.3
@@ -332,7 +332,7 @@ test('secret uat: a value of fewer than eight characters is refused, and nothing
 // FR 0015 R2.4, for egon secret
 test('secret uat: a name that is no name is refused before anything is asked', async (t) => {
   const w = await world(t);
-  await assert.rejects(w.run(['uat', '../claude-token'], 'long enough\n'), (e: unknown) => e instanceof UsageError && /no name of a secret of uat/.test(e.message));
+  await assert.rejects(w.run(['uat', '../claude-token'], 'long enough\n'), (e: unknown) => e instanceof UsageError && /not a name of a uat secret/.test(e.message));
   await assert.rejects(w.run(['uat'], 'long enough\n'), (e: unknown) => e instanceof UsageError && /takes the name of the secret/.test(e.message));
   assert.deepEqual(w.asked, []);
 });

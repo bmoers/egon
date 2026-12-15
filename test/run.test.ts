@@ -254,7 +254,7 @@ test('a session that fails is started once more; twice is Failed, run refuses un
 
   const refused = await v.run();
   assert.equal(refused.end, 'refused');
-  assert.match(refused.message, /FR 0001 is Failed since .*After fixing it, run egon resume 0001/);
+  assert.match(refused.message, /FR 0001 has been Failed since .*After fixing it, run egon resume 0001/);
 
   assert.equal(await main(['resume', '0001'], v.ctx), EXIT.ok);
   // What it lifted, the failure apart on its own line, and how to go on attended.
@@ -462,7 +462,7 @@ test('halt: run refuses until resume', async (t) => {
   setHalt(w.r, { fr: '0000', reason: 'stop condition 9: red on main', at: 'then' });
   const r = await w.run();
   assert.equal(r.end, 'refused');
-  assert.match(r.message, /the queue is halted since then: stop condition 9: red on main\. After fixing it, run egon resume/);
+  assert.match(r.message, /the queue has been halted since then: stop condition 9: red on main\. After fixing it, run egon resume/);
   assert.equal(w.sessions.length, 0);
   assert.equal(await main(['resume'], w.ctx), EXIT.ok);
   assert.equal((await w.run()).end, 'idle');
@@ -484,7 +484,7 @@ test('merge: auto and an owner checklist: egon does not merge, a person does aft
   const w = await makeWorld(t, { frs: { 'docs/features/ready/0001-a-small-feature.md': fr } });
   const r = await w.run();
   assert.equal(r.end, 'waiting_approval');
-  assert.equal(r.message, 'the FR has an owner checklist: a person does what it names for before the merge, then merges (ADR-006 §2.1)');
+  assert.equal(r.message, 'the FR has an owner checklist: a person does what it lists for before the merge, then merges (ADR-006 §2.1)');
   assert.equal(w.fake.prs[0]?.state, 'OPEN');
   assert.equal(w.channel.notices.find((n) => n.event === 'waiting_approval')?.detail, 'Before the merge: set the secret.');
   await w.mergeByHand(1);
@@ -636,7 +636,7 @@ test('the run command: refused while halted, and never from inside a session', a
   setHalt(w.r, { fr: '0000', reason: 'red', at: 'then' });
   const ctx = testCtx({ cwd: w.repo.work, env: w.repo.env });
   assert.equal(await main(['run'], ctx), EXIT.refused);
-  assert.match(ctx.captured.stdout.join('\n'), /run ended: refused: the queue is halted/);
+  assert.match(ctx.captured.stdout.join('\n'), /run ended: refused: the queue has been halted/);
   const inside = testCtx({ cwd: w.repo.work, env: { ...w.repo.env, EGON_SESSION: 'build' } });
   assert.equal(await main(['run'], inside), EXIT.refused);
 });

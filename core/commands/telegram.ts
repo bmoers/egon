@@ -26,7 +26,7 @@ export function telegramCommand(keychainOf: (env: Readonly<Record<string, string
     writes: false,
     async run(ctx, args) {
       const { positionals } = parse('telegram', args, {}, { min: 1, max: 1 });
-      if (positionals[0] !== 'link') throw new UsageError('telegram knows one action: link');
+      if (positionals[0] !== 'link') throw new UsageError('telegram takes one action: link');
       const repo = await locateRepo(ctx);
       const name = await originRepoName(ctx, repo);
       const account = telegramAccount(name);
@@ -90,7 +90,7 @@ export function telegramCommand(keychainOf: (env: Readonly<Record<string, string
       const full = (p: TgUser) => [p.first_name, p.last_name].filter((s) => s).join(' ') || '(no name)';
       for (const p of people.values()) ctx.out.print(`/start from ${full(p)}${p.username ? ` (@${p.username})` : ''}, user ID ${p.id}`);
       for (const [id, g] of groups) {
-        ctx.out.print(`group "${g.title}", chat ID ${id}${moved.has(id) ? ' (it became a supergroup; this ID is gone)' : ''}`);
+        ctx.out.print(`group "${g.title}", chat ID ${id}${moved.has(id) ? ' (it became a supergroup; this ID is no longer valid)' : ''}`);
         for (const p of g.people.values()) ctx.out.print(`  /start@${me.username ?? ''} from ${full(p)}${p.username ? ` (@${p.username})` : ''}, user ID ${p.id}`);
       }
       const tokenLine = token.kind === 'file' ? `\n    token: file:${token.path}` : '';

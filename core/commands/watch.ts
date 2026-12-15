@@ -85,7 +85,7 @@ export async function follow(ctx: Ctx, repo: Repo, id: string, o: FollowOptions)
 export const watch: Command = {
   name: 'watch',
   usage: 'watch [<id>]',
-  summary: 'follow what the sessions of an FR do, readable; Ctrl-C ends it',
+  summary: 'follow what the sessions of an FR do, in readable form; Ctrl-C ends it',
   writes: false,
   async run(ctx, args) {
     const { positionals } = parse('watch', args, {}, { min: 0, max: 1 });
@@ -94,7 +94,7 @@ export const watch: Command = {
     if (given !== undefined && !/^[0-9]{4}$/.test(given)) throw new UsageError(`watch: '${given}' is not an FR ID such as 0001`);
     const id = given ?? frStates(repo).find((s) => s.status === 'running')?.id;
     if (!id) {
-      ctx.out.print('no FR runs now; egon status shows where egon stands');
+      ctx.out.print('no FR is running now; egon status shows where egon stands');
       return EXIT.ok;
     }
     await follow(ctx, repo, id, { sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) });

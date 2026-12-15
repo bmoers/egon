@@ -93,7 +93,7 @@ test('takeWork: the core takes the clone\'s branch, a rewritten one too; never o
   await assert.rejects(takeWork(w.ctx, frc, amended), /moved from .* to .* while the session ran/);
   assert.equal(await w.repo.git.out(['rev-parse', 'HEAD'], { cwd: w.worktree }), mine);
   // And the next prepare finds them apart.
-  await assert.rejects(prepareWork(w.ctx, frc), /went apart/);
+  await assert.rejects(prepareWork(w.ctx, frc), /diverged/);
 });
 
 test('a clone on another branch is for a person', async (t) => {

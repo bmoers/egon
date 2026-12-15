@@ -124,7 +124,7 @@ export async function cleanupPlan(ctx: Ctx, repo: Repo): Promise<CleanupItem[]> 
     const s = /^[0-9]{4}$/.test(name) ? status.get(name) : undefined;
     if (s === undefined) clone(false, /^[0-9]{4}$/.test(name) ? 'no run state' : 'not the clone of an FR');
     else if (!FINISHED.includes(s)) clone(false, `FR ${name} is ${s}`);
-    else if (!existsSync(join(path, '.git'))) clone(false, 'no clone in it; a person looks');
+    else if (!existsSync(join(path, '.git'))) clone(false, 'no clone in it; a person needs to look at it');
     else {
       const changes = (await workState(ctx, { agent, work: path })).changes;
       if (changes.length > 0) clone(false, `uncommitted changes: ${changes.slice(0, 10).map((c) => c.slice(3)).join(', ')}`);

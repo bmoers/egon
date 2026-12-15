@@ -73,7 +73,7 @@ test('a PR closed with the FR in ready/: the queue waits and the notice names bo
     /egon resume 0001 --rebuild or --block/,
   );
   const said = await decideClosed(w.ctx, w.r, '0001', 'rebuild', gh(w));
-  assert.match(said, /^FR 0001 let go \(run state kept as .*0001-blocked-1, its work on fr\/0001-blocked-1\); the next egon run takes it anew from main, counters at zero$/);
+  assert.match(said, /^FR 0001 released \(run state kept as .*0001-blocked-1, its work on fr\/0001-blocked-1\); the next egon run starts it again from main, with counters at zero$/);
   const builds = w.sessions.filter((s) => s.kind === 'build').length;
   assert.equal((await w.run()).end, 'waiting_approval');
   assert.equal(w.sessions.filter((s) => s.kind === 'build').length, builds + 1, 'built anew');

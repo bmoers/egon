@@ -228,11 +228,11 @@ export function runRefusal(repo: Repo): string | undefined {
   const halt = readHalt(repo);
   if (halt) {
     const how = halt.rerun?.length ? `Fix the cause, re-run the failed jobs (${halt.rerun.join('; ')}), then run egon resume` : 'After fixing it, run egon resume';
-    return `the queue is halted since ${halt.at}: ${halt.reason}. ${how}`;
+    return `the queue has been halted since ${halt.at}: ${halt.reason}. ${how}`;
   }
   const failed = frStates(repo).filter((s) => s.status === 'failed');
   if (failed.length > 0) {
-    return failed.map((s) => `FR ${s.id} is Failed since ${s.failure?.at ?? '?'}: ${s.failure?.message ?? ''}. After fixing it, run egon resume ${s.id}`).join('\n');
+    return failed.map((s) => `FR ${s.id} has been Failed since ${s.failure?.at ?? '?'}: ${s.failure?.message ?? ''}. After fixing it, run egon resume ${s.id}`).join('\n');
   }
   return undefined;
 }
@@ -754,7 +754,7 @@ async function releaseIfDone(run: Run, id: string): Promise<Driven | undefined> 
   const { profile } = await loadBaseProfile(ctx, repo);
   if (!(await doneAt(ctx, repo, `origin/${profile.base}`, profile.paths.features, id))) return undefined;
   if (!b && state?.pr && (await gh.pr(state.pr.number)).state === 'MERGED') return undefined;
-  const released = await releaseFr(ctx, repo, gh, id, `FR ${id} lies in done/ on ${profile.base}, merged without egon; egon lets it go.`);
+  const released = await releaseFr(ctx, repo, gh, id, `FR ${id} is in done/ on ${profile.base}, merged without egon; egon releases it.`);
   await run.notify({ event: 'info', fr: id, line: run.deps.m.releasedDone(id, profile.base, released.archive), next: run.deps.m.queueGoesOn });
   return NEXT;
 }
@@ -799,7 +799,7 @@ async function driveSteps(run: Run, id: string): Promise<Driven> {
     const step = await advance(run, frc, state);
     if (step !== 'again') return step;
   }
-  return fail(run, id, 'the run took 200 steps on this FR without an end; a person looks');
+  return fail(run, id, 'the run took 200 steps on this FR without finishing; a person needs to look at it');
 }
 
 /** One step for an FR; `again` when the next step follows right away. */
@@ -854,7 +854,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   const remoteSha = (await ctx.git.run(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/fr/${id}`], { cwd: frc.worktree })).stdout.trim();
   if (remoteSha && remoteSha !== sha && !(await ctx.git.ok(['merge-base', '--is-ancestor', remoteSha, sha], { cwd: frc.worktree }))) {
     if (!(await ctx.git.ok(['merge-base', '--is-ancestor', sha, remoteSha], { cwd: frc.worktree }))) {
-      return fail(run, id, `fr/${id} on origin and the worktree went apart (${remoteSha.slice(0, 7)} and ${sha.slice(0, 7)})`);
+      return fail(run, id, `fr/${id} on origin and the worktree have diverged (${remoteSha.slice(0, 7)} and ${sha.slice(0, 7)})`);
     }
     await ctx.git.out(['merge', '--quiet', '--ff-only', remoteSha], { cwd: frc.worktree });
     appendEvent(repo, ctx.now(), { event: 'foreign-push', fr: id, detail: `${sha.slice(0, 7)} -> ${remoteSha.slice(0, 7)}` });
@@ -921,7 +921,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
       return stopFr(run, frc, {
         condition: '2',
         evidence: `The requirements do not fit the specs on ${frc.baseRef}:\n${error.problems.join('\n')}`,
-        needed: 'A person changes the FR to the specs as they are now (Spec: lines, names), or the specs.',
+        needed: 'A person adapts the FR to the specs as they are now (Spec: lines, names), or changes the specs.',
       });
     }
     // The core's own commit (the FR file, its notes, the specs) counts as verified and, with the
@@ -1013,7 +1013,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
     // A required check that never came on the head is named: the profile or the CI is wrong.
     const never = ci.verdict === 'timeout' ? expected.filter((name) => !ci.checks.some((c) => c.name === name)) : [];
     const which = never.length > 0 ? `: ${never.join(', ')} gave no result within limits.ci_minutes` : '';
-    return fail(run, id, `CI on ${sha.slice(0, 7)} ended without a result (${ci.verdict})${which}; a person starts it again`);
+    return fail(run, id, `CI on ${sha.slice(0, 7)} ended without a result (${ci.verdict})${which}; a person needs to start it again`);
   }
 
   // 11b. The stage remote: uat against the test system the CI/CD deployed exactly this commit to
@@ -1391,7 +1391,7 @@ async function catchUp(run: Run, frc: FrContext): Promise<Driven | 'again'> {
   const merged = await startMerge(ctx, frc.worktree, base, message, frc.profile.paths.features);
   const at = `${frc.baseRef} at ${base.slice(0, 7)}`;
   if (merged.kind === 'renamed') {
-    return fail(run, frc.id, `merging ${at}: git takes a folder as renamed in the FR folder (${merged.frFolder.join(', ')}) and in the code (${merged.code.join(', ')}); a person resolves it, a merge without that detection would drop the code's conflict`);
+    return fail(run, frc.id, `merging ${at}: git treats a folder as renamed in the FR folder (${merged.frFolder.join(', ')}) and in the code (${merged.code.join(', ')}); a person needs to resolve it, since a merge without that detection would drop the conflict in the code`);
   }
   if (merged.kind === 'merged') {
     const rules = merged.directoryRenames ? '' : ' (without detection of renamed folders: the FR folder)';
@@ -1416,7 +1416,7 @@ async function catchUp(run: Run, frc: FrContext): Promise<Driven | 'again'> {
   await ctx.git.run(['merge', '--abort'], { cwd: frc.worktree });
   const inFrFolder = merged.files.filter((f) => f.startsWith(`${frc.profile.paths.features}/`));
   if (inFrFolder.length > 0) {
-    return fail(run, frc.id, `merging ${at} conflicts in the FR folder (${inFrFolder.join(', ')}); a person resolves it, the FR files are not a session's`);
+    return fail(run, frc.id, `merging ${at} conflicts in the FR folder (${inFrFolder.join(', ')}); a person needs to resolve it, since a session may not change the FR files`);
   }
   const lockfiles = merged.files.filter((f) => frc.profile.lockfiles.includes(f));
   const round = { findings: [], scope: [], quoted: [], conflict: { base, files: merged.files, lockfiles, ...(state.conflictLost ? { lost: state.conflictLost } : {}) } };

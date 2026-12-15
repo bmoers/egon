@@ -58,7 +58,7 @@ test('a report is read strictly: a format, a version or a tool egon does not kno
 test('news: once per report; a major once per version; a quiet night is none', () => {
   const report = parsed(REPORT);
   assert.deepEqual(toolsNews(report, {}), { updated: [{ tool: 'claude', from: '2.1.332', to: '2.1.339' }], failed: [] });
-  assert.equal(toolsNews(report, { report: REPORT.at }), undefined, 'told already');
+  assert.equal(toolsNews(report, { report: REPORT.at }), undefined, 'told');
 
   const quiet = parsed({ ...REPORT, tools: { ...REPORT.tools, claude: { before: '2.1.339', after: '2.1.339' } } });
   assert.equal(toolsNews(quiet, {}), undefined);

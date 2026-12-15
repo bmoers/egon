@@ -42,7 +42,7 @@ interface Proposed {
 export async function proposeSpecs(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, scope: string): Promise<string[]> {
   const specs = profile.paths.specs;
   if (specs === 'off') throw new Refused('the profile has paths.specs: off, so this project keeps no specs');
-  if (!CAPABILITY.test(scope)) throw new UsageError(`'${scope}' is no capability or area: kebab-case segments separated by / (e.g. identity or identity/user-auth)`);
+  if (!CAPABILITY.test(scope)) throw new UsageError(`'${scope}' is not a capability or area: kebab-case segments separated by / (e.g. identity or identity/user-auth)`);
   await fetchOrigin(ctx, repo, await gh.gitEnv());
   // Drafts and specs an earlier pull request put on the base leave this checkout first.
   const settled = await settleMovedDrafts(ctx, repo, profile);
@@ -82,7 +82,7 @@ export async function proposeSpecs(ctx: Ctx, repo: Repo, profile: Profile, gh: G
       continue;
     }
     if (!CAPABILITY.test(capability)) {
-      problems.push(`${path}: '${capability}' is no capability name: kebab-case segments separated by /`);
+      problems.push(`${path}: '${capability}' is not a capability name: kebab-case segments separated by /`);
       continue;
     }
     const bytes = readFileSync(join(repo.main, path));
@@ -113,7 +113,7 @@ export async function proposeSpecs(ctx: Ctx, repo: Repo, profile: Profile, gh: G
   await openOn(branch);
   const open = opened.get(branch);
   if (!open && proposed.length === 0) {
-    if (waiting.length > 0) return [...settled, `nothing new to propose below ${folder}/; unchanged in an open pull request already: ${waiting.map((w) => w.path).join(', ')}`];
+    if (waiting.length > 0) return [...settled, `nothing new to propose below ${folder}/; already in an open pull request, unchanged: ${waiting.map((w) => w.path).join(', ')}`];
     throw new Refused(`no spec below ${folder}/ in this checkout differs from ${base}`);
   }
 
@@ -123,7 +123,7 @@ export async function proposeSpecs(ctx: Ctx, repo: Repo, profile: Profile, gh: G
   if (open) for (const w of waiting) after.set(w.capability, w.text);
   for (const p of proposed) after.set(p.capability, p.bytes.toString('utf8'));
   const affected = await brokenFrs(ctx, repo, profile, tree, after);
-  const warn = affected.length === 0 ? [] : [`once it is merged, these FRs no longer pass until their lines Spec: follow the new specs:`, ...affected.map((p) => `  ${p}`)];
+  const warn = affected.length === 0 ? [] : [`once it is merged, these FRs no longer pass until their Spec: lines follow the new specs:`, ...affected.map((p) => `  ${p}`)];
   const skipped = ignored.length === 0 ? [] : [`not taken, only spec.md files are: ${ignored.join(', ')}`];
   const listed = proposed.map((p) => `${p.capability}, ${p.isNew ? 'new' : 'changed'}`).join('; ');
   const stay = `the specs stay in this checkout until the pull request is merged; egon puts back the committed version then, as long as they're unchanged`;
@@ -136,7 +136,7 @@ export async function proposeSpecs(ctx: Ctx, repo: Repo, profile: Profile, gh: G
     const what = [
       ...(updated.merged ? [`${base} merged in`] : []),
       ...proposed.map((p) => `${p.capability} ${p.isNew ? 'new' : 'changed'}`),
-      ...(updated.index ? ['the index written anew'] : []),
+      ...(updated.index ? ['the index rewritten'] : []),
     ];
     return [...settled, `brought ${open} up to date: ${what.join(', ')}`, ...warn, ...skipped, ...(proposed.length === 0 ? [] : [stay])];
   }
@@ -172,7 +172,7 @@ export async function proposeSpecs(ctx: Ctx, repo: Repo, profile: Profile, gh: G
   }
   for (const p of proposed) rememberProposedSpec(repo, ctx.now(), { capability: p.capability, path: p.path, bytes: p.bytes, branch });
   appendEvent(repo, ctx.now(), { event: 'specs-proposed', detail: `${scope} ${url}` });
-  const leftOut = waiting.length === 0 ? [] : [`left out, unchanged in an open pull request already: ${waiting.map((w) => w.path).join(', ')}`];
+  const leftOut = waiting.length === 0 ? [] : [`left out, already in an open pull request, unchanged: ${waiting.map((w) => w.path).join(', ')}`];
   return [...settled, `opened ${url}: the specs of ${scope} (${listed}); a person merges it`, ...warn, ...leftOut, ...skipped, stay];
 }
 
@@ -209,7 +209,7 @@ async function bringUpToDate(
       if (unmerged.length === 0 || others.length > 0) {
         await ctx.git.run(['merge', '--abort'], { cwd: tree });
         throw new Refused(
-          `the branch ${p.branch} conflicts with origin/${profile.base} ${others.length > 0 ? `in ${others.join(', ')}` : `(${merge.stderr.trim() || merge.stdout.trim()})`}: settle it in the pull request; egon writes only the index anew`,
+          `the branch ${p.branch} conflicts with origin/${profile.base} ${others.length > 0 ? `in ${others.join(', ')}` : `(${merge.stderr.trim() || merge.stdout.trim()})`}: settle it in the pull request; egon rewrites only the index`,
         );
       }
     }

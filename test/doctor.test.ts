@@ -127,7 +127,7 @@ test('test env: a secret of uat that is not stored is an error that names it and
   const store = { kind: 'keychain' as const, repo: { owner: 'o', name: 'r' }, keychain: new Keychain({}, runner) };
   const checks = await uatSecretChecks(store, ['TEST_USER', 'TEST_PASSWORD']);
   assert.deepEqual(checks.map((c) => c.level), ['error']);
-  assert.equal(checks[0]?.detail, 'the secret TEST_PASSWORD of uat is not stored (the Keychain (egon-uat-secret))');
+  assert.equal(checks[0]?.detail, 'the uat secret TEST_PASSWORD is not stored (the Keychain (egon-uat-secret))');
   assert.match(checks[0]?.fix ?? '', /egon secret uat TEST_PASSWORD/);
   const dir = tempDir(t);
   const files = await uatSecretChecks({ kind: 'files', dir }, ['TEST_PASSWORD']);
@@ -875,7 +875,7 @@ test('T3: a folder in the way with only .DS_Store is replaced; one with a file o
   mkdirSync(v.path, { recursive: true });
   writeFileSync(join(v.path, 'notes.txt'), 'mine');
   const error = find(await v.checks(), 'run state').find((c) => c.level === 'error');
-  assert.match(error?.detail ?? '', /is no worktree of git, but holds files: notes\.txt/);
+  assert.match(error?.detail ?? '', /is not a git worktree, but holds files: notes\.txt/);
   assert.deepEqual(await repairRunState(v.ctx, v.r), [`not fixed: FR 0001: ${error?.detail.replace(/^FR 0001 \(waiting_approval\): /, '')}`]);
   assert.equal(readFileSync(join(v.path, 'notes.txt'), 'utf8'), 'mine');
 });

@@ -126,7 +126,7 @@ test('a screen that asks for anything outside the design folder is refused by na
 test('a name with a dot is refused; the images of a file that is gone go', async (t) => {
   const p = project(t);
   p.write({ 'docs/design/screens/0042/list.empty.html': '<p/>' });
-  await assert.rejects(render(fakeChromium(p.exe), p.top, 'docs/design', TWO_BY_TWO, { kind: 'screens', id: '0042' }), (e: unknown) => e instanceof Refused && /a screen's name has lower case letters, digits and -/.test(e.message));
+  await assert.rejects(render(fakeChromium(p.exe), p.top, 'docs/design', TWO_BY_TWO, { kind: 'screens', id: '0042' }), (e: unknown) => e instanceof Refused && /a screen's name has only lower-case letters, digits and -/.test(e.message));
   p.write({ 'docs/design/screens/0042/list-empty.html': '<p/>' });
   writeFileSync(join(p.screens, 'list.empty.html'), '');
   writeFileSync(join(p.screens, 'gone.1280x800.light.png'), 'old');

@@ -38,7 +38,7 @@ export function appKeyCommand(confirm: Confirm = terminalConfirm, keychainOf: (e
     writes: true,
     async run(ctx, args) {
       const { positionals, flags } = parse('app-key', args, { 'app-id': { type: 'string' }, delete: { type: 'boolean' } }, { min: 2, max: 2 });
-      if (positionals[0] !== 'import') throw new UsageError("app-key knows one action: import <file>");
+      if (positionals[0] !== 'import') throw new UsageError("app-key takes one action: import <file>");
       const file = positionals[1] ?? '';
       const repo = await locateRepo(ctx);
       const local = loadLocal(repo).settings.app;
@@ -47,15 +47,15 @@ export function appKeyCommand(confirm: Confirm = terminalConfirm, keychainOf: (e
         const path = local.key.path;
         throw new UsageError(`${LOCAL_PATH}: app_key names the file ${path}, so the key goes there, not into the Keychain`, {
           steps: [
-            step('Copy the key there and close the file and its folder to others:', `cp ${shellWord(file)} ${shellWord(path)}`, `chmod 600 ${shellWord(path)}`, `chmod 700 ${shellWord(dirname(path))}`),
-            step('Prove it:', 'egon doctor'),
+            step('Copy the key there and make the file and its folder private:', `cp ${shellWord(file)} ${shellWord(path)}`, `chmod 600 ${shellWord(path)}`, `chmod 700 ${shellWord(dirname(path))}`),
+            step('Check it:', 'egon doctor'),
           ],
         });
       }
       const appId = (flags['app-id'] as string | undefined) ?? local?.id;
       if (!appId || !/^[0-9]+$/.test(appId)) {
         throw new UsageError('the App ID is missing', {
-          steps: [step(`Name it with --app-id, or as app_id in ${LOCAL_PATH}:`, `egon app-key import ${shellWord(file)} --app-id <id>`)],
+          steps: [step(`Pass it with --app-id, or set app_id in ${LOCAL_PATH}:`, `egon app-key import ${shellWord(file)} --app-id <id>`)],
         });
       }
 

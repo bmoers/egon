@@ -269,13 +269,13 @@ function parseDesign(f: Fields, value: YamlValue | undefined): DesignSettings {
   const viewports: Viewport[] = [];
   for (const entry of listed) {
     const m = VIEWPORT.exec(entry);
-    if (!m) f.problem('design.viewports', `'${entry}' is no viewport: <width>x<height>, such as 1280x800`);
+    if (!m) f.problem('design.viewports', `'${entry}' is not a viewport: <width>x<height>, such as 1280x800`);
     else if (viewports.some((v) => viewportName(v) === entry)) f.problem('design.viewports', `'${entry}' is named twice`);
     else viewports.push({ width: Number(m[1]), height: Number(m[2]) });
   }
   const themes: Theme[] = [];
   for (const entry of f.stringList(raw['themes'], 'design.themes')) {
-    if (!(THEMES as readonly string[]).includes(entry)) f.problem('design.themes', `'${entry}' is no theme: light or dark`);
+    if (!(THEMES as readonly string[]).includes(entry)) f.problem('design.themes', `'${entry}' is not a theme: light or dark`);
     else if (themes.includes(entry as Theme)) f.problem('design.themes', `'${entry}' is named twice`);
     else themes.push(entry as Theme);
   }
@@ -433,24 +433,24 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
   const specs = f.string(paths['specs'], 'paths.specs', 'docs/specs');
   const specsProblem = specs === 'off' ? undefined : (touchesEntryProblem(specs) ?? (specs.endsWith('/') ? 'must not end with /' : undefined));
   if (specsProblem) f.problem('paths.specs', specsProblem);
-  else if (specs !== 'off' && isAgentConfig(`${specs}/x/spec.md`)) f.problem('paths.specs', 'lies in the agent configuration, which only a human changes');
+  else if (specs !== 'off' && isAgentConfig(`${specs}/x/spec.md`)) f.problem('paths.specs', 'is in the agent configuration, which only a human changes');
   else if (specs !== 'off' && (specs === features || specs.startsWith(`${features}/`) || features.startsWith(`${specs}/`))) {
-    f.problem('paths.specs', `must lie apart from paths.features (${features})`);
+    f.problem('paths.specs', `must be separate from paths.features (${features})`);
   }
   // The design (ADR-007 §2.1): on by default, `off` for a project without a UI.
   const design = f.string(paths['design'], 'paths.design', 'docs/design');
   const designProblem = design === 'off' ? undefined : (touchesEntryProblem(design) ?? (design.endsWith('/') ? 'must not end with /' : undefined));
   if (designProblem) f.problem('paths.design', designProblem);
-  else if (design !== 'off' && isAgentConfig(`${design}/system/README.md`)) f.problem('paths.design', 'lies in the agent configuration, which only a human changes');
+  else if (design !== 'off' && isAgentConfig(`${design}/system/README.md`)) f.problem('paths.design', 'is in the agent configuration, which only a human changes');
   else if (design !== 'off') {
     for (const [key, other] of [['features', features], ['specs', specs]] as const) {
-      if (other !== 'off' && (design === other || design.startsWith(`${other}/`) || other.startsWith(`${design}/`))) f.problem('paths.design', `must lie apart from paths.${key} (${other})`);
+      if (other !== 'off' && (design === other || design.startsWith(`${other}/`) || other.startsWith(`${design}/`))) f.problem('paths.design', `must be separate from paths.${key} (${other})`);
     }
   }
   const designSettings = parseDesign(f, top['design']);
   for (const key of ['builds', 'reviews'] as const) {
     const value = f.string(paths[key], `paths.${key}`, 'off');
-    if (value !== 'off') f.problem(`paths.${key}`, 'must be off: own evidence files come later');
+    if (value !== 'off') f.problem(`paths.${key}`, 'must be off: separate evidence files are not supported yet');
   }
 
   const areas = f.stringList(top['areas'], 'areas');
@@ -464,7 +464,7 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
   const rawCommands = f.map(top['commands'], 'commands', [...keysUnder('commands'), 'env_url']);
   // The template before FR 0014 wrote `env_url: ""`; only a value is a mistake.
   if (rawCommands['env_url'] !== undefined && rawCommands['env_url'] !== '') {
-    f.problem('commands.env_url', 'is gone: the URL of a test system now comes from its stage (ADR-004 §2.2)');
+    f.problem('commands.env_url', 'has been removed: the URL of a test system now comes from its stage (ADR-004 §2.2)');
   }
   const commands = {} as Record<CommandName, string>;
   for (const name of COMMAND_NAMES) {
@@ -535,7 +535,7 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
   const envPass = f.stringList(top['env_pass'], 'env_pass');
   for (const name of envPass) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) f.problem('env_pass', `'${name}' is not a variable name`);
-    else if ((BASE_VARS as readonly string[]).includes(name) || name.startsWith('LC_')) f.problem('env_pass', `${name} is passed anyway`);
+    else if ((BASE_VARS as readonly string[]).includes(name) || name.startsWith('LC_')) f.problem('env_pass', `${name} is always passed`);
     else {
       const reserved = reservedName(name, envAllow);
       if (reserved) f.problem('env_pass', `${name} ${reserved}`);
@@ -546,8 +546,8 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
     const segments = path.split('/');
     // `.git` in any case: macOS's file system does not tell `.GIT` from `.git`.
     if (path === '' || path.startsWith('/') || path.endsWith('/') || segments.includes('..') || segments.includes('.') || segments.includes('') || segments.some((s) => s.toLowerCase() === '.git')) {
-      f.problem('local_env', `'${path}' is no file relative to the repository's root, outside .git`);
-    } else if (isAgentConfig(path)) f.problem('local_env', `'${path}' lies in the agent configuration, which only a human changes`);
+      f.problem('local_env', `'${path}' is not a file relative to the repository's root, outside .git`);
+    } else if (isAgentConfig(path)) f.problem('local_env', `'${path}' is in the agent configuration, which only a human changes`);
     else if (localEnv.indexOf(path) !== i) f.problem('local_env', `'${path}' is named twice`);
   }
 

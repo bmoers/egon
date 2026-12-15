@@ -44,7 +44,7 @@ export async function postMerge(
     return halt(`stop condition 9: red on ${frc.profile.base} after the merge: ${red.join(', ')}`, 'checks', rerunCommands(waited.checks, gh.repo));
   }
   if (waited.verdict === 'no_result' || waited.verdict === 'timeout') {
-    const message = `checks of the merge commit ${mergeSha.slice(0, 7)} ended without a result (${waited.verdict}); a person restarts them`;
+    const message = `checks of the merge commit ${mergeSha.slice(0, 7)} ended without a result (${waited.verdict}); a person needs to restart them`;
     const now = ctx.now();
     updateFrState(frc.repo, frc.id, (s) => ({ ...s, stage: 'deploy', status: 'failed', failure: { at: now.toISOString(), message } }), now);
     throw new Failure(message);
@@ -82,7 +82,7 @@ export async function haltStillRed(gh: GitHub, halt: Halt, base: string): Promis
   }
   if (verdict === 'pending') {
     const running = checks.filter((c) => c.result === 'pending').map((c) => c.name);
-    return new Refused(`the checks of ${sha} still run: ${running.join(', ')}`, { steps: [step('Once they are green, lift the halt:', 'egon resume')] });
+    return new Refused(`the checks of ${sha} are still running: ${running.join(', ')}`, { steps: [step('Once they are green, lift the halt:', 'egon resume')] });
   }
   return undefined;
 }

@@ -147,7 +147,7 @@ export function resolveNotifier(
   const chosen: NotifyMethod =
     method !== 'auto' ? method : tn ? 'terminal-notifier' : OSC9_TERMINALS.includes(env['TERM_PROGRAM'] ?? '') ? 'terminal' : 'osascript';
   if (chosen === 'terminal-notifier') {
-    if (!tn) return { description: 'terminal-notifier: not installed, so none', send: async () => undefined };
+    if (!tn) return { description: 'terminal-notifier: not installed, so no notifications', send: async () => undefined };
     const direct: Notifier = {
       description: `terminal-notifier (${tn})`,
       send: async (text) => {
@@ -418,7 +418,7 @@ export class LocalChannel implements Channel {
       const form = await this.#form(req, res);
       if (!form) return;
       // It ends the pause only; approving and merging stay on GitHub (ADR-008).
-      if (!this.#options.look) return this.#send(res, 409, 'text/plain; charset=utf-8', 'the run does not watch');
+      if (!this.#options.look) return this.#send(res, 409, 'text/plain; charset=utf-8', 'the run is not watching');
       this.#options.look.request(this.#ctx.now().getTime());
       return this.#send(res, 303, 'text/plain; charset=utf-8', '', { Location: '/' });
     }
@@ -428,7 +428,7 @@ export class LocalChannel implements Channel {
       const open = this.#open.get(`${form.get('fr') ?? ''}@${form.get('asked') ?? ''}`);
       const text = (form.get('text') ?? '').trim() || (form.get('option') ?? '').trim();
       if (!open || open.answer || open.closed) return this.#send(res, 409, 'text/plain; charset=utf-8', 'this question is not open');
-      if (text === '' || text.length > MAX_ANSWER) return this.#send(res, 400, 'text/plain; charset=utf-8', `an answer has 1 to ${MAX_ANSWER} characters`);
+      if (text === '' || text.length > MAX_ANSWER) return this.#send(res, 400, 'text/plain; charset=utf-8', `an answer must have 1 to ${MAX_ANSWER} characters`);
       open.answer = { text, sender: this.#ctx.config.env['USER'] ?? 'local', at: this.#ctx.now().toISOString() };
       return this.#send(res, 303, 'text/plain; charset=utf-8', '', { Location: '/' });
     }

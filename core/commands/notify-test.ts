@@ -17,7 +17,7 @@ import { Keychain } from '../wrap/keychain.ts';
 export const TERMINAL_NOTIFIER_HELP = [
   'Notifications are not authorized for terminal-notifier.',
   'Run `terminal-notifier -diagnose` for details.',
-  'If installed with Homebrew and it does not appear in System Settings > Notifications, register the bundled app with LaunchServices and send one notification:',
+  'If it was installed with Homebrew and does not appear in System Settings > Notifications, register the bundled app with LaunchServices and send one notification:',
   `\`${LSREGISTER} -f "$(realpath "$(brew --prefix terminal-notifier)")/terminal-notifier.app"\``,
   '`terminal-notifier -title egon -message "Permission test"`',
   'Then allow notifications in System Settings, with the alert style Banners.',
@@ -30,7 +30,7 @@ export const FOCUS_HINT = 'If it shows only in Notification Center, without a ba
 export const notifyTest: Command = {
   name: 'notify-test',
   usage: 'notify-test',
-  summary: 'send a test notification and show which way notifications take',
+  summary: 'send a test notification and show how notifications are delivered',
   writes: false,
   async run(ctx, args) {
     parse('notify-test', args, {}, { min: 0, max: 0 });
@@ -48,7 +48,7 @@ export const notifyTest: Command = {
       }
       ctx.out.print(`notifications: ${local.notifier}${settings.localChannel || settings.telegram ? '' : ' (channels.local is not set in .claude/egon.local.md; run uses only the terminal)'}`);
       // The notifier ended badly: nothing showed (live: macOS refused terminal-notifier).
-      if (failed) ctx.out.print(`notifications: ${failed}; set channels.local.notify to another way in ${LOCAL_PATH} (osascript, terminal, off)`);
+      if (failed) ctx.out.print(`notifications: ${failed}; set channels.local.notify to another value in ${LOCAL_PATH} (osascript, terminal, off)`);
       // terminal-notifier failed, also when auto went on with osascript: macOS has usually never
       // asked for its permission (terminal-notifier -diagnose: "not requested yet", live
       // 2026-12-02). Launching its app once makes macOS ask.

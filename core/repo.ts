@@ -102,7 +102,7 @@ export async function originDefaultBranch(ctx: Ctx, repo: Repo): Promise<string>
     timeoutMs: 60_000,
   });
   const branch = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(out)?.[1];
-  if (!branch) throw new Failure('origin does not say which branch its HEAD is');
+  if (!branch) throw new Failure('origin does not say which branch its HEAD points to');
   return branch;
 }
 
