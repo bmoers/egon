@@ -295,8 +295,8 @@ export class TelegramChannel implements Channel {
     // The Mac's name: with several, the person knows where the details lie (Boris, 2026-12-10).
     const machine = this.#ctx.config.machine;
     const status = operationOf(this.#repo) === 'autonomous' ? this.#m.hostStatus : undefined;
-    // A red base is a state of the queue, not a failed run (ADR-004 §2.4): it has a sentence of
-    // its own (live, 2026-12-15: "Der Lauf ist Failed" while the run waited for a commit on main).
+    // A run that takes no FR and waits has not failed: it says what it waits for (live,
+    // 2026-12-15: "Der Lauf ist Failed" while the run waited for a new commit on a red base).
     const line =
       n.event === 'updated' && n.release
         ? this.#m.tg.updated(n.release)
@@ -306,8 +306,8 @@ export class TelegramChannel implements Channel {
             ? n.tools && this.#m.tg.tools(n.tools, machine)
             : n.event === 'info' && n.fr && n.closedPr !== undefined
               ? this.#m.tg.closedPr(n.fr, n.closedPr, machine, operationOf(this.#repo) === 'autonomous')
-              : n.event === 'failed' && n.baseRed !== undefined
-                ? this.#m.tg.baseRed(n.baseRed, status, machine)
+              : n.event === 'failed' && n.waiting !== undefined
+                ? this.#m.tg.waiting(n.waiting, status, machine)
                 : this.#m.tg.notice(n.event, n.fr, status, machine);
     if (line === undefined) return;
     const text = n.since ? `${line} ${this.#m.tg.sameSince(n.since)}` : line;

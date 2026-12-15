@@ -297,15 +297,44 @@ test('the start of an FR: its title, this Mac\'s name and the FR\'s file on GitH
 test('verify red on the base: the notice names the base branch and that the run waits for a new commit, not that it failed', async (t) => {
   const s = await setup(t);
   const channel = s.channel();
-  const red = { event: 'failed', line: 'verify is red on origin/main at abc1234 (verify: exit code 1); no FR starts', next: 'fix main; a new commit there runs verify again', path: '/tmp/base-verify.log', baseRed: 'main' } as const;
+  const red = { event: 'failed', line: 'verify is red on origin/main at abc1234 (verify: exit code 1); no FR starts', next: 'fix main; a new commit there runs verify again', path: '/tmp/base-verify.log', waiting: { for: 'base', base: 'main' } } as const;
   await channel.notify(red);
   await channel.notify({ ...red, since: '2026-12-15T20:51:00.000Z' });
   const said = 'verify ist auf main rot. egon startet keinen FR, bis ein neuer Commit auf main verify besteht. Details auf test-mac: egon status';
   assert.deepEqual(s.bot.messages(), [said, `${said} Gleich seit 2026-12-15 20:51 UTC.`]);
   assert.equal(
-    MESSAGES.en.tg.baseRed('main', 'egon host do status', 'Mac-mini'),
+    MESSAGES.en.tg.waiting({ for: 'base', base: 'main' }, 'egon host do status', 'Mac-mini'),
     'verify is red on main. egon starts no FR until a new commit on main passes verify. Details on Mac-mini: egon host do status',
   );
+});
+
+test('a run that takes no FR and waits says what it waits for, not that it failed; file names and error text stay on the machine', async (t) => {
+  const s = await setup(t);
+  const channel = s.channel();
+  const failed = { event: 'failed', next: 'x' } as const;
+  await channel.notify({ ...failed, line: 'main pins egon v0.40.0; this run is egon v0.39.4', waiting: { for: 'pin', base: 'main', pinned: 'v0.40.0', running: 'v0.39.4' } });
+  await channel.notify({ ...failed, line: 'the pin requires egon v0.40.0, but installing it failed: secret detail', waiting: { for: 'install', pinned: 'v0.40.0', running: 'v0.39.4' } });
+  await channel.notify({ ...failed, line: 'local_env names .env.secret, which is not in /var/egon/p/env', waiting: { for: 'local_env' } });
+  await channel.notify({ ...failed, line: '.env.secret is not ignored by git in /var/egon/p/work/base', waiting: { for: 'ignore' } });
+  await channel.notify({ ...failed, line: 'FR 0005 has been Failed since 2026-12-15: secret detail', waiting: { for: 'failed_frs', frs: ['0005'] } });
+  await channel.notify({ ...failed, line: 'FR 0005 has been Failed since 2026-12-15: secret detail', waiting: { for: 'failed_frs', frs: ['0005', '0007'] } });
+  const details = 'Details auf test-mac: egon status';
+  assert.deepEqual(s.bot.messages(), [
+    `main pinnt egon v0.40.0, hier läuft v0.39.4. egon startet keinen FR, bis v0.40.0 installiert ist. ${details}`,
+    `egon konnte v0.40.0 nicht installieren und läuft weiter mit v0.39.4. egon startet keinen FR, bis v0.40.0 installiert ist. ${details}`,
+    `Eine lokale Env-Datei fehlt, ist nicht lesbar oder enthält einen Namen, den das Profil nicht zulässt. egon startet keinen FR, bis sie korrigiert ist. ${details}`,
+    `Eine lokale Env-Datei steht nicht in .gitignore. egon startet keinen FR, bis ein Pull Request sie dort aufnimmt. ${details}`,
+    `FR 0005 ist Failed. egon startet keinen FR, bis er mit resume wieder freigegeben ist. ${details}`,
+    `FR 0005, 0007 sind Failed. egon startet keinen FR, bis sie mit resume wieder freigegeben sind. ${details}`,
+  ]);
+  const en = (w: Parameters<typeof MESSAGES.en.tg.waiting>[0]) => MESSAGES.en.tg.waiting(w, 'egon host do status', 'Mac-mini');
+  const on = 'Details on Mac-mini: egon host do status';
+  assert.equal(en({ for: 'pin', base: 'main', pinned: 'v0.40.0', running: 'v0.39.4' }), `main pins egon v0.40.0, and v0.39.4 is running here. egon starts no FR until v0.40.0 is installed. ${on}`);
+  assert.equal(en({ for: 'install', pinned: 'v0.40.0', running: 'v0.39.4' }), `egon could not install v0.40.0 and keeps running v0.39.4. egon starts no FR until v0.40.0 is installed. ${on}`);
+  assert.equal(en({ for: 'local_env' }), `A local env file is missing, cannot be read or has a name the profile does not allow. egon starts no FR until it is fixed. ${on}`);
+  assert.equal(en({ for: 'ignore' }), `A local env file is not in .gitignore. egon starts no FR until a pull request adds it there. ${on}`);
+  assert.equal(en({ for: 'failed_frs', frs: ['0005'] }), `FR 0005 is Failed. egon starts no FR until it is resumed. ${on}`);
+  assert.equal(en({ for: 'failed_frs', frs: ['0005', '0007'] }), `FR 0005, 0007 are Failed. egon starts no FR until they are resumed. ${on}`);
 });
 
 test('notices of an autonomous project name egon host do status: the run state lies in /var/egon, not in the person\'s checkout', async (t) => {

@@ -2,7 +2,8 @@
 
 **Status:** Accepted; changed on 2026-12-09 (Boris): `telegram` in a group of several people
 (§2.2); on 2026-12-14 (Boris): the core asks about red CI it cannot explain or fix (§2.1); on
-2026-12-15 (Boris): a notice of a red base names the base branch (§2.2)\
+2026-12-15 (Boris): a notice of a red base names the base branch, and a run that only waits
+says what it waits for (§2.2)\
 **Date:** 2026-12-01\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -187,6 +188,18 @@ Implementation of `telegram` (Boris, 2026-12-01):
   notice was the one of a failed run: live in a client project, "Der Lauf ist Failed" reached
   the person while the run was watching, after a test had timed out on a Mac under load and CI
   was green for the same commit.
+- **A run that only waits says what it waits for** (Boris, 2026-12-15). Five more notices went
+  out as the one of a failed run while the run took no FR and looked again by itself, or ended
+  without a failure. Each has a sentence of its own, with what is the case, until when no FR
+  starts, and where the details lie:
+  - the base pins another release than the one that runs: the base branch and both release
+    tags;
+  - the daemon could not install the pinned release itself: both release tags, never the
+    error;
+  - a local env file is missing, cannot be read or has a name the profile does not allow:
+    never the file's name;
+  - a local env file is not in `.gitignore`: never the file's name;
+  - FRs are Failed and wait for `egon resume`: their IDs, never the reason.
 - **Long polling** through `core/wrap/http.ts`, only `api.telegram.org`, 25 seconds per request.
   Network errors with a pause of 5 seconds, doubled up to 5 minutes, without ending the run.
   If a channel has long polling, the core polls all channels at once, without a pause of its
