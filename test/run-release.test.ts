@@ -34,7 +34,7 @@ function events(w: World): string {
 
 test('an FR a person merged by hand lies in done/: egon lets it go and takes the next one', async (t) => {
   const w = await closedWorld(t);
-  // The person merged the work themselves; the FR lies in done/ on main.
+  // The person merged the work themselves; the FR is in done/ on main.
   await w.repo.git.out(['checkout', '--quiet', 'main'], { cwd: w.repo.work });
   await w.repo.git.out(['pull', '--quiet', '--ff-only', 'origin', 'main'], { cwd: w.repo.work });
   mkdirSync(join(w.repo.work, 'docs/features/done'), { recursive: true });
@@ -49,7 +49,7 @@ test('an FR a person merged by hand lies in done/: egon lets it go and takes the
   assert.equal(await w.fake.refSha('refs/heads/fr/0001'), undefined, 'fr/0001 gone on origin');
   assert.ok(await w.repo.git.ok(['rev-parse', '--verify', '--quiet', 'refs/heads/fr/0001-blocked-1'], { cwd: w.r.main }), 'the work stays on a local branch');
   const line = w.channel.notices.find((n) => n.fr === '0001' && n.event === 'info')?.line ?? '';
-  assert.match(line, /^FR 0001 lies in done\/ on main: egon lets it go/);
+  assert.match(line, /^FR 0001 is in done\/ on main: egon releases it/);
   assert.match(events(w), /"event":"released","fr":"0001"/);
   assert.ok(w.sessions.filter((s) => s.kind === 'build').length >= 2, 'FR 0002 was built');
   assert.equal(readFrState(w.r, '0002')?.id, '0002');
@@ -60,11 +60,11 @@ test('a PR closed with the FR in ready/: the queue waits and the notice names bo
   const r = await w.run();
   assert.equal(r.end, 'closed');
   const notice = w.channel.notices.find((n) => n.fr === '0001' && n.line === 'PR #1 was closed without a merge');
-  assert.match(notice?.next ?? '', /egon resume 0001 --rebuild builds it anew from the base, egon resume 0001 --block blocks it/);
+  assert.match(notice?.next ?? '', /egon resume 0001 --rebuild rebuilds it from the base; egon resume 0001 --block blocks it/);
   // Telegram says it too, with both ways: an info alone never left the machine.
   assert.equal(notice?.closedPr, 1);
   assert.equal(MESSAGES.en.tg.notice('info', '0001'), undefined);
-  assert.equal(MESSAGES.en.tg.closedPr('0001', 1, 'Mac-mini', true), 'PR #1 of FR 0001 was closed without a merge; the queue on Mac-mini waits for you: egon host do resume 0001 --rebuild builds it anew, egon host do resume 0001 --block blocks it.');
+  assert.equal(MESSAGES.en.tg.closedPr('0001', 1, 'Mac-mini', true), 'PR #1 of FR 0001 was closed without a merge; the queue on Mac-mini is waiting for you: egon host do resume 0001 --rebuild rebuilds it, egon host do resume 0001 --block blocks it.');
   // Plain resume says so too.
   await assert.rejects(
     import('../core/cli.ts').then(({ main }) => main(['resume', '0001'], w.ctx)).then((code) => {

@@ -92,17 +92,17 @@ test('the line for the terminal names the log; Telegram gets tool names and vers
   assert.ok(news);
   assert.equal(
     toolsLine(MESSAGES.en, news, report, layout),
-    "egon's tools on this Mac were updated: claude 2.1.332 → 2.1.339; the nightly update of egon's tools failed: git (brew upgrade); brew's output is in /var/egon/_tools/state/update.log; node 27.0.0 is out, and egon's tools stay on node 26.14.0 until a person takes it: once every project on this Mac accepts it (engines in package.json, for one), as mini: brew upgrade node",
+    "egon's tools on this Mac were updated: claude 2.1.332 → 2.1.339; the nightly update of egon's tools failed: git (brew upgrade); brew's output is in /var/egon/_tools/state/update.log; node 27.0.0 is available; egon's tools stay on node 26.14.0 until a person upgrades them. Once every project on this Mac supports it (engines in package.json, for example), run as mini: brew upgrade node",
   );
   assert.equal(
     MESSAGES.en.tg.tools(news),
-    "egon's tools on this Mac were updated: claude 2.1.332 → 2.1.339. The nightly update of egon's tools failed: git. node 27.0.0 is out; egon stays on node 26.14.0 until a person takes it on this Mac. Details on the machine: egon host list.",
+    "egon's tools on this Mac were updated: claude 2.1.332 → 2.1.339. The nightly update of egon's tools failed: git. node 27.0.0 is available; egon stays on node 26.14.0 until a person upgrades it on this Mac. Details on the machine: egon host list",
   );
   const sent = MESSAGES.de.tg.tools(news) ?? '';
   assert.match(sent, /^egons Werkzeuge auf diesem Mac sind aktualisiert: claude 2\.1\.332 → 2\.1\.339\./);
   for (const text of [MESSAGES.en.tg.tools(news) ?? '', sent]) assert.doesNotMatch(text, /mini|update\.log|\/var\/egon/, 'no account, no path');
   assert.equal(MESSAGES.en.tg.tools({ updated: [{ tool: 'git', from: '2.56.0', to: '2.56.1' }], failed: [] }), "egon's tools on this Mac were updated: git 2.56.0 → 2.56.1.", 'nothing to look at: no pointer');
-  assert.equal(MESSAGES.en.tg.tools({ updated: [], failed: [], check: { version: '2.1.339' } }), "claude 2.1.339 failed egon's check of a new Claude Code; no FR goes on until it passes. Details on the machine: egon host list.");
+  assert.equal(MESSAGES.en.tg.tools({ updated: [], failed: [], check: { version: '2.1.339' } }), "claude 2.1.339 failed egon's check for new Claude Code versions; no FR continues until it passes. Details on the machine: egon host list");
 });
 
 test('what stands until a person acts: a waiting major and a failed last night, said at every start', () => {
@@ -111,7 +111,7 @@ test('what stands until a person acts: a waiting major and a failed last night, 
   assert.deepEqual(toolsAttention(MESSAGES.en, parsed(REPORT), layout), [], 'an update is told once, it does not stand');
   const standing = parsed({ ...REPORT, failed: [{ tool: 'brew', step: 'update' }], major: { node: { version: '27.0.0', running: '26.14.0' } } });
   assert.deepEqual(toolsAttention(MESSAGES.en, standing, layout), [
-    "node 27.0.0 is out, and egon's tools stay on node 26.14.0 until a person takes it: once every project on this Mac accepts it (engines in package.json, for one), as mini: brew upgrade node",
-    "the nightly update of egon's tools failed (2026-12-08 02:30 UTC): brew update; brew's output is in /var/egon/_tools/state/update.log, and the next night tries again",
+    "node 27.0.0 is available; egon's tools stay on node 26.14.0 until a person upgrades them. Once every project on this Mac supports it (engines in package.json, for example), run as mini: brew upgrade node",
+    "the nightly update of egon's tools failed (2026-12-08 02:30 UTC): brew update; brew's output is in /var/egon/_tools/state/update.log, and it tries again the next night",
   ]);
 });

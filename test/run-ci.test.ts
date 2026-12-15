@@ -71,7 +71,7 @@ test('a log that cannot be read is a question, not a blind fix round; the PR sta
   await w.run();
   assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'review'], 'no build round without the log');
   const q = w.channel.asked[0] as AskedQuestion;
-  assert.match(q.text, /^CI is red on [0-9a-f]{7} \(quality\), and egon could not read the log\. How should egon go on\?$/);
+  assert.match(q.text, /^CI is red on [0-9a-f]{7} \(quality\), and egon could not read the log\. How should egon continue\?$/);
   assert.match(q.context, new RegExp(`^Run: ${LINK.replace(/[./]/g, '\\$&')}\\. The log's lines and what egon tried: https://github\\.test/o/r/pull/1\\.`));
   assert.deepEqual(q.options, [O.rerun, O.round, O.block]);
   assert.deepEqual(open, { state: 'OPEN', comments: 2 }, 'the PR open while egon waits, with the review comment and the question comment');
@@ -133,7 +133,7 @@ test('a CI round without a commit is asked about; re-run waits for the new attem
   };
   assert.equal((await w.run()).end, 'idle');
   assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'review', 'build'], 'no further session after the re-run');
-  assert.match(w.channel.asked[0]?.text ?? '', /and the build session of fix round 1 changed nothing\. How should egon go on\?$/);
+  assert.match(w.channel.asked[0]?.text ?? '', /and the build session of fix round 1 changed nothing\. How should egon continue\?$/);
   assert.match(w.fake.prs[0]?.comments[1] ?? '', /What the build session said, quoted:\n\n> verify is green here; the log names nothing in the code/);
   assert.equal(w.fake.prs[0]?.state, 'MERGED');
   assert.equal(readFrState(w.r, '0001')?.rerun, undefined);

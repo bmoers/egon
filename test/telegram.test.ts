@@ -278,7 +278,7 @@ test('notices: catalog text, FR and PR link only; error and stop details stay on
   await channel.notify({ event: 'failed', fr: '0003', line: 'secret detail: /Users/x/.ssh', next: 'egon resume 0003', detail: 'diff --git a/x', path: '/tmp/log', link: 'https://github.com/o/r/pull/7' });
   await channel.notify({ event: 'info', line: 'nothing to take', next: 'x' });
   await channel.notify({ event: 'merged', fr: '0003', line: 'merged d56cf48', next: 'nothing' });
-  assert.deepEqual(s.bot.messages(), ['FR 0003 ist Failed. Details auf test-mac: egon status.\nhttps://github.com/o/r/pull/7', 'FR 0003 ist gemergt.']);
+  assert.deepEqual(s.bot.messages(), ['FR 0003 ist Failed. Details auf test-mac: egon status\nhttps://github.com/o/r/pull/7', 'FR 0003 ist gemergt.']);
 });
 
 test('the start of an FR: its title, this Mac\'s name and the FR\'s file on GitHub; the name where the details lie, in both languages', async (t) => {
@@ -289,9 +289,9 @@ test('the start of an FR: its title, this Mac\'s name and the FR\'s file on GitH
   // Without a title, the sentence still ends.
   assert.equal(MESSAGES.en.tg.started('0013', '', 'Mac-mini'), 'egon is working on FR 0013 on Mac-mini.');
   assert.equal(MESSAGES.en.tg.started('0013', 'Specs', 'Mac-mini'), 'egon is working on FR 0013 on Mac-mini: Specs');
-  assert.equal(MESSAGES.en.tg.notice('stopped', '0013', 'egon host do status', 'Mac-mini'), 'FR 0013 stopped. Details on Mac-mini: egon host do status.');
+  assert.equal(MESSAGES.en.tg.notice('stopped', '0013', 'egon host do status', 'Mac-mini'), 'FR 0013 stopped. Details on Mac-mini: egon host do status');
   assert.equal(MESSAGES.en.tg.notice('report', undefined, undefined, 'Mac-mini'), 'A report is ready on Mac-mini.');
-  assert.equal(MESSAGES.en.tg.notice('stopped', '0013'), 'FR 0013 stopped. Details on the machine: egon status.');
+  assert.equal(MESSAGES.en.tg.notice('stopped', '0013'), 'FR 0013 stopped. Details on the machine: egon status');
 });
 
 test('notices of an autonomous project name egon host do status: the run state lies in /var/egon, not in the person\'s checkout', async (t) => {
@@ -304,9 +304,9 @@ test('notices of an autonomous project name egon host do status: the run state l
   // A reminder of the same failure names since when: a time, no command output.
   await channel.notify({ event: 'failed', line: 'the run still ends …', next: 'x', since: '2026-12-05T23:50:00.000Z' });
   assert.deepEqual(s.bot.messages(), [
-    'Der Lauf ist Failed. Details auf test-mac: egon host do status.',
-    'Die Warteschlange ist angehalten. Details auf test-mac: egon host do status.',
-    'Der Lauf ist Failed. Details auf test-mac: egon host do status. Gleich seit 2026-12-05 23:50 UTC.',
+    'Der Lauf ist Failed. Details auf test-mac: egon host do status',
+    'Die Warteschlange ist angehalten. Details auf test-mac: egon host do status',
+    'Der Lauf ist Failed. Details auf test-mac: egon host do status Gleich seit 2026-12-05 23:50 UTC.',
   ]);
 });
 
@@ -316,17 +316,17 @@ test('the tools of the Mac (ADR-010 §2.10): names and versions go out, the line
   await channel.notify({
     event: 'tools',
     line: "the nightly update of egon's tools failed: claude (brew upgrade); brew's output is in /var/egon/_tools/state/update.log",
-    next: 'egon host list shows the tools and their last night',
+    next: 'egon host list shows the tools and the last nightly update',
     tools: { updated: [{ tool: 'git', from: '2.56.0', to: '2.56.1' }], failed: [{ tool: 'claude', step: 'upgrade' }] },
   });
   // A tools notice without its news says nothing.
   await channel.notify({ event: 'tools', line: 'x', next: 'x' });
-  assert.deepEqual(s.bot.messages(), ['egons Werkzeuge auf diesem Mac sind aktualisiert: git 2.56.0 → 2.56.1. Das nächtliche Update von egons Werkzeugen schlug fehl: claude. Details auf test-mac: egon host list.']);
+  assert.deepEqual(s.bot.messages(), ['egons Werkzeuge auf diesem Mac sind aktualisiert: git 2.56.0 → 2.56.1. Das nächtliche Update von egons Werkzeugen schlug fehl: claude. Details auf test-mac: egon host list']);
 
   // A Mac set up below this release's level: the person's own egon comes first, which only
   // egon update raises, while the daemon follows the pin itself (live, 2026-12-11).
   await channel.notify({ event: 'tools', line: 'x', next: 'x', tools: { updated: [], failed: [], host: { level: 1, need: 3 } } });
-  assert.equal(s.bot.messages().at(-1), 'egon host install --yes muss auf diesem Mac noch einmal laufen, nach egon update im Checkout des Projekts (eingerichtet auf Stufe 1, dieses egon braucht 3). Details auf test-mac: egon host list.');
+  assert.equal(s.bot.messages().at(-1), 'egon host install --yes muss auf diesem Mac noch einmal laufen, nach egon update im Checkout des Projekts (eingerichtet auf Stufe 1, dieses egon braucht 3). Details auf test-mac: egon host list');
 });
 
 test('a network error or a second poller never ends the run: logged without the token, then a growing pause; 409 is said once', async (t) => {

@@ -147,10 +147,10 @@ test('autonomous: the daemon follows a raised pin itself, installs exactly it an
       return ['Installed v0.1.10 here.'];
     },
   });
-  assert.deepEqual(r, { end: 'updated', message: 'egon follows the pin: installed v0.1.10 (it ran v0.1.5)' });
+  assert.deepEqual(r, { end: 'updated', message: 'egon follows the pin: installed v0.1.10 (it was running v0.1.5)' });
   assert.deepEqual(installed, ['main'], 'the pin of the base, once');
   const notice = w.channel.notices.at(-1);
-  assert.deepEqual([notice?.event, notice?.release, notice?.next], ['updated', 'v0.1.10', 'the daemon starts again with it within a few minutes']);
+  assert.deepEqual([notice?.event, notice?.release, notice?.next], ['updated', 'v0.1.10', 'the daemon restarts with it within a few minutes']);
   assert.equal(readFrState(w.r, '0001'), undefined, 'no FR started on the old code');
   assert.deepEqual(w.sessions, []);
 });
@@ -161,7 +161,7 @@ test('autonomous: the daemon follows a raised pin also when the profile holds ke
   const profile = readFileSync(join(w.repo.work, '.claude', 'egon.md'), 'utf8');
   await w.pushToBase({ '.claude/settings.json': pinTo('v0.1.10'), '.claude/egon.md': profile.replace('---\n', '---\nfuture_key: 1\n') }, 'chore: pin egon v0.1.10');
   const r = await w.run(undefined, { installedRelease: '0.1.5', once: false, installPinned: async () => ['Installed v0.1.10 here.'] });
-  assert.deepEqual(r, { end: 'updated', message: 'egon follows the pin: installed v0.1.10 (it ran v0.1.5)' });
+  assert.deepEqual(r, { end: 'updated', message: 'egon follows the pin: installed v0.1.10 (it was running v0.1.5)' });
   assert.deepEqual(w.sessions, []);
 });
 
@@ -188,8 +188,8 @@ test('autonomous: an install of the pin that fails is said, and the run waits; e
   assert.equal(r.end, 'refused');
   const failed = w.channel.notices.filter((n) => n.event === 'failed');
   assert.equal(failed.length, 1, 'said once while it waits');
-  assert.equal(failed[0]?.line, 'the pin asks for egon v0.1.10, and installing it failed: claude plugin update egon@egon --scope project failed (exit 1): network');
-  assert.equal(failed[0]?.next, 'egon host do update tries it by hand; egon host do status shows the run');
+  assert.equal(failed[0]?.line, 'the pin requires egon v0.1.10, but installing it failed: claude plugin update egon@egon --scope project failed (exit 1): network');
+  assert.equal(failed[0]?.next, 'egon host do update tries it manually; egon host do status shows the run');
   assert.deepEqual(w.sessions, []);
 });
 
@@ -202,7 +202,7 @@ test('autonomous: the pinned release installed already, yet the old one runs: sa
   assert.equal(w.channel.notices.filter((n) => n.event === 'updated').length, 0);
   const failed = w.channel.notices.filter((n) => n.event === 'failed');
   assert.equal(failed.length, 1);
-  assert.equal(failed[0]?.line, 'the pin asks for egon v0.1.10, and installing it failed: it is installed already, but this run is still egon v0.1.5');
+  assert.equal(failed[0]?.line, 'the pin requires egon v0.1.10, but installing it failed: it is already installed, but this run is still on egon v0.1.5');
 });
 
 // The tools of the Mac (ADR-010 §2.10): the nightly job's report, a new claude, a new node.
@@ -234,8 +234,8 @@ test('autonomous: the nightly report is told once; a waiting major is said at ev
   const told = w.channel.notices.filter((n) => n.event === 'tools');
   assert.equal(told.length, 1, 'once, not at every run');
   assert.deepEqual(told[0]?.tools, { updated: [{ tool: 'claude', from: '2.1.332', to: '2.1.339' }], failed: [], majors: [{ tool: 'node', version: '27.0.0', running: '26.14.0' }] });
-  assert.equal(told[0]?.next, 'egon host list shows the tools and their last night');
-  const major = /^node 27\.0\.0 is out, and egon's tools stay on node 26\.14\.0 until a person takes it: .* as mini: brew upgrade node$/;
+  assert.equal(told[0]?.next, 'egon host list shows the tools and the last nightly update');
+  const major = /^node 27\.0\.0 is available; egon's tools stay on node 26\.14\.0 until a person upgrades them\. Once every project on this Mac supports it .* run as mini: brew upgrade node$/;
   assert.equal(w.ctx.captured.stdout.filter((l) => major.test(l)).length, 2, 'at both starts');
   assert.equal(readFrState(w.r, '0001')?.status, 'complete', 'the tools stop nothing');
 });
@@ -255,21 +255,21 @@ test('autonomous: a new claude takes up no FR until one real session passes; a f
   assert.deepEqual(sessionsAtCheck, [0, 0], 'twice, both before any session of the FR');
   const told = w.channel.notices.filter((n) => n.event === 'tools');
   assert.equal(told.length, 1);
-  assert.equal(told[0]?.line, "claude 2.1.339 failed egon's check of a new Claude Code, so no FR goes on: the session failed: 401");
+  assert.equal(told[0]?.line, "claude 2.1.339 failed egon's check for new Claude Code versions, so no FR continues: the session failed: 401");
   assert.deepEqual(told[0]?.tools, { updated: [], failed: [], check: { version: '2.1.339' } });
   assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'review']);
-  assert.ok(w.ctx.captured.stdout.includes("claude 2.1.339 passed egon's check of a new Claude Code"));
+  assert.ok(w.ctx.captured.stdout.includes("claude 2.1.339 passed egon's check for new Claude Code versions"));
 
   // The same claude again: checked once, never again.
   await w.run(undefined, { tools: deps });
   assert.equal(sessionsAtCheck.length, 2);
 });
 
-test('autonomous: with no FR open, a run on an older node than Homebrew\'s ends, and launchd starts it on the new one; never twice for one node', async (t) => {
+test('autonomous: with no FR open, a run on an older node than Homebrew\'s ends, and launchd restarts it on the new one; never twice for one node', async (t) => {
   const { w } = await autonomousWorld(t);
   const deps = { tools: tools({ nodeVersion: async () => '99.0.0' }) };
   const r = await w.run(undefined, deps);
-  assert.deepEqual(r, { end: 'updated', message: `Homebrew's node is 99.0.0, this run's ${process.versions.node}: the run ends, and launchd starts it on the new one` });
+  assert.deepEqual(r, { end: 'updated', message: `Homebrew's node is 99.0.0, but this run uses ${process.versions.node}: the run ends, and launchd restarts it on the new one` });
   assert.deepEqual(w.sessions, [], 'before the next FR');
   // Started again, and still another node: the run goes on instead of ending every few minutes.
   assert.equal((await w.run(undefined, deps)).end, 'idle');
@@ -295,7 +295,7 @@ test('autonomous: a Mac set up below the level this release needs is told once, 
   const told = w.channel.notices.filter((n) => n.event === 'tools');
   assert.equal(told.length, 1, 'once');
   assert.deepEqual(told[0]?.tools, { updated: [], failed: [], host: { level: 1, need: 2 } });
-  const line = "egon host install has to run once more on this Mac: it is set up at level 1, and this egon needs level 2. In your own terminal, in the project's checkout: egon update first, so that install runs as this egon too, then egon host install --yes; it keeps everything else";
+  const line = "egon host install must run once more on this Mac: it is set up at level 1, and this egon needs level 2. It keeps everything else. In your own terminal, in the project's checkout, run egon update first so that install also runs as this egon, then egon host install --yes";
   assert.equal(told[0]?.line, line);
   assert.equal(w.ctx.captured.stdout.filter((l) => l === line).length, 2, 'at both starts');
 

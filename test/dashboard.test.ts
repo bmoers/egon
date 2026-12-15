@@ -205,7 +205,7 @@ test('watching: the header says so, with why and the next look; halted wins', ()
   assert.match(html, /Watching/);
   assert.match(html, /Watching since/);
   assert.match(html, /nothing to take/);
-  assert.match(html, /next look at GitHub/);
+  assert.match(html, /next check of GitHub/);
   const halted = page({ watch, halt: { fr: '0001', reason: 'post_merge red', at: '2026-12-02T09:59:00Z' } });
   assert.match(halted, /Halted since/);
   assert.ok(!halted.includes('Watching since'));

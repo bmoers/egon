@@ -257,6 +257,11 @@ test('a session that fails is started once more; twice is Failed, run refuses un
   assert.match(refused.message, /FR 0001 is Failed since .*After fixing it, run egon resume 0001/);
 
   assert.equal(await main(['resume', '0001'], v.ctx), EXIT.ok);
+  // What it lifted, the failure apart on its own line, and how to go on attended.
+  assert.match(
+    v.ctx.captured.stdout.join('\n'),
+    /^FR 0001 is no longer failed and continues where it left off; its attempt counters are unchanged\.\n {2}It had failed with: "build session failed: the session ended without a result[^\n]*"\nStart egon run to continue\.$/m,
+  );
   assert.equal(readFrState(v.r, '0001')?.fixRound, 0);
   v.script = (s) => defaultScript(v, s);
   assert.equal((await v.run()).end, 'idle');
@@ -500,7 +505,7 @@ test('after the merge, the notice carries what the owner checklist names for aft
   await w.run();
   const merged = w.channel.notices.find((n) => n.event === 'merged');
   assert.equal(merged?.detail, '- After the merge: protect main.');
-  assert.equal(merged?.next, 'the steps below from the owner checklist are for after the merge, for a person');
+  assert.equal(merged?.next, 'the steps below from the owner checklist are for a person, after the merge');
 });
 
 test('an owner checklist reaches the person before the merge: in the PR and in the notice that waits for them', async (t) => {
@@ -511,7 +516,7 @@ test('an owner checklist reaches the person before the merge: in the PR and in t
   assert.match(w.fake.prs[0]?.body ?? '', /## Owner checklist\n\n[^\n]+\n\nBefore the merge: set the secret\.\n/);
   const waiting = w.channel.notices.find((n) => n.event === 'waiting_approval');
   assert.equal(waiting?.detail, 'Before the merge: set the secret.');
-  assert.match(waiting?.next ?? '', /^the owner checklist below is for a person: what it names for before the merge comes first; https:\/\/github\.test\/o\/r\/pull\/1/);
+  assert.match(waiting?.next ?? '', /^the owner checklist below is for a person; anything it lists for before the merge comes first; https:\/\/github\.test\/o\/r\/pull\/1/);
 });
 
 test('a lock whose process is gone is taken over with a notice', async (t) => {
@@ -521,7 +526,7 @@ test('a lock whose process is gone is taken over with a notice', async (t) => {
   const stale = staleLock(w.r, processAlive);
   assert.equal(stale, "'run', pid 999999, since yesterday");
   assert.equal((await w.run(stale)).end, 'idle');
-  assert.equal(w.channel.notices[0]?.line, "took over the lock of a process that is gone: 'run', pid 999999, since yesterday");
+  assert.equal(w.channel.notices[0]?.line, "took over the lock of a process that no longer exists: 'run', pid 999999, since yesterday");
 });
 
 test('verify red on the base: no session, a state of the queue; a new base commit runs it again', async (t) => {

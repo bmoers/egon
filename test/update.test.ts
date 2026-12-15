@@ -162,7 +162,7 @@ test('egon update: where the clone stands, what it did, and the one step left (F
   // T1: the pin is installed, a newer release exists: the PR, and what to do with it.
   const first = await w.run();
   assert.deepEqual(first, [
-    'egon here:       v0.1.5',
+    'installed:       v0.1.5',
     'pinned on main:  v0.1.5',
     'newest release:  v0.1.10',
     `Opened ${url} (pin v0.1.5 → v0.1.10).`,
@@ -194,10 +194,10 @@ test('egon update: where the clone stands, what it did, and the one step left (F
     ['plugin', 'update', 'egon@egon', '--scope', 'project'],
   ]);
   assert.deepEqual(third, [
-    'egon here:       v0.1.5',
+    'installed:       v0.1.5',
     'pinned on main:  v0.1.10',
     'newest release:  v0.1.10',
-    'Installed v0.1.10 here.',
+    'Installed egon v0.1.10 in this clone.',
     ...yourTurn({ where: 'In your own terminal:', steps: [{ say: `${other} runs v0.0.1. There, egon update installs what that repository pins:`, copy: [`cd ${other}`, 'egon update'] }] }),
   ]);
   // No git pull for the person, and none the core could do in /var/egon (live, 2026-12-04):
@@ -219,7 +219,7 @@ test("egon update in a clone without the app's settings: it installs the pin and
   const out = await w.run({ appMissing: true });
   assert.deepEqual(w.calls.map((c) => c.slice(0, 3).join(' ')), ['plugin marketplace add', 'plugin update egon@egon'], 'the pin is installed');
   assert.deepEqual(w.fake.prs, [], "no pin PR: that is the app's");
-  assert.ok(out.includes('v0.1.10 is out. The pin PR is opened as the GitHub App, and this clone has no settings for it yet.'), out.join('\n'));
+  assert.ok(out.includes('v0.1.10 is available. The pin PR is opened as the GitHub App, and this clone has no settings for it yet.'), out.join('\n'));
   assert.ok(
     out.join('\n').endsWith(
       yourTurn({ where: 'In your own terminal:', steps: [{ say: 'Note the app in .claude/egon.local.md (app_id and app_key; /egon:setup does it), then propose v0.1.10:', copy: ['egon update'] }] }).join('\n'),
@@ -302,7 +302,7 @@ test('installPinned, the daemon following the pin: exactly the release the base 
   await w.repo.push();
   await w.repo.git.out(['fetch', '--quiet', 'origin'], { cwd: w.repo.work });
   const lines = await installPinned(w.ctx, w.r, profile, { configDir: w.configDir });
-  assert.equal(lines[0], 'Installed v0.1.7 here.');
+  assert.equal(lines[0], 'Installed egon v0.1.7 in this clone.');
   assert.deepEqual(w.calls.map((c) => c.slice(0, 4).join(' ')), ['plugin marketplace add o/egon@v0.1.7', 'plugin update egon@egon --scope']);
   assert.equal(installedVersion(w.configDir, w.top), '0.1.7');
   assert.deepEqual(w.fake.prs, [], 'a pin PR stays a person\'s');

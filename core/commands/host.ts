@@ -321,7 +321,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           const stop = writes && (await loaded(sys, p));
           if (stop) {
             await sh(sys, 'launchctl', ['bootout', `system/${p.label}`]);
-            ctx.out.error(`egon host: stopped ${p.label} for egon ${command}`);
+            ctx.out.error(`The daemon for ${p.project} was paused while egon ${command} runs.`);
           }
           let code: number | null = null;
           try {
@@ -336,7 +336,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           } finally {
             if (stop) {
               await sh(sys, 'launchctl', ['bootstrap', 'system', p.plist]);
-              ctx.out.error(`egon host: started ${p.label} again`);
+              ctx.out.error(`The daemon for ${p.project} is running again.`);
             }
           }
           return code === 0 ? EXIT.ok : code === 2 ? EXIT.usage : code === 3 ? EXIT.failed : EXIT.refused;
