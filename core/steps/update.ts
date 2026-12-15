@@ -245,7 +245,7 @@ export async function update(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub,
 
   // Where this clone stands, in three lines; then what egon did; then what is left (FR 0013).
   const state: [string, string][] = [
-    ['egon here:', was === undefined ? 'none' : `v${was}`],
+    ['installed:', was === undefined ? 'none' : `v${was}`],
     [`pinned on ${profile.base}:`, pin.ref],
     ['newest release:', newest ?? 'none'],
   ];
@@ -259,7 +259,7 @@ export async function update(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub,
     next.push(...done.next);
   }
   if (newest && compareTags(newest, pin.ref) > 0 && options.appMissing) {
-    lines.push(`${newest} is out. The pin PR is opened as the GitHub App, and this clone has no settings for it yet.`);
+    lines.push(`${newest} is available. The pin PR is opened as the GitHub App, and this clone has no settings for it yet.`);
     next.push({ say: `Note the app in ${LOCAL_PATH} (app_id and app_key; /egon:setup does it), then propose ${newest}:`, copy: ['egon update'] });
   } else if (newest && compareTags(newest, pin.ref) > 0) {
     const pr = await proposePin(ctx, repo, profile, gh, text, pin, newest);
@@ -330,7 +330,7 @@ async function install(ctx: Ctx, repo: Repo, profile: Profile, pin: Pin, baseTex
   const now = installedVersion(configDir, repo.main);
   if (now !== pin.ref.slice(1)) throw new Failure(`after claude plugin update this clone runs ${now ?? 'no egon'}, not ${pin.ref}`, runIt('See what Claude Code has installed:', 'claude plugin list'));
   appendEvent(repo, ctx.now(), { event: 'updated', detail: `${was ?? 'none'} -> ${pin.ref}` });
-  lines.unshift(`Installed ${pin.ref} here.`);
+  lines.unshift(`Installed egon ${pin.ref} in this clone.`);
   // The marketplace is registered per machine: the other clones go on with what they have.
   // There it installs what that clone's base pins, which may still be an older release.
   for (const other of otherClones(configDir, repo.main, pin.ref.slice(1))) {

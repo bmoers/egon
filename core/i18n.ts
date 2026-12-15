@@ -344,7 +344,7 @@ const PAGE_EN: PageMessages = {
   notRunYet: 'not run yet',
   haltedSince: 'Halted since',
   watchingSince: 'Watching since',
-  nextLook: 'next look at GitHub',
+  nextLook: 'next check of GitHub',
   session: (kind) => `${kind} session`,
   effort: 'effort',
   since: 'since',
@@ -352,7 +352,7 @@ const PAGE_EN: PageMessages = {
   follow: 'Follow it in a terminal:',
   frFile: 'the FR on GitHub',
   area: 'Area',
-  haltNext: 'Fix the base, then run egon resume.',
+  haltNext: 'Fix the base, then run egon resume',
   haltNextRerun: 'Fix the cause, re-run the failed jobs with the command above, then run egon resume; it looks at the checks again first.',
   answerBefore: 'Answer before',
   inTime: (m) => `in ${inParts(m, 'h', 'min')}`,
@@ -361,7 +361,7 @@ const PAGE_EN: PageMessages = {
   chooseOne: 'Choose one',
   ownWords: 'Or answer in your own words',
   yourAnswer: 'Your answer',
-  freeTextWins: 'Free text wins over the selected option.',
+  freeTextWins: 'Free text takes precedence over the selected option.',
   sendAnswer: 'Send answer',
   continuesWhenAnswered: (fr) => `egon continues FR ${fr} as soon as you answer.`,
   answeredAt: 'answered at',
@@ -395,10 +395,10 @@ const PAGE_EN: PageMessages = {
   servedOn: (h) => `Served on ${h}`,
   runStarted: 'Run started',
   hintTitle: 'Open the link from your terminal',
-  hintWhy: 'This page answers only to the browser egon run opened. This browser has no session cookie yet.',
-  hintStep1: 'Go to the terminal where egon run runs.',
+  hintWhy: 'This page responds only to the browser that egon run opened. This browser has no session cookie yet.',
+  hintStep1: 'Go to the terminal where egon run is running.',
   hintStep2: 'Open the link it printed. It looks like this:',
-  hintNote: 'The link holds the key for this run only. Nothing leaves your machine.',
+  hintNote: 'The link contains the key for this run only. Nothing leaves your machine.',
   notFoundTitle: 'This page does not exist',
   notFoundText: 'The run may have ended, or the address has a typo.',
   backToDashboard: 'Back to the dashboard',
@@ -447,7 +447,7 @@ const PAGE_DE: PageMessages = {
   follow: 'Im Terminal mitlesen:',
   frFile: 'der FR auf GitHub',
   area: 'Bereich',
-  haltNext: 'Die Basis reparieren, dann egon resume.',
+  haltNext: 'Die Basis reparieren, dann egon resume',
   haltNextRerun: 'Ursache beheben, die gescheiterten Jobs mit dem Befehl oben neu starten, dann egon resume; es prüft die Checks vorher noch einmal.',
   answerBefore: 'Antworten bis',
   inTime: (m) => `in ${inParts(m, 'Std.', 'Min.')}`,
@@ -516,28 +516,28 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     context: 'context',
     options: 'options',
     answerBefore: (d) => `answer before ${deadlineAt(d, PAGE_EN.locale)}`,
-    lockTakenOver: (h) => `took over the lock of a process that is gone: ${h}`,
+    lockTakenOver: (h) => `took over the lock of a process that no longer exists: ${h}`,
     nothingToDo: 'nothing to do',
     pinMismatch: (b, p, r) => `${b} pins egon ${p}; this run is egon ${r}`,
-    selfUpdated: (to, from) => `egon follows the pin: installed ${to} (it ran ${from})`,
-    selfUpdateFailed: (to, error) => `the pin asks for egon ${to}, and installing it failed: ${error}`,
-    pinnedButOld: (running) => `it is installed already, but this run is still egon ${running}`,
-    restartsWithIt: 'the daemon starts again with it within a few minutes',
+    selfUpdated: (to, from) => `egon follows the pin: installed ${to} (it was running ${from})`,
+    selfUpdateFailed: (to, error) => `the pin requires egon ${to}, but installing it failed: ${error}`,
+    pinnedButOld: (running) => `it is already installed, but this run is still on egon ${running}`,
+    restartsWithIt: 'the daemon restarts with it within a few minutes',
     toolsUpdated: (list) => `egon's tools on this Mac were updated: ${list}`,
     toolsFailed: (list, log) => `the nightly update of egon's tools failed: ${list}; brew's output is in ${log}`,
-    toolsFailedAt: (at, list, log) => `the nightly update of egon's tools failed (${at} UTC): ${list}; brew's output is in ${log}, and the next night tries again`,
+    toolsFailedAt: (at, list, log) => `the nightly update of egon's tools failed (${at} UTC): ${list}; brew's output is in ${log}, and it tries again the next night`,
     toolsMajor: (tool, version, running, owner) =>
-      `${tool} ${version} is out, and egon's tools stay on ${tool} ${running} until a person takes it: once every project on this Mac accepts it (engines in package.json, for one), as ${owner}: brew upgrade ${tool}`,
-    toolsNext: 'egon host list shows the tools and their last night',
+      `${tool} ${version} is available; egon's tools stay on ${tool} ${running} until a person upgrades them. Once every project on this Mac supports it (engines in package.json, for example), run as ${owner}: brew upgrade ${tool}`,
+    toolsNext: 'egon host list shows the tools and the last nightly update',
     vmPruneFailed: (steps, log) => `the nightly prune of egon's Docker VM failed for this project (${steps}); its output is in ${log}`,
-    vmLow: (percent) => `egon's Docker VM has ${percent} % of its disk free after the night's prune, which took unused images and the build cache too; a larger instance.disk in the profile and egon host install --yes give it more`,
-    claudeChecked: (v) => `claude ${v} passed egon's check of a new Claude Code`,
-    claudeCheckFailed: (v, detail) => `claude ${v} failed egon's check of a new Claude Code, so no FR goes on: ${detail}`,
-    claudeCheckNext: 'egon tries it again every 30 minutes; meanwhile a person may take another claude, as the owner of Homebrew: brew upgrade --cask claude-code',
-    nodeRestart: (to, from) => `Homebrew's node is ${to}, this run's ${from}: the run ends, and launchd starts it on the new one`,
+    vmLow: (percent) => `egon's Docker VM has ${percent}% of its disk free after last night's prune, which also removed unused images and the build cache; to give it more, raise instance.disk in the profile and run egon host install --yes`,
+    claudeChecked: (v) => `claude ${v} passed egon's check for new Claude Code versions`,
+    claudeCheckFailed: (v, detail) => `claude ${v} failed egon's check for new Claude Code versions, so no FR continues: ${detail}`,
+    claudeCheckNext: 'egon checks again every 30 minutes; meanwhile, a person can install another claude as the owner of Homebrew: brew upgrade --cask claude-code',
+    nodeRestart: (to, from) => `Homebrew's node is ${to}, but this run uses ${from}: the run ends, and launchd restarts it on the new one`,
     hostBehind: (level, need) =>
-      `egon host install has to run once more on this Mac: it is set up at level ${level}, and this egon needs level ${need}. In your own terminal, in the project's checkout: egon update first, so that install runs as this egon too, then egon host install --yes; it keeps everything else`,
-    updateByHand: 'egon host do update tries it by hand; egon host do status shows the run',
+      `egon host install must run once more on this Mac: it is set up at level ${level}, and this egon needs level ${need}. It keeps everything else. In your own terminal, in the project's checkout, run egon update first so that install also runs as this egon, then egon host install --yes`,
+    updateByHand: 'egon host do update tries it manually; egon host do status shows the run',
     updateThenRun: 'egon update, then egon run',
     seeStatus: 'see egon status',
     nothingToTake: 'nothing to take',
@@ -552,10 +552,10 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     hostStatus: 'egon host do status',
     seeHostStatus: 'see egon host do status',
     seeHostStatusDaemon: 'see egon host do status; the daemon starts egon run again',
-    unexpected: (error) => `the run ended on an unexpected error: ${error}`,
-    unexpectedStill: (since, error) => `the run still ends on the same unexpected error, since ${since}: ${error}`,
+    unexpected: (error) => `the run ended with an unexpected error: ${error}`,
+    unexpectedStill: (since, error) => `the run has ended with the same unexpected error since ${since}: ${error}`,
     conflictRoundLost: (reason, dropped) => `conflict round lost: ${reason}${dropped ? `; what the session tried: git show ${dropped}` : ''}`,
-    downRed: (ended) => `down of the local instance failed (${ended}); the result of uat stands`,
+    downRed: (ended) => `down failed for the local instance (${ended}); the uat result stands`,
     downNext: 'the next down tries again; its log is in the run state',
     notReserved: (r) => `not reserved: ${r}`,
     queueGoesOn: 'the run continues with the queue',
@@ -566,9 +566,9 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     blockingPrClosed: (n) => `the blocking PR #${n} was closed without a merge`,
     decideClosed: (id, autonomous) => {
       const egon = autonomous ? 'egon host do resume' : 'egon resume';
-      return `the queue waits for a person: ${egon} ${id} --rebuild builds it anew from the base, ${egon} ${id} --block blocks it`;
+      return `the queue is waiting for a person: ${egon} ${id} --rebuild rebuilds it from the base; ${egon} ${id} --block blocks it`;
     },
-    releasedDone: (id, base, archive) => `FR ${id} lies in done/ on ${base}: egon lets it go (worktree and branches removed, run state kept as ${archive})`,
+    releasedDone: (id, base, archive) => `FR ${id} is in done/ on ${base}: egon releases it (worktree and branches removed, run state kept as ${archive})`,
     afterApprovalOrMerge: (url, w) => `${url}; ${w ? 'egon is watching and continues after the approval or the merge' : 'after the approval or the merge, start egon run again'}`,
     afterApproval: (url, w) => `${url}; ${w ? 'egon is watching and continues after the approval' : 'after the approval, start egon run again'}`,
     afterMerge: (url, w) => `${url}; ${w ? 'egon is watching and continues after the merge' : 'after the merge, start egon run again'}`,
@@ -576,49 +576,49 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     ci: {
       question: (why, checks, sha, round, stop) =>
         why === 'unread'
-          ? `CI is red on ${sha} (${checks}), and egon could not read the log. How should egon go on?`
+          ? `CI is red on ${sha} (${checks}), and egon could not read the log. How should egon continue?`
           : why === 'rounds'
-            ? `CI is still red on ${sha} (${checks}) after ${round} fix round(s). How should egon go on?`
-            : `CI is red on ${sha} (${checks}), and the build session of fix round ${round} changed nothing${stop ? ` and reported stop condition ${stop}` : ''}. How should egon go on?`,
-      context: (runs, pr) => `Run: ${runs}. The log's lines and what egon tried: ${pr}. The PR stays open until you answer. A reply instead of a button is a hint for one more fix round.`,
+            ? `CI is still red on ${sha} (${checks}) after ${round} fix round(s). How should egon continue?`
+            : `CI is red on ${sha} (${checks}), and the build session of fix round ${round} changed nothing${stop ? ` and reported stop condition ${stop}` : ''}. How should egon continue?`,
+      context: (runs, pr) => `Run: ${runs}. The log's lines and what egon tried: ${pr}. The PR stays open until you answer. If you reply instead of tapping a button, your reply is a hint for one more fix round.`,
       options: { rerun: 'Re-run: I start the job, egon waits', round: 'One more fix round', block: 'Block the FR' },
     },
     toGoOn: (url, needed) => `${url}; to continue: ${needed}`,
     blockingCi: (n, v) => `CI on the blocking PR #${n} is ${v}`,
-    personLooks: (url) => `${url}; a person looks`,
+    personLooks: (url) => `${url}; a person needs to look at it`,
     fixBaseThenResume: 'fix the base, then egon resume',
     rerunThenResume: (c) => `fix the cause, re-run the failed jobs (${c}), then egon resume`,
     merged: (id, sha) => `FR ${id} is merged (${sha})`,
     mergedUnprotected: (id, sha, base, rules) => `FR ${id} is merged (${sha}) by egon's own gate alone: ${base} has no protection${rules ? ' with a required check' : ''}`,
-    localEnvNext: 'fix the file in your checkout, then egon run again; egon doctor shows every problem',
-    localEnvNextHost: 'fix the file in your checkout, then sudo egon host env; egon looks again by itself',
+    localEnvNext: 'fix the file in your checkout, then start egon run again; egon doctor shows every problem',
+    localEnvNextHost: 'fix the file in your checkout, then run sudo egon host env; egon checks again on its own',
     localEnvIgnoreNext: 'add the file to .gitignore through a pull request; once it is merged, egon takes FRs again',
-    afterMergeBelow: 'the steps below from the owner checklist are for after the merge, for a person',
-    checklistBeforeMerge: 'the owner checklist below is for a person: what it names for before the merge comes first',
+    afterMergeBelow: 'the steps below from the owner checklist are for a person, after the merge',
+    checklistBeforeMerge: 'the owner checklist below is for a person; anything it lists for before the merge comes first',
     stillOpen: (t) => `still open: ${t}`,
     started: (title) => (title ? `work begins: ${title}` : 'work begins'),
     startedNext: (id) => `follow it with egon watch ${id}`,
     startedEvent: (id, title) => `FR ${id} started${title ? `: ${title}` : ''}`,
     tg: {
-      sameSince: (since) => `The same since ${since.slice(0, 16).replace('T', ' ')} UTC.`,
+      sameSince: (since) => `Unchanged since ${since.slice(0, 16).replace('T', ' ')} UTC.`,
       closedPr: (fr, pr, machine, autonomous) => {
         const egon = autonomous ? 'egon host do resume' : 'egon resume';
-        return `PR #${pr} of FR ${fr} was closed without a merge; the queue on ${machine} waits for you: ${egon} ${fr} --rebuild builds it anew, ${egon} ${fr} --block blocks it.`;
+        return `PR #${pr} of FR ${fr} was closed without a merge; the queue on ${machine} is waiting for you: ${egon} ${fr} --rebuild rebuilds it, ${egon} ${fr} --block blocks it.`;
       },
       updated: (release) => `egon follows the pin and runs ${release} from now on.`,
       tools: (news, machine = 'the machine') => {
         const parts = [
           ...(news.updated.length > 0 ? [`egon's tools on this Mac were updated: ${updatedOf(news)}.`] : []),
           ...(news.failed.length > 0 ? [`The nightly update of egon's tools failed: ${failedOf(news)}.`] : []),
-          ...(news.majors ?? []).map((mj) => `${mj.tool} ${mj.version} is out; egon stays on ${mj.tool} ${mj.running} until a person takes it on this Mac.`),
-          ...(news.check ? [`claude ${news.check.version} failed egon's check of a new Claude Code; no FR goes on until it passes.`] : []),
-          ...(news.host ? [`egon host install --yes has to run once more on this Mac, after egon update in the project's checkout (set up at level ${news.host.level}, this egon needs ${news.host.need}).`] : []),
+          ...(news.majors ?? []).map((mj) => `${mj.tool} ${mj.version} is available; egon stays on ${mj.tool} ${mj.running} until a person upgrades it on this Mac.`),
+          ...(news.check ? [`claude ${news.check.version} failed egon's check for new Claude Code versions; no FR continues until it passes.`] : []),
+          ...(news.host ? [`egon host install --yes must run once more on this Mac, after egon update in the project's checkout (it is set up at level ${news.host.level}; this egon needs ${news.host.need}).`] : []),
           ...(news.vm && news.vm.failed.length > 0 ? [`The nightly prune of egon's Docker VM failed for this project: ${news.vm.failed.join(', ')}.`] : []),
-          ...(news.vm?.freePercent !== undefined ? [`egon's Docker VM has ${news.vm.freePercent} % of its disk free after the night's prune.`] : []),
+          ...(news.vm?.freePercent !== undefined ? [`egon's Docker VM has ${news.vm.freePercent}% of its disk free after last night's prune.`] : []),
         ];
         if (parts.length === 0) return undefined;
         const look = news.failed.length > 0 || (news.majors?.length ?? 0) > 0 || news.check || news.host || news.vm;
-        return [...parts, ...(look ? [`Details on ${machine}: egon host list.`] : [])].join(' ');
+        return [...parts, ...(look ? [`Details on ${machine}: egon host list`] : [])].join(' ');
       },
       started: (fr, title, machine) => `egon is working on FR ${fr} on ${machine}${title ? `: ${title}` : '.'}`,
       notice: (event, fr, status = 'egon status', machine = 'the machine') => {
@@ -627,15 +627,15 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
           case 'question':
             return `The question about ${of} is still open.`;
           case 'stopped':
-            return `${of} stopped. Details on ${machine}: ${status}.`;
+            return `${of} stopped. Details on ${machine}: ${status}`;
           case 'waiting_approval':
-            return `${of} waits for an approval.`;
+            return `${of} is waiting for approval.`;
           case 'failed':
-            return `${of} is Failed. Details on ${machine}: ${status}.`;
+            return `${of} is Failed. Details on ${machine}: ${status}`;
           case 'merged':
             return `${of} is merged.`;
           case 'halted':
-            return `The queue is halted. Details on ${machine}: ${status}.`;
+            return `The queue is halted. Details on ${machine}: ${status}`;
           case 'report':
             return `A report is ready on ${machine}.`;
           default:
@@ -645,25 +645,25 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
       question: (fr, stage) => `Question about FR ${fr} (${stage})`,
       howToAnswer: (d, withOptions) => `${withOptions ? 'Tap an option, or reply' : 'Reply'} to this message with your answer. Deadline: ${deadlineAt(d, PAGE_EN.locale)}`,
       loose: 'Not taken as an answer: reply to the question message, or tap one of its options.',
-      alreadyAnswered: 'This question is answered already or no longer open.',
+      alreadyAnswered: 'This question has already been answered or is no longer open.',
       taken: 'Answer received.',
-      accepted: (a, fr) => `Answer taken: ${a}. FR ${fr} continues.`,
+      accepted: (a, fr) => `Answer accepted: ${a}. FR ${fr} continues.`,
       test: 'egon: test message. This channel works.',
       howToAnswerGroup: (d, withOptions) => `${withOptions ? 'Tap an option, or "Own answer…"' : 'Tap "Own answer…"'} to answer. Only one answer counts. Deadline: ${deadlineAt(d, PAGE_EN.locale)}`,
       ownAnswer: 'Own answer…',
-      writeBelow: 'Reply to the message that comes now.',
+      writeBelow: 'Reply to the next message.',
       prompt: (name, fr, id) => `${name}, your answer to the question about FR ${fr}: reply to this message. (${id})`,
       placeholder: 'Your answer',
       onlyRegistered: 'Only registered people can answer.',
-      acceptedFrom: (name, a, fr) => `Answer from ${name} taken: ${a}. FR ${fr} continues.`,
-      alreadyAnsweredBy: (name) => `This question is answered already, by ${name}.`,
+      acceptedFrom: (name, a, fr) => `Answer from ${name} accepted: ${a}. FR ${fr} continues.`,
+      alreadyAnsweredBy: (name) => `This question has already been answered by ${name}.`,
       openCommand: 'Show the open questions again',
     },
     answerInChannelBefore: (d) => `answer in a channel before ${deadlineAt(d, PAGE_EN.locale)}`,
-    questionOpen: (id) => `question on FR ${id} is open`,
+    questionOpen: (id) => `a question about FR ${id} is open`,
     event: (e, id) => `${id ? `FR ${id}: ` : ''}${e.replace('_', ' ')}`,
-    testNotification: 'test notification of egon',
-    notifyFailed: (reason) => `notifications fail (${reason}); the page and this terminal still show everything; egon notify-test shows how to fix it`,
+    testNotification: 'test notification from egon',
+    notifyFailed: (reason) => `notifications are failing (${reason}); the page and this terminal still show everything; egon notify-test shows how to fix it`,
     localPage: 'local page',
     page: PAGE_EN,
   },
@@ -776,7 +776,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
         ];
         if (parts.length === 0) return undefined;
         const look = news.failed.length > 0 || (news.majors?.length ?? 0) > 0 || news.check || news.host || news.vm;
-        return [...parts, ...(look ? [`Details auf ${machine}: egon host list.`] : [])].join(' ');
+        return [...parts, ...(look ? [`Details auf ${machine}: egon host list`] : [])].join(' ');
       },
       started: (fr, title, machine) => `egon arbeitet auf ${machine} an FR ${fr}${title ? `: ${title}` : '.'}`,
       notice: (event, fr, status = 'egon status', machine = 'dem Rechner') => {
@@ -785,15 +785,15 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
           case 'question':
             return `Die Frage zu ${fr ? `FR ${fr}` : 'einem FR'} ist noch offen.`;
           case 'stopped':
-            return `${of} ist gestoppt. Details auf ${machine}: ${status}.`;
+            return `${of} ist gestoppt. Details auf ${machine}: ${status}`;
           case 'waiting_approval':
             return `${of} wartet auf eine Freigabe.`;
           case 'failed':
-            return `${of} ist Failed. Details auf ${machine}: ${status}.`;
+            return `${of} ist Failed. Details auf ${machine}: ${status}`;
           case 'merged':
             return `${of} ist gemergt.`;
           case 'halted':
-            return `Die Warteschlange ist angehalten. Details auf ${machine}: ${status}.`;
+            return `Die Warteschlange ist angehalten. Details auf ${machine}: ${status}`;
           case 'report':
             return `Ein Bericht liegt auf ${machine} bereit.`;
           default:

@@ -99,7 +99,7 @@ test('run: a down that cannot run is a notice, and the run goes on', async (t) =
   // The clone on another branch: preparing it for down fails.
   await w.repo.git.out(['checkout', '--quiet', '-b', 'elsewhere'], { cwd: join(w.r.main, '.egon', 'work', '0001') });
   assert.equal((await w.run()).end, 'waiting_approval');
-  const notice = w.channel.notices.find((n) => /down of the local instance failed/.test(n.line));
+  const notice = w.channel.notices.find((n) => /down failed for the local instance/.test(n.line));
   assert.match(notice?.line ?? '', /is on refs\/heads\/elsewhere, not on fr\/0001/);
 });
 
@@ -110,8 +110,8 @@ test('run: a red down is a notice, and the FR goes on', async (t) => {
   await w.pushToBase({ '.claude/egon.md': profile.replace(/ {2}down: .*/, '  down: "echo network in use; exit 9"') }, 'chore: a down that fails');
   assert.equal((await w.run()).end, 'idle');
   assert.equal(readFrState(w.r, '0001')?.status, 'complete');
-  const notice = w.channel.notices.find((n) => /down of the local instance failed/.test(n.line));
+  const notice = w.channel.notices.find((n) => /down failed for the local instance/.test(n.line));
   assert.ok(notice, 'a notice for the red down');
-  assert.match(notice?.line ?? '', /\(exit code 9\); the result of uat stands/);
+  assert.match(notice?.line ?? '', /\(exit code 9\); the uat result stands/);
   assert.match(notice?.detail ?? '', /network in use/);
 });

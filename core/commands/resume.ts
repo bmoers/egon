@@ -17,6 +17,7 @@ import { haltStillRed } from '../steps/post-merge.ts';
 import { readFrState, updateFrState } from '../state.ts';
 import { block, dropBlockBranch, readBlockState, writeBlockState } from '../steps/block.ts';
 import { frFoldersAt, releaseFr } from '../steps/release.ts';
+import { operationOf } from '../local.ts';
 import { readyFrAt } from '../frctx.ts';
 import type { Ctx } from '../context.ts';
 import type { Repo } from '../repo.ts';
@@ -60,7 +61,11 @@ export const resume: Command = {
         appendEvent(repo, now, { event: 'resumed', fr: id, detail: state.failure?.message ?? '' });
         return state.failure;
       });
-      ctx.out.print(`Failed lifted for FR ${id} (${failure?.message ?? ''}); counters stay; start egon run`);
+      // Autonomous, the daemon picks it up; attended, a person starts the run.
+      const next = operationOf(repo) === 'autonomous' ? "egon's daemon picks it up within a few minutes." : 'Start egon run to continue.';
+      ctx.out.print(
+        [`FR ${id} is no longer failed and continues where it left off; its attempt counters are unchanged.`, ...(failure?.message ? [`  It had failed with: "${failure.message}"`] : []), next].join('\n'),
+      );
       return EXIT.ok;
     }
     // A halt from red checks: look at the merge commit again first. "After fixing it" is not

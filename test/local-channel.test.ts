@@ -165,7 +165,7 @@ test('run opens the page through osascript on stdin; the token is in no process 
   await c.local.notify({ event: 'stopped', fr: '0004', line: 'stop condition 6 with session text', next: 'n' });
   await c.local.notify({ event: 'info', line: 'nothing to take', next: 'n' });
   assert.deepEqual(c.calls.slice(1).map((x) => x.args.slice(-2)), [
-    ['egon', 'question on FR 0003 is open'],
+    ['egon', 'a question about FR 0003 is open'],
     ['egon', 'FR 0004: stopped'],
   ]);
   assert.ok(noToken(c.calls, c.token));
@@ -180,7 +180,7 @@ test('notifications auto: terminal-notifier when installed, with fixed arguments
   await c.local.ask(QUESTION);
   const sent = c.calls.at(-1);
   assert.equal(sent?.command, join(bin, 'terminal-notifier'));
-  assert.deepEqual(sent?.args, ['-title', 'egon', '-message', 'question on FR 0003 is open', '-group', `egon-${basename(c.r.main)}`, '-open', c.page]);
+  assert.deepEqual(sent?.args, ['-title', 'egon', '-message', 'a question about FR 0003 is open', '-group', `egon-${basename(c.r.main)}`, '-open', c.page]);
   assert.ok(noToken(c.calls, c.token));
 });
 
@@ -189,7 +189,7 @@ test('notifications auto: OSC 9 in ghostty, iTerm and WezTerm, else osascript; o
   const osc = await channel(t, { notify: 'auto' }, { PATH: empty, TERM_PROGRAM: 'ghostty' });
   assert.equal(osc.local.notifier, 'OSC 9 (ghostty)');
   await osc.local.ask(QUESTION);
-  assert.deepEqual(osc.ctx.captured.raw, ['\u0007', '\u001b]9;question on FR 0003 is open\u0007']);
+  assert.deepEqual(osc.ctx.captured.raw, ['\u0007', '\u001b]9;a question about FR 0003 is open\u0007']);
   assert.equal(osc.calls.length, 0);
 
   // The start of an FR, with its title (Boris, 2026-12-10).
@@ -524,7 +524,7 @@ test('the dashboard from the run state: header, halt banner, FR card with next s
   has('Failing</span>');
   has('<span class="counter"><span class="counter__n">0</span>open questions</span>');
   has('<link rel="icon" href="/favicon.svg" type="image/svg+xml">');
-  assert.match(page, /<div class="banner tone-blocked" role="status">.*Halted since <time datetime="2026-12-01T08:40:00\.000Z">[0-9:]+<\/time><\/p><p>post_merge failed: details<\/p><p>Fix the base, then run egon resume\.<\/p>/);
+  assert.match(page, /<div class="banner tone-blocked" role="status">.*Halted since <time datetime="2026-12-01T08:40:00\.000Z">[0-9:]+<\/time><\/p><p>post_merge failed: details<\/p><p>Fix the base, then run egon resume<\/p>/);
   // No open question: the empty state is good news; the answered one below it.
   has('<div class="empty tone-complete">');
   has('<article class="card question question--closed tone-complete"');
@@ -584,7 +584,7 @@ test('notifications auto: a terminal-notifier macOS refuses hands over to osascr
   assert.equal(c.local.notifier, `osascript (terminal-notifier failed: ${REFUSED})`);
   await c.local.ask({ ...QUESTION, id: 'b2c3d4e5' });
   assert.deepEqual(calls.map((x) => basename(x.command)), ['terminal-notifier', 'osascript', 'osascript']);
-  assert.ok(!c.ctx.captured.stdout.some((line) => line.includes('notifications fail')), 'osascript showed it');
+  assert.ok(!c.ctx.captured.stdout.some((line) => line.includes('notifications are failing')), 'osascript showed it');
   await c.local.notifyTest();
 });
 
@@ -595,8 +595,8 @@ test('notifications set to terminal-notifier: a refusal is said once on the term
   await c.local.ask({ ...QUESTION, id: 'b2c3d4e5' });
   assert.equal(calls.length, 2);
   assert.ok(calls.every((x) => basename(x.command) === 'terminal-notifier'));
-  const said = c.ctx.captured.stdout.filter((line) => line.includes('notifications fail'));
-  assert.deepEqual(said, [`notifications fail (terminal-notifier failed: ${REFUSED}); the page and this terminal still show everything; egon notify-test shows how to fix it`]);
+  const said = c.ctx.captured.stdout.filter((line) => line.includes('notifications are failing'));
+  assert.deepEqual(said, [`notifications are failing (terminal-notifier failed: ${REFUSED}); the page and this terminal still show everything; egon notify-test shows how to fix it`]);
   await assert.rejects(c.local.notifyTest(), new RegExp(`terminal-notifier failed: ${REFUSED}`));
 });
 

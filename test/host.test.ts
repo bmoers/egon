@@ -826,7 +826,7 @@ test('do: a reading command as the core; a writing one stops the daemon and star
   assert.equal(resume.code, EXIT.ok);
   const daemon = (c: Call) => c.args[0] !== 'print' && !c.args.some((a) => a.includes('works.egon.tools'));
   assert.deepEqual(w.mac.ran('launchctl').filter(daemon).map((c) => c.args[0]), ['bootout', 'bootstrap']);
-  assert.match(resume.err, /stopped works\.egon\.o-r for egon resume/);
+  assert.match(resume.err, /The daemon for o-r was paused while egon resume runs\.\n(?:.*\n)*The daemon for o-r is running again\./);
   assert.ok(w.mac.loaded.has('system/works.egon.o-r'));
 
   // doctor --fix writes the run state and takes the lock the daemon holds.
@@ -957,8 +957,8 @@ test('the tools: absent leaves the job while another project runs on; list shows
   );
   w.setUid(501);
   const list = await w.host('list');
-  assert.match(list.out, /^attention: node 27\.0\.0 is out, and egon's tools stay on node 26\.14\.0 until a person takes it: .* as bo: brew upgrade node\n/, 'first');
-  assert.match(list.out, /^attention: the nightly update of egon's tools failed \(2026-12-08 02:30 UTC\): git \(brew upgrade\); brew's output is in .*\/_tools\/state\/update\.log, and the next night tries again$/m);
+  assert.match(list.out, /^attention: node 27\.0\.0 is available; egon's tools stay on node 26\.14\.0 until a person upgrades them\. Once every project on this Mac supports it .* run as bo: brew upgrade node\n/, 'first');
+  assert.match(list.out, /^attention: the nightly update of egon's tools failed \(2026-12-08 02:30 UTC\): git \(brew upgrade\); brew's output is in .*\/_tools\/state\/update\.log, and it tries again the next night$/m);
   assert.match(list.out, /^tools: works\.egon\.tools loaded, every night at 03:30; last night 2026-12-08 02:30 UTC as bo: failed; claude 2\.1\.339, git 2\.56\.0, node 26\.14\.0$/m);
   // bun where a Bun project had install get it (FR 0022).
   const report = JSON.parse(readFileSync(join(state, 'status.json'), 'utf8')) as { tools: Record<string, unknown> };
@@ -968,7 +968,7 @@ test('the tools: absent leaves the job while another project runs on; list shows
   w.setUid(0);
   const r = await w.host('absent', 'o-r', '--yes');
   assert.equal(r.code, EXIT.ok, r.out);
-  assert.match(r.out, /^attention: node 27\.0\.0 is out/, 'at every egon host command');
+  assert.match(r.out, /^attention: node 27\.0\.0 is available/, 'at every egon host command');
   assert.ok(existsSync(join(w.hostRoot, '_tools', 'egon-tools.mjs')), 'the other project still needs it');
   assert.ok(w.mac.loaded.has('system/works.egon.tools'));
 });
