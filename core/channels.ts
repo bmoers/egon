@@ -41,6 +41,11 @@ export interface Notice {
    * number, so that a channel that leaves the machine says it with the person's two ways.
    */
   readonly closedPr?: number;
+  /**
+   * `verify` is red on the base (Boris, 2026-12-15): the base branch's name, so that a channel
+   * that leaves the machine says that the run waits for a new commit there, not that it failed.
+   */
+  readonly baseRed?: string;
 }
 
 export interface AskedQuestion {

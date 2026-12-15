@@ -294,6 +294,9 @@ export class TelegramChannel implements Channel {
     // Autonomous the details lie in the core user's run state, which only egon host do reaches.
     // The Mac's name: with several, the person knows where the details lie (Boris, 2026-12-10).
     const machine = this.#ctx.config.machine;
+    const status = operationOf(this.#repo) === 'autonomous' ? this.#m.hostStatus : undefined;
+    // A red base is a state of the queue, not a failed run (ADR-004 §2.4): it has a sentence of
+    // its own (live, 2026-12-15: "Der Lauf ist Failed" while the run waited for a commit on main).
     const line =
       n.event === 'updated' && n.release
         ? this.#m.tg.updated(n.release)
@@ -303,7 +306,9 @@ export class TelegramChannel implements Channel {
             ? n.tools && this.#m.tg.tools(n.tools, machine)
             : n.event === 'info' && n.fr && n.closedPr !== undefined
               ? this.#m.tg.closedPr(n.fr, n.closedPr, machine, operationOf(this.#repo) === 'autonomous')
-            : this.#m.tg.notice(n.event, n.fr, operationOf(this.#repo) === 'autonomous' ? this.#m.hostStatus : undefined, machine);
+              : n.event === 'failed' && n.baseRed !== undefined
+                ? this.#m.tg.baseRed(n.baseRed, status, machine)
+                : this.#m.tg.notice(n.event, n.fr, status, machine);
     if (line === undefined) return;
     const text = n.since ? `${line} ${this.#m.tg.sameSince(n.since)}` : line;
     await this.#api.sendMessage(this.#chat, n.link ? `${text}\n${n.link}` : text);

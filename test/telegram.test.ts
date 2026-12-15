@@ -294,6 +294,20 @@ test('the start of an FR: its title, this Mac\'s name and the FR\'s file on GitH
   assert.equal(MESSAGES.en.tg.notice('stopped', '0013'), 'FR 0013 stopped. Details on the machine: egon status');
 });
 
+test('verify red on the base: the notice names the base branch and that the run waits for a new commit, not that it failed', async (t) => {
+  const s = await setup(t);
+  const channel = s.channel();
+  const red = { event: 'failed', line: 'verify is red on origin/main at abc1234 (verify: exit code 1); no FR starts', next: 'fix main; a new commit there runs verify again', path: '/tmp/base-verify.log', baseRed: 'main' } as const;
+  await channel.notify(red);
+  await channel.notify({ ...red, since: '2026-12-15T20:51:00.000Z' });
+  const said = 'verify ist auf main rot. egon startet keinen FR, bis ein neuer Commit auf main verify besteht. Details auf test-mac: egon status';
+  assert.deepEqual(s.bot.messages(), [said, `${said} Gleich seit 2026-12-15 20:51 UTC.`]);
+  assert.equal(
+    MESSAGES.en.tg.baseRed('main', 'egon host do status', 'Mac-mini'),
+    'verify is red on main. egon starts no FR until a new commit on main passes verify. Details on Mac-mini: egon host do status',
+  );
+});
+
 test('notices of an autonomous project name egon host do status: the run state lies in /var/egon, not in the person\'s checkout', async (t) => {
   const s = await setup(t);
   mkdirSync(join(s.r.main, '.claude'), { recursive: true });
