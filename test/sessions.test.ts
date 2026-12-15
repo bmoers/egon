@@ -272,6 +272,17 @@ test('stream: a call of a subagent or forked skill is marked by its parent_tool_
   assert.deepEqual(out.tools.map((t) => t.skill), [{ name: 'code-review', args: '' }, undefined]);
   assert.equal(out.subagentRuns, 1);
   assert.equal(parseStream(lines({ type: 'assistant', message: { content: [] } })).subagentRuns, 0);
+  // The heartbeat of a long Bash call carries that call's ID as parent_tool_use_id; no subagent
+  // ran (live, 2026-12-15, Claude Code 2.1.345).
+  const heartbeat = parseStream(
+    lines(
+      { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'egon exec verify | tail' } }] } },
+      { type: 'tool_progress', tool_use_id: 'b1-heartbeat-0', tool_name: 'Bash', parent_tool_use_id: 'b1', elapsed_time_seconds: 30, heartbeat: true, description: 'Run egon verify' },
+      { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 'b1', content: 'ok' }] } },
+    ),
+  );
+  assert.equal(heartbeat.subagentRuns, 0);
+  assert.deepEqual(heartbeat.tools.map((t) => [t.tool, t.subagent, t.answered]), [['Bash', false, true]]);
 });
 
 test('stream: a missing is_error is an error; garbage and a missing result are no result', () => {

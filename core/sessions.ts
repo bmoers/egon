@@ -253,7 +253,7 @@ export interface SessionOutput {
   readonly init: SessionInit | undefined;
   readonly result: SessionResult | undefined;
   readonly tools: readonly ToolCall[];
-  /** Subagents and forked skills that ran: the distinct `parent_tool_use_id` of the events. */
+  /** Subagents and forked skills that ran: the distinct `parent_tool_use_id` of `assistant` and `user` events. */
   readonly subagentRuns: number;
   /**
    * Subagents of the Agent tool whose last tool call was `SubagentHandback` with a message,
@@ -379,7 +379,11 @@ export function parseStream(stdout: string): SessionOutput {
       continue;
     }
     if (!isObj(e)) continue;
-    if (str(e['parent_tool_use_id']) !== '') parents.add(str(e['parent_tool_use_id']));
+    // Only a message of a subagent or forked skill counts as one that ran (docs: Agent SDK,
+    // SDKAssistantMessage and SDKUserMessage carry it for that). A `tool_progress` heartbeat of a
+    // long tool call in the session carries that call's ID as its parent_tool_use_id, and no
+    // subagent ran (live, 2026-12-15, Claude Code 2.1.345: a Bash call of `egon exec verify`).
+    if ((e['type'] === 'assistant' || e['type'] === 'user') && str(e['parent_tool_use_id']) !== '') parents.add(str(e['parent_tool_use_id']));
     if (e['type'] === 'system' && e['subtype'] === 'init') init = readInit(e);
     if (e['type'] === 'result') {
       const now = readResult(e);

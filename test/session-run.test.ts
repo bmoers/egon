@@ -50,6 +50,16 @@ function forkedOutput(answer: 'refused' | 'accepted' | 'none'): string {
   ].join('\n');
 }
 
+/** A long Bash call of the session with the heartbeat Claude Code sends every 30 s (live, 2026-12-15). */
+function heartbeat(): string {
+  return [
+    JSON.stringify({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'egon exec verify | tail' } }] } }),
+    JSON.stringify({ type: 'tool_progress', tool_use_id: 'b1-heartbeat-0', tool_name: 'Bash', parent_tool_use_id: 'b1', elapsed_time_seconds: 30, heartbeat: true, description: 'Run egon verify' }),
+    JSON.stringify({ type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 'b1', content: 'ok' }] } }),
+    '',
+  ].join('\n');
+}
+
 async function setup(t: TestContext, options: { answer?: (call: Call) => string | Promise<string>; profile?: string; fr?: string } = {}) {
   const w = await makeFrWorktree(t, { state: true, ...(options.profile ? { profile: options.profile } : {}), ...(options.fr ? { fr: options.fr } : {}) });
   const { runner, calls } = fakeRunner(async (call) => result(options.answer ? await options.answer(call) : stream(DONE)));
@@ -238,7 +248,14 @@ test('subagents that ran without a single mark fail the session: the hook did no
   assert.match(out.kind === 'failed' ? out.message : '', /^1 subagent\(s\) or forked skill\(s\) ran, but the hook of the session settings marked none, so a silent one would go unseen: managed settings that turn hooks off/);
   const marked = await setup(t, { answer: (call) => (mark(call, 'general-purpose.a1.text'), forkedOutput('refused') + stream(DONE)) });
   const done = await runSession(marked.ctx, marked.start, { kind: 'build', repo: marked.w.r, profile: marked.frc.profile, frc: marked.frc, round: 0, brief: marked.brief, launch: { kind: 'start', sessionId: ID } });
-  assert.equal(done.kind === 'status' && done.status.status, 'done');
+  assert.equal(done.kind === 'status' && done.status.status, 'done');  // A heartbeat of a long Bash call is no subagent: without marks the session ends done.
+  const beat = await setup(t, { answer: () => heartbeat() + stream(DONE) });
+  const beatOut = await runSession(beat.ctx, beat.start, { kind: 'build', repo: beat.w.r, profile: beat.frc.profile, frc: beat.frc, round: 0, brief: beat.brief, launch: { kind: 'start', sessionId: ID } });
+  assert.equal(beatOut.kind === 'status' && beatOut.status.status, 'done');
+  // Beside a real forked skill without a mark, it still fails.
+  const both = await setup(t, { answer: () => heartbeat() + forkedOutput('refused') + stream(DONE) });
+  const bothOut = await runSession(both.ctx, both.start, { kind: 'build', repo: both.w.r, profile: both.frc.profile, frc: both.frc, round: 0, brief: both.brief, launch: { kind: 'start', sessionId: ID } });
+  assert.match(bothOut.kind === 'failed' ? bothOut.message : '', /^1 subagent\(s\) or forked skill\(s\) ran, but the hook of the session settings marked none/);
 });
 
 /** A Skill call of the session, or of a subagent. */

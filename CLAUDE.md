@@ -1227,6 +1227,18 @@ probe, Sonnet, a `SubagentStop` hook in `--settings` that wrote its input to a f
   last tool call was a `SubagentHandback` with a message, answered with `success: true`. A forked
   skill gets no such exception: its session sees only "Skill execution completed", and whether a
   handback reaches it is unchecked.
+- **A tool's heartbeat is no subagent** (live, 2026-12-15, a client project on the Mac Studio,
+  autonomous, Claude Code 2.1.345, Opus): two build sessions of one FR ended `done` with a green
+  `verify` and called no `Agent`, `Task` or `Skill`, and the core failed both with "1 subagent(s)
+  or forked skill(s) ran, but the hook … marked none". The one event with a `parent_tool_use_id`
+  was a heartbeat of the Bash call `egon exec verify … | tail`: `{"type":"tool_progress",
+  "tool_use_id":"<call>-heartbeat-0","tool_name":"Bash","parent_tool_use_id":"<call>",
+  "elapsed_time_seconds":30,"heartbeat":true,…}`, without `agent_id` and `message`. The docs (Agent
+  SDK, TypeScript, read the same day): `tool_progress` comes every 30 s while a tool of the main
+  conversation runs, none for tools inside a subagent; only `assistant` and `user` messages carry
+  `parent_tool_use_id` and `agent_id` to attribute a subagent; `stream_event` has it always `null`.
+  Since then only `assistant` and `user` events count as a subagent or forked skill that ran; one
+  without a single mark still fails the session, a heartbeat beside it or not.
 - The hooks' node: Homebrew removes a formula's old version on an upgrade (`man brew`, unless
   `HOMEBREW_NO_INSTALL_CLEANUP`), and the night's job of an autonomous Mac upgrades node while an
   FR may be open (the daemon restarts on the new node only when none is). A hook bound to
