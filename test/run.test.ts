@@ -535,6 +535,7 @@ test('verify red on the base: no session, a state of the queue; a new base commi
   assert.equal(r.end, 'base_red');
   assert.equal(w.sessions.length, 0);
   assert.equal(readFrState(w.r, '0001'), undefined, 'no FR is Failed');
+  assert.deepEqual(w.channel.notices.map((n) => n.baseRed), ['main'], 'the notice names the base branch for a channel that leaves the machine');
   assert.equal((await w.run()).end, 'base_red', 'the same base commit is not verified again');
   await w.pushToBase({ 'status.txt': 'green\n' }, 'fix: base is green');
   assert.equal((await w.run()).end, 'idle');

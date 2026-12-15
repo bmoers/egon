@@ -543,7 +543,7 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     const verified = await verifyBase(ctx, repo, base, baseSha);
     if (!verified.ok) {
       const line = m.baseRed(ref, baseSha.slice(0, 7), verified.ended);
-      await notify({ event: 'failed', line, next: m.fixBase(base.base), path: verified.log });
+      await notify({ event: 'failed', line, next: m.fixBase(base.base), path: verified.log, baseRed: base.base });
       const ended = await settle('base_red', line);
       if (ended) return ended;
       continue;
