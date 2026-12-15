@@ -145,7 +145,7 @@ test('a conflict in the FR folder is Failed: those files are not a session\'s', 
   const { w } = await conflicted(t, profileText(VERIFY), { 'docs/features/done/0001-a-small-feature.md': 'someone else\n' });
   const r = await w.run();
   assert.equal(r.end, 'failed');
-  assert.match(r.message, /conflicts in the FR folder \(docs\/features\/done\/0001-a-small-feature\.md\); a person resolves it/);
+  assert.match(r.message, /conflicts in the FR folder \(docs\/features\/done\/0001-a-small-feature\.md\); a person needs to resolve it/);
   const worktree = readFrState(w.r, '0001')?.worktree ?? '';
   assert.equal(await merging(w, worktree), false, 'the merge is aborted');
 });
@@ -231,7 +231,7 @@ test('a folder taken as renamed in the FR folder and in the code at once: Failed
   const { w } = await renamed(t, { 'src/x/c.ts': 'export const c = 1;\n', 'docs/features/ready/0002-a-small-feature.md': next });
   const r = await w.run();
   assert.equal(r.end, 'failed');
-  assert.match(r.message, /git takes a folder as renamed in the FR folder \(docs\/features\/done\/0002-a-small-feature\.md\) and in the code \(src\/y\/c\.ts\); a person resolves it/);
+  assert.match(r.message, /git treats a folder as renamed in the FR folder \(docs\/features\/done\/0002-a-small-feature\.md\) and in the code \(src\/y\/c\.ts\); a person needs to resolve it/);
   const worktree = readFrState(w.r, '0001')?.worktree ?? '';
   assert.equal(await merging(w, worktree), false, 'no merge is left open');
 });

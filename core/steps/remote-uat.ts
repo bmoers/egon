@@ -52,7 +52,7 @@ export async function remoteUat(ctx: Ctx, frc: FrContext, gh: GitHub, o: RemoteU
     look = await lookAtDeployment(gh, env, o.sha);
   }
   if (look.kind === 'waiting') {
-    return { kind: 'failed', message: `no deployment of ${short} with a URL in the environment ${env} within limits.deploy_minutes (${minutes(p.limits.deployMinutes)}): ${look.why}; that is the CI/CD's matter, not the FR's` };
+    return { kind: 'failed', message: `no deployment of ${short} with a URL in the environment ${env} within limits.deploy_minutes (${minutes(p.limits.deployMinutes)}): ${look.why}; that is a matter for the CI/CD, not for the FR` };
   }
   if (look.kind === 'failed') {
     const s = look.deployment.status;
@@ -76,7 +76,7 @@ export async function remoteUat(ctx: Ctx, frc: FrContext, gh: GitHub, o: RemoteU
     status = await ctx.http.probe(url);
   }
   if (status === undefined || status >= 500) {
-    return { kind: 'failed', message: `the test system at ${url} did not answer below 500 within limits.command_minutes (${minutes(p.limits.commandMinutes)}${status ? `, last ${status}` : ''}); the FR cannot fix that` };
+    return { kind: 'failed', message: `the test system at ${url} did not answer with a status below 500 within limits.command_minutes (${minutes(p.limits.commandMinutes)}${status ? `, last ${status}` : ''}); the FR cannot fix that` };
   }
 
   // 4. uat, with the secrets of uat: only here, and replaced by their names in everything kept.

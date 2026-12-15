@@ -149,7 +149,7 @@ export function vmRecords(l: VmLayout): { projects: VmProject[]; broken: string[
 }
 
 function brokenItems(l: VmLayout): InstallItem[] {
-  return vmRecords(l).broken.map((path) => ({ what: path, state: 'refuse' as const, why: "it is no record of egon's that it can read; the VM's size and forwards come from every record: fix it, or remove it with its project" }));
+  return vmRecords(l).broken.map((path) => ({ what: path, state: 'refuse' as const, why: "egon cannot read it as one of its records; the VM's size and forwards come from every record: fix it, or remove it with its project" }));
 }
 
 /**
@@ -246,7 +246,7 @@ async function waitFor(l: VmLayout, what: string, seconds: number, check: () => 
     if (await check()) return;
     await sleep(2_000);
   }
-  throw new Failure(`${what} did not come within ${seconds} s; see ${VM_LABEL}'s log in ${l.state}`);
+  throw new Failure(`${what} was not ready within ${seconds} s; see ${VM_LABEL}'s log in ${l.state}`);
 }
 
 async function jobLoaded(sys: HostSystem, label: string): Promise<boolean> {
@@ -326,7 +326,7 @@ export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, inst
   // The VM's owner: a hidden user and group of their own, without login (as the project's users);
   // each made where it is missing, so a half-made owner is finished, never refused.
   if (o.owner.user === 'missing' || o.owner.group === 'missing') {
-    if (o.ownerIds === undefined) return [{ what: `user ${VM_OWNER}`, state: 'refuse', why: 'no ID free from 450 to 499' }];
+    if (o.ownerIds === undefined) return [{ what: `user ${VM_OWNER}`, state: 'refuse', why: 'no free ID from 450 to 499' }];
     const uid = String(o.ownerIds.uid);
     const gid = String(o.ownerIds.gid);
     const { user, group } = o.owner;
@@ -381,7 +381,7 @@ export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, inst
   if (existsSync(sockDir) && (await hasAcl(sys, sockDir, p.group))) items.push({ what: acl, state: 'keep' });
   else items.push({ what: acl, state: 'make', apply: async () => void (await sh(sys, 'chmod', ['+a', `group:${p.group} allow read,write,append,file_inherit,only_inherit`, sockDir])) });
   items.push(scriptItem(ctx, sys, 'egon-vm.sh', 'egon-vm', l.script, 0o644, `${l.script}, what runs in the VM (root's)`));
-  items.push(scriptItem(ctx, sys, 'egon-vm-night.mjs', 'egon-vm-night', l.night, 0o755, `${l.night}, the night's prune (root's)`));
+  items.push(scriptItem(ctx, sys, 'egon-vm-night.mjs', 'egon-vm-night', l.night, 0o755, `${l.night}, the nightly prune (root's)`));
 
   // What install records of the project; the VM's size and forwards come from all records.
   const recordPath = join(l.projects, `${p.project}.json`);
@@ -411,12 +411,12 @@ export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, inst
   const mac = (await shRun(sys, 'sysctl', ['-n', 'hw.ncpu', 'hw.memsize'])).stdout.trim().split('\n').map(Number);
   const [cpus, memBytes] = [mac[0] ?? Number.NaN, mac[1] ?? Number.NaN];
   if (Number.isFinite(cpus) && cpus > 0 && target.size.cpus > cpus) {
-    items.push({ what: `the VM ${VM_NAME} with ${target.size.cpus} CPUs`, state: 'refuse', why: `this Mac has ${cpus}: a smaller instance.cpus in the profile` });
+    items.push({ what: `the VM ${VM_NAME} with ${target.size.cpus} CPUs`, state: 'refuse', why: `this Mac has ${cpus}: set a smaller instance.cpus in the profile` });
   }
   // macOS keeps 2 GiB for itself.
   const macMiB = Number.isFinite(memBytes) && memBytes > 0 ? Math.floor(memBytes / 1024 / 1024) - 2048 : Number.NaN;
   if (Number.isFinite(macMiB) && target.size.memoryMiB > macMiB) {
-    items.push({ what: `the VM ${VM_NAME} with ${formatSize(target.size.memoryMiB)} memory`, state: 'refuse', why: `this Mac has ${formatSize(macMiB + 2048)}, and macOS keeps 2GiB: smaller instance.memory in the profiles of its projects` });
+    items.push({ what: `the VM ${VM_NAME} with ${formatSize(target.size.memoryMiB)} memory`, state: 'refuse', why: `this Mac has ${formatSize(macMiB + 2048)}, and macOS keeps 2GiB: set a smaller instance.memory in the profiles of its projects` });
   }
   const atApply = async () => want([...others, recordOf(await o.gid())], await readVmNow(ctx, sys, l));
   if (!now) {
@@ -433,7 +433,7 @@ export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, inst
     if (!differs) items.push({ what: `the VM ${VM_NAME}, ${sizeLine(now)}`, state: 'keep' });
     else {
       items.push({
-        what: `the VM ${VM_NAME} restarted: ${sizeLine(now)} → ${sizeLine(target.size)}${now.forwards.length !== target.forwards.length ? `, ${target.forwards.length} project socket(s)` : ''}; the instances that are up in it end`,
+        what: `the VM ${VM_NAME} restarted: ${sizeLine(now)} → ${sizeLine(target.size)}${now.forwards.length !== target.forwards.length ? `, ${target.forwards.length} project socket(s)` : ''}; the instances that are up in it stop`,
         state: 'make',
         apply: async () => {
           const t = await atApply();
@@ -454,7 +454,7 @@ export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, inst
   const vmPlist = vmPlistText(l, limactl, sys.path, level);
   const vmLoaded = await jobLoaded(sys, VM_LABEL);
   const rewrite = vmLoaded && existsSync(plistPath(sys, VM_LABEL)) && readFileSync(plistPath(sys, VM_LABEL), 'utf8') !== vmPlist;
-  items.push(...daemonItems(sys, VM_LABEL, vmPlist, `${plistPath(sys, VM_LABEL)}: limactl start --foreground ${VM_NAME} as ${VM_OWNER}, kept running${rewrite ? '; written anew, so the VM restarts and the instances that are up in it end' : ''}`, vmLoaded, level, () => stopVm(ctx, sys, l)));
+  items.push(...daemonItems(sys, VM_LABEL, vmPlist, `${plistPath(sys, VM_LABEL)}: limactl start --foreground ${VM_NAME} as ${VM_OWNER}, kept running${rewrite ? '; written anew, so the VM restarts and the instances that are up in it stop' : ''}`, vmLoaded, level, () => stopVm(ctx, sys, l)));
 
   // The project's daemon in the VM: there when the VM says so (its way answers as Lima's user);
   // the socket on the Mac proves nothing, Lima makes it at every start.
@@ -555,7 +555,7 @@ export async function vmAbsentItems(ctx: Ctx, sys: HostSystem, p: Project): Prom
       const size = vmSize(others);
       const target = { ...size, diskMiB: Math.max(size.diskMiB, Number.isFinite(now.diskMiB) ? now.diskMiB : 0) };
       items.push({
-        what: `the VM ${VM_NAME} restarted: ${sizeLine(now)} → ${sizeLine(target)} (the disk stays); the instances that are up in it end`,
+        what: `the VM ${VM_NAME} restarted: ${sizeLine(now)} → ${sizeLine(target)} (the disk stays); the instances that are up in it stop`,
         state: 'make',
         apply: async () => {
           await stopVm(ctx, sys, l);
@@ -635,10 +635,10 @@ export async function vmListLine(ctx: Ctx, sys: HostSystem): Promise<string | un
   if (projects.length === 0 && !existsSync(plistPath(sys, VM_LABEL))) return undefined;
   const parts = [`vm: ${VM_LABEL} ${(await jobLoaded(sys, VM_LABEL)) ? 'loaded' : 'not loaded'}, sized for ${projects.map((p) => p.project).join(', ') || 'no project'}: ${sizeLine(vmSize(projects))}`];
   const night = readVmStatus(l.status);
-  if (!night) parts.push('no night yet');
+  if (!night) parts.push('no nightly prune yet');
   else {
     const free = night.disk ? `, ${Math.floor((night.disk.free / night.disk.total) * 100)} % of the disk free` : '';
-    parts.push(`last night ${night.at.slice(0, 16).replace('T', ' ')} UTC: ${night.failed.length > 0 ? `failed for ${night.failed.map((f) => `${f.project} (${f.step})`).join(', ')}, see ${l.log}` : 'ok'}${free}`);
+    parts.push(`last prune ${night.at.slice(0, 16).replace('T', ' ')} UTC: ${night.failed.length > 0 ? `failed for ${night.failed.map((f) => `${f.project} (${f.step})`).join(', ')}, see ${l.log}` : 'ok'}${free}`);
   }
   return parts.join('; ');
 }

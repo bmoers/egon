@@ -50,7 +50,7 @@ export async function verifyFr(ctx: Ctx, frc: FrContext): Promise<VerifyResult> 
   }
   const inCore = await uncommitted(ctx, worktree);
   if (inCore.length > 0) {
-    findings.push({ source: 'clean', message: `the core's worktree ${worktree} has changes nobody committed; a person removes them: ${inCore.slice(0, 20).join(', ')}` });
+    findings.push({ source: 'clean', message: `the core's worktree ${worktree} has changes nobody committed; a person must remove them: ${inCore.slice(0, 20).join(', ')}` });
   }
   const dirty = [...inClone, ...inCore];
 

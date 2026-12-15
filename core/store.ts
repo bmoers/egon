@@ -118,9 +118,9 @@ function specsAgainstTree(fr: Fr, byId: ReadonlyMap<string, readonly Fr[]>, spec
     if (broken) {
       problems.push(`${where(id, line)}: the core cannot read the spec of '${e.capability}' on ${ref} (${broken.join('; ')}); a person corrects it first`);
     } else if (e.change === 'new' && before.has(e.capability)) {
-      problems.push(`${where(id, line)}: '${e.capability}' has a spec on ${ref} already, or gets one from depends_on; it is not new: say added, changed or removed`);
+      problems.push(`${where(id, line)}: '${e.capability}' already has a spec on ${ref}, or gets one from depends_on; it is not new: say added, changed or removed`);
     } else if ((e.change === 'added' || e.change === 'new') && has) {
-      problems.push(`${where(id, line)}: '${e.capability}' has the requirement '${name}' already; say changed, or give it another name`);
+      problems.push(`${where(id, line)}: '${e.capability}' already has the requirement '${name}'; say changed, or give it another name`);
     } else if ((e.change === 'changed' || e.change === 'removed') && !has) {
       problems.push(`${where(id, line)}: '${e.capability}' has no requirement '${name}' on ${ref}, nor from depends_on; ${e.change} names one it has`);
     }
@@ -129,7 +129,7 @@ function specsAgainstTree(fr: Fr, byId: ReadonlyMap<string, readonly Fr[]>, spec
   // A purpose in `## New specs` is for a spec the FR starts; one that exists keeps its own.
   for (const s of newSpecsOf(fr)) {
     if (before.has(s.capability)) {
-      problems.push(`${fr.path}:${s.line}: '${s.capability}' has a spec on ${ref} already, or gets one from depends_on; its purpose is that spec's, so leave it out of ## New specs`);
+      problems.push(`${fr.path}:${s.line}: '${s.capability}' already has a spec on ${ref}, or gets one from depends_on; its purpose is that spec's, so leave it out of ## New specs`);
     }
   }
   return problems;
@@ -272,7 +272,7 @@ export async function checkoutDesignFiles(ctx: Ctx, main: string, design: string
     // Deleted in this checkout, still in its index: not a file of it any more.
     if (!lstatSync(join(main, path), { throwIfNoEntry: false })) continue;
     if (parts.some((_, i) => lstatSync(join(main, ...parts.slice(0, i + 1))).isSymbolicLink())) {
-      throw new Refused(`${path} is a link, or lies below one: the design takes only the checkout's own folders and files`);
+      throw new Refused(`${path} is a link, or is below one: the design takes only the checkout's own folders and files`);
     }
     files.set(path, readFileSync(join(main, path)));
   }

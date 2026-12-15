@@ -134,7 +134,7 @@ test('an unexpected end is kept, egon status shows it until a run gets past it; 
   assert.match(last?.message ?? '', /injected failure/);
   const ctx = testCtx({ cwd: w.repo.work, env: w.repo.env });
   await main(['status'], ctx);
-  assert.match(ctx.captured.stdout.join('\n'), /^last run ended at .* \(FR 0001\) on an unexpected error: .*injected failure/m);
+  assert.match(ctx.captured.stdout.join('\n'), /^last run ended at .* \(FR 0001\) with an unexpected error: .*injected failure/m);
 
   // A file that cannot be read is said; status still shows the rest.
   writeFileSync(join(w.r.stateDir, 'last-failure.json'), '{ cut off');

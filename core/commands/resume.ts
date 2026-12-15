@@ -117,7 +117,7 @@ export async function decideClosed(ctx: Ctx, repo: Repo, id: string, decision: '
   const folders = await frFoldersAt(ctx, repo, ref, profile.paths.features, id);
   if (folders.length !== 1 || folders[0] !== 'ready') {
     const where = folders.length === 0 ? 'no folder' : folders.map((f) => `${f}/`).join(' and ');
-    throw new Refused(`FR ${id} lies in ${where} on ${ref}, not in ready/ alone; ${folders.length === 1 && folders[0] === 'done' ? 'egon run lets it go by itself' : 'nothing to decide'}`);
+    throw new Refused(`FR ${id} is in ${where} on ${ref}, not only in ready/; ${folders.length === 1 && folders[0] === 'done' ? 'egon run releases it by itself' : 'nothing to decide'}`);
   }
   const gh = github ?? (await connect(ctx, repo, profile));
   const pr = b ? b.pr : state?.pr;
@@ -126,7 +126,7 @@ export async function decideClosed(ctx: Ctx, repo: Repo, id: string, decision: '
   if (now !== 'CLOSED') throw new Refused(`${b ? 'the blocking PR' : 'PR'} #${pr.number} of FR ${id} is ${now.toLowerCase()}, not closed without a merge; nothing to decide`);
   if (decision === 'rebuild') {
     const r = await releaseFr(ctx, repo, gh, id, `A person decided to build FR ${id} anew (egon resume --rebuild).`);
-    return `FR ${id} let go (run state kept as ${r.archive}${r.keptBranch ? `, its work on ${r.keptBranch}` : ''}); the next egon run takes it anew from ${profile.base}, counters at zero`;
+    return `FR ${id} released (run state kept as ${r.archive}${r.keptBranch ? `, its work on ${r.keptBranch}` : ''}); the next egon run starts it again from ${profile.base}, with counters at zero`;
   }
   const fr = await readyFrAt(ctx, repo, ref, profile, id);
   // A closed blocking PR: its branch goes, and a new one is opened with the same stop.

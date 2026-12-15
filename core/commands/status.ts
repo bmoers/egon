@@ -51,15 +51,15 @@ export const status: Command = {
       return EXIT.ok;
     }
     const lines = [
-      `lock: ${lock ? `'${lock.command}', pid ${lock.pid}, since ${lock.since}${alive ? '' : '; that process is gone, the next run takes the lock over'}` : 'free'}`,
+      `lock: ${lock ? `'${lock.command}', pid ${lock.pid}, since ${lock.since}${alive ? '' : '; that process no longer exists, and the next run takes over the lock'}` : 'free'}`,
       `halt: ${halt ? `since ${halt.at}: ${halt.reason} (egon resume)` : 'none'}`,
       ...(typeof lastFailure === 'string'
         ? [`last failure: ${lastFailure}`]
         : lastFailure
-          ? [`last run ended at ${lastFailure.at}${lastFailure.fr ? ` (FR ${lastFailure.fr})` : ''} on an unexpected error${lastFailure.since && lastFailure.since !== lastFailure.at ? `, the same since ${lastFailure.since}` : ''}: ${lastFailure.message}`]
+          ? [`last run ended at ${lastFailure.at}${lastFailure.fr ? ` (FR ${lastFailure.fr})` : ''} with an unexpected error${lastFailure.since && lastFailure.since !== lastFailure.at ? `, the same since ${lastFailure.since}` : ''}: ${lastFailure.message}`]
           : []),
       ...(halt?.rerun?.length ? [`  next: fix the cause, re-run the failed jobs (${halt.rerun.join('; ')}), then egon resume`] : []),
-      ...(watch ? [`watching since ${watch.since}: ${watch.message}; next look ${watch.next}`] : []),
+      ...(watch ? [`watching since ${watch.since}: ${watch.message}; next check ${watch.next}`] : []),
       `verify on the base: ${base ? `${base.sha.slice(0, 7)} ${base.ok ? 'green' : `red (${base.ended}), ${base.log}`}` : 'not run yet'}`,
       ...(frs.length === 0 ? ['no FR in progress'] : frs.flatMap(frLines)),
     ];

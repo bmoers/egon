@@ -109,7 +109,7 @@ test('egon specs: a PR with the new spec and the index; the spec stays, and agai
   // A later change of the person goes into the same pull request, forward only.
   const more = specText('User auth', 'People sign in with their own account, or a passkey.');
   w.local(USER_AUTH, more);
-  assert.match((await proposeSpecs(w.ctx, w.r, w.profile, w.gh, 'identity')).join('\n'), /brought https:\/\/github\.test\/o\/r\/pull\/1 up to date: identity\/user-auth new, the index written anew$/m);
+  assert.match((await proposeSpecs(w.ctx, w.r, w.profile, w.gh, 'identity')).join('\n'), /brought https:\/\/github\.test\/o\/r\/pull\/1 up to date: identity\/user-auth new, the index rewritten$/m);
   assert.equal((await w.show(branch, USER_AUTH)).stdout, more);
   assert.equal(await w.fake.git.out(['rev-parse', `${branch}~1`], { cwd: w.repo.origin }), head, 'on top of the earlier commit');
   assert.equal(w.fake.prs.length, 1);
@@ -140,7 +140,7 @@ test('egon specs: once merged, a new spec leaves the checkout and a changed one 
   // merges the base in and writes the index anew, and then it merges.
   assert.deepEqual(readMovedDrafts(w.r).map((d) => d.path), [USER_AUTH]);
   await assert.rejects(w.merge('identity'), /merge-tree/);
-  assert.match((await proposeSpecs(w.ctx, w.r, w.profile, w.gh, 'identity')).join('\n'), /brought https:\/\/github\.test\/o\/r\/pull\/1 up to date: origin\/main merged in, the index written anew$/m);
+  assert.match((await proposeSpecs(w.ctx, w.r, w.profile, w.gh, 'identity')).join('\n'), /brought https:\/\/github\.test\/o\/r\/pull\/1 up to date: origin\/main merged in, the index rewritten$/m);
   assert.equal((await w.show('refs/heads/docs/specs-identity', 'docs/specs/README.md')).stdout, renderIndex(new Map([['billing', billing], ['identity/user-auth', auth]])));
   await w.merge('identity');
   assert.deepEqual(await settleMovedDrafts(w.ctx, w.r, w.profile), [`removed the spec ${USER_AUTH} from this checkout: its pull request put it on main, and git pull brings it`]);
@@ -192,7 +192,7 @@ test('egon specs: the FRs on the base whose lines Spec: no longer fit are named,
   const w = await world(t);
   w.local('docs/specs/slugs/spec.md', specText('Slugs', 'Titles become slugs.'));
   const lines = (await proposeSpecs(w.ctx, w.r, w.profile, w.gh, 'slugs')).join('\n');
-  assert.match(lines, /once it is merged, these FRs no longer pass until their lines Spec: follow the new specs:\n {2}docs\/features\/ready\/0002-a-small-feature\.md:\d+: [^\n]*slugs/);
+  assert.match(lines, /once it is merged, these FRs no longer pass until their Spec: lines follow the new specs:\n {2}docs\/features\/ready\/0002-a-small-feature\.md:\d+: [^\n]*slugs/);
   assert.match(w.fake.prs[0]?.body ?? '', /these FRs on origin\/main no longer pass until their lines `Spec:` follow the new specs:\n\n- docs\/features\/ready\/0002-a-small-feature\.md:\d+: [^\n]*slugs/);
 });
 
@@ -200,7 +200,7 @@ test('egon specs: what it refuses, with no PR', async (t) => {
   const w = await world(t);
   const off = parseProfile(profileText('paths:\n  specs: off'));
   await assert.rejects(proposeSpecs(w.ctx, w.r, off, w.gh, 'billing'), (e: unknown) => e instanceof Refused && /paths\.specs: off/.test(e.message));
-  await assert.rejects(proposeSpecs(w.ctx, w.r, w.profile, w.gh, 'Identity'), (e: unknown) => e instanceof UsageError && /'Identity' is no capability or area/.test(e.message));
+  await assert.rejects(proposeSpecs(w.ctx, w.r, w.profile, w.gh, 'Identity'), (e: unknown) => e instanceof UsageError && /'Identity' is not a capability or area/.test(e.message));
   await assert.rejects(proposeSpecs(w.ctx, w.r, w.profile, w.gh, 'nothing'), (e: unknown) => e instanceof UsageError && /there is no folder docs\/specs\/nothing\//.test(e.message));
   await assert.rejects(proposeSpecs(w.ctx, w.r, w.profile, w.gh, 'billing'), (e: unknown) => e instanceof Refused && /no spec below docs\/specs\/billing\/ in this checkout differs from origin\/main/.test(e.message));
   w.local('docs/specs/mail/spec.md', '# Mail\n\n## Requirements\n');

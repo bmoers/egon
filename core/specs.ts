@@ -107,7 +107,7 @@ export function parseSpec(text: string, path: string): { doc?: SpecDoc; problems
       if (r) {
         const name = r[1] ?? '';
         if (name === '') problems.push(`${at}: a requirement has no name ('### Requirement: <name>')`);
-        else if (requirements.some((q) => key(q.name) === key(name))) problems.push(`${at}: the requirement '${name}' is there twice`);
+        else if (requirements.some((q) => key(q.name) === key(name))) problems.push(`${at}: the requirement '${name}' appears twice`);
         requirements.push({ name, lines: [line] });
         return;
       }
@@ -235,7 +235,7 @@ export function applyEdits(
         continue;
       }
       if (mine.some((e) => e.change === 'new')) {
-        problems.push(`${file} exists already, so '${capability}' is not new: its requirements are added, changed or removed`);
+        problems.push(`${file} already exists, so '${capability}' is not new: its requirements are added, changed or removed`);
         continue;
       }
       doc = read.doc;
@@ -246,7 +246,7 @@ export function applyEdits(
       const at = requirements.findIndex((r) => key(r.name) === key(name));
       const block = { name, lines: requirementBlock(e.requirement) };
       if (e.change === 'new' || e.change === 'added') {
-        if (at >= 0) problems.push(`${file} has a requirement '${name}' already, so ${e.requirement.id} cannot add it`);
+        if (at >= 0) problems.push(`${file} already has a requirement '${name}', so ${e.requirement.id} cannot add it`);
         else requirements.push(block);
       } else if (at < 0) {
         problems.push(`${file} has no requirement '${name}', so ${e.requirement.id} cannot ${e.change === 'changed' ? 'change' : 'remove'} it`);

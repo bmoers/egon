@@ -37,7 +37,7 @@ export async function selfMergeRefusal(ctx: Ctx, repo: Repo, gh: GitHub, input: 
   // the core cannot tell before from after in free text, so any checklist waits (Boris,
   // 2026-12-02, option A).
   if (input.kind === 'code' && ownerChecklist(input.fr)) {
-    return 'the FR has an owner checklist: a person does what it names for before the merge, then merges (ADR-006 §2.1)';
+    return 'the FR has an owner checklist: a person does what it lists for before the merge, then merges (ADR-006 §2.1)';
   }
   const protection = await baseProtection(gh, profile.base);
   const keepsApprovals = `${profile.base} requires a code owner's review but keeps approvals after a push (dismiss_stale_reviews_on_push is off): egon's own pushes would slip changes past an approval; a person merges (ADR-006 §2.2)`;

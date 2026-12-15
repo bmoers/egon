@@ -30,7 +30,7 @@ export const scope: Command = {
     } else {
       for (const v of violations) ctx.out.print(`${v.path}: ${v.reason}`);
       for (const path of agentConfig) ctx.out.print(`${path}: agent configuration changed (stop condition 6)`);
-      ctx.out.print(`${changes.length} changed path(s), ${violations.length} outside the scope, ${agentConfig.length} agent configuration`);
+      ctx.out.print(`${changes.length} changed path(s), ${violations.length} outside the scope, ${agentConfig.length} in the agent configuration`);
     }
     return violations.length === 0 && agentConfig.length === 0 ? EXIT.ok : EXIT.refused;
   },

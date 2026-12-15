@@ -89,7 +89,7 @@ test('run: an open FR gets down before anything else when a run starts', async (
   await w.run();
   assert.equal(lines()[0], 'down egon-work-0001');
   assert.equal(w.sessions.length, sessions, 'no session ran');
-  assert.ok(!lines().includes('up'), 'the commit was tested already');
+  assert.ok(!lines().includes('up'), 'the commit was tested');
 });
 
 // Review: a down that cannot run must not keep the step after it from running.

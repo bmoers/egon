@@ -73,7 +73,7 @@ export async function screensOf(ctx: Ctx, frc: FrContext): Promise<Screen[]> {
 export async function prepareShots(ctx: Ctx, frc: FrContext, round: number | 'exec'): Promise<string> {
   // `egon exec` runs only in a clone, and the run's cycle follows a build session, which made it.
   // Never a `.git` where no clone is: work.ts would take the folder for one.
-  if (!existsSync(join(frc.work, '.git'))) throw new Failure(`the clone ${frc.work} is missing: EGON_SHOTS lies in its git directory`);
+  if (!existsSync(join(frc.work, '.git'))) throw new Failure(`the clone ${frc.work} is missing: EGON_SHOTS is in its git directory`);
   const folder = shotsFolder(frc.work, round);
   await emptyAgentFolder(ctx, frc.agent, folder);
   return folder;

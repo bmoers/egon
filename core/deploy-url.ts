@@ -21,7 +21,7 @@ export function deployUrlProblem(entry: string): string | undefined {
   const wild = labels.map((l, i) => (l.includes('*') ? i : -1)).filter((i) => i >= 0);
   for (const [i, label] of labels.entries()) {
     if (label !== label.toLowerCase()) return 'must be lower case';
-    if (!(wild.includes(i) ? WILD : LABEL).test(label)) return `has a label that is no host label: '${label}'`;
+    if (!(wild.includes(i) ? WILD : LABEL).test(label)) return `has a label that is not a host label: '${label}'`;
   }
   if (wild.length > 1) return 'may have * in one label only';
   const at = wild[0];

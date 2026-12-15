@@ -31,7 +31,7 @@ function appToken(ctx: Ctx, local: LocalSettings, repo: RepoName): TokenSource {
   if (!app) {
     throw new UsageError(`identity: app needs app_id and app_key in ${LOCAL_PATH}`, {
       where: `In ${LOCAL_PATH}:`,
-      steps: [step(`Name the app's ID and where its key is (${SECRET_FORMS}); /egon:setup guides through it:`, 'app_id: "<ID>"', 'app_key: keychain')],
+      steps: [step(`Name the app's ID and where its key is (${SECRET_FORMS}); /egon:setup guides you through it:`, 'app_id: "<ID>"', 'app_key: keychain')],
     });
   }
   const github = new GitHubApp(ctx, app.id, () => readAppKey(new Keychain(ctx.config.env), app));

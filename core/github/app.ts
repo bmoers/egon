@@ -133,7 +133,7 @@ export class GitHubApp {
         throw new ForeignApp(`GitHub App ${this.#appId} belongs to ${owner}, not to ${repo.owner}`, {
           steps: [
             step(
-              `GitHub installs a private app only on the account that owns it, and egon registers its apps private. Register an app that belongs to ${repo.owner} and name its App ID and key in ${LOCAL_PATH}; \`egon doctor\`, run as you with your gh login, gives the filled-in form, /egon:setup guides through it. Only a public app can be installed on ${repo.owner} as it is.`,
+              `GitHub installs a private app only on the account that owns it, and egon registers its apps as private. Register an app that belongs to ${repo.owner} and name its App ID and key in ${LOCAL_PATH}; \`egon doctor\`, run as you with your gh login, gives the filled-in form, /egon:setup guides you through it. Only a public app can be installed on ${repo.owner} as it is.`,
             ),
           ],
         });

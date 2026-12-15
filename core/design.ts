@@ -70,7 +70,7 @@ export function parseScreensReadme(text: string): { rows: Map<string, string>; p
   }
   for (const line of body) {
     const [file = '', scenario = ''] = cells(line);
-    if (!/^R[0-9]+\.[0-9]+$/.test(scenario)) problems.push(`row '${line}': '${scenario}' is no scenario ID such as R1.2`);
+    if (!/^R[0-9]+\.[0-9]+$/.test(scenario)) problems.push(`row '${line}': '${scenario}' is not a scenario ID such as R1.2`);
     else if (rows.has(file)) problems.push(`names ${file} twice`);
     else rows.set(file, scenario);
   }
@@ -89,7 +89,7 @@ export function screensProblems(where: string, id: string, screens: Folder | und
   if (!screens || screens.size === 0) return [`${where}/ is missing: /egon:design <id> makes it`];
   const problems: string[] = [];
   const html = [...screens.keys()].filter((n) => n.endsWith('.html')).sort();
-  for (const name of html) if (!SCREEN_FILE.test(name)) problems.push(`${where}/${name}: a screen's name has lower case letters, digits and - only, and no other dot than the one before html`);
+  for (const name of html) if (!SCREEN_FILE.test(name)) problems.push(`${where}/${name}: a screen's name has only lower-case letters, digits and -, and no dot other than the one before html`);
   const readme = screens.get(README);
   if (!readme) problems.push(`${where}/${README} is missing: the table | File | Scenario |`);
   else {
@@ -99,7 +99,7 @@ export function screensProblems(where: string, id: string, screens: Folder | und
       if (!screens.has(file)) problems.push(`${where}/${README} names ${file}, which is not there`);
       if (!scenarios.has(scenario)) problems.push(`${where}/${README} maps ${file} to ${scenario}, which the FR does not have`);
     }
-    for (const name of html) if (!table.rows.has(name)) problems.push(`${where}/${name} belongs to no scenario: a row in ${README}`);
+    for (const name of html) if (!table.rows.has(name)) problems.push(`${where}/${name} belongs to no scenario: it needs a row in ${README}`);
   }
   for (const name of html) {
     for (const v of design.viewports) {
@@ -121,7 +121,7 @@ export function screensProblems(where: string, id: string, screens: Folder | und
 function manifestProblems(where: string, folder: Folder, prefix: string, system: Folder, html: readonly string[]): string[] {
   const text = folder.get(MANIFEST);
   const manifest = text ? parseManifest(text.toString('utf8')) : undefined;
-  if (!manifest) return [`${where}/${MANIFEST} is ${text ? 'no manifest egon reads' : 'missing'}: egon render writes it`];
+  if (!manifest) return [`${where}/${MANIFEST} is ${text ? 'not a manifest egon can read' : 'missing'}: egon render writes it`];
   const stale: string[] = [];
   for (const name of html) if (manifest.files[`${prefix}${name}`] === undefined) stale.push(`${prefix}${name}`);
   for (const [path, hash] of Object.entries(manifest.files)) {

@@ -12,7 +12,7 @@ import { nextId, ready as readyStep } from '../steps/ready.ts';
 export const id: Command = {
   name: 'id',
   usage: 'id',
-  summary: 'print the next free FR ID: one above every ID on the base, in this checkout and on the branches of origin',
+  summary: 'print the next free FR ID: one higher than every ID on the base, in this checkout and on the branches of origin',
   writes: false,
   async run(ctx, args) {
     parse('id', args, {}, { min: 0, max: 0 });
@@ -27,7 +27,7 @@ export const id: Command = {
 export const ready: Command = {
   name: 'ready',
   usage: 'ready <id>',
-  summary: 'open the pull request that moves an FR from draft/ or blocked/ to ready/, checked as it will lie there; a person merges it',
+  summary: 'open the pull request that moves an FR from draft/ or blocked/ to ready/, checked as it will be there; a person merges it',
   writes: true,
   async run(ctx, args) {
     const fr = frIdArg(parse('ready', args, {}, { min: 1, max: 1 }).positionals[0]);

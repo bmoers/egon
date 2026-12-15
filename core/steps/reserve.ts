@@ -28,13 +28,13 @@ export async function reserve(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile
 
   // Leftovers of an earlier attempt are a person's to clear; nothing is reset (ADR-001 §2).
   if (await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/fr/${id}`], { cwd: repo.main })) {
-    throw new Failure(`a local branch fr/${id} exists already; FR ${id} starts again only without it`, runIt('Rename it; its commits stay on the new name:', `git branch -m fr/${id} fr/${id}-old`));
+    throw new Failure(`a local branch fr/${id} already exists; FR ${id} can start again only once it is removed`, runIt('Rename it; its commits stay on the new name:', `git branch -m fr/${id} fr/${id}-old`));
   }
   if (existsSync(join(frStateDir(repo, id), 'state.json'))) {
     // An FR that was merged and came back to ready/ (by a person) starts afresh, like one back
     // from blocked/ (ADR-005 §2.2): its old run state is moved aside, nothing is deleted.
     if (readFrState(repo, id)?.status !== 'complete') {
-      throw new Failure(`run state for FR ${id} exists already (${frStateDir(repo, id)}); nothing is reset`);
+      throw new Failure(`run state for FR ${id} already exists (${frStateDir(repo, id)}); nothing is reset`);
     }
     const dir = frStateDir(repo, id);
     const n = readdirSync(join(dir, '..')).filter((name) => name.startsWith(`${id}-done-`)).length + 1;
@@ -42,14 +42,14 @@ export async function reserve(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile
     appendEvent(repo, ctx.now(), { event: 'state-archived', fr: id, detail: `${dir}-done-${n}` });
   }
   const worktree = join(repo.worktreesDir, id);
-  if (existsSync(worktree)) throw new Failure(`the worktree ${worktree} exists already`);
+  if (existsSync(worktree)) throw new Failure(`the worktree ${worktree} already exists`);
   // The agent's clone is made by setup below (exec.ts); one left from before is a person's.
   const work = workPath(agentOf(ctx, repo), id);
-  if (existsSync(work)) throw new Failure(`the clone ${work} exists already`, runIt('See what it holds and whether it can go:', 'egon cleanup'));
+  if (existsSync(work)) throw new Failure(`the clone ${work} already exists`, runIt('See what it holds and whether it can go:', 'egon cleanup'));
 
   const r = await gh.request('POST', gh.path('git/refs'), { ref: `refs/heads/fr/${id}`, sha: baseSha });
   if (r.status === 422 || r.status === 409) {
-    return { reserved: false, reason: `fr/${id} exists on origin already (HTTP ${r.status})` };
+    return { reserved: false, reason: `fr/${id} already exists on origin (HTTP ${r.status})` };
   }
   if (r.status !== 201) throw new Failure(`reserving fr/${id}: HTTP ${r.status}; not reserved`);
 

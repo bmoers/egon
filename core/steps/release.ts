@@ -50,7 +50,7 @@ export interface Released {
 export async function releaseFr(ctx: Ctx, repo: Repo, gh: GitHub, id: string, why: string): Promise<Released> {
   const state = readFrState(repo, id);
   const b = readBlockState(repo, id);
-  if (!state && !b) throw new Failure(`FR ${id} has no run state to let go`);
+  if (!state && !b) throw new Failure(`FR ${id} has no run state to release`);
   const closed: number[] = [];
   if (b) {
     if (await closeIfOpen(gh, b.pr.number, why)) closed.push(b.pr.number);

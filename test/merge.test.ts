@@ -145,7 +145,7 @@ test('merge: manual, an unprotected base, or an owner checklist means waiting fo
   const c = await published(t, PROFILE, WITH_CHECKLIST);
   const checklist = await merge(c.ctx, c.r, c.gh, c.input, 'b');
   assert.ok(!checklist.merged && checklist.waitingApproval);
-  assert.match(checklist.reason, /the FR has an owner checklist: a person does what it names for before the merge, then merges/);
+  assert.match(checklist.reason, /the FR has an owner checklist: a person does what it lists for before the merge, then merges/);
   assert.equal(c.fake.prs[0]?.state, 'OPEN');
 });
 
@@ -175,8 +175,8 @@ test('gate: a path with a line separator or a control character is refused', asy
   assert.equal(r.verdict, 'refused');
   const said = r.reasons.map((x) => x.message);
   // Each odd character written out, so a person sees it.
-  assert.ok(said.includes('src/v2\\u2028/x.ts: a path with a control character or a line separator; a person looks (FR 0019)'), said.join('\n'));
-  assert.ok(said.includes('src/a\\u0009b.ts: a path with a control character or a line separator; a person looks (FR 0019)'), said.join('\n'));
+  assert.ok(said.includes('src/v2\\u2028/x.ts: a path with a control character or a line separator; a person needs to look at it (FR 0019)'), said.join('\n'));
+  assert.ok(said.includes('src/a\\u0009b.ts: a path with a control character or a line separator; a person needs to look at it (FR 0019)'), said.join('\n'));
 });
 
 // FR 0019, R2.3
@@ -296,7 +296,7 @@ test('stop 9 names how to re-run the failed jobs; resume looks at the merge comm
   );
   w.fake.checks.set(outcome.sha, [{ name: 'check' }, { name: 'deploy', status: 'in_progress', conclusion: null, run: 4711 }]);
   const running = await haltStillRed(w.gh, halt, 'main');
-  assert.match(running?.message ?? '', /^the checks of [0-9a-f]{7} still run: deploy$/);
+  assert.match(running?.message ?? '', /^the checks of [0-9a-f]{7} are still running: deploy$/);
   assert.deepEqual(running?.turn?.steps[0]?.copy, ['egon resume']);
   w.fake.checks.set(outcome.sha, [{ name: 'check' }, { name: 'deploy', run: 4711 }, { name: 'release', run: 4711 }]);
   assert.equal(await haltStillRed(w.gh, halt, 'main'), undefined);

@@ -58,8 +58,8 @@ test('the profile: the design in docs/design, two viewports, light; viewports an
   assert.deepEqual(p.design, DEFAULT_DESIGN);
   assert.deepEqual(parseProfile(profileText('design:\n  viewports: ["800x600"]\n  themes: [light, dark]')).design, { viewports: [{ width: 800, height: 600 }], themes: ['light', 'dark'] });
   assert.equal(parseProfile(profileText('paths:\n  design: off')).paths.design, 'off');
-  assert.throws(() => parseProfile(profileText('design:\n  viewports: ["wide"]\n  themes: [sepia]')), (e: unknown) => e instanceof UsageError && /'wide' is no viewport/.test(e.message) && /'sepia' is no theme/.test(e.message));
-  assert.throws(() => parseProfile(profileText('paths:\n  design: docs/features/design')), (e: unknown) => e instanceof UsageError && /paths\.design must lie apart from paths\.features/.test(e.message));
+  assert.throws(() => parseProfile(profileText('design:\n  viewports: ["wide"]\n  themes: [sepia]')), (e: unknown) => e instanceof UsageError && /'wide' is not a viewport/.test(e.message) && /'sepia' is not a theme/.test(e.message));
+  assert.throws(() => parseProfile(profileText('paths:\n  design: docs/features/design')), (e: unknown) => e instanceof UsageError && /paths\.design must be separate from paths\.features/.test(e.message));
 });
 
 // R6.1, R6.2, R6.3
@@ -79,7 +79,7 @@ test('a screens folder: the table, its scenarios, every image, and the manifest 
   assert.match(screensProblems('s', '0042', screens({ 'list-empty.html': '<p/>' }, TABLE), newTokens, scenarios, ONE).join(), /changed since its images were rendered: system\/tokens\.css/);
   assert.deepEqual(screensProblems('s', '0042', undefined, system(), scenarios, ONE), ['s/ is missing: /egon:design <id> makes it']);
   const extra = screens({ 'list-empty.html': '<p/>', 'error.html': '<p/>' }, TABLE);
-  assert.deepEqual(screensProblems('s', '0042', extra, system(), scenarios, ONE), ['s/error.html belongs to no scenario: a row in README.md']);
+  assert.deepEqual(screensProblems('s', '0042', extra, system(), scenarios, ONE), ['s/error.html belongs to no scenario: it needs a row in README.md']);
   assert.deepEqual(parseScreensReadme('no table').problems, ['has no table | File | Scenario |']);
   assert.deepEqual(systemProblems('sys', new Map(), ONE), ['sys/ is missing: /egon:design makes it']);
 });

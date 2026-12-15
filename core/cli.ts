@@ -99,7 +99,7 @@ export function pluginVersion(ctx: Ctx): string {
  */
 const HELP_GROUPS: readonly { readonly title: string; readonly names: readonly string[] }[] = [
   { title: 'Every day', names: ['run', 'status', 'watch', 'next', 'sync', 'id', 'ready', 'validate'] },
-  { title: 'Set up and keep up', names: ['doctor', 'specs', 'design', 'render', 'update', 'cleanup', 'resume', 'notify-test', 'secret', 'telegram', 'app-key'] },
+  { title: 'Setup and maintenance', names: ['doctor', 'specs', 'design', 'render', 'update', 'cleanup', 'resume', 'notify-test', 'secret', 'telegram', 'app-key'] },
   { title: 'Autonomous on this Mac (the shortcut calls sudo)', names: ['host'] },
   { title: 'For the core and its sessions, not for people', names: ['reserve', 'block', 'finish', 'brief', 'exec', 'scope', 'weakening', 'verify', 'finalize', 'merge-gate', 'merge'] },
 ];

@@ -39,7 +39,7 @@ test('help: every command in one group, its usage on a line of its own, nothing 
   for (const line of lines) assert.ok(line.length <= 80, `${line.length}: ${line}`);
   assert.deepEqual(
     lines.filter((l) => /^\S/.test(l) && !l.startsWith('usage:') && !l.startsWith('egon --version')),
-    ['Every day', 'Set up and keep up', 'Autonomous on this Mac (the shortcut calls sudo)', 'For the core and its sessions, not for people'],
+    ['Every day', 'Setup and maintenance', 'Autonomous on this Mac (the shortcut calls sudo)', 'For the core and its sessions, not for people'],
   );
   // host: one line for each of its commands.
   for (const sub of ['host install [--name <project>] [--yes]', 'host list', 'host absent [<project>] [--yes]', 'host do [--project <project>] <command> [args]', 'host secret <name> [--project <project>]']) {

@@ -125,7 +125,7 @@ export async function mergeGate(ctx: Ctx, repo: Repo, gh: GitHub, input: GateInp
   const base = await ctx.git.out(['merge-base', baseRef, head], { cwd });
   const changes = await changedPaths(ctx, cwd, base, head);
   for (const c of changes.filter((c) => hasOddCharacter(c.path))) {
-    no('refused', `${visiblePath(c.path)}: a path with a control character or a line separator; a person looks (FR 0019)`);
+    no('refused', `${visiblePath(c.path)}: a path with a control character or a line separator; a person needs to look at it (FR 0019)`);
   }
   const show = (path: string) => ctx.git.bytes(['show', `${head}:${path}`], { cwd });
   if (input.kind === 'code') {
@@ -187,7 +187,7 @@ export async function mergeGate(ctx: Ctx, repo: Repo, gh: GitHub, input: GateInp
         no('wait_approval', review.reason);
         rerequest = review.rerequest;
       } else {
-        no('refused', 'GitHub blocks the merge (mergeStateStatus BLOCKED) for a reason it does not name: no review is requested, dismissed or asks for changes; a person looks at the PR');
+        no('refused', 'GitHub blocks the merge (mergeStateStatus BLOCKED) for a reason it does not name: no review is requested, dismissed or asks for changes; a person needs to look at the PR');
       }
     }
   }

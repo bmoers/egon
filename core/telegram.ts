@@ -575,7 +575,7 @@ export class TelegramChannel implements Channel {
     this.#retryAt = now + this.#backoffMs;
     const message = error instanceof Error ? error.message : String(error);
     if (error instanceof TelegramError && error.status === 409) {
-      const line = `telegram: another process polls the bot @${this.#bot} (HTTP 409): one bot per repository and machine; answers over Telegram wait until it stops`;
+      const line = `telegram: another process is polling the bot @${this.#bot} (HTTP 409): one bot per repository and machine; answers over Telegram wait until it stops`;
       appendEvent(this.#repo, this.#ctx.now(), { event: 'channel-failed', detail: line });
       if (!this.#conflictTold) this.#ctx.out.print(line);
       this.#conflictTold = true;

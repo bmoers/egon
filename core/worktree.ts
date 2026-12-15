@@ -73,7 +73,7 @@ export async function removeWorktree(ctx: Ctx, repo: Repo, path: string): Promis
   if (existsSync(path)) {
     const stray = strayFiles(path);
     if (stray.length > 0) {
-      throw new Failure(`${path} is no worktree of git, but holds files; not removed: ${stray.slice(0, 10).join(', ')}`);
+      throw new Failure(`${path} is not a git worktree, but holds files; not removed: ${stray.slice(0, 10).join(', ')}`);
     }
     rmSync(path, { recursive: true, force: true });
   }

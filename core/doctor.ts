@@ -677,7 +677,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
       const name = markedProject(marked, pre.repoName);
       if (!name) {
         if (pre.missing.length === 0) {
-          add({ area: 'autonomous', level: 'warn', detail: `${pre.repoName} is no autonomous project on this Mac yet`, fix: `in your own terminal: ${HOST} install; it lists what it makes, and --yes makes it` });
+          add({ area: 'autonomous', level: 'warn', detail: `${pre.repoName} is not an autonomous project on this Mac yet`, fix: `in your own terminal: ${HOST} install; it lists what it makes, and --yes makes it` });
         }
         return;
       }
@@ -881,7 +881,7 @@ async function worktreeTrouble(ctx: Ctx, repo: Repo, state: FrState): Promise<Wo
   if (present) {
     const stray = strayFiles(path);
     if (stray.length > 0) {
-      const why = `${path} is no worktree of git, but holds files: ${stray.slice(0, 10).join(', ')}`;
+      const why = `${path} is not a git worktree, but holds files: ${stray.slice(0, 10).join(', ')}`;
       return { detail: `: ${why}`, fix: 'move the files away, then egon doctor --fix', why };
     }
   }
@@ -1122,7 +1122,7 @@ export async function uatSecretChecks(store: UatStore, names: readonly string[])
   if (missing.length === 0) return [{ area: 'test env', level: 'ok', detail: `the secrets of uat (${names.join(', ')}) are in ${where} (not shown); only the remote uat gets them` }];
   return missing.map((name) => {
     const s = storeStep(store, name);
-    return { area: 'test env', level: 'error', detail: `the secret ${name} of uat is not stored (${where})`, fix: `${s.say} ${s.copy.join('; ')}` };
+    return { area: 'test env', level: 'error', detail: `the uat secret ${name} is not stored (${where})`, fix: `${s.say} ${s.copy.join('; ')}` };
   });
 }
 

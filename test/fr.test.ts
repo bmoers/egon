@@ -95,9 +95,9 @@ test('areas: one level below the status; with areas in the profile, draft/ and r
   assert.equal(fr?.status, 'ready');
   assert.equal(read(frText()).fr?.area, undefined);
   assert.deepEqual(at('docs/features/ready/web/0001-a-small-feature.md'), []);
-  only(at('docs/features/ready/0001-a-small-feature.md'), /lies in no area; with areas in the profile \(web, api, shared\), an FR in draft\/ and ready\/ lies in one of them/);
+  only(at('docs/features/ready/0001-a-small-feature.md'), /is in no area; with areas in the profile \(web, api, shared\), an FR in draft\/ and ready\/ must be in one of them/);
   only(at('docs/features/draft/billing/0001-a-small-feature.md'), /area 'billing' is not in areas of the profile \(web, api, shared\); add it to areas in \.claude\/egon\.md/);
-  only(at('docs/features/ready/web/0001-a-small-feature.md', profile), /lies in the area web\/, but the profile sets no areas/);
+  only(at('docs/features/ready/web/0001-a-small-feature.md', profile), /is in the area web\/, but the profile sets no areas/);
   // Modules change: done/ and blocked/ keep the area an FR had, listed or not.
   assert.deepEqual(at('docs/features/done/billing/0001-a-small-feature.md'), []);
   assert.deepEqual(at('docs/features/done/web/0001-a-small-feature.md', profile), []);
@@ -266,7 +266,7 @@ test('design: true or left out, only with paths.design on and the stage local; t
   const local = 'test_env: [local]\ncommands:\n  up: "true"\n  uat: "true"';
   const reasons = (profile: string) => checkFr(fr, parseProfile(profileText(profile))).map((p) => p.replace(/^[^:]*: /, ''));
   assert.deepEqual(reasons(local), []);
-  assert.deepEqual(reasons(`${local}\npaths:\n  design: off`), ['design: true needs paths.design, which the profile has off']);
+  assert.deepEqual(reasons(`${local}\npaths:\n  design: off`), ['design: true needs paths.design, which is off in the profile']);
   assert.deepEqual(reasons(''), ["design: true needs the stage local in test_env, where uat saves the build's images (ADR-007 §2.4)"]);
 });
 

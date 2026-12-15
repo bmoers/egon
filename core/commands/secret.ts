@@ -92,7 +92,7 @@ export function secretCommand(deps: SecretDeps = { keychainOf: (env) => new Keyc
       if (positionals.length > 1) throw new UsageError('egon secret takes one name; only uat takes the name of its secret too');
       // The settings write claude_token with an underscore: take that spelling too (second Mac, 2026-12-05).
       const name = (positionals[0] ?? '').replace(/_/g, '-') as Name;
-      if (!NAMES.includes(name)) throw new UsageError('egon secret takes claude-token, telegram-token or uat <NAME>', runIt("The GitHub App's key goes in with:", 'egon app-key import <file>'));
+      if (!NAMES.includes(name)) throw new UsageError('egon secret takes claude-token, telegram-token or uat <NAME>', runIt("The GitHub App's key is stored with:", 'egon app-key import <file>'));
       const repo = await locateRepo(ctx);
       const local = loadLocal(repo).settings;
       // A machine that keeps the token as a file (ADR-010 §2.3) reads it there: one in the Keychain would be a second copy nobody reads.
@@ -101,7 +101,7 @@ export function secretCommand(deps: SecretDeps = { keychainOf: (env) => new Keyc
         const key = name === 'claude-token' ? 'claude_token' : 'channels.telegram.token';
         throw new UsageError(`${LOCAL_PATH}: ${key} names the file ${source.path}, so the token goes there, not into the Keychain`, {
           steps: [
-            step('Put the token in that file, then close the file and its folder to others:', `chmod 600 ${shellWord(source.path)}`, `chmod 700 ${shellWord(dirname(source.path))}`),
+            step('Put the token in that file, then make the file and its folder private:', `chmod 600 ${shellWord(source.path)}`, `chmod 700 ${shellWord(dirname(source.path))}`),
             step('Check it:', 'egon doctor'),
           ],
         });
@@ -130,7 +130,7 @@ export function secretCommand(deps: SecretDeps = { keychainOf: (env) => new Keyc
 
       if (name === 'claude-token') {
         if (!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(value)) {
-          throw new UsageError('that is no token from claude setup-token (one word, it begins with sk-ant-); nothing stored', {
+          throw new UsageError('that is not a token from claude setup-token (one word that begins with sk-ant-); nothing stored', {
             steps: [step('Make one, if you have none at hand; it prints the token at the end:', 'claude setup-token')],
             again: true,
           });
@@ -142,15 +142,15 @@ export function secretCommand(deps: SecretDeps = { keychainOf: (env) => new Keyc
         const today = ctx.now().toISOString().slice(0, 10);
         const noted = `claude_token: keychain, claude_token_created: ${today}`;
         const result = noteClaudeToken(repo, local, today);
-        if (result === 'same') ctx.out.print(`${LOCAL_PATH} says so already: ${noted}.`);
+        if (result === 'same') ctx.out.print(`${LOCAL_PATH} already says so: ${noted}.`);
         else if (result === 'noted') ctx.out.print(`Noted in ${LOCAL_PATH}: ${noted}, so egon warns before the token expires.`);
         else {
-          where = `In ${LOCAL_PATH}; egon could not change it safely, so by hand:`;
-          steps.push({ say: 'Note that the token is in the Keychain and when it was made, so egon warns before it expires:', copy: ['claude_token: keychain', `claude_token_created: "${today}"`] });
+          where = `In ${LOCAL_PATH}; egon could not change it safely, so do it by hand:`;
+          steps.push({ say: 'Record that the token is in the Keychain and when it was made, so egon warns before it expires:', copy: ['claude_token: keychain', `claude_token_created: "${today}"`] });
         }
       } else {
         if (!/^[0-9]{5,}:[A-Za-z0-9_-]{30,}$/.test(value)) {
-          throw new UsageError('that is no bot token from @BotFather (digits, a colon, then letters); nothing stored', {
+          throw new UsageError('that is not a bot token from @BotFather (digits, a colon, then letters); nothing stored', {
             steps: [step('In Telegram, copy the token from @BotFather: /mybots, the bot, API Token.')],
             again: true,
           });
@@ -222,7 +222,7 @@ async function storeUat(ctx: Ctx, deps: SecretDeps, name: string | undefined): P
   if (problem) throw new UsageError(`${problem}; nothing stored`);
   const repo = await locateRepo(ctx);
   if (loadLocal(repo).settings.operation === 'autonomous') {
-    throw new UsageError('this repository runs autonomously: its secrets of uat are files of the core user, not Keychain items', {
+    throw new UsageError('this repository runs autonomously: its uat secrets are files of the core user, not Keychain items', {
       steps: [step('Pipe the value in, as the person who set the project up:', `egon host secret uat ${name}`)],
     });
   }
@@ -239,14 +239,14 @@ async function storeUat(ctx: Ctx, deps: SecretDeps, name: string | undefined): P
   ctx.out.print(`Got ${[...value].length} characters (not shown).`);
   const account = uatAccount(await originRepoName(ctx, repo), name);
   await store(keychain, UAT_SECRET_SERVICE, account, toKeychain(value));
-  ctx.out.print(`Stored the secret ${name} of uat in the Keychain (${UAT_SECRET_SERVICE}, account ${account}). Only the remote uat gets it; use an account of a test system with test data only.`);
+  ctx.out.print(`Stored the uat secret ${name} in the Keychain (${UAT_SECRET_SERVICE}, account ${account}). Only the remote uat gets it; use an account of a test system with test data only.`);
   return EXIT.ok;
 }
 
 /** Stores the value and reads it back: what is in the Keychain is what was given. */
 async function store(keychain: Keychain, service: string, account: string, value: string): Promise<void> {
   await keychain.write(service, account, value);
-  if ((await keychain.read(service, account)) !== value) throw new Refused(`the Keychain item ${service} for ${account} does not read back as stored; nothing to rely on`);
+  if ((await keychain.read(service, account)) !== value) throw new Refused(`the Keychain item ${service} for ${account} does not read back as stored; do not rely on it`);
 }
 
 export const secret = secretCommand();

@@ -121,7 +121,7 @@ export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, 
     // The system as it will lie, where the FR changes it.
     if (designChanged.some((p) => p.startsWith(`${profile.paths.design}/${SYSTEM}/`))) {
       const sys = systemProblems(`${profile.paths.design}/${SYSTEM} (this checkout)`, folderOf(designFiles, profile.paths.design, SYSTEM), profile.design);
-      if (sys.length > 0) throw new Refused(`the design system FR ${id} changes would not pass:\n${sys.join('\n')}`);
+      if (sys.length > 0) throw new Refused(`the design system, as FR ${id} changes it, would not pass:\n${sys.join('\n')}`);
     }
   }
   const body = [

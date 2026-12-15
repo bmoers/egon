@@ -199,7 +199,7 @@ test('exec uat in a session of an FR with design: EGON_SHOTS is its own folder, 
 test('prepareShots without the FR\'s clone is refused and makes nothing', async (t) => {
   const w = await makeFrWorktree(t, { state: true, fr: frText({ frontmatter: 'design: true', body: DESIGN_BODY }), files: designFiles('0001') });
   const frc = await w.open();
-  await assert.rejects(prepareShots(testCtx(), frc, 0), /the clone .* is missing: EGON_SHOTS lies in its git directory/);
+  await assert.rejects(prepareShots(testCtx(), frc, 0), /the clone .* is missing: EGON_SHOTS is in its git directory/);
   assert.ok(!existsSync(join(frc.work, '.git')));
 });
 

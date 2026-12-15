@@ -74,7 +74,7 @@ test('a spec reads: title, a line "Started by", purpose, requirements, and what 
   assert.match(bad('# T\n\n## Requirements\n'), /'## Requirements' comes after '## Purpose'/);
   assert.match(bad('# T\n\n## Purpose\n\nP.\n'), /'## Requirements' is missing/);
   assert.match(bad('# T\n\n## Purpose\n\nP.\n\n## Requirements\n\n### Requirement:\n'), /has no name/);
-  assert.match(bad(`${AUTH}`.replace('### Requirement: Logout', '### Requirement: login')), /'login' is there twice/);
+  assert.match(bad(`${AUTH}`.replace('### Requirement: Logout', '### Requirement: login')), /'login' appears twice/);
   assert.match(bad('# T\n\n## Purpose\n\nP.\n\n## Requirements\n\n### Something\n'), /a requirement is '### Requirement: <name>'/);
 });
 
@@ -112,8 +112,8 @@ test('what does not fit the specs comes back as problems, and nothing is applied
     return r.problems.join('\n');
   };
   assert.match(problems(req(1, 'Signup', 'identity/user-auth, changed'), new Map([['identity/user-auth', AUTH]])), /has no requirement 'Signup', so R1 cannot change it/);
-  assert.match(problems(req(1, 'Login', 'identity/user-auth, added'), new Map([['identity/user-auth', AUTH]])), /has a requirement 'Login' already/);
-  assert.match(problems(req(1, 'Login', 'identity/user-auth, new'), new Map([['identity/user-auth', AUTH]])), /exists already, so 'identity\/user-auth' is not new/);
+  assert.match(problems(req(1, 'Login', 'identity/user-auth, added'), new Map([['identity/user-auth', AUTH]])), /already has a requirement 'Login'/);
+  assert.match(problems(req(1, 'Login', 'identity/user-auth, new'), new Map([['identity/user-auth', AUTH]])), /exists, so 'identity\/user-auth' is not new/);
   assert.match(problems(req(1, 'Login', 'jobs, changed'), new Map([['jobs', undefined]])), /does not exist, so R1 cannot change or remove/);
 });
 
@@ -156,14 +156,14 @@ test('the line Spec: against the profile: needed while specs are on, refused whi
     const read = readFr(f.path, Buffer.from(f.text), 'docs/features');
     return [...read.problems, ...(read.fr ? checkFr(read.fr, p) : [])].join('\n');
   };
-  assert.match(problems('### R1: A\n\nText.\n\n#### R1.1: S\n\n- **WHEN** x\n- **THEN** y\n'), /R1 has no line 'Spec:' below its heading/);
-  assert.match(problems(req(1, 'A', 'slugs, new'), parseProfile(profileText('paths:\n  specs: off'))), /R1 has a line 'Spec:', but paths.specs is off/);
+  assert.match(problems('### R1: A\n\nText.\n\n#### R1.1: S\n\n- **WHEN** x\n- **THEN** y\n'), /R1 has no 'Spec:' line below its heading/);
+  assert.match(problems(req(1, 'A', 'slugs, new'), parseProfile(profileText('paths:\n  specs: off'))), /R1 has a 'Spec:' line, but paths.specs is off/);
   assert.match(problems(req(1, 'A', 'Slugs, new')), /capability 'Slugs' is not kebab-case/);
   assert.match(problems(req(1, 'A', 'slugs, made')), /'made' is not one of new, added, changed, removed/);
   assert.match(problems(req(1, 'A', 'slugs')), /is not 'Spec: <capability>, <new\|added\|changed\|removed>' or 'Spec: none'/);
-  assert.match(problems('### R1: A\n\nText.\n\nSpec: slugs, new\n\n#### R1.1: S\n\n- **WHEN** x\n- **THEN** y\n'), /the line 'Spec:' of R1 comes first/);
+  assert.match(problems('### R1: A\n\nText.\n\nSpec: slugs, new\n\n#### R1.1: S\n\n- **WHEN** x\n- **THEN** y\n'), /the 'Spec:' line of R1 comes first/);
   assert.match(problems(`${req(1, 'A', 'slugs, new')}\n${req(2, 'B', 'slugs, added')}`), /'slugs' is new and added at once/);
-  assert.match(problems(req(1, 'A', 'slugs, new'), parseProfile(profileText('areas: [web, api]'))), /capability 'slugs' lies in no area/);
+  assert.match(problems(req(1, 'A', 'slugs, new'), parseProfile(profileText('areas: [web, api]'))), /capability 'slugs' is in no area/);
   const touched = fr(req(1, 'A', 'slugs, new'), { touches: '[src/, docs/specs/]' });
   const read = readFr(touched.path, Buffer.from(touched.text), 'docs/features');
   assert.match(checkFr(read.fr!, profile).join('\n'), /touches entry 'docs\/specs\/' covers docs\/specs\/slugs\/spec\.md, which the core writes/);
@@ -210,25 +210,25 @@ test('validate: the lines Spec: against the specs on the base, after what depend
   const set = (...frs: { path: string; text: string }[]) => buildFrSet(new Map(frs.map((f) => [f.path, Buffer.from(f.text)])), profile, tree).problems;
   const one = (text: string) => [...set(fr(text)).values()].flat().join('\n');
   assert.equal(one(req(1, 'Login', 'identity/user-auth, changed')), '');
-  assert.match(one(req(1, 'Login', 'identity/user-auth, new')), /'identity\/user-auth' has a spec on origin\/main already, or gets one from depends_on; it is not new/);
-  assert.match(one(req(1, 'Login', 'identity/user-auth, added')), /has the requirement 'Login' already/);
+  assert.match(one(req(1, 'Login', 'identity/user-auth, new')), /'identity\/user-auth' already has a spec on origin\/main, or gets one from depends_on; it is not new/);
+  assert.match(one(req(1, 'Login', 'identity/user-auth, added')), /already has the requirement 'Login'/);
   assert.match(one(req(1, 'Signup', 'identity/user-auth, removed')), /has no requirement 'Signup' on origin\/main, nor from depends_on/);
   // A dependency still to come adds Signup; this FR may change it, and a later one may not add it again.
   const dep = fr(req(1, 'Signup', 'identity/user-auth, added'), { id: '0002' });
   const later = fr(req(1, 'Signup', 'identity/user-auth, changed'), { id: '0003', dependsOn: '["0002"]' });
   assert.deepEqual([...set(dep, later).values()].flat(), []);
   const twice = fr(req(1, 'Signup', 'identity/user-auth, added'), { id: '0003', dependsOn: '["0002"]' });
-  assert.match([...set(dep, twice).values()].flat().join('\n'), /has the requirement 'Signup' already/);
+  assert.match([...set(dep, twice).values()].flat().join('\n'), /already has the requirement 'Signup'/);
   // A purpose in ## New specs only for a spec the FR starts: not one on the base, nor one a dependency starts.
   const purpose = (requirements: string, newSpecs: string, options: { id?: string; dependsOn?: string } = {}) => fr(requirements, { newSpecs, ...options });
   assert.deepEqual([...set(purpose(req(1, 'Purge', 'jobs, added'), '### jobs\n\nP.')).values()].flat(), []);
   assert.match(
     [...set(purpose(req(1, 'Signup', 'identity/user-auth, added'), '### identity/user-auth\n\nP.')).values()].flat().join('\n'),
-    /'identity\/user-auth' has a spec on origin\/main already, or gets one from depends_on; its purpose is that spec's, so leave it out of ## New specs/,
+    /'identity\/user-auth' already has a spec on origin\/main, or gets one from depends_on; its purpose is that spec's, so leave it out of ## New specs/,
   );
   const starts = fr(req(1, 'Purge', 'jobs, new'), { id: '0002' });
   const after = purpose(req(1, 'Weekly', 'jobs, added'), '### jobs\n\nP.', { id: '0003', dependsOn: '["0002"]' });
-  assert.match([...set(starts, after).values()].flat().join('\n'), /'jobs' has a spec on origin\/main already, or gets one from depends_on/);
+  assert.match([...set(starts, after).values()].flat().join('\n'), /'jobs' already has a spec on origin\/main, or gets one from depends_on/);
 });
 
 const SPEC_PROFILE = profileText('commands:\n  verify: test -f src/a.ts');
@@ -380,7 +380,7 @@ test('the review fixes: an unreadable base spec is named, paths.specs never in t
   const f = fr(req(1, 'Nightly', 'jobs, changed'));
   const problems = [...buildFrSet(new Map([[f.path, Buffer.from(f.text)]]), profile, tree).problems.values()].flat().join('\n');
   assert.match(problems, /the core cannot read the spec of 'jobs' on origin\/main \(jobs:3: '## Requirements' comes after '## Purpose'/);
-  assert.throws(() => parseProfile(profileText('paths:\n  specs: .claude/specs')), /paths\.specs lies in the agent configuration/);
+  assert.throws(() => parseProfile(profileText('paths:\n  specs: .claude/specs')), /paths\.specs is in the agent configuration/);
   // A spec written by hand keeps its blank lines where the FR changes nothing.
   const loose = '# Jobs\n\n## Purpose\n\nP.\n\n\n## Requirements\n\n### Requirement: Nightly\n\nA job runs every night.\n\n\n### Requirement: Weekly\n\nA job runs every week.\n';
   const add = fr(req(1, 'Monthly', 'jobs, added'));

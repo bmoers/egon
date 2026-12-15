@@ -200,10 +200,10 @@ export async function installPinned(ctx: Ctx, repo: Repo, profile: Profile, opti
   // another repository is a person's to install (egon host do update), even merged by a code
   // owner (the security review of this change).
   const from = registeredSource(configDir);
-  if (!REPO_NAME.test(pin.repo)) throw new Failure(`the pin names '${pin.repo}', which is no GitHub repository owner/name`);
+  if (!REPO_NAME.test(pin.repo)) throw new Failure(`the pin names '${pin.repo}', which is not a GitHub repository as owner/name`);
   if (from === undefined || from.toLowerCase() !== pin.repo.toLowerCase()) {
     throw new Failure(
-      `the pin names ${pin.repo}, and this daemon came from ${from ?? 'no source it can read'}: a new source is installed by a person`,
+      `the pin names ${pin.repo}, and this daemon came from ${from ?? 'no source it can read'}: a new source must be installed by a person`,
       runIt('Install it:', 'egon host do update', 'In your own terminal, in the checkout of the project:'),
     );
   }
@@ -369,7 +369,7 @@ async function proposePin(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, te
   ].join('\n');
   const proposed = await propose(ctx, repo, profile, gh, { branch: `chore/pin-egon-${to}`, changes: new Map([[SETTINGS, raisePin(text, to)]]), title: `chore: pin egon ${to}`, body });
   const closed = await closeStalePins(gh, profile.base, (tag) => compareTags(tag, to) < 0, `Superseded by ${proposed.url}, which pins ${to}.`);
-  if (proposed.existed) return { line: `The PR for ${to} is open: ${proposed.url}.`, url: proposed.url, closed };
+  if (proposed.existed) return { line: `The PR for ${to} is open: ${proposed.url}`, url: proposed.url, closed };
   appendEvent(repo, ctx.now(), { event: 'pin-proposed', detail: `${pin.ref} -> ${to}: ${proposed.url}` });
   return { line: `Opened ${proposed.url} (pin ${pin.ref} → ${to}).`, url: proposed.url, closed };
 }

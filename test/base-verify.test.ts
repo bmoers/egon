@@ -66,7 +66,7 @@ test('a folder with files of its own where the clone was: refused, nothing touch
   const w = await world(t);
   mkdirSync(w.path, { recursive: true });
   writeFileSync(join(w.path, 'notes.txt'), 'mine');
-  await assert.rejects(verifyBase(w.ctx, w.r, w.profile, w.second), /is no clone, but holds files: notes\.txt/);
+  await assert.rejects(verifyBase(w.ctx, w.r, w.profile, w.second), /is not a clone, but holds files: notes\.txt/);
   assert.equal(await w.git(['rev-parse', '--abbrev-ref', 'HEAD']), 'main');
   assert.ok(existsSync(join(w.path, 'notes.txt')));
 });

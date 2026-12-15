@@ -214,7 +214,7 @@ export async function prepareAgent(ctx: Ctx, agent: Agent): Promise<void> {
 /** `path` lies below the agent's work folder, at any depth; otherwise no folder of the agent's. */
 function belowWorkDir(agent: Agent, path: string): void {
   const inside = relative(resolve(agent.workDir), resolve(path));
-  if (inside === '' || inside.startsWith('..') || isAbsolute(inside)) throw new Failure(`${path} is no folder of the agent's below ${agent.workDir}`);
+  if (inside === '' || inside.startsWith('..') || isAbsolute(inside)) throw new Failure(`${path} is not a folder of the agent's below ${agent.workDir}`);
 }
 
 /**
@@ -249,7 +249,7 @@ export async function emptyAgentFolder(ctx: Ctx, agent: Agent, path: string): Pr
   belowWorkDir(agent, path);
   if (!agent.user) {
     const link = linkOnTheWay(agent, dirname(path));
-    if (link) throw new Failure(`${link} is a link: ${path} lies in the clone's own folders or nowhere; a person looks`);
+    if (link) throw new Failure(`${link} is a link: ${path} is in the clone's own folders or nowhere; a person needs to look at it`);
     rmSync(path, { recursive: true, force: true });
     mkdirSync(path, { recursive: true });
     return;
@@ -289,7 +289,7 @@ function isFolder(path: string): boolean {
 /** Removes a folder of the agent's below its work folder, as the agent. */
 export async function removeAgentFolder(ctx: Ctx, agent: Agent, path: string): Promise<void> {
   const inside = relative(resolve(agent.workDir), resolve(path));
-  if (inside === '' || inside.startsWith('..') || inside.includes('/')) throw new Failure(`${path} is no folder of the agent's in ${agent.workDir}; not removed`);
+  if (inside === '' || inside.startsWith('..') || inside.includes('/')) throw new Failure(`${path} is not a folder of the agent's in ${agent.workDir}; not removed`);
   if (!agent.user) {
     rmSync(path, { recursive: true, force: true });
     return;

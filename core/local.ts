@@ -161,7 +161,7 @@ export function parseLocal(text: string, source: string = LOCAL_PATH): LocalSett
       if (!/^[A-Za-z][A-Za-z0-9._-]{0,31}$/.test(name)) f.problem(key, 'must be a short name: letters, digits, . _ -');
       const id = f.string(value, key, '');
       if (!TELEGRAM_USER_ID.test(id)) f.problem(key, 'must be the numeric Telegram user ID, as a string ("123456789"); egon telegram link shows it');
-      else if (Object.values(peopleIds).includes(id)) f.problem(key, `has the user ID of ${Object.keys(peopleIds).find((n) => peopleIds[n] === id)} already`);
+      else if (Object.values(peopleIds).includes(id)) f.problem(key, `has the same user ID as ${Object.keys(peopleIds).find((n) => peopleIds[n] === id)}`);
       peopleIds[name] = id;
     }
     if (chatId !== undefined && Object.keys(peopleIds).length === 0) f.problem('channels.telegram.people', 'must name who may answer in the group, each by name and user ID; egon telegram link shows them');
@@ -272,7 +272,7 @@ export function effectivePermissionMode(profile: Profile, local: LocalSettings):
  */
 export async function readClaudeToken(keychain: Keychain, local: LocalSettings, account: string): Promise<string> {
   if (!local.claudeToken) {
-    throw new UsageError(`sessions need the long-lived Claude token, and ${LOCAL_PATH} names none (/egon:setup guides through it)`, {
+    throw new UsageError(`sessions need the long-lived Claude token, and ${LOCAL_PATH} names none (/egon:setup guides you through it)`, {
       where: 'In your own terminal:',
       steps: [step('Make the token:', 'claude setup-token'), step(`Store it; it asks for the token, hidden, and notes it in ${LOCAL_PATH}:`, 'egon secret claude-token')],
     });
