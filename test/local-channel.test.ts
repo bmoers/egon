@@ -287,7 +287,8 @@ test('the notices of earlier runs: with their time, line, next step and link, th
   assert.equal(noticesOf(page), 2);
   assert.ok(page.indexOf('stop condition 7') < page.indexOf('stop condition 6'), 'the newer on top');
   assert.equal(page.match(/class="next__label"/g)?.length, 1, 'only the one with a next step shows one');
-  assert.match(page, /move it back/);
+  // The label is a row of its own above the text, not beside it: no `.next` around the two.
+  assert.match(page, /<div class="notice__body">\n.*\n<span class="next__label">Next step<\/span>\n<span>move it back<\/span>\n/);
   assert.match(page, /Pull request #4/);
   assert.match(page, /<time datetime="2026-12-01T08:00:00\.000Z">/);
   // New notices of this run go on top of them.
@@ -542,9 +543,21 @@ test('the dashboard from the run state: header, halt banner, FR card with next s
   has('<li class="notice tone-waiting-approval notice--loud">');
   has('<span class="notice__kind">Needs approval</span> <span class="id">FR 0005</span> a review is requested from bmoers');
   has('Pull request #9</a>');
-  // A long URL in a next step gets break opportunities, so a phone does not scroll sideways.
+  // An address on GitHub in a next step is a link by a short name, never the address as text:
+  // a phone does not scroll sideways, and the text stays beside its time.
   await c.local.notify({ event: 'waiting_approval', fr: '0005', line: 'x', next: MESSAGES.en.afterApproval('https://github.com/bmoers/egon-sandbox/pull/21', false) });
-  assert.ok((await call(c.page, { cookie })).body.includes('https:/<wbr>/<wbr>github.com/<wbr>bmoers/<wbr>egon-sandbox/<wbr>pull/<wbr>21; after the approval'));
+  const linked = (await call(c.page, { cookie })).body;
+  assert.match(linked, /<a class="link--ext" href="https:\/\/github\.com\/bmoers\/egon-sandbox\/pull\/21" target="egon-github"><svg[^>]*><use href="\/icons\.svg#i-pr"><\/use><\/svg>Pull request #21<\/a>; after the approval/);
+  assert.doesNotMatch(linked.replaceAll('<wbr>', ''), />[^<]*https:\/\/github\.com\/bmoers\/egon-sandbox\/pull\/21/, 'the address is nowhere shown as text');
+  // The file of a started FR: named, not spelled out; an address elsewhere stays text, since it may come from a session.
+  await c.local.notify({ event: 'started', fr: '0005', line: 'work begins', next: 'see https://example.test/a/very/long/path/that/goes/on', link: 'https://github.com/bmoers/egon-sandbox/blob/8f22ac9d37dce1386380b2e3ba04b1c482935d9d/docs/features/ready/0005-count-the-words.md' });
+  const started = (await call(c.page, { cookie })).body;
+  assert.match(started, /<a class="link--ext" href="https:\/\/github\.com\/bmoers\/egon-sandbox\/blob\/[^"]+0005-count-the-words\.md" target="egon-github"><svg[^>]*><use href="\/icons\.svg#i-external"><\/use><\/svg>FR 0005 on GitHub<\/a>/);
+  assert.doesNotMatch(started, /href="https:\/\/example\.test\/a\/very/, 'an address that is not on GitHub is not made a link');
+  assert.ok(started.replaceAll('<wbr>', '').includes('see https://example.test/a/very/long/path/that/goes/on'));
+  // A run that waits is titled so, never "Failed".
+  await c.local.notify({ event: 'waiting', line: 'verify is red on origin/main at abc1234; no FR starts, and egon runs verify again by itself', next: 'nothing to do yet', waiting: { for: 'base', base: 'main', tries: 1, then: 'again' } });
+  assert.match((await call(c.page, { cookie })).body, /<li class="notice tone-blocked">\n<span class="notice__icon"><svg[^>]*><use href="\/icons\.svg#i-clock"><\/use><\/svg><\/span>\n<div class="notice__body">\n<span><span class="notice__kind">Waiting<\/span> verify is red on/);
   // Every badge has a label after its icon.
   for (const b of page.match(/<span class="badge [^"]+">.*?<\/span>/g) ?? []) assert.match(b, /<\/svg>[^<]+<\/span>$/, b);
 });

@@ -328,7 +328,7 @@ export class LocalChannel implements Channel {
     this.#notices.length = Math.min(this.#notices.length, MAX_NOTICES);
     if (notice.event === 'started' && notice.fr) {
       await this.#signal(this.#notifyM.startedEvent(notice.fr, notice.title ?? ''));
-    } else if (['stopped', 'failed', 'halted', 'waiting_approval', 'merged'].includes(notice.event)) {
+    } else if (['stopped', 'failed', 'waiting', 'halted', 'waiting_approval', 'merged'].includes(notice.event)) {
       await this.#signal(this.#notifyM.event(notice.event, notice.fr));
     }
   }

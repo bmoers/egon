@@ -1,9 +1,10 @@
 // egon watch [<id>]
 //
 // Follows what the sessions of an FR do, readable, from their logs (core/session-log.ts): how a
-// session starts, its tool calls and text, how it ends; then the next session of the FR. Without
-// an ID, the FR in progress. Ends when the FR no longer runs, when no run holds the lock, or with
-// Ctrl-C. Read-only: it never touches the run.
+// session starts, its tool calls and text, how it ends; then the next session of the FR. With an
+// ID it ends when that FR no longer runs or no run holds the lock. Without an ID it follows the FR
+// in progress and then waits for the next one, until Ctrl-C (Boris, 2026-12-16: it ended after
+// every FR); between two FRs it says what the run waits for. Read-only: it never touches the run.
 import { closeSync, existsSync, openSync, readSync, statSync } from 'node:fs';
 import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';
@@ -12,7 +13,7 @@ import { EXIT, UsageError } from '../errors.ts';
 import { parseProfile } from '../profile.ts';
 import { locateRepo, type Repo } from '../repo.ts';
 import { frStates } from '../run.ts';
-import { readLock } from '../runstate.ts';
+import { readLock, readWatch } from '../runstate.ts';
 import { describeEvent, runningSession } from '../session-log.ts';
 import { readFrState, readProfileSnapshot, type SessionRecord } from '../state.ts';
 
@@ -82,22 +83,52 @@ export async function follow(ctx: Ctx, repo: Repo, id: string, o: FollowOptions)
   }
 }
 
+/** What a run does between two FRs, in one line. */
+function between(repo: Repo): string {
+  if (!readLock(repo)) return 'no run is active; waiting for one';
+  const waits = readWatch(repo)?.message;
+  return waits ? `waiting for the next FR; the run says: ${waits}` : 'waiting for the next FR';
+}
+
+/**
+ * Follows the FR in progress, then the next one, until `stop` (Ctrl-C ends the process). Between
+ * two FRs it prints what the run waits for, once, and again when that changes.
+ */
+export async function followAll(ctx: Ctx, repo: Repo, o: FollowOptions): Promise<void> {
+  let said: string | undefined;
+  for (;;) {
+    // Without a run that holds the lock, an FR left on `running` is followed by nobody.
+    const id = readLock(repo) ? frStates(repo).find((s) => s.status === 'running')?.id : undefined;
+    if (id) {
+      said = undefined;
+      await follow(ctx, repo, id, o);
+    } else {
+      const now = between(repo);
+      if (now !== said) ctx.out.print(now);
+      said = now;
+    }
+    if (o.stop?.()) return;
+    await o.sleep(1000);
+  }
+}
+
 export const watch: Command = {
   name: 'watch',
   usage: 'watch [<id>]',
-  summary: 'follow what the sessions of an FR do, in readable form; Ctrl-C ends it',
+  summary: 'follow what the sessions of an FR do, in readable form; without an ID one FR after the other, until Ctrl-C',
   writes: false,
   async run(ctx, args) {
     const { positionals } = parse('watch', args, {}, { min: 0, max: 1 });
     const repo = await locateRepo(ctx);
     const given = positionals[0];
     if (given !== undefined && !/^[0-9]{4}$/.test(given)) throw new UsageError(`watch: '${given}' is not an FR ID such as 0001`);
-    const id = given ?? frStates(repo).find((s) => s.status === 'running')?.id;
-    if (!id) {
-      ctx.out.print('no FR is running now; egon status shows where egon stands');
+    const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    if (given === undefined) {
+      ctx.out.print('following every FR; Ctrl-C ends it');
+      await followAll(ctx, repo, { sleep });
       return EXIT.ok;
     }
-    await follow(ctx, repo, id, { sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) });
+    await follow(ctx, repo, given, { sleep });
     return EXIT.ok;
   },
 };

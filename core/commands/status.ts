@@ -4,9 +4,10 @@
 // GitHub): lock, halt, verify on the base, every FR with its stage and status, what it waits
 // for and how to go on. Read-only.
 import { parse } from '../args.ts';
-import { readBaseVerify } from '../base-verify.ts';
+import { MAX_TRIES, nextTryAt, readBaseVerify, triesOf, type BaseVerify } from '../base-verify.ts';
 import type { Command } from '../cli.ts';
 import { EXIT } from '../errors.ts';
+import { operationOf } from '../local.ts';
 import { locateRepo } from '../repo.ts';
 import { frStates } from '../run.ts';
 import { processAlive, readHalt, readLastFailure, readLock, readWatch, type LastFailure } from '../runstate.ts';
@@ -21,6 +22,14 @@ function frLines(s: FrState): string[] {
   const last = s.sessions.at(-1);
   if (last) lines.push(`  last session: ${last.kind} ${last.id}, round ${last.round}, ${last.outcome ?? 'running or interrupted'}`);
   return lines;
+}
+
+/** How a red base goes on: the next try by itself, or what a person does once every try is used. */
+function baseNext(base: BaseVerify, autonomous: boolean): string {
+  const next = nextTryAt(base);
+  return next
+    ? `egon tries this commit again from ${next.toISOString()}; a new commit on the base is checked at once`
+    : `fix the base (a new commit is checked at once); if the cause was on the machine, start over with ${autonomous ? 'egon host do resume' : 'egon resume'} --verify-base`;
 }
 
 export const status: Command = {
@@ -60,7 +69,8 @@ export const status: Command = {
           : []),
       ...(halt?.rerun?.length ? [`  next: fix the cause, re-run the failed jobs (${halt.rerun.join('; ')}), then egon resume`] : []),
       ...(watch ? [`watching since ${watch.since}: ${watch.message}; next check ${watch.next}`] : []),
-      `verify on the base: ${base ? `${base.sha.slice(0, 7)} ${base.ok ? 'green' : `red (${base.ended}), ${base.log}`}` : 'not run yet'}`,
+      `verify on the base: ${base ? `${base.sha.slice(0, 7)} ${base.ok ? 'green' : `red (${base.ended}), try ${triesOf(base)} of ${MAX_TRIES}, ${base.log}`}` : 'not run yet'}`,
+      ...(base && !base.ok ? [`  next: ${baseNext(base, operationOf(repo) === 'autonomous')}`] : []),
       ...(frs.length === 0 ? ['no FR in progress'] : frs.flatMap(frLines)),
     ];
     ctx.out.print(lines.join('\n'));

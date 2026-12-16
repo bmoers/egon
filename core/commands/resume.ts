@@ -1,13 +1,16 @@
-// egon resume [<id>] [--accept-red | --rebuild | --block]
+// egon resume [<id>] [--accept-red | --rebuild | --block] | --verify-base
 //
 // Without an ID: lifts the halt of the queue after stop condition 9 (ADR-005 §2.2); after red
 // checks only once the merge commit is green again, or with --accept-red. With an ID:
 // lifts Failed of that FR after a person fixed the cause; its counters stay (ADR-001). With an
 // ID and --rebuild or --block: the person's decision about an FR in ready/ whose PR or blocking
 // PR they closed without a merge (Boris, 2026-12-14): --rebuild lets it go, so that the next run
-// takes it anew from the base, counters at zero; --block opens a blocking PR. Only a person runs
-// it; inside a session it is refused, and the core never calls it itself.
+// takes it anew from the base, counters at zero; --block opens a blocking PR. With --verify-base:
+// forgets a red `verify` on the base once every try by itself is used, so that the next run starts
+// over on the same commit (Boris, 2026-12-16; ADR-004 §2.4). Only a person runs it; inside a
+// session it is refused, and the core never calls it itself.
 import { frIdArg, parse } from '../args.ts';
+import { forgetRedBase, readBaseVerify } from '../base-verify.ts';
 import type { Command } from '../cli.ts';
 import { EXIT, Refused, UsageError } from '../errors.ts';
 import { connect } from '../github/identity.ts';
@@ -25,15 +28,20 @@ import type { GitHub } from '../github/client.ts';
 
 export const resume: Command = {
   name: 'resume',
-  usage: 'resume [<id>] [--accept-red | --rebuild | --block]',
-  summary: 'lift the halt (stop condition 9), or with an ID lift Failed of that FR, or decide on an FR whose PR was closed; people only',
+  usage: 'resume [<id>] [--accept-red | --rebuild | --block] | --verify-base',
+  summary: 'lift the halt (stop condition 9), or with an ID lift Failed of that FR, or decide on an FR whose PR was closed, or with --verify-base run verify on a red base again; people only',
   writes: true,
   async run(ctx, args) {
-    const { positionals, flags } = parse('resume', args, { 'accept-red': { type: 'boolean' }, rebuild: { type: 'boolean' }, block: { type: 'boolean' } }, { min: 0, max: 1 });
+    const { positionals, flags } = parse('resume', args, { 'accept-red': { type: 'boolean' }, rebuild: { type: 'boolean' }, block: { type: 'boolean' }, 'verify-base': { type: 'boolean' } }, { min: 0, max: 1 });
     const acceptRed = flags['accept-red'] === true;
     const decision = flags['rebuild'] === true ? 'rebuild' : flags['block'] === true ? 'block' : undefined;
     if (flags['rebuild'] === true && flags['block'] === true) throw new UsageError('--rebuild or --block, not both');
     const repo = await locateRepo(ctx);
+    if (flags['verify-base'] === true) {
+      if (positionals[0] !== undefined || acceptRed || decision) throw new UsageError('--verify-base stands alone: it is for verify on the base, not for an FR or the halt');
+      ctx.out.print(await withLock(repo, 'resume', ctx.now(), async () => verifyBaseAgain(ctx, repo)));
+      return EXIT.ok;
+    }
     if (decision && positionals[0] === undefined) throw new UsageError(`--${decision} needs the FR's ID`);
     if (positionals[0] !== undefined) {
       if (acceptRed) throw new UsageError('--accept-red is for the halt after stop condition 9, not for an FR');
@@ -102,6 +110,20 @@ export const resume: Command = {
     return EXIT.ok;
   },
 };
+
+/**
+ * A person lets `verify` run on the same base commit again: the red result is forgotten, and the
+ * next run starts over with the first try. Refused when there is nothing red to forget.
+ */
+export function verifyBaseAgain(ctx: Ctx, repo: Repo): string {
+  const known = readBaseVerify(repo);
+  const forgotten = forgetRedBase(repo);
+  if (!forgotten) throw new Refused(`verify on the base is not red${known ? ` (it is green at ${known.sha.slice(0, 7)})` : ' (it has not run yet)'}; nothing to run again`);
+  appendEvent(repo, ctx.now(), { event: 'resumed', detail: `verify on the base again at ${forgotten.sha.slice(0, 7)} (it was red: ${forgotten.ended})` });
+  // Autonomous, the daemon picks it up; attended, a person starts the run.
+  const next = operationOf(repo) === 'autonomous' ? "egon's daemon runs it within a few minutes." : 'Start egon run to run it.';
+  return `verify on the base runs again at ${forgotten.sha.slice(0, 7)}, starting with the first try; it was red (${forgotten.ended}).\n${next}`;
+}
 
 /**
  * The person's decision about an FR in ready/ whose PR or blocking PR was closed without a merge;

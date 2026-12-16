@@ -20,7 +20,9 @@ grace period of the group and the Bash time limit as numbers (§2.2; Boris);
 agent, and none for `remote` (§2.8; Boris);
 2026-12-12, the project's local env files in every clone (§2.2; FR 0021, Boris);
 2026-12-14, red CI egon cannot explain or fix is a question to a person, and the CI log in a
-brief is read whole and shown by its failures first (§2.7; Boris)\
+brief is read whole and shown by its failures first (§2.7; Boris);
+2026-12-16, a red `verify` on the base is tried again on the same commit by itself, three
+times at most, and `egon resume --verify-base` starts over (§2.4 no. 1; Boris)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -284,10 +286,24 @@ the run. A change is `Failed` (ADR-005 2.3); no further session starts (Boris, 2
 ### 2.4 Flow from build to merge
 
 1. `reserve`: branch `fr/<id>` on `origin`, through the API (ADR-002). Before the first build,
-   `verify` runs on the base, once per base commit; red is a state of the queue with a
-   notice, not a `Failed` FR: no FR starts and no session starts, and a new base commit is
-   checked again on its own (Boris, 2026-12-01; ADR-002 §2.3 no. 8). This way a red `main`
-   does not reach the FR as a finding.
+   `verify` runs on the base; a green result holds for its base commit. Red is a state of
+   the queue with a notice, not a `Failed` FR: no FR starts and no session starts, and a new
+   base commit is checked again on its own (Boris, 2026-12-01; ADR-002 §2.3 no. 8). This way
+   a red `main` does not reach the FR as a finding.
+
+   A red result is tried again on the same commit by itself (Boris, 2026-12-16): three tries
+   at most, the second two minutes after the first began, the third 30 minutes after the
+   second; a run that starts in between tries when the pause is over. A run that watches
+   says once that it tries again by itself, without how the try ended, so that the notice
+   stays the same from try to try, and once more when the third try is red; a run that ends
+   says that the next run tries again. After the third try the commit stays red until the
+   base has a new commit. Every try is in the event log with its number and in the commit's
+   log; `egon status` names the try and when the next one is due. `egon resume --verify-base`
+   forgets the red result, so that the next run starts over with the first try: a person's
+   command, for a cause on the machine that lasted longer than the tries; the core never
+   calls it, and a session is refused. Live in a client project on 2026-12-15: after a merge
+   by egon, one test timed out on a Mac under load, CI was green for the same commit, and the
+   queue stood until a person brought a new commit to the base.
 2. Session `build`: first the tests of the scenarios of `## Requirements` (ADR-011 §2.2; of
    `## Test requirements` in the earlier form), committed alone with type `test`; then the
    code, keeping to `## Approach` where the FR has one. It never pushes. Its summary says how

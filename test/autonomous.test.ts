@@ -186,7 +186,9 @@ test('autonomous: an install of the pin that fails is said, and the run waits; e
     stopWatching: () => ++looks >= 2,
   });
   assert.equal(r.end, 'refused');
-  const failed = w.channel.notices.filter((n) => n.event === 'failed');
+  // The run waits; it has not failed.
+  assert.equal(w.channel.notices.filter((n) => n.event === 'failed').length, 0);
+  const failed = w.channel.notices.filter((n) => n.event === 'waiting');
   assert.equal(failed.length, 1, 'said once while it waits');
   assert.equal(failed[0]?.line, 'the pin requires egon v0.1.10, but installing it failed: claude plugin update egon@egon --scope project failed (exit 1): network');
   assert.equal(failed[0]?.next, 'egon host do update tries it manually; egon host do status shows the run');
@@ -201,7 +203,9 @@ test('autonomous: the pinned release installed already, yet the old one runs: sa
   const r = await w.run(undefined, { installedRelease: '0.1.5', once: false, installPinned: async () => [], stopWatching: () => ++looks >= 3 });
   assert.equal(r.end, 'refused');
   assert.equal(w.channel.notices.filter((n) => n.event === 'updated').length, 0);
-  const failed = w.channel.notices.filter((n) => n.event === 'failed');
+  // The run waits; it has not failed.
+  assert.equal(w.channel.notices.filter((n) => n.event === 'failed').length, 0);
+  const failed = w.channel.notices.filter((n) => n.event === 'waiting');
   assert.equal(failed.length, 1);
   assert.equal(failed[0]?.line, 'the pin requires egon v0.1.10, but installing it failed: it is already installed, but this run is still on egon v0.1.5');
 });

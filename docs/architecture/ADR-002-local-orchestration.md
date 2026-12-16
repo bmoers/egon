@@ -121,7 +121,9 @@ Decided by Boris for the first client project, here in general form:
    fix counter stays. PR closed without a merge: report, do nothing. Halt: refuse until
    `egon resume`. `Failed`: refuse until `egon resume <id>`.
 8. **`verify` on the base** is a state of the queue, bound to the base commit (ADR-004 2.4):
-   red means no FR starts; a new base commit checks again on its own, without `resume`.
+   red means no FR starts; a new base commit checks again on its own, without `resume`. A red
+   result is tried again on the same commit by itself, three times at most (ADR-004 2.4,
+   2026-12-16).
 
 ### 2.4 Reporting
 

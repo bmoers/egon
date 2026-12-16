@@ -10,15 +10,26 @@ import { readFrState, updateFrState, type QuestionRecord, type Stage } from './s
 import type { ToolsNews } from './tools.ts';
 
 /** ADR-008 §2.3. */
-export type NoticeEvent = 'question' | 'started' | 'stopped' | 'waiting_approval' | 'failed' | 'merged' | 'halted' | 'report' | 'info' | 'updated' | 'tools';
+/**
+ * `waiting`: the run takes no FR and waits for something a notice names (`Notice.waiting`); it
+ * has not failed (Boris, 2026-12-16: the local page titled these "Failed").
+ */
+export type NoticeEvent = 'question' | 'started' | 'stopped' | 'waiting_approval' | 'waiting' | 'failed' | 'merged' | 'halted' | 'report' | 'info' | 'updated' | 'tools';
+
+/**
+ * How a red base goes on: `again`, the run watches and tries the same commit again by itself;
+ * `run`, the run ends, and the next one tries again; `commit`, every try is used and only a new
+ * commit on the base runs `verify` again.
+ */
+export type BaseThen = 'again' | 'run' | 'commit';
 
 /**
  * Why a run takes no FR and waits, for a channel that leaves the machine (ADR-008 §2.2). It holds
  * only what may leave the machine: the base branch's name, release tags and FR IDs.
  */
 export type Waiting =
-  /** `verify` is red on the base; a new commit there runs it again (ADR-004 §2.4). */
-  | { readonly for: 'base'; readonly base: string }
+  /** `verify` is red on the base (ADR-004 §2.4), after `tries` tries on this commit. */
+  | { readonly for: 'base'; readonly base: string; readonly tries: number; readonly then: BaseThen }
   /** The base pins another release than the one that runs. */
   | { readonly for: 'pin'; readonly base: string; readonly pinned: string; readonly running: string }
   /** The daemon could not install the pinned release itself. */
@@ -60,8 +71,8 @@ export interface Notice {
    */
   readonly closedPr?: number;
   /**
-   * The run takes no FR and waits (Boris, 2026-12-15): what for, so that a channel that leaves
-   * the machine says that, not that the run failed.
+   * With the event `waiting` (Boris, 2026-12-15): what the run waits for, so that a channel that
+   * leaves the machine says that, not that the run failed.
    */
   readonly waiting?: Waiting;
 }

@@ -3,7 +3,7 @@
 **Status:** Accepted; changed on 2026-12-09 (Boris): `telegram` in a group of several people
 (§2.2); on 2026-12-14 (Boris): the core asks about red CI it cannot explain or fix (§2.1); on
 2026-12-15 (Boris): a notice of a red base names the base branch, and a run that only waits
-says what it waits for (§2.2)\
+says what it waits for (§2.2); on 2026-12-16 (Boris): the event `waiting` (§2.3)\
 **Date:** 2026-12-01\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -183,8 +183,10 @@ Implementation of `telegram` (Boris, 2026-12-01):
   or command output. No `parse_mode`: plain text.
 - **A red base names its branch** (Boris, 2026-12-15). When `verify` is red on the base
   (ADR-004 §2.4 no. 1), the notice says so with the base branch's name from the profile
-  (letters, digits and `._/-` only, as the profile checks it), and that no FR starts until a
-  new commit there passes `verify`. The commit and how `verify` ended stay local. Before, the
+  (letters, digits and `._/-` only, as the profile checks it), and that no FR starts until
+  `verify` passes there: first that egon runs it again by itself, and once every try is used
+  (ADR-004 §2.4 no. 1, 2026-12-16), how many there were and that only a new commit runs it
+  again. The commit and how `verify` ended stay local. Before, the
   notice was the one of a failed run: live in a client project, "Der Lauf ist Failed" reached
   the person while the run was watching, after a test had timed out on a Mac under load and CI
   was green for the same commit.
@@ -200,6 +202,9 @@ Implementation of `telegram` (Boris, 2026-12-01):
     never the file's name;
   - a local env file is not in `.gitignore`: never the file's name;
   - FRs are Failed and wait for `egon resume`: their IDs, never the reason.
+
+  With the red base, these are an event of their own, `waiting` (§2.3; Boris, 2026-12-16): the
+  local page and the desktop notification call them "Waiting", not "Failed".
 - **Long polling** through `core/wrap/http.ts`, only `api.telegram.org`, 25 seconds per request.
   Network errors with a pause of 5 seconds, doubled up to 5 minutes, without ending the run.
   If a channel has long polling, the core polls all channels at once, without a pause of its
@@ -287,6 +292,7 @@ question over in the same chat before one of them answers.
 | `started`          | the run reserved an FR and begins on it, once per FR; with its title and its file on GitHub                   |
 | `stopped`          | stop condition carried out                                                                                    |
 | `waiting_approval` | a code owner's review, `merge: manual`, `main` without protection; with `## Owner checklist`, if there is one |
+| `waiting`          | the run takes no FR and waits: a red base, a pin, a local env file, FRs on `Failed` (§2.2); never a failure   |
 | `failed`           | `Failed` per ADR-005 2.3                                                                                      |
 | `merged`           | an FR is merged; with what `## Owner checklist` names for after the merge, if anything                        |
 | `halted`           | halt of the queue after stop condition 9; after red checks, with the commands that re-run them                |

@@ -341,7 +341,8 @@ watching.
 
 While it runs, its local page shows every FR with a link to its file, the session at work with
 its model, effort and last action, and any open question; it reloads by itself. In another
-terminal, `egon watch` follows a session step by step, and `egon status` shows where egon stands.
+terminal, `egon watch` follows the sessions step by step, one FR after the other until Ctrl-C,
+and `egon status` shows where egon stands.
 `egon doctor --fix` repairs what needs no decision, and `egon cleanup` lists what finished FRs
 left behind.
 
