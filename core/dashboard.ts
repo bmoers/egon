@@ -450,7 +450,9 @@ function noticeItem(p: PageNotice, data: DashboardData, m: Messages, loud = true
     `<span class="notice__icon">${icon(look.icon)}</span>`,
     '<div class="notice__body">',
     `<span><span class="notice__kind">${e(m.page.kind[n.event] ?? n.event)}</span>${n.fr ? ` <span class="id">FR ${e(n.fr)}</span>` : ''} ${noticeText(n.line, m)}</span>`,
-    ...(n.next.trim() !== '' ? [`<span class="next"><span class="next__label">${e(m.page.nextStep)}</span><span>${noticeText(n.next, m)}</span></span>`] : []),
+    // Label and text are rows of the body's grid, not a `.next` (a flex row): the label would take
+    // a third of a notice's width beside the text.
+    ...(n.next.trim() !== '' ? [`<span class="next__label">${e(m.page.nextStep)}</span>`, `<span>${noticeText(n.next, m)}</span>`] : []),
     ...(n.link ? [`<span>${noticeLink(n.link, m, n.fr)}</span>`] : []),
     '</div>',
     `<span class="notice__time">${clock(p.at, m, data.now)}</span>`,

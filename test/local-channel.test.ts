@@ -287,7 +287,8 @@ test('the notices of earlier runs: with their time, line, next step and link, th
   assert.equal(noticesOf(page), 2);
   assert.ok(page.indexOf('stop condition 7') < page.indexOf('stop condition 6'), 'the newer on top');
   assert.equal(page.match(/class="next__label"/g)?.length, 1, 'only the one with a next step shows one');
-  assert.match(page, /move it back/);
+  // The label is a row of its own above the text, not beside it: no `.next` around the two.
+  assert.match(page, /<div class="notice__body">\n.*\n<span class="next__label">Next step<\/span>\n<span>move it back<\/span>\n/);
   assert.match(page, /Pull request #4/);
   assert.match(page, /<time datetime="2026-12-01T08:00:00\.000Z">/);
   // New notices of this run go on top of them.
