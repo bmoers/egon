@@ -340,3 +340,84 @@ test('a draft on the base edited in place goes back to the committed version onc
   assert.match(readFileSync(join(w.repo.work, 'docs/features/ready/0002-a-small-feature.md'), 'utf8'), /the edited expectation/);
   assert.equal(await w.repo.git.out(['status', '--porcelain', '--untracked-files=no'], { cwd: w.repo.work }), '');
 });
+
+// Several FRs in one pull request (Boris, 2026-12-17): moving every draft one by one was too much.
+
+test('egon ready with several IDs: one PR moves them all, checked together, so a draft that depends on another passes', async (t) => {
+  const w = await world(t);
+  w.local('0007-a-small-feature.md', frText({ id: '0007', dependsOn: '["0003"]' }));
+  // Alone, 0007 needs 0003 on the base first.
+  await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0007'), (error: unknown) => error instanceof Refused && /FR 0007 would not pass in ready\/:[\s\S]*0003/.test(error.message));
+  assert.equal(w.fake.prs.length, 0);
+
+  const lines = (await ready(w.ctx, w.r, w.profile, w.gh, '0007', '0002', '0003', '0003')).join('\n');
+  assert.equal(w.fake.prs.length, 1);
+  const pr = w.fake.prs[0];
+  assert.equal(pr?.title, 'docs(fr): 0002, 0003, 0007 to ready');
+  assert.equal(pr?.head, 'docs/frs-0002-0007-ready');
+  assert.match(pr?.body ?? '', /Moves 3 FRs to ready\/, checked together/);
+  assert.match(pr?.body ?? '', /- FR 0003 "A small feature" from `docs\/features\/draft\/0003-a-small-feature\.md` to `docs\/features\/ready\/0003-a-small-feature\.md`\. Its review record stays behind/);
+  const branch = 'refs/heads/docs/frs-0002-0007-ready';
+  for (const id of ['0002', '0003', '0007']) assert.equal((await show(w, branch, `docs/features/ready/${id}-a-small-feature.md`)).code, 0, `${id} in ready/`);
+  assert.equal((await show(w, branch, 'docs/features/ready/0003-a-small-feature.md')).stdout, frText({ id: '0003' }), 'without its review record');
+  assert.notEqual((await show(w, branch, 'docs/features/draft/0002-a-small-feature.md')).code, 0, "the base's draft leaves draft/");
+  assert.match(lines, /opened https:\/\/github\.test\/o\/r\/pull\/1: FRs 0002, 0003, 0007 to ready/);
+  assert.deepEqual(readMovedDrafts(w.r).map((d) => d.id).sort(), ['0003', '0007'], 'both drafts of this checkout wait for the merge');
+
+  assert.match((await ready(w.ctx, w.r, w.profile, w.gh, '0002', '0003', '0007')).join('\n'), /the PR for FRs 0002, 0003, 0007 is open: https:\/\/github\.test\/o\/r\/pull\/1/);
+  assert.equal(w.fake.prs.length, 1);
+  assert.equal(await nextId(w.ctx, w.r, w.profile), '0008');
+});
+
+test('egon ready with several IDs: one that would not pass keeps all of them back, each named with what is wrong', async (t) => {
+  const w = await world(t);
+  w.local('0004-a-small-feature.md', frText({ id: '0004' }).replace(/## Stop conditions[\s\S]*?## Owner checklist/, '## Owner checklist'));
+  await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0003', '0004', '0042'), (error: unknown) => {
+    assert.ok(error instanceof Refused);
+    assert.match(error.message, /no FR 0042 in draft\/ or blocked\//);
+    assert.match(error.message, /no pull request: the 3 FRs go together or not at all/);
+    return true;
+  });
+  await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0003', '0004'), (error: unknown) => error instanceof Refused && /FR 0004 would not pass in ready\/:[\s\S]*Stop conditions[\s\S]*go together or not at all/.test(error.message));
+  assert.equal(w.fake.prs.length, 0);
+  assert.deepEqual(readMovedDrafts(w.r), []);
+});
+
+test('egon ready: an FR in an open PR of another ready branch is refused, never proposed twice', async (t) => {
+  const w = await world(t);
+  w.local('0004-a-small-feature.md', frText({ id: '0004' }));
+  await ready(w.ctx, w.r, w.profile, w.gh, '0003', '0004');
+  await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0003'), (error: unknown) => error instanceof Refused && /FR 0003 is in an open pull request already: https:\/\/github\.test\/o\/r\/pull\/1\nmerge or close it first/.test(error.message));
+  await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0002', '0004'), (error: unknown) => error instanceof Refused && /FR 0004 is in an open pull request already/.test(error.message));
+  assert.equal(w.fake.prs.length, 1);
+});
+
+test('egon ready with several IDs: an open PR of the same branch name that moves other FRs is refused, never taken for this one', async (t) => {
+  const w = await world(t);
+  w.local('0004-a-small-feature.md', frText({ id: '0004' }));
+  await ready(w.ctx, w.r, w.profile, w.gh, '0002', '0004');
+  // docs/frs-0002-0004-ready again: 0003 would be in none, and the person told the PR is open.
+  await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0002', '0003', '0004'), (error: unknown) => error instanceof Refused && /the open pull request https:\/\/github\.test\/o\/r\/pull\/1 moves FR 0002, 0004, not 0002, 0003, 0004\nmerge or close it first, then egon ready 0002 0003 0004/.test(error.message));
+  assert.equal(w.fake.prs.length, 1);
+  assert.match((await ready(w.ctx, w.r, w.profile, w.gh, '0004', '0002')).join('\n'), /the PR for FRs 0002, 0004 is open/);
+});
+
+test('egon id: the last ID of a ready branch of several counts', async (t) => {
+  const w = await world(t);
+  await w.repo.git.out(['push', '--quiet', 'origin', 'HEAD:refs/heads/docs/frs-0003-0012-ready'], { cwd: w.repo.work });
+  assert.equal(await nextId(w.ctx, w.r, w.profile), '0013');
+  await w.repo.git.out(['push', '--quiet', 'origin', 'HEAD:refs/heads/docs/fr-0014-ready-2'], { cwd: w.repo.work });
+  assert.equal(await nextId(w.ctx, w.r, w.profile), '0015');
+});
+
+test('once the PR of several is merged, every draft it moved goes from this checkout', async (t) => {
+  const w = await world(t);
+  w.local('0004-a-small-feature.md', frText({ id: '0004' }));
+  await ready(w.ctx, w.r, w.profile, w.gh, '0003', '0004');
+  await w.fake.git.run(['update-ref', 'refs/heads/main', 'refs/heads/docs/frs-0003-0004-ready'], { cwd: w.repo.origin });
+  await w.repo.git.out(['fetch', '--quiet', 'origin'], { cwd: w.repo.work });
+  assert.equal((await settleMovedDrafts(w.ctx, w.r, w.profile)).length, 2);
+  assert.equal(existsSync(join(w.repo.work, DRAFT_0003)), false);
+  assert.equal(existsSync(join(w.repo.work, 'docs/features/draft/0004-a-small-feature.md')), false);
+  assert.deepEqual(readMovedDrafts(w.r), []);
+});

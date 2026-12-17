@@ -217,6 +217,11 @@ run watches. The draft, or the edit of a file the checkout's commit has (a block
 it lies), stays in the checkout until the merge; then, while it is unchanged, egon removes the
 draft or puts back the committed version, so that `git pull` brings the base (Boris, 2026-12-06;
 the edit since 2026-12-14).
+`egon ready <id> <id> …` moves several FRs in one pull request, `docs(fr): <id>, <id> to ready`
+from `docs/frs-<first>-<last>-ready`, checked together as they will lie, so a draft that depends on
+another of them passes. They pass together or none is proposed, and an FR already in another open
+ready pull request is refused. `/egon:ready` without an ID offers every draft that passes; blocked
+FRs only by their ID, since a person confirms each one's edit (Boris, 2026-12-17).
 
 The text is in the language set by `language`; **headings and keys stay English**, whatever
 the language, because the core reads them. egon also writes notes, blocking reasons, PR titles

@@ -134,8 +134,8 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 - **Writing an FR:** `/egon:new` questions an idea in rounds into an FR in `draft/` (the ideas of
   grill-me: only what earlier answers make answerable, facts from the repository, done when a
   stranger could decide every requirement), with the ID from `egon id` and the template
-  `templates/fr.md`; `/egon:ready` and `egon ready <id>` open the pull request that moves it to
-  `ready/`, which a person merges. `draft/` and `ready/` keep a `.gitkeep`. The draft `egon ready`
+  `templates/fr.md`; `/egon:ready` and `egon ready <id>...` open the pull request that moves it to
+  `ready/`, which a person merges; several FRs go in one, checked together (2026-12-17). `draft/` and `ready/` keep a `.gitkeep`. The draft `egon ready`
   moved leaves the checkout once the base has it and it's unchanged (`egon run`, the next
   `egon ready`, `egon doctor --fix`; Boris, 2026-12-06: it stayed behind after FR 0009 of
   egon.works); a blocked FR edited where it lies goes back to the committed version the same way,

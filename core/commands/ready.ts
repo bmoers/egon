@@ -1,4 +1,4 @@
-// egon id: the next free FR ID. egon ready <id>: the pull request that moves an FR from draft/ to
+// egon id: the next free FR ID. egon ready <id>...: the pull request that moves FRs from draft/ to
 // ready/ (steps/ready.ts, ADR-003 §2.3). Both for a person, the skills /egon:new and /egon:ready.
 // `ready` writes and is refused inside a session, like every writing command, but it takes no
 // run lock: it touches no run state, and a person adds FRs while `egon run` watches.
@@ -26,15 +26,15 @@ export const id: Command = {
 
 export const ready: Command = {
   name: 'ready',
-  usage: 'ready <id>',
-  summary: 'open the pull request that moves an FR from draft/ or blocked/ to ready/, checked as it will be there; a person merges it',
+  usage: 'ready <id>...',
+  summary: 'open the pull request that moves FRs from draft/ or blocked/ to ready/, several in one, checked as they will be there; a person merges it',
   writes: true,
   async run(ctx, args) {
-    const fr = frIdArg(parse('ready', args, {}, { min: 1, max: 1 }).positionals[0]);
+    const frs = parse('ready', args, {}, { min: 1, max: Infinity }).positionals.map(frIdArg);
     const repo = await locateRepo(ctx);
     await fetchOrigin(ctx, repo);
     const { profile } = await loadBaseProfile(ctx, repo);
-    for (const line of await readyStep(ctx, repo, profile, await connect(ctx, repo, profile), fr)) ctx.out.print(line);
+    for (const line of await readyStep(ctx, repo, profile, await connect(ctx, repo, profile), ...frs)) ctx.out.print(line);
     return EXIT.ok;
   },
 };

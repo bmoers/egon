@@ -26,7 +26,9 @@ export function parse(
     const wanted =
       positionals.min === positionals.max
         ? `${positionals.min}`
-        : `${positionals.min} to ${positionals.max}`;
+        : positionals.max === Infinity
+          ? `at least ${positionals.min}`
+          : `${positionals.min} to ${positionals.max}`;
     throw new UsageError(`${command} takes ${wanted} argument(s), got ${count}`);
   }
   return { flags: result.values as Parsed['flags'], positionals: result.positionals };
