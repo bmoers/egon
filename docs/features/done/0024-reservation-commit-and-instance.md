@@ -310,9 +310,10 @@ GitHub of the tests answers `POST git/commits` with a real commit in its origin.
 
 ## Owner checklist
 
-- Before the release, in the sandbox, from the branch: one FR as the app and one with
-  `identity: user`, each from reserve to merge; the squash commit on `main` carries no
-  reservation commit. `POST git/commits` with a person's token is not checked live yet.
+- Before the release, in the sandbox, from the branch: one FR as the app from reserve to merge;
+  the squash commit on `main` carries no reservation commit. Done on 2026-12-18 (sandbox-open
+  #12). A full run with `identity: user` was left out: it needs the sandbox's profile changed;
+  `POST git/commits` and the ref at it were checked with the person's token instead.
 - After the release: a second checkout with another `instance` beside a running FR; its
   `egon run` names the FR with the first instance's name, and `egon status` lists it.
 - A client project whose CI checks commit messages against a list of scopes: `chore(fr)` is
@@ -321,8 +322,8 @@ GitHub of the tests answers `POST git/commits` with a real commit in its origin.
 ## Review record
 
 - Built in conversation with Boris on 2026-12-18, after ADR-013 was accepted (egon #98). No
-  review session ran: egon's own repository has no profile. `node --test`, the type check and
-  `claude plugin validate .` are the checks that ran.
+  review session ran: egon's own repository has no profile. `node --test`, the type check,
+  `claude plugin validate .` and one live run in the sandbox are the checks that ran.
 - Decided while building, by Claude, for Boris to confirm: attended without `instance` and
   without a `gh` login nothing is reserved (R1.4), as ADR-013 §2.1 has it for `take: mine`.
 
@@ -349,4 +350,5 @@ GitHub of the tests answers `POST git/commits` with a real commit in its origin.
   which is read relative to `origin/<base>`.
 - **Tests:** `test/reservation.test.ts`; the fake GitHub answers `POST git/commits` with a real
   commit in its origin and `GET user` per token.
-- **Not done:** the owner checklist. Nothing of this ran against GitHub.
+- **Live:** one run as the app in the open sandbox, and the reservation's calls with a person's
+  token (CLAUDE.md, 2026-12-18). The rest of the owner checklist is for after the release.

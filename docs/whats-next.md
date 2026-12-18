@@ -270,9 +270,10 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   recent check runs") still shows the old one, either way.
 - `/egon:implement` (ADR-012) has not run live: its steps are covered by tests, and the clone
   below `.egon/work/` was not part of the live check of ADR-012 §5.
-- The reservation commit (FR 0024) has not run live in `egon run`: the calls it rests on were
-  checked live as the app (ADR-013 section 5), `POST /git/commits` with a person's token
-  (`identity: user`) was not, and two instances side by side wait for the rest of ADR-013.
+- The reservation commit (FR 0024) ran live once, as the app (sandbox-open #12, 2026-12-18), and
+  its calls were checked with a person's token too. Not run live: a full run with
+  `identity: user`, two instances side by side (with the rest of ADR-013), and a branch that is
+  gone or reserved again while an FR is in work.
 - No FRs written by egon itself (ADR-009 is not written), no parallel builds, no adapter for the
   `command` channel.
 - `telegram` in a group (ADR-008 §2.2) ran live with one person (sandbox #73, 2026-12-09): a
