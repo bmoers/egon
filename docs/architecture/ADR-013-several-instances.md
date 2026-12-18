@@ -1,7 +1,7 @@
 # ADR-013: Several instances of egon on one repository
 
-**Status:** Proposed (Boris decided its points on 2026-12-18; the live check of section 5
-passed the same day, but for the run of two instances, which needs the build)\
+**Status:** Accepted (Boris, 2026-12-18), after its points were decided and the live check
+passed (section 5); not built yet. The run of two instances is left for the build\
 **Date:** 2026-12-18\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -197,7 +197,7 @@ and an autonomous Mac\
 - The core changes in `reserve` (the commit), the run loop (what is open), the queue (mine,
   someone else's, elsewhere, overlap), `egon ready` and `egon validate` (`ready_by`), the local
   settings (`take`, `instance`), `egon doctor`, `egon status`, the page and `egon cleanup`.
-- On acceptance these change with it: ADR-001 §2 (the branch reserves and names its instance),
+- These change with the build: ADR-001 §2 (the branch reserves and names its instance),
   ADR-002 §2.3 nos. 1, 2, 5 and 7, ADR-003 §2.2 and §2.3, ADR-004 §2.4 nos. 1 and 3, ADR-012
   §2.2, and the index.
 - An FR in `ready/` from before has no `ready_by` and is taken by whoever comes first, as today.
