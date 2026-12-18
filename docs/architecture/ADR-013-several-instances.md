@@ -13,15 +13,18 @@ and an autonomous Mac\
 ## 1. Context
 
 - ADR-002 §2.3 no. 5 says "one instance of egon per repository" until phase 4. An **instance**
-  is one checkout with its run state: a person's `egon run`, a conversation of ADR-012, or the
+  is one checkout with its run state, and whatever works on that run state: a person's
+  `egon run` and their conversations of ADR-012, which share its lock (ADR-012 §2.4), or the
   daemon of an autonomous Mac (ADR-010).
 - The reservation is atomic already: the core creates `fr/<id>` through the API, and only HTTP
   201 is a reservation (ADR-002 §2.3 no. 2). Two instances never both reserve one FR.
-- What fails is the step after it. Two instances choose the same FR; one gets 201, the other
-  422 and goes on. At its next look the other one takes **every** `fr/<id>` on origin for an open
-  FR of its own (`core/run.ts`), finds no run state for it, and ends with `Failed`: "fr/<id>
+- What failed was the step after it. Two instances chose the same FR; one got 201, the other
+  422 and went on. At its next look the other one took **every** `fr/<id>` on origin for an open
+  FR of its own (`core/run.ts`), found no run state for it, and ended with `Failed`: "fr/<id>
   exists on origin, but the run state of FR <id> is missing". Seen in the event log of a project
-  on 2026-12-10 and 2026-12-16, with a person's run beside the autonomous Mac.
+  on 2026-12-10 and 2026-12-16, with a person's run beside the autonomous Mac. Since ADR-012 was
+  built (2026-12-18, the next point), that `Failed` is left only where the local branch or a
+  folder of the FR lies here.
 - ADR-012 §2.2 says that `egon run`, "here or on an autonomous Mac", never takes an FR built in a
   conversation. As drafted, another machine did not take it, but ended with that `Failed`.
   Built (2026-12-18), ADR-012 §2.2 has a first step of 2.5 below: a `fr/<id>` without run state,
@@ -83,6 +86,11 @@ and an autonomous Mac\
   named once, as a refused FR is ("0015 is <login>'s"), and `egon next` names it too.
 - Eligible stays what ADR-002 §2.3 no. 3 says. An FR of mine that depends on someone else's
   waits until that one is in `done/`.
+- `take` is about what `egon run` chooses by itself. A person who names an FR in
+  `egon implement start <id>` (ADR-012 §2.2) takes it, whoever moved it to `ready/` (Boris,
+  2026-12-18): the person is there and says which one. Where its `ready_by` is not the
+  instance's login, `start` says whose it is in one line and goes on; the reservation settles
+  the rest.
 
 ### 2.4 The reservation names its instance
 
@@ -120,13 +128,23 @@ and an autonomous Mac\
   today was meant for (the run state lost, a new clone): the run names it at its start and goes
   on with other FRs, and `egon doctor` warns. A person decides, as today: restore the run state
   or delete the branch. Nothing is set to zero.
-- A branch without a reservation commit (made by an older release or by hand) is reserved
-  elsewhere, by someone unknown.
+- A branch without a reservation commit (made by an older release or by hand) names nobody.
+  For it the rule of ADR-012 §2.2 stays: where the local branch `fr/<id>` or a folder of the FR
+  (its worktree or clone) lies here, it is this instance's with the run state lost, as in the
+  point above; else it is reserved elsewhere, by someone unknown.
+- An FR in work when the release with this ADR arrives has run state without a reservation
+  commit. For it the check of 2.4 goes by the base commit its run state names. A branch that is
+  gone is `Failed`, as for every other. A branch reserved again by the new release starts at a
+  commit the FR's work does not contain, and git refuses the push (section 5). The gap of 2.4
+  stays only for a branch a person made again by hand at the base commit itself, until those
+  FRs are done.
 
 ### 2.6 Serial per instance, merged in order by GitHub
 
 - ADR-002 §2.3 no. 1 holds per instance: as long as one of its own FRs is open, an instance
-  takes no other. FRs reserved elsewhere do not hold its queue.
+  takes no other. FRs reserved elsewhere do not hold its queue. An FR built in a conversation
+  is the instance's own: while it is open, `egon run` in that checkout takes no other (ADR-012
+  §2.2).
 - So several instances build at the same time, each one FR. This is "build in parallel, merge
   serially" of ADR-002 §2.3 no. 5, across instances, not within one.
 - The order of merges is GitHub's. The gate refuses a head that does not contain the base
@@ -200,7 +218,12 @@ and an autonomous Mac\
   FRs that touch the same paths.
 - The core changes in `reserve` (the commit), the run loop (what is open), the queue (mine,
   someone else's, elsewhere, overlap), `egon ready` and `egon validate` (`ready_by`), the local
-  settings (`take`, `instance`), `egon doctor`, `egon status`, the page and `egon cleanup`.
+  settings (`take`, `instance`), `egon implement start` (whose FR), `egon doctor`,
+  `egon status`, `egon next`, the page and `egon cleanup`.
+- Built already, with ADR-012 (2026-12-18): a run leaves a `fr/<id>` without run state, local
+  branch or folder of the FR here alone and names it once. Left of 2.5: the name and the time
+  from the reservation commit, the heading in `egon status` and on the page, and `egon next`,
+  which still calls such a branch a leftover where its FR is not in `ready/`.
 - These change with the build: ADR-001 §2 (the branch reserves and names its instance),
   ADR-002 §2.3 nos. 1, 2, 5 and 7, ADR-003 §2.2 and §2.3, ADR-004 §2.4 nos. 1 and 3, ADR-012
   §2.2, and the index.
@@ -210,17 +233,18 @@ and an autonomous Mac\
 
 Decided by Boris on 2026-12-18:
 
-| Point                                    | Decision                                                               |
-| ---------------------------------------- | ---------------------------------------------------------------------- |
-| Whose FR                                 | the person who moved it to `ready/`; the value is a GitHub login (2.2) |
-| Attended                                 | `take: mine` is the default (2.3)                                      |
-| An autonomous Mac                        | a setting lets it take the FRs of all: `take: all`, its default (2.3)  |
-| An issue as the exchange                 | not needed: the reservation is atomic already (section 3)              |
-| How the reservation names its instance   | a commit (2.4), not a second ref, and not without a name               |
-| Overlap of `touches`                     | in (2.6)                                                               |
-| When a reservation counts as left behind | 24 hours without an open pull request, a fixed value (2.7)             |
-| The halt after a red base                | per instance, as today (2.8)                                           |
-| A person without a `gh` login            | `egon ready` and `take: mine` refuse and say how to log in (2.1)       |
+| Point                                      | Decision                                                                               |
+| ------------------------------------------ | -------------------------------------------------------------------------------------- |
+| Whose FR                                   | the person who moved it to `ready/`; the value is a GitHub login (2.2)                 |
+| Attended                                   | `take: mine` is the default (2.3)                                                      |
+| An autonomous Mac                          | a setting lets it take the FRs of all: `take: all`, its default (2.3)                  |
+| An issue as the exchange                   | not needed: the reservation is atomic already (section 3)                              |
+| How the reservation names its instance     | a commit (2.4), not a second ref, and not without a name                               |
+| Overlap of `touches`                       | in (2.6)                                                                               |
+| When a reservation counts as left behind   | 24 hours without an open pull request, a fixed value (2.7)                             |
+| The halt after a red base                  | per instance, as today (2.8)                                                           |
+| A person without a `gh` login              | `egon ready` and `take: mine` refuse and say how to log in (2.1)                       |
+| Someone else's FR, named in a conversation | `egon implement start` takes it and says whose it is; `take` is about `egon run` (2.3) |
 
 **The live check**, 2026-12-18, in the sandbox (private, the app installed, a ruleset on
 `main`), gh 2.106.0, git 2.56.1: a one-off probe with the core's own GitHub client as the app,
