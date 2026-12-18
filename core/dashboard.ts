@@ -333,7 +333,7 @@ function frCard(p: PageFr, data: DashboardData, m: Messages): string {
           `<div class="alert tone-failed" role="group" aria-label="${e(m.page.status.failed)}">`,
           `<p class="alert__title">${icon('failed')}${e(m.page.failedSince)} ${clock(s.failure.at, m, data.now)}</p>`,
           `<pre class="pre" tabindex="0">${e(s.failure.message)}</pre>`,
-          next(m.fixThenResume(s.id), m),
+          next(s.failure.lost ? m.letGoHere(s.id, s.conversation !== undefined) : m.fixThenResume(s.id), m),
           '</div>',
         ]
       : []),

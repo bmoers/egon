@@ -5,6 +5,7 @@
 // configuration (ADR-004 §2.3).
 import { existsSync, readdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { agentOf } from '../agent.ts';
 import { agentConfigBaseline } from '../checks/agent-config.ts';
 import type { Ctx } from '../context.ts';
@@ -19,6 +20,9 @@ import { reservationMessage } from '../reservation.ts';
 import { appendEvent } from '../runstate.ts';
 import { frStateDir, initialFrState, readFrState, saveFrSnapshot, saveProfileSnapshot, updateFrState, writeFrState, type Conversation } from '../state.ts';
 import { prepareWork, workPath } from '../work.ts';
+
+/** Pauses before each try to fetch the reservation commit: at once, then twice more. */
+const FETCH_PAUSES_MS = [0, 500, 1500] as const;
 
 export type ReserveResult = { readonly reserved: true; readonly frc: FrContext } | { readonly reserved: false; readonly reason: string };
 
@@ -76,12 +80,27 @@ export async function reserve(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile
 
   const now = ctx.now();
   appendEvent(repo, now, { event: 'reserved', fr: id, detail: `${commit} on ${baseSha} by ${instance}` });
-  // The commit exists on GitHub alone until this fetch of the one branch.
-  const fetched = await ctx.git.run(['fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/fr/${id}:refs/remotes/origin/fr/${id}`], { cwd: repo.main, env: await gh.gitEnv(), timeoutMs: 120_000 });
-  const have = fetched.code === 0 ? await ctx.git.run(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/fr/${id}^{commit}`], { cwd: repo.main }) : undefined;
-  if (have?.code !== 0 || have.stdout.trim() !== commit) {
+  // The commit exists on GitHub alone until this fetch of the one branch. GitHub's git side may
+  // show a ref a moment after its API made it, so the fetch is tried again before it counts as
+  // failed; a reservation nobody can build on is taken back, so the FR is free for the next look.
+  let fetchError = '';
+  let fetchedCommit = false;
+  for (const pause of FETCH_PAUSES_MS) {
+    if (pause > 0) await sleep(pause);
+    const fetched = await ctx.git.run(['fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/fr/${id}:refs/remotes/origin/fr/${id}`], { cwd: repo.main, env: await gh.gitEnv(), timeoutMs: 120_000 });
+    const have = fetched.code === 0 ? await ctx.git.run(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/fr/${id}^{commit}`], { cwd: repo.main }) : undefined;
+    fetchedCommit = have?.code === 0 && have.stdout.trim() === commit;
+    if (fetchedCommit) break;
+    fetchError = fetched.code === 0 ? 'origin shows another commit there' : fetched.stderr.trim();
+  }
+  if (!fetchedCommit) {
+    // The ref is this instance's, made a moment ago, and holds no work: deleting it undoes nothing
+    // of anyone's. Where even that fails, the reservation stays and a person removes it.
+    const undone = await gh.request('DELETE', gh.path(`git/refs/heads/fr/${id}`)).then((d) => [204, 404, 422].includes(d.status), () => false);
+    appendEvent(repo, ctx.now(), { event: undone ? 'reservation-undone' : 'reservation-left', fr: id, detail: `${commit}: ${fetchError}` });
+    if (undone) throw new Failure(`fr/${id} was reserved at ${commit.slice(0, 7)}, but that commit could not be fetched (${fetchError}); the reservation was taken back, and nothing was started here`);
     throw new Failure(
-      `fr/${id} is reserved on origin at ${commit.slice(0, 7)}, but that commit could not be fetched${fetched.code === 0 ? '' : `: ${fetched.stderr.trim()}`}; nothing was started here`,
+      `fr/${id} is reserved on origin at ${commit.slice(0, 7)}, but that commit could not be fetched (${fetchError}), and the reservation could not be taken back; nothing was started here`,
       runIt('Once origin can be reached, delete the reservation; the next run reserves anew:', `git push origin --delete fr/${id}`),
     );
   }

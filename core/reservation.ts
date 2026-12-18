@@ -85,6 +85,26 @@ export async function reservationOf(ctx: Ctx, repo: Pick<Repo, 'main'>, baseRef:
   }
 }
 
+/**
+ * The first reservation of FR `id` on the first-parent chain from `from` (not included) to `to`,
+ * wherever it lies: for a branch whose start is not known to be the base as fetched here.
+ */
+async function reservationBetween(ctx: Ctx, repo: Pick<Repo, 'main'>, from: string, to: string, id: string): Promise<Reservation | undefined> {
+  try {
+    for (const commit of await branchCommits(ctx, repo.main, from, to)) {
+      const instance = await reserves(ctx, repo.main, commit, id);
+      if (instance === undefined) continue;
+      const at = Date.parse(await ctx.git.out(['show', '-s', '--format=%cI', commit.sha], { cwd: repo.main }));
+      // A date git cannot give is no reason to call the branch this instance's own.
+      return { sha: commit.sha, instance, at: new Date(Number.isNaN(at) ? 0 : at).toISOString() };
+    }
+    return undefined;
+  } catch (error) {
+    if (error instanceof Failure) return undefined;
+    throw error;
+  }
+}
+
 /** The commit this instance's work on an FR must rest on: its reservation, or the base commit of an FR reserved by an earlier release. */
 export function ownStart(state: Pick<FrState, 'reservation' | 'baseSha'>): string {
   return state.reservation?.sha ?? state.baseSha;
@@ -116,7 +136,11 @@ export async function heldBranch(ctx: Ctx, repo: Pick<Repo, 'main'>, gh: GitHub,
   }
   const contains = await ctx.git.ok(['merge-base', '--is-ancestor', own, remote], { cwd: repo.main });
   if (contains && state.reservation !== undefined) return { kind: 'own' };
-  const by = await reservationOf(ctx, repo, `origin/${state.base}`, remote, state.id);
+  // An FR reserved by an earlier release has only its base commit to go by, and every later
+  // reservation descends from that: a reservation of this FR anywhere between the two is someone
+  // else's. Read from the commits themselves, never relative to origin/<base>, which may be
+  // behind the commit the other instance reserved on.
+  const by = (contains ? await reservationBetween(ctx, repo, own, remote, state.id) : undefined) ?? (await reservationOf(ctx, repo, `origin/${state.base}`, remote, state.id));
   if (contains && by === undefined) return { kind: 'own' };
   return { kind: 'foreign', own, ...(by ? { by } : {}) };
 }

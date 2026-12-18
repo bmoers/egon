@@ -131,6 +131,12 @@ names the commit. `baseSha` stays the base commit.
 - **WHEN** `POST git/commits` answers anything but 201
 - **THEN** `reserve` fails, `POST git/refs` is not called, and nothing is reserved
 
+#### R2.5: The commit cannot be fetched
+
+- **WHEN** the ref answers 201 and three tries to fetch the commit fail
+- **THEN** `reserve` deletes the ref it made, fails, and leaves no run state, worktree or branch;
+  where the ref cannot be deleted either, the failure names the branch for a person to remove
+
 #### R2.4: In conversation
 
 - **WHEN** `egon implement start <id>` reserves
@@ -173,7 +179,9 @@ contained is `baseSha`, and a reservation commit on its branch is someone else's
 Where egon lets an FR go (a block, a release, `finish`), it deletes `fr/<id>` on origin only
 while the branch is this instance's own. `egon resume <id> --rebuild` lets an FR go whose branch
 is gone or not its own: the run state is moved aside, the commits stay on a kept branch, and a
-branch that is someone else's stays where it is.
+branch that is someone else's stays where it is. An FR built in a conversation is let go by
+`egon implement cancel <id>`, also where it is in no folder of the base. The notice, `egon
+status` and the page name the command that fits the FR, never "fix the cause, then resume".
 
 #### R4.1: The branch is gone
 
@@ -200,7 +208,8 @@ branch that is someone else's stays where it is.
 
 - **WHEN** the run state has no `reservation` and `fr/<id>` on origin descends from `baseSha`
 - **THEN** the push goes on; with the branch gone, `Failed` as in R4.1; with a reservation
-  commit on the branch, `Failed` as in R4.2
+  commit on the branch, `Failed` as in R4.2, also where that reservation lies on a base commit
+  this checkout has not fetched
 
 #### R4.6: Letting go
 
@@ -326,6 +335,18 @@ GitHub of the tests answers `POST git/commits` with a real commit in its origin.
   `claude plugin validate .` and one live run in the sandbox are the checks that ran.
 - Decided while building, by Claude, for Boris to confirm: attended without `instance` and
   without a `gh` login nothing is reserved (R1.4), as ADR-013 §2.1 has it for `take: mine`.
+
+- `/code-review high` and `/security-review` on egon #99, 2026-12-18, in the conversation that
+  built it; the security review by a subagent that had not seen the build. Security: no finding.
+  Code: eight findings. Fixed in the pull request: a reservation whose commit cannot be fetched
+  is tried again and then taken back (R2.5); the way on for a lost reservation is named by the
+  kind of FR, in the notice, `egon status` and the page (R4.6); an earlier release's FR reads a
+  foreign reservation from the commits between its base commit and the branch, not relative to
+  `origin/<base>` (R4.5). Left: `block()` frees `fr/<id>` before its blocking pull request is
+  merged, so another instance can take the FR meanwhile (there before this FR); a failure of
+  `gh api user` reads as "no login"; a missing name ends `egon run` as an unexpected error;
+  `egon next` fails on local settings that do not parse; the page's new section was made
+  without the style guide.
 
 ## Implementation notes
 

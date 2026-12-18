@@ -91,7 +91,7 @@ export interface Messages {
   readonly queueGoesOn: string;
   readonly fixThenResume: (id: string) => string;
   /** The way on for an FR whose reservation is gone or someone else's now (ADR-013 §2.7). */
-  readonly letGoHere: (id: string) => string;
+  readonly letGoHere: (id: string, conversation: boolean) => string;
   readonly stateMissing: (id: string) => string;
   readonly restoreOrDelete: string;
   readonly prClosed: (n: number) => string;
@@ -329,6 +329,15 @@ function deadlineAt(iso: string, locale: string): string {
   // German short, without the dot after the weekday and the commas Intl adds (Boris, 2026-12-10).
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? '';
   return `${part('weekday').replace(/\.$/, '')} ${part('day')}.${part('month')}. ${part('hour')}:${part('minute')} ${part('timeZoneName')}`;
+}
+
+/**
+ * The command that lets an FR go here whose reservation is gone or someone else's (ADR-013 §2.7):
+ * one built in a conversation is cancelled, also where it is in no folder of the base yet; any
+ * other is released by resume.
+ */
+export function letGoCommand(id: string, conversation: boolean): string {
+  return conversation ? `egon implement cancel ${id}` : `egon resume ${id} --rebuild`;
 }
 
 function inParts(minutes: number, h: string, min: string): string {
@@ -616,7 +625,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     conversationNext: (id) => `in the conversation: egon implement finish ${id}`,
     queueGoesOn: 'the run continues with the queue',
     fixThenResume: (id) => `fix the cause, then egon resume ${id}`,
-    letGoHere: (id) => `a person decides: egon resume ${id} --rebuild lets the FR go here and keeps its commits on a branch`,
+    letGoHere: (id, conversation) => `a person decides: ${letGoCommand(id, conversation)} lets the FR go here and keeps its commits on a branch`,
     stateMissing: (id) => `fr/${id} exists on origin, but the run state of FR ${id} is missing`,
     restoreOrDelete: 'a person decides: restore the run state, or delete the branch',
     prClosed: (n) => `PR #${n} was closed without a merge`,
@@ -814,7 +823,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     conversationNext: (id) => `in der Konversation: egon implement finish ${id}`,
     queueGoesOn: 'der Lauf macht mit der Warteschlange weiter',
     fixThenResume: (id) => `Ursache beheben, dann egon resume ${id}`,
-    letGoHere: (id) => `ein Mensch entscheidet: egon resume ${id} --rebuild lässt den FR hier los und behält seine Commits auf einem Branch`,
+    letGoHere: (id, conversation) => `ein Mensch entscheidet: ${letGoCommand(id, conversation)} lässt den FR hier los und behält seine Commits auf einem Branch`,
     stateMissing: (id) => `fr/${id} gibt es auf origin, aber der Laufzustand von FR ${id} fehlt`,
     restoreOrDelete: 'ein Mensch entscheidet: Laufzustand wiederherstellen oder den Branch löschen',
     prClosed: (n) => `PR #${n} wurde ohne Merge geschlossen`,

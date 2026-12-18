@@ -738,15 +738,26 @@ async function choose(
 
 // --- one FR ------------------------------------------------------------------------------
 
-function setFailed(run: Run, id: string, message: string): Driven {
+function setFailed(run: Run, id: string, message: string, lost = false): Driven {
   const now = run.ctx.now();
-  updateFrState(run.repo, id, (s) => ({ ...s, status: 'failed', failure: { at: now.toISOString(), message } }), now);
+  updateFrState(run.repo, id, (s) => ({ ...s, status: 'failed', failure: { at: now.toISOString(), message, ...(lost ? { lost: true as const } : {}) } }), now);
   return { next: false, end: 'failed', message };
 }
 
-async function fail(run: Run, id: string, message: string, next = run.deps.m.fixThenResume(id)): Promise<Driven> {
+async function fail(run: Run, id: string, message: string): Promise<Driven> {
   const driven = setFailed(run, id, message);
-  await run.notify({ event: 'failed', fr: id, line: message, next });
+  await run.notify({ event: 'failed', fr: id, line: message, next: run.deps.m.fixThenResume(id) });
+  return driven;
+}
+
+/**
+ * Failed because fr/<id> on origin is gone or not this instance's any more (ADR-013 §2.4): fixing
+ * and resuming would only fail again, so the way on that is named lets the FR go here, by the
+ * command that does so for this FR.
+ */
+async function failLost(run: Run, state: FrState, message: string): Promise<Driven> {
+  const driven = setFailed(run, state.id, message, true);
+  await run.notify({ event: 'failed', fr: state.id, line: message, next: run.deps.m.letGoHere(state.id, state.conversation !== undefined) });
   return driven;
 }
 
@@ -916,7 +927,7 @@ async function driveSteps(run: Run, id: string): Promise<Driven> {
     // (ADR-013 §2.4). Asked once per look; the push asks again.
     if (steps === 0) {
       const problem = await reservationProblem(ctx, repo, run.gh, state);
-      if (problem) return fail(run, id, problem, run.deps.m.letGoHere(id));
+      if (problem) return failLost(run, state, problem);
     }
 
     const frc = await openFr(ctx, id, repo);
@@ -1106,7 +1117,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
     // Only onto this instance's own reservation (ADR-013 §2.4); the sessions took their time
     // since the look at the start. Failed here, not an unexpected end of the run: a person decides.
     const notMine = await reservationProblem(ctx, repo, gh, state);
-    if (notMine) return fail(run, id, notMine, run.deps.m.letGoHere(id));
+    if (notMine) return failLost(run, state, notMine);
     await publish(ctx, frc, gh, { title: review.title, body: prBody(frc.fr, state, review, unprotected), comment: reviewComment(review, sha) });
     return 'again';
   }

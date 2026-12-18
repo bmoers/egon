@@ -14,8 +14,10 @@ import { parseLocal } from '../core/local.ts';
 import { parseProfile } from '../core/profile.ts';
 import { decideClosed } from '../core/commands/resume.ts';
 import { dropOwnBranch, heldBranch, instanceIn, reservationMessage, reservationOf, reservationProblem, workCommits } from '../core/reservation.ts';
-import { readElsewhere } from '../core/runstate.ts';
+import { loadBaseProfile } from '../core/repo.ts';
+import { readElsewhere, withLock } from '../core/runstate.ts';
 import { readFrState } from '../core/state.ts';
+import { cancelConversation, startConversation } from '../core/steps/implement.ts';
 import { reserve } from '../core/steps/reserve.ts';
 import { verifyFr } from '../core/checks/verify.ts';
 import { openFr } from '../core/frctx.ts';
@@ -339,7 +341,12 @@ test('R4.6: letting go of an FR whose branch is someone else\'s now keeps its co
     return defaultScript(w, s);
   };
   assert.equal((await w.run()).end, 'failed');
-  assert.equal(w.channel.notices.find((n) => n.event === 'failed')?.next, MESSAGES.en.letGoHere('0001'));
+  assert.equal(w.channel.notices.find((n) => n.event === 'failed')?.next, 'a person decides: egon resume 0001 --rebuild lets the FR go here and keeps its commits on a branch');
+  // egon status names the same way on, not "fix the cause, then egon resume", which would only fail again.
+  const status = testCtx({ cwd: w.repo.work, env: w.repo.env });
+  assert.equal(await main(['status'], status), EXIT.ok);
+  assert.match(status.captured.stdout.join('\n'), /^ {2}next: egon resume 0001 --rebuild lets the FR go here and keeps its commits on a branch$/m);
+  assert.doesNotMatch(status.captured.stdout.join('\n'), /fix the cause, then egon resume 0001/);
   // The plain resume has nothing to decide about a pull request, and nothing was closed.
   await assert.rejects(decideClosed(w.ctx, w.r, '0001', 'block', gh(w)), /no pull request yet/);
   const said = await decideClosed(w.ctx, w.r, '0001', 'rebuild', gh(w));
@@ -377,4 +384,57 @@ test('R4.5: an FR of an earlier release whose branch carries a reservation commi
   assert.deepEqual((await heldBranch(w.ctx, w.r, gh(w), { id: '0009', base: 'main', baseSha: main })).kind, 'foreign');
   assert.equal(await dropOwnBranch(w.ctx, w.r, gh(w), '0009', { id: '0009', base: 'main', baseSha: main }), false);
   assert.ok(await w.fake.refSha('refs/heads/fr/0009'));
+});
+
+test('R4.6: an FR built in a conversation is let go by egon implement cancel, the command the notice, egon status and the page name', async (t) => {
+  // From a draft of the checkout alone: egon resume --rebuild would refuse it, in no folder of the base.
+  const w = await makeWorld(t, { frs: {} });
+  w.repo.write({ 'docs/features/draft/0002-a-small-feature.md': frText({ id: '0002' }) });
+  const { profile } = await loadBaseProfile(w.ctx, w.r);
+  await withLock(w.r, 'implement start', w.ctx.now(), () => startConversation(w.ctx, w.r, gh(w), profile, '0002'));
+  await inOrigin(w, ['update-ref', '-d', 'refs/heads/fr/0002']);
+  const r = await w.run();
+  assert.equal(r.end, 'failed');
+  assert.match(r.message, /^fr\/0002 is gone on origin/);
+  assert.equal(w.channel.notices.find((n) => n.event === 'failed')?.next, 'a person decides: egon implement cancel 0002 lets the FR go here and keeps its commits on a branch');
+  const state = readFrState(w.r, '0002');
+  assert.equal(state?.failure?.lost, true);
+  const status = testCtx({ cwd: w.repo.work, env: w.repo.env });
+  assert.equal(await main(['status'], status), EXIT.ok);
+  assert.match(status.captured.stdout.join('\n'), /^ {2}next: egon implement cancel 0002 lets the FR go here and keeps its commits on a branch$/m);
+  assert.ok(state);
+  const page = dashboardPage({ repo: 'o/r', questions: [], frs: [{ state }], notices: [], formKey: 'k', version: '0.42.0', host: 'h', startedAt: '2026-12-02T09:00:00Z', now: new Date('2026-12-02T10:00:00Z'), mark: '' }, MESSAGES.en);
+  assert.match(page, /egon implement cancel 0002 lets the FR go here/);
+  await assert.rejects(decideClosed(w.ctx, w.r, '0002', 'rebuild', gh(w)), /is in no folder on origin\/main/);
+  await cancelConversation(w.ctx, w.r, gh(w), '0002');
+  assert.equal(readFrState(w.r, '0002'), undefined);
+});
+
+test('R2.5: a reservation whose commit cannot be fetched is taken back, so the FR is free again', async (t) => {
+  const w = await makeWorld(t);
+  // GitHub's API says 201, and its git side never shows the ref.
+  w.fake.forceRefStatus = 201;
+  await assert.rejects(reserve(w.ctx, w.r, gh(w), parseProfile(profileText(VERIFY)), '0001'), /^Failure: fr\/0001 was reserved at [0-9a-f]{7}, but that commit could not be fetched \(.*\); the reservation was taken back, and nothing was started here$/);
+  assert.equal(w.fake.restCalls().at(-1), 'DELETE repos/o/r/git/refs/heads/fr/0001');
+  assert.equal(readFrState(w.r, '0001'), undefined);
+  assert.equal(await w.repo.git.ok(['rev-parse', '--verify', '--quiet', 'refs/heads/fr/0001'], { cwd: w.repo.work }), false);
+  // The next look reserves it as if nothing had been.
+  w.fake.forceRefStatus = undefined;
+  assert.equal((await reserve(w.ctx, w.r, gh(w), parseProfile(profileText(VERIFY)), '0001')).reserved, true);
+});
+
+test('R4.5: another instance\'s reservation on a base commit this checkout has not fetched is still someone else\'s', async (t) => {
+  const w = await makeWorld(t);
+  const b0 = (await w.fake.refSha('refs/heads/main')) ?? '';
+  // The base moves on origin alone, and the other instance reserves on the new commit.
+  const b2 = await commitIn(w, [b0], 'docs: elsewhere');
+  await inOrigin(w, ['update-ref', 'refs/heads/main', b2]);
+  const theirs = await reserveAs(w, '0009', 'mona');
+  assert.equal(await w.repo.git.out(['rev-parse', 'origin/main'], { cwd: w.repo.work }), b0, 'not fetched here');
+  const earlier = { id: '0009', base: 'main', baseSha: b0 };
+  const held = await heldBranch(w.ctx, w.r, gh(w), earlier);
+  assert.equal(held.kind, 'foreign');
+  assert.equal(held.kind === 'foreign' ? held.by?.sha : undefined, theirs);
+  assert.equal(await dropOwnBranch(w.ctx, w.r, gh(w), '0009', earlier), false);
+  assert.equal(await w.fake.refSha('refs/heads/fr/0009'), theirs);
 });

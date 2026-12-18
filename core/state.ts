@@ -264,7 +264,8 @@ export interface FrState {
   /** What each build session said it built, by round, for the PR description (ADR-011 §2.4). */
   readonly built?: readonly { readonly round: number; readonly summary: string }[];
   readonly pr?: { readonly number: number; readonly url: string };
-  readonly failure?: { readonly at: string; readonly message: string };
+  /** `lost`: its reservation on origin is gone or someone else's now (ADR-013 §2.4); the way on is to let the FR go here. */
+  readonly failure?: { readonly at: string; readonly message: string; readonly lost?: true };
   /**
    * The stop that blocked the FR (FR 0001): its condition, what it takes to continue, and the
    * blocking PR; the card of a blocked FR shows it. It says something only while `status` is
