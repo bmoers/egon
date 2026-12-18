@@ -98,6 +98,11 @@ checks.
   Mac. It says so once, leaves it, and the queue goes on. Until then such a branch made the FR
   Failed ("run state missing") and held the queue; where the local branch or a folder of the FR
   is there, the run state was lost here, and that stays Failed.
+- **A step towards ADR-013:** the rule above is the part of ADR-013 §2.5 this ADR needs, so a
+  conversation does not make another machine's run Failed, read from what lies here. ADR-013,
+  once built, replaces it: its reservation commit names the instance (§2.4), so a reservation of
+  this instance whose run state was lost is told apart by that commit, not by a branch or folder
+  left here, and is named instead of Failed; nothing of the rule above is undone.
 
 ### 2.3 Building
 

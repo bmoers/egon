@@ -23,7 +23,11 @@ and an autonomous Mac\
   exists on origin, but the run state of FR <id> is missing". Seen in the event log of a project
   on 2026-12-10 and 2026-12-16, with a person's run beside the autonomous Mac.
 - ADR-012 §2.2 says that `egon run`, "here or on an autonomous Mac", never takes an FR built in a
-  conversation. On another machine it does not take it, but it ends with that `Failed`.
+  conversation. As drafted, another machine did not take it, but ended with that `Failed`.
+  Built (2026-12-18), ADR-012 §2.2 has a first step of 2.5 below: a `fr/<id>` without run state,
+  local branch or folder of the FR here is left alone and named once. It cannot tell a
+  reservation of this instance whose run state was lost from another's but by what lies here;
+  2.4 tells them apart by the reservation commit and replaces that rule.
 - A branch at the base's commit says neither who made it nor when. With `identity: app` every
   instance is the same bot on GitHub.
 - Which FR an instance takes is not agreed on: each takes the next eligible one, so they meet at
