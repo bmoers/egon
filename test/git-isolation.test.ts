@@ -67,6 +67,8 @@ test('push.followTags in the person\'s global config: the core pushes the branch
   writeFileSync(global, '[push]\n\tfollowTags = true\n[fetch]\n\tpruneTags = true\n\tall = true\n');
   const env = { ...w.repo.env, GIT_CONFIG_GLOBAL: global };
 
+  // Reserved as a release before ADR-013 did: fr/<id> on origin at the base commit.
+  await run('git', ['push', '--quiet', 'origin', 'origin/main:refs/heads/fr/0001'], { cwd: w.worktree, env: w.repo.env });
   const ctx = testCtx({ cwd: w.worktree, env });
   await pushBranch(ctx, await w.open(), new GitHub(ctx, { owner: 'o', name: 'r' }, async () => undefined));
   const refs = (await run('git', ['ls-remote', w.repo.origin], { env: w.repo.env })).stdout;

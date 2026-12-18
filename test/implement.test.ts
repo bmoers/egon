@@ -178,14 +178,14 @@ test('cancel: the reservation goes, the commits stay on a kept branch, the draft
   assert.match(r.keptBranch ?? '', /^fr\/0002-blocked-1$/);
 });
 
-test('a reservation of another machine is left alone, said once, and the queue goes on (ADR-012 §2.2)', async (t) => {
+test('a branch without a reservation commit and nothing of the FR here is someone unknown\'s: left alone, said once, and the queue goes on (ADR-012 §2.2, ADR-013 §2.5)', async (t) => {
   const w = await makeWorld(t);
   const main = await w.fake.refSha('refs/heads/main');
   await w.fake.git.out(['update-ref', 'refs/heads/fr/0001', main ?? ''], { cwd: w.repo.origin });
   const r = await w.run();
   assert.equal(r.end, 'idle');
   assert.deepEqual(w.sessions, []);
-  assert.ok(w.channel.notices.some((n) => n.line === MESSAGES.en.reservedElsewhere('0001')));
+  assert.ok(w.channel.notices.some((n) => n.line === MESSAGES.en.reservedElsewhere([{ id: '0001' }])));
   assert.equal(readFrState(w.r, '0001'), undefined);
 });
 
@@ -292,4 +292,18 @@ test('start fetches first and takes the base\'s text over an unchanged copy of a
   await start(w, '0001');
   assert.match(readFrSnapshot(w.r, '0001')?.toString('utf8') ?? '', /corrected on main/);
   assert.equal(readFrState(w.r, '0001')?.conversation?.local, undefined);
+});
+
+test('start as the app: the conversation is the person\'s, named by their own gh login; an installation token has no user', async (t) => {
+  const w = await draftWorld(t);
+  // GitHub answers an app's token 403 on GET user (live, 2026-12-18).
+  w.fake.user = (token) => (token ? 403 : 'mona');
+  const { profile } = await loadBaseProfile(w.ctx, w.r);
+  const app = new GitHub(w.ctx, { owner: 'o', name: 'r' }, async () => 'ghs_installation');
+  const started = await withLock(w.r, 'implement start', w.ctx.now(), () => startConversation(w.ctx, w.r, app, profile, '0002'));
+  assert.equal(started.started, true);
+  const state = readFrState(w.r, '0002');
+  assert.equal(state?.conversation?.by, 'mona');
+  assert.equal(state?.reservation?.instance, 'mona', 'and the reservation names the same instance as a run\'s would');
+  assert.ok(w.fake.calls.some((c) => c.args[4]?.endsWith('git/commits') && c.token === 'ghs_installation'), 'the reservation itself is the app\'s');
 });

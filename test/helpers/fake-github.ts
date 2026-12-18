@@ -89,6 +89,13 @@ export class FakeGitHub {
   reviewProtection: { require_code_owner_reviews?: boolean; dismiss_stale_reviews?: boolean } | 'forbidden' | undefined;
   /** Status to answer for POST git/refs regardless of state, to simulate errors. */
   forceRefStatus: number | undefined;
+  /** Status to answer for POST git/commits regardless of state, to simulate errors. */
+  forceCommitStatus: number | undefined;
+  /**
+   * Who `GET user` answers for a call with this token, or the status it refuses with. A GitHub App's
+   * installation token gets 403 there (live, 2026-12-18): `(token) => (token ? 403 : 'owner')`.
+   */
+  user: (token: string | undefined) => string | number = () => 'owner';
   readonly calls: FakeCall[] = [];
   /** Called before each answer to check runs; tests use it to let CI "finish". */
   onChecksRead: ((sha: string, reads: number) => void) | undefined;
@@ -106,7 +113,7 @@ export class FakeGitHub {
     const token = options.env?.['GH_TOKEN'];
     this.calls.push({ args, ...(options.input === undefined ? {} : { input: options.input }), ...(token ? { token } : {}) });
     if (this.failOn?.(args)) throw new Error(`fake gh: injected failure in ${args.slice(0, 5).join(' ')}`);
-    if (args[0] === 'api') return this.#api(args, options.input);
+    if (args[0] === 'api') return this.#api(args, options.input, token);
     if (args[0] === 'pr' && args[1] === 'view') return this.#prView(Number(args[2]));
     if (args[0] === 'pr' && args[1] === 'merge') return this.#prMerge(args, options.input ?? '');
     throw new Error(`fake gh: unsupported call ${args.join(' ')}`);
@@ -135,18 +142,31 @@ export class FakeGitHub {
     return d;
   }
 
-  async #api(args: readonly string[], input: string | undefined): Promise<RunResult> {
+  async #api(args: readonly string[], input: string | undefined, token?: string): Promise<RunResult> {
     const method = args[3] ?? 'GET';
     const full = args[4] ?? '';
     const [path = '', query = ''] = full.split('?');
     const params = new URLSearchParams(query);
     const body = input ? (JSON.parse(input) as Record<string, unknown>) : {};
     const page = Number(params.get('page') ?? '1');
-    if (method === 'GET' && path === 'user') return this.#answer(200, { login: 'owner' });
+    if (method === 'GET' && path === 'user') {
+      const user = this.user(token);
+      return typeof user === 'number' ? this.#answer(user, { message: 'Resource not accessible by integration' }) : this.#answer(200, { login: user });
+    }
     const m = /^repos\/[^/]+\/[^/]+\/(.*)$/.exec(path);
     if (!m) return this.#answer(404, { message: 'Not Found' });
     const rest = m[1] ?? '';
 
+    if (method === 'POST' && rest === 'git/commits') {
+      // A real commit in origin, as GitHub makes one: its ID is GitHub's to say, not the caller's.
+      if (this.forceCommitStatus !== undefined) return this.#answer(this.forceCommitStatus, { message: 'forced' });
+      const parents = (body['parents'] as string[] | undefined) ?? [];
+      const sha = await this.git.out(
+        ['-c', 'user.name=fake[bot]', '-c', 'user.email=fake@example.invalid', 'commit-tree', String(body['tree']), ...parents.flatMap((p) => ['-p', p]), '-m', String(body['message'])],
+        { cwd: this.origin },
+      );
+      return this.#answer(201, { sha: sha.trim() });
+    }
     if (method === 'POST' && rest === 'git/refs') {
       if (this.forceRefStatus !== undefined) return this.#answer(this.forceRefStatus, { message: 'forced' });
       const ref = String(body['ref']);

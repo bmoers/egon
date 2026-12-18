@@ -138,7 +138,7 @@ test('the gate refuses a blocking PR that changes anything besides the FR', asyn
 
 test('reserve from the command line respects the halt and the queue', async (t) => {
   const w = await started(t);
-  const ctx = testCtx({ cwd: w.repo.work, env: w.repo.env });
+  const ctx = testCtx({ cwd: w.repo.work, env: w.repo.env, gh: w.fake.runner });
   assert.equal(await main(['reserve', '0001'], ctx), EXIT.refused);
   assert.match(ctx.captured.stderr.join(''), /FR 0001 is in progress; one at a time/);
   setHalt(w.r, { fr: '0000', reason: 'red on main', at: 'now' });
