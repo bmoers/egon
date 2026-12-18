@@ -1,7 +1,7 @@
 # ADR-012: Building an FR in conversation
 
-**Status:** Proposed (2026-12-18). The open points of the draft were decided by Boris the same
-day, and the live check passed (section 5)\
+**Status:** Accepted (Boris, 2026-12-18), after the open points of the draft were decided and
+the live check passed (section 5); not built yet\
 **Date:** 2026-12-18\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
