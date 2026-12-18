@@ -99,8 +99,10 @@ export async function startConversation(ctx: Ctx, repo: Repo, gh: GitHub, profil
   const at = ctx.now().toISOString();
   // The person at this checkout, by their own gh login, also where the core acts as the app: an
   // installation token has no user to name (live, 2026-12-18). Without one, the instance's name.
-  const by = (await personLogin(ctx)) ?? (await instanceName(ctx, repo));
-  const r = await reserve(ctx, repo, gh, profile, id, { conversation: { by, at, path: handed.path, ...(handed.local ? { local: handed.local } : {}) }, text: handed.text });
+  const login = await personLogin(ctx);
+  const instance = await instanceName(ctx, repo, undefined, { login });
+  const by = login ?? instance;
+  const r = await reserve(ctx, repo, gh, profile, id, { conversation: { by, at, path: handed.path, ...(handed.local ? { local: handed.local } : {}) }, text: handed.text }, instance);
   if (!r.reserved) throw new Refused(`FR ${id} was not reserved: ${r.reason}`);
   appendEvent(repo, ctx.now(), { event: 'conversation-started', fr: id, detail: by });
   return { frc: r.frc, started: true };

@@ -497,6 +497,23 @@ with `egon ready` from the same branch, sandbox #11, merged by the owner's login
 - Not run live: a full run with `identity: user`, a second instance beside a running FR, a
   branch that is gone or reserved again (the tests have them).
 
+A block that keeps the reservation (FR 0025, ADR-013 §2.7), live on 2026-12-18 in
+`bmoers/egon-sandbox-open`, egon from the branch of FR 0025, attended on the owner's Mac, as the
+app, Claude Code 2.1.350, Sonnet (FR 0007, whose requirement needs a line in `package.json` that
+its `touches` do not name):
+
+- The build session stopped with condition 6 after 12 s, without a commit; `egon run --once`
+  blocked the FR and merged the blocking pull request (sandbox #14) as the app, a minute from
+  the reservation to `blocked/`.
+- **The reservation outlived the block:** by the repository's activity (`GET
+  repos/{owner}/{repo}/activity?ref=refs/heads/fr/0007`), `fr/0007` was created at 20:12:26 UTC,
+  the blocking pull request opened at 20:12:45 and merged at 20:13:26, and the branch deleted at
+  20:13:30, by the app. Before FR 0025 it went before the blocking pull request was opened.
+- That endpoint lists a branch's `branch_creation`, `push` and `branch_deletion` with time and
+  actor (read with the owner's `gh` login; not tried with the app's token).
+- The kept work is the local branch `fr/0007-blocked-1` (the reservation commit alone); no
+  worktree or clone was left.
+
 Merging on a base without protection (FR 0019, ADR-006 §2.1), checked live on 2026-12-12 in
 `bmoers/egon-sandbox-open` (public, no ruleset, no branch protection, the app installed; a job
 `ci` on pull requests and on pushes to `main`; `merge: auto-unprotected`, `required_checks:

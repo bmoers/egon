@@ -6,16 +6,16 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { main } from '../core/cli.ts';
 import { dashboardPage } from '../core/dashboard.ts';
-import { EXIT, Refused, UsageError } from '../core/errors.ts';
+import { EXIT, Failure, Refused, UsageError } from '../core/errors.ts';
 import { GitHub } from '../core/github/client.ts';
 import { MESSAGES } from '../core/i18n.ts';
-import { AUTONOMOUS_INSTANCE, instanceName, personLogin } from '../core/instance.ts';
+import { AUTONOMOUS_INSTANCE, instanceName, NoInstanceName, personLogin } from '../core/instance.ts';
 import { parseLocal } from '../core/local.ts';
 import { parseProfile } from '../core/profile.ts';
 import { decideClosed } from '../core/commands/resume.ts';
 import { dropOwnBranch, heldBranch, instanceIn, reservationMessage, reservationOf, reservationProblem, workCommits } from '../core/reservation.ts';
 import { loadBaseProfile } from '../core/repo.ts';
-import { readElsewhere, withLock } from '../core/runstate.ts';
+import { readElsewhere, readLastFailure, withLock } from '../core/runstate.ts';
 import { readFrState } from '../core/state.ts';
 import { cancelConversation, startConversation } from '../core/steps/implement.ts';
 import { reserve } from '../core/steps/reserve.ts';
@@ -437,4 +437,85 @@ test('R4.5: another instance\'s reservation on a base commit this checkout has n
   assert.equal(held.kind === 'foreign' ? held.by?.sha : undefined, theirs);
   assert.equal(await dropOwnBranch(w.ctx, w.r, gh(w), '0009', earlier), false);
   assert.equal(await w.fake.refSha('refs/heads/fr/0009'), theirs);
+});
+
+test('FR 0025 R2: no login is what gh says with exit 4 or GitHub with 401; GitHub out of reach is a failure that names no login', async (t) => {
+  const w = await makeWorld(t);
+  w.fake.userEnd = { code: 4, stderr: 'To get started with GitHub CLI, please run:  gh auth login' };
+  assert.equal(await personLogin(w.ctx), undefined);
+  await assert.rejects(instanceName(w.ctx, w.r, local('')), NoInstanceName);
+
+  w.fake.userEnd = { code: 1, stderr: 'error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com' };
+  for (const ask of [() => personLogin(w.ctx), () => instanceName(w.ctx, w.r, local(''))]) {
+    await assert.rejects(ask(), (e: unknown) => {
+      assert.ok(e instanceof Failure);
+      assert.match(e.message, /^GitHub could not be asked who you are: gh api user: exit code 1: error connecting to api\.github\.com check your internet connection/);
+      assert.doesNotMatch(e.message, /login/);
+      return true;
+    });
+  }
+  // A time limit is no login either, whatever gh's exit code was by then; and the error names
+  // the way on that needs nobody to be asked.
+  w.fake.userEnd = { code: 4, stderr: '', timedOut: true };
+  await assert.rejects(personLogin(w.ctx), (e: unknown) => {
+    assert.ok(e instanceof Failure);
+    assert.equal(e.message, 'GitHub could not be asked who you are: gh api user reached its time limit');
+    assert.match(e.turn?.steps[0]?.say ?? '', /name this checkout yourself, as a line `instance: <name>` in \.claude\/egon\.local\.md/);
+    return true;
+  });
+  // Another answer than 200 or 401 is GitHub's to explain, not a missing login.
+  w.fake.userEnd = undefined;
+  w.fake.user = () => 503;
+  await assert.rejects(personLogin(w.ctx), /^Failure: GitHub could not be asked who you are: HTTP 503/);
+  // A name of the local settings needs nobody to be asked.
+  assert.equal(await instanceName(w.ctx, w.r, local('instance: studio')), 'studio');
+});
+
+test('FR 0025 R3: a run asks once who the person is, and reserve uses that name', async (t) => {
+  const w = await makeWorld(t);
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+  // Once at the run's start; the reservation asked nobody again.
+  assert.equal(w.fake.restCalls().filter((c) => c === 'GET user').length, 1);
+  assert.equal(readFrState(w.r, '0001')?.reservation?.instance, 'owner');
+
+  // With the name handed over, reserve asks nobody at all.
+  const direct = await makeWorld(t);
+  const r = await reserve(direct.ctx, direct.r, gh(direct), parseProfile(profileText(VERIFY)), '0001', undefined, 'studio');
+  assert.equal(r.reserved, true);
+  assert.equal(readFrState(direct.r, '0001')?.reservation?.instance, 'studio');
+  assert.equal(direct.fake.restCalls().includes('GET user'), false);
+});
+
+test('FR 0025 R4: egon run without a name is refused at the terminal; no notice as an unexpected error, no last failure', async (t) => {
+  const w = await makeWorld(t);
+  w.fake.userEnd = { code: 4, stderr: 'gh auth login' };
+  await assert.rejects(w.run(), (e: unknown) => e instanceof NoInstanceName && e.exitCode === EXIT.refused && e.turn?.steps[0]?.copy?.[0] === 'gh auth login');
+  assert.deepEqual(w.channel.notices, []);
+  assert.equal(readLastFailure(w.r), undefined);
+  // GitHub out of reach is another matter: that is a failure, and it is told.
+  w.fake.userEnd = { code: 1, stderr: 'error connecting to api.github.com' };
+  await assert.rejects(w.run(), Failure);
+  const said: readonly { event: string }[] = w.channel.notices;
+  assert.equal(said.filter((n) => n.event === 'failed').length, 1);
+});
+
+test('FR 0025 R5: egon next shows the queue whatever the name: local settings that do not parse, or no login', async (t) => {
+  const w = await makeWorld(t);
+  await reserveAs(w, '0007', 'owner');
+  writeFileSync(join(w.repo.work, '.claude', 'egon.local.md'), '---\ninstanze: studio\n---\n');
+  const ctx = testCtx({ cwd: w.repo.work, env: w.repo.env, gh: w.fake.runner });
+  assert.equal(await main(['next'], ctx), EXIT.ok);
+  const out = ctx.captured.stdout.join('\n');
+  assert.match(out, /^eligible: 0001$/m);
+  assert.match(out, /^no branch is listed as this instance's: .*instanze/m);
+  // Not told apart without a name: listed as reserved elsewhere, never as this instance's.
+  assert.match(out, /^reserved elsewhere: 0007 \(owner, since /m);
+  assert.doesNotMatch(out, /without run state here/);
+
+  writeFileSync(join(w.repo.work, '.claude', 'egon.local.md'), '---\n---\n');
+  w.fake.userEnd = { code: 4, stderr: 'gh auth login' };
+  const nameless = testCtx({ cwd: w.repo.work, env: w.repo.env, gh: w.fake.runner });
+  assert.equal(await main(['next'], nameless), EXIT.ok);
+  assert.match(nameless.captured.stdout.join('\n'), /^reserved elsewhere: 0007 \(owner, since /m);
 });

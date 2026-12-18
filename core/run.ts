@@ -53,7 +53,7 @@ import { publish } from './steps/publish.ts';
 import { remoteUat } from './steps/remote-uat.ts';
 import { doneAt, releaseFr } from './steps/release.ts';
 import { branchesElsewhere } from './elsewhere.ts';
-import { instanceName } from './instance.ts';
+import { instanceName, NoInstanceName } from './instance.ts';
 import { reservationProblem } from './reservation.ts';
 import { reserve } from './steps/reserve.ts';
 import { designBrief, missingShots, prepareShots, ScreensMissing, screensOf, shotPairs } from './shots.ts';
@@ -262,6 +262,9 @@ export async function runQueue(ctx: Ctx, repo: Repo, deps: RunDeps, lockTakenOve
   } catch (error) {
     // Stopped by a signal (shutdown.ts): no unexpected error, nothing to tell or keep.
     if (error instanceof Stopping) throw error;
+    // No name for this checkout (ADR-013 §2.1): a start condition with its ways out, for the
+    // person at the terminal; nothing unexpected to tell the channels or to keep.
+    if (error instanceof NoInstanceName) throw error;
     const text = errorText(error).split('\n').map((l) => l.trim()).filter((l) => l !== '').join('; ').slice(0, 600);
     // Started again by launchd a few minutes later, an autonomous run may end the same way: said
     // once, and kept for egon status (second Mac, 2026-12-05). Attended, a person started it and
@@ -403,6 +406,10 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     token: await deps.readToken(),
   };
 
+  // Who this checkout is among the instances on the repository (ADR-013 §2.1); attended without a
+  // name the run refuses here, before it prepares or fetches anything.
+  const instance = await instanceName(ctx, repo, start.local);
+
   // What an earlier run of the agent left ends, and its folders are there (ADR-010 §2.5).
   await prepareAgent(ctx, agentOf(ctx, repo, start.local));
   // Autonomous, the agent's group reads the run state (§2.4), also what a version before left.
@@ -422,10 +429,6 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     await pause(end, message);
     return deps.stopWatching?.() ? { end, message } : undefined;
   };
-
-  // Who this checkout is among the instances on the repository (ADR-013 §2.1); attended without a
-  // name the run refuses here, before it looks at anything.
-  const instance = await instanceName(ctx, repo, start.local);
 
   // The refused FRs last named while others were taken, so each set is said once.
   let namedRefused = '';
@@ -591,7 +594,7 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
       return { end: 'failed', message: picked.message };
     }
     at.fr = picked.id;
-    const reserved = await reserve(ctx, repo, run.gh, base, picked.id);
+    const reserved = await reserve(ctx, repo, run.gh, base, picked.id, undefined, instance);
     if (!reserved.reserved) {
       await notify({ event: 'info', fr: picked.id, line: m.notReserved(reserved.reason), next: m.queueGoesOn });
       continue;

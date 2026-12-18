@@ -64,8 +64,8 @@ export function blockedSection(reason: BlockReason): string {
  */
 export async function keepWork(ctx: Ctx, repo: Repo, id: string, worktreePath?: string): Promise<string | undefined> {
   const worktree = worktreePath ?? join(repo.worktreesDir, id);
-  // The PR is closed and the branch deleted on origin by now: a folder that cannot go stays,
-  // like a worktree with changes, and the move to blocked/ goes on.
+  // The PR is closed by now: a folder that cannot go stays, like a worktree with changes, and
+  // the move to blocked/ goes on.
   try {
     const left = await removeWorktree(ctx, repo, worktree);
     if (left.length > 0) appendEvent(repo, ctx.now(), { event: 'worktree-kept', fr: id, detail: `${worktree}: ${left.slice(0, 10).join(', ')}` });
@@ -105,8 +105,9 @@ export async function block(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, 
     await gh.call('POST', gh.path(`issues/${state.pr.number}/comments`), { body: `Blocked.\n\n${section}` }, [201]);
     await gh.call('PATCH', gh.path(`pulls/${state.pr.number}`), { state: 'closed' });
   }
-  // Only this instance's own reservation goes; one someone else made since stays (ADR-013 §2.7).
-  if (!(await dropOwnBranch(ctx, repo, gh, id, state))) appendEvent(repo, now, { event: 'branch-left', fr: id, detail: `fr/${id} on origin is not this instance's reservation` });
+  // fr/<id> stays on origin: until the blocking PR is merged the FR lies in ready/, and the
+  // reservation is all that keeps another instance from taking it (ADR-013 §2.7). finishBlock
+  // removes it.
 
   // The FR's own work: the worktree goes when clean, the branch stays under another name.
   const keptBranch = await keepWork(ctx, repo, id, state?.worktree);
@@ -182,13 +183,17 @@ export function readBlockState(repo: Repo, id: string): BlockState | undefined {
 }
 
 /**
- * After the blocking PR is merged: remove its worktree and branches, and move the FR's run
- * state aside, so that the FR starts afresh when a person moves it back to ready/ (ADR-005 §2.2).
+ * After the blocking PR is merged: remove its worktree and branches and the FR's reservation
+ * on origin, and move the FR's run state aside, so that the FR starts afresh when a person moves it back to ready/ (ADR-005 §2.2).
  */
 export async function finishBlock(ctx: Ctx, repo: Repo, gh: GitHub, id: string): Promise<void> {
   const b = readBlockState(repo, id);
   if (!b) throw new Failure(`FR ${id} has no blocking PR in the run state`);
   await dropBlockBranch(ctx, repo, gh, b);
+  // The FR is in blocked/ now: its reservation goes, while it is this instance's own; one
+  // someone else made since stays (ADR-013 §2.7). A block of an earlier release deleted the
+  // branch at once, and there is nothing left to remove.
+  if (!(await dropOwnBranch(ctx, repo, gh, id, readFrState(repo, id)))) appendEvent(repo, ctx.now(), { event: 'branch-left', fr: id, detail: `fr/${id} on origin is not this instance's reservation` });
   const archive = archiveRunState(repo, id, b.keptBranch);
   appendEvent(repo, ctx.now(), { event: 'block_finished', fr: id, detail: archive });
 }

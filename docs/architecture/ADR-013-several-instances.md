@@ -3,8 +3,8 @@
 **Status:** Accepted (Boris, 2026-12-18), after its points were decided and the live check
 passed (section 5). Built in part (FR 0024): the instance's name (2.1), the reservation commit
 (2.4) and a branch without run state here (2.5). Left: `ready_by` and `take` (2.2, 2.3), the
-overlap of `touches` (2.6), the notice of a reservation left behind (2.7), a block that frees
-the FR too early (2.7, open), and the run of two instances\
+overlap of `touches` (2.6), the notice of a reservation left behind (2.7), and the run of two
+instances. A block keeps the reservation until it is merged (2.7; FR 0025)\
 **Date:** 2026-12-18\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -166,20 +166,22 @@ and an autonomous Mac\
   only on the machine that made them until the first push, and egon never decides a stop for
   someone else.
 - A reservation elsewhere that is older than 24 hours and has no open pull request is named
-  once by a run and warned about by `egon doctor`, with its instance and its date.
+  once by a run and warned about by `egon doctor`, with its instance and its date. An open
+  blocking pull request of the FR (`fr/<id>-block`) counts as one: a block that waits for a
+  check or a person keeps its reservation (below) and is not left behind.
 - The way out is the owner's: `egon resume <id> --rebuild` or `--block` (ADR-005), or
   `egon implement cancel <id>` (ADR-012 §2.8), on their machine. Where that machine is gone, a
   person deletes `fr/<id>` on origin; then the FR is free. The instance that held it fails at
   its next push (2.4) and keeps its commits.
-- **Open: a block frees the FR before it is blocked** (found by the code review of FR 0024,
-  2026-12-18). `block()` deletes `fr/<id>` on origin and only then opens the blocking pull
-  request (ADR-005 §2.2). Until that is merged the FR lies in `ready/` without a branch, which
-  is what another instance takes as eligible: it can reserve and build an FR that is being
-  blocked. With one instance nobody else looks; with several it is a real window, as long as
-  the blocking pull request waits for its checks or for a person. To decide and build with the
-  next part of this ADR, before two instances run on one repository for real. The way that
-  suggests itself: the reservation stays on origin until the blocking pull request is merged,
-  and `finishBlock` removes it; the FR's work is kept on its local branch as today.
+- **A block keeps the reservation until it is merged** (Boris, 2026-12-18; found by the code
+  review of FR 0024, built with FR 0025). `block()` used to delete `fr/<id>` on origin and only
+  then open the blocking pull request (ADR-005 §2.2). Until that was merged the FR lay in
+  `ready/` without a branch, which is what another instance takes as eligible: it could reserve
+  and build an FR that was being blocked. Now the reservation stays on origin until the
+  blocking pull request is merged, and `finishBlock` removes it, while it is this instance's
+  own; the FR's work is kept on its local branch as before. Where the blocking pull request is
+  closed without a merge, `egon resume <id> --block` or `--rebuild` ends it, and the
+  reservation goes there.
 
 ### 2.8 What stays per instance
 

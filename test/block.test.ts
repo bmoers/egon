@@ -8,7 +8,11 @@ import { EXIT, UsageError } from '../core/errors.ts';
 import { readyFrAt } from '../core/frctx.ts';
 import { GitHub } from '../core/github/client.ts';
 import { parseProfile } from '../core/profile.ts';
-import { locateRepo } from '../core/repo.ts';
+import { queueView } from '../core/queue.ts';
+import { locateRepo, remoteFrBranches } from '../core/repo.ts';
+import { reservationMessage } from '../core/reservation.ts';
+import { decideClosed } from '../core/commands/resume.ts';
+import { loadFrSet } from '../core/store.ts';
 import { setHalt } from '../core/runstate.ts';
 import { frStateDir, readFrState, updateFrState } from '../core/state.ts';
 import { block, blockedSection, finishBlock, readBlockState } from '../core/steps/block.ts';
@@ -56,11 +60,15 @@ test('the Blocked section: condition, quoted evidence, what it takes; unknown co
   assert.throws(() => blockedSection({ ...reason, condition: '13' }), UsageError);
 });
 
-test('block before the first push: reservation released, work kept, blocking PR changes only the FR', async (t) => {
+test('block before the first push: the reservation stays until the block is merged, work kept, blocking PR changes only the FR', async (t) => {
   const w = await started(t);
+  const reserved = readFrState(w.r, '0001')?.reservation?.sha;
   const r = await block(w.ctx, w.r, w.gh, w.profile, w.fr, reason);
 
-  assert.equal(await w.fake.refSha('refs/heads/fr/0001'), undefined);
+  // FR 0025, R1.1: the FR lies in ready/ until the blocking PR is merged, and its reservation is
+  // all that keeps another instance from taking it.
+  assert.equal(await w.fake.refSha('refs/heads/fr/0001'), reserved);
+  assert.deepEqual(queueView(await loadFrSet(w.ctx, w.r, 'origin/main', w.profile), await remoteFrBranches(w.ctx, w.r)).eligible, []);
   assert.equal(r.keptBranch, 'fr/0001-blocked-1');
   assert.ok(await w.repo.git.ok(['rev-parse', '--verify', 'refs/heads/fr/0001-blocked-1'], { cwd: w.repo.work }));
   assert.equal(existsSync(w.worktree), false);
@@ -86,14 +94,37 @@ test('block before the first push: reservation released, work kept, blocking PR 
   const onMain = await w.fake.git.out(['ls-tree', '-r', '--name-only', 'main', 'docs/features'], { cwd: w.repo.origin });
   assert.equal(onMain, BLOCKED);
 
+  assert.equal(await w.fake.refSha('refs/heads/fr/0001'), reserved, 'still reserved until the block is finished');
   await finishBlock(w.ctx, w.r, w.gh, '0001');
   assert.equal(existsSync(frStateDir(w.r, '0001')), false);
   assert.ok(existsSync(`${frStateDir(w.r, '0001')}-blocked-1`));
   assert.equal(await w.fake.refSha('refs/heads/fr/0001-block'), undefined);
+  // R1.2: in blocked/ now, the reservation goes.
+  assert.equal(await w.fake.refSha('refs/heads/fr/0001'), undefined);
+});
+
+test('finishBlock leaves a fr/<id> that is someone else\'s by then, and finishes a block of an earlier release whose branch is gone (FR 0025, R1.3, R1.5)', async (t) => {
+  const inOrigin = (w: Awaited<ReturnType<typeof started>>, args: string[]) => w.fake.git.out(args, { cwd: w.repo.origin });
+  const theirs = await started(t);
+  await block(theirs.ctx, theirs.r, theirs.gh, theirs.profile, theirs.fr, reason);
+  // Deleted by a person, and reserved again by another instance.
+  const main = await inOrigin(theirs, ['rev-parse', 'refs/heads/main']);
+  const other = await inOrigin(theirs, ['-c', 'user.name=x', '-c', 'user.email=x@example.invalid', 'commit-tree', await inOrigin(theirs, ['rev-parse', `${main}^{tree}`]), '-p', main, '-m', reservationMessage('0001', 'mona')]);
+  await inOrigin(theirs, ['update-ref', 'refs/heads/fr/0001', other]);
+  await finishBlock(theirs.ctx, theirs.r, theirs.gh, '0001');
+  assert.equal(await theirs.fake.refSha('refs/heads/fr/0001'), other);
+  assert.ok(readEvents(theirs.r).some((e) => e.event === 'branch-left' && e.fr === '0001'));
+
+  const gone = await started(t);
+  await block(gone.ctx, gone.r, gone.gh, gone.profile, gone.fr, reason);
+  await inOrigin(gone, ['update-ref', '-d', 'refs/heads/fr/0001']);
+  await finishBlock(gone.ctx, gone.r, gone.gh, '0001');
+  assert.ok(existsSync(`${frStateDir(gone.r, '0001')}-blocked-1`));
+  assert.equal(readEvents(gone.r).some((e) => e.event === 'branch-left'), false);
 });
 
 test('block goes on when the folder of the FR is no worktree and holds files: the folder stays', async (t) => {
-  // By then the PR is closed and the branch deleted on origin: a throw would leave it half done.
+  // By then the PR is closed: a throw would leave it half done.
   const w = await started(t);
   await w.repo.git.out(['worktree', 'remove', '--force', w.worktree], { cwd: w.repo.work });
   mkdirSync(w.worktree, { recursive: true });
@@ -146,4 +177,16 @@ test('reserve from the command line respects the halt and the queue', async (t) 
   assert.equal(await main(['reserve', '0001'], halted), EXIT.refused);
   // The halt in the line; the command that lifts it in the block "Your turn" after it.
   assert.match(halted.captured.stderr.join(''), /the queue has been halted since now \(FR 0000: red on main\)\n[^]*── Your turn[^]*\n {6}egon resume\n/);
+});
+
+test('a blocking PR closed without a merge, then --rebuild: the FR is released and its reservation goes (FR 0025, R1.4)', async (t) => {
+  const w = await started(t);
+  const r = await block(w.ctx, w.r, w.gh, w.profile, w.fr, reason);
+  assert.ok(await w.fake.refSha('refs/heads/fr/0001'));
+  const blocking = w.fake.prs.find((p) => p.number === r.pr.number);
+  assert.ok(blocking);
+  blocking.state = 'CLOSED';
+  await decideClosed(w.ctx, w.r, '0001', 'rebuild', w.gh);
+  assert.equal(await w.fake.refSha('refs/heads/fr/0001'), undefined);
+  assert.equal(readFrState(w.r, '0001'), undefined);
 });
