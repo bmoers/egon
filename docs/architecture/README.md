@@ -17,6 +17,7 @@ project's repository.
 | [ADR-010](ADR-010-autonomous-operation.md)          | Autonomous operation                           | Accepted; §2.12 open until a proof of concept |
 | [ADR-011](ADR-011-specs.md)                         | Specs: what the system does today              | Accepted                                      |
 | [ADR-012](ADR-012-building-in-conversation.md)      | Building an FR in conversation                 | Accepted, not built yet                       |
+| [ADR-013](ADR-013-several-instances.md)             | Several instances of egon on one repository    | Proposed                                      |
 
 ADR-001 and ADR-002 are adapted from the ADRs of an earlier project and fit them to the
 decisions of 2026-11-30: files instead of issues, a board only as a view, deploy means
