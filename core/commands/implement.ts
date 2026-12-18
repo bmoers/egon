@@ -4,8 +4,8 @@
 // calls. `start` reserves it as `egon run` does and makes the clone the conversation works in;
 // `exec` runs setup, verify or uat there as a session's `egon exec` does; `finish` hands it over
 // and drives it on with the steps of `egon run` as far as they go now, never waiting (CI, an
-// approval: call it again later); `cancel` lets it go. Each holds the lock: while `egon run`
-// runs, they refuse.
+// approval: call it again later); `cancel` lets it go. Each holds the lock, exec too: while
+// `egon run` runs, they refuse.
 import { frIdArg, parse } from '../args.ts';
 import { ConsoleChannel } from '../channels.ts';
 import type { Command } from '../cli.ts';
@@ -17,10 +17,10 @@ import { connect } from '../github/identity.ts';
 import { hasStage } from '../profile.ts';
 import { loadLocal } from '../local.ts';
 import { loadBaseProfile, locateRepo, type Repo } from '../repo.ts';
-import { defaultDeps, driveConversation, type ConversationResult } from '../run.ts';
+import { defaultDeps, finishConversation, type ConversationResult } from '../run.ts';
 import { withLock } from '../runstate.ts';
 import { readFrState, type FrState, type NextRound } from '../state.ts';
-import { cancelConversation, handIn, startConversation } from '../steps/implement.ts';
+import { cancelConversation, startConversation } from '../steps/implement.ts';
 import { followCore } from '../work.ts';
 import { execFor, executable } from './exec.ts';
 import { personMessages } from './run.ts';
@@ -40,8 +40,9 @@ export const implement: Command = {
     if (action !== 'exec' && positionals.length > 2) throw new UsageError(`implement ${action} takes one FR ID`);
     if (action !== 'finish' && flags['summary'] !== undefined) throw new UsageError('--summary goes with implement finish');
     const repo = await locateRepo(ctx);
-    if (action === 'exec') return execute(ctx, repo, id, positionals[2]);
+    // exec too: it moves the clone and the core's worktree, which a running egon run may be at.
     return withLock(repo, `implement ${action}`, ctx.now(), async () => {
+      if (action === 'exec') return execute(ctx, repo, id, positionals[2]);
       if (action === 'start') return start(ctx, repo, id);
       if (action === 'cancel') return cancel(ctx, repo, id);
       const summary = flags['summary'];
@@ -88,11 +89,11 @@ async function cancel(ctx: Ctx, repo: Repo, id: string): Promise<ExitCode> {
 }
 
 async function finish(ctx: Ctx, repo: Repo, id: string, summary: string | undefined): Promise<ExitCode> {
-  const handed = await handIn(ctx, repo, id, summary);
-  ctx.out.print(`handed over: round ${handed.round} at ${handed.sha.slice(0, 7)}${handed.textChanged ? ', with the FR text as it is in the checkout' : ''}`);
   const m = await personMessages(ctx, repo, loadLocal(repo).settings);
   const deps = defaultDeps(ctx, repo, [new ConsoleChannel(ctx, m)], (profile) => connect(ctx, repo, profile), m);
-  const result = await driveConversation(ctx, repo, deps, id);
+  const result = await finishConversation(ctx, repo, deps, id, summary);
+  const handed = result.handed;
+  ctx.out.print(handed ? `handed over: round ${handed.round} at ${handed.sha.slice(0, 7)}${handed.textChanged ? ', with the FR text as it is in the checkout' : ''}` : `its pull request is merged: no hand-over, the steps after the merge`);
   return report(ctx, id, readFrState(repo, id), result);
 }
 

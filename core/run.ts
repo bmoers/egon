@@ -18,7 +18,7 @@ import { donePath } from './checks/scope.ts';
 import { verifyFr } from './checks/verify.ts';
 import type { Ctx } from './context.ts';
 import { frFileUrl } from './dashboard.ts';
-import { errorText, Failure, UsageError } from './errors.ts';
+import { EgonError, errorText, Failure, Refused, runIt, UsageError } from './errors.ts';
 import { execProfileCommand, tail, type ExecResult } from './exec.ts';
 import { evidenceItems, ownerChecklist, SECTION, testIds, type Fr } from './fr.ts';
 import { openFr, readyFrAt, type FrContext } from './frctx.ts';
@@ -45,7 +45,7 @@ import { CORE_QUESTION, handedIn, readFrState, shareRunState, updateFrState, typ
 import { ciComment, ciEvidence, quotedEvidence, redChecks, type RedChecks } from './steps/red-ci.ts';
 import { block, finishBlock, readBlockState } from './steps/block.ts';
 import { finalize } from './steps/finalize.ts';
-import { rememberHandedFile } from './steps/implement.ts';
+import { handIn, rememberHandedFile, type HandedIn } from './steps/implement.ts';
 import { finish } from './steps/finish.ts';
 import { merge } from './steps/merge.ts';
 import { postMerge } from './steps/post-merge.ts';
@@ -756,9 +756,31 @@ export async function drive(run: Run, id: string): Promise<Driven> {
     }
   }
   try {
-    return await driveSteps(run, id);
+    const driven = await driveSteps(run, id);
+    await followConversation(run, id);
+    return driven;
+  } catch (error) {
+    // `egon implement finish` ends where a step would wait: the clone follows all the same.
+    if (error instanceof WouldWait) await followConversation(run, id);
+    throw error;
   } finally {
     unguard();
+  }
+}
+
+/**
+ * An FR built in conversation, after its steps went as far as they could (ADR-012 §2.4): the
+ * clone takes the core's commits (finalize, a catch-up), so what the person commits next starts
+ * from them; a clone that is ahead or has changes of the person's stays as it is.
+ */
+async function followConversation(run: Run, id: string): Promise<void> {
+  const state = readFrState(run.repo, id);
+  if (!state?.conversation || state.status === 'complete' || state.status === 'failed') return;
+  try {
+    await followCore(run.ctx, await openFr(run.ctx, id, run.repo));
+  } catch (error) {
+    if (!(error instanceof EgonError)) throw error;
+    appendEvent(run.repo, run.ctx.now(), { event: 'clone-not-followed', fr: id, detail: errorText(error) });
   }
 }
 
@@ -771,6 +793,27 @@ export class WouldWait extends Error {
 
 /** What `egon implement finish` came to: an end of the steps, or a step that would wait. */
 export type ConversationResult = RunResult & { readonly waits: boolean };
+
+/** What `egon implement finish` came to, with the hand-over it made, if it made one. */
+export type FinishResult = ConversationResult & { readonly handed?: HandedIn };
+
+/**
+ * `egon implement finish` (ADR-012 §2.4), inside the lock the caller holds: refused while the
+ * queue is halted, as `egon run` is; the hand-over, unless a person merged the FR's PR already
+ * (§2.7: then post_merge and finish follow); then the steps as far as they go now.
+ */
+export async function finishConversation(ctx: Ctx, repo: Repo, deps: RunDeps, id: string, summary?: string): Promise<FinishResult> {
+  const halt = readHalt(repo);
+  if (halt) throw new Refused(`the queue has been halted since ${halt.at}: ${halt.reason}; nothing merges until then`, runIt('After fixing the cause:', 'egon resume'));
+  const state = readFrState(repo, id);
+  const gh = await deps.connect((await loadBaseProfile(ctx, repo)).profile);
+  // The hand-over checks the FR against the base as it is now.
+  await fetchOrigin(ctx, repo, await gh.gitEnv());
+  const merged = state?.conversation && state.pr ? (await gh.pr(state.pr.number)).state === 'MERGED' : false;
+  const handed = merged ? undefined : await handIn(ctx, repo, id, summary);
+  const result = await driveConversation(ctx, repo, deps, id);
+  return { ...result, ...(handed ? { handed } : {}) };
+}
 
 /**
  * Drives one FR built in conversation as far as it goes now (ADR-012 §2.4), inside the lock the
@@ -1103,7 +1146,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   const waitingFor = (next: string) => ({ next: checklist ? `${run.deps.m.checklistBeforeMerge}; ${next}` : next, ...(checklist ? { detail: checklist } : {}) });
   if (outcome.waitingApproval) {
     updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_approval' }), ctx.now());
-    await notify({ event: 'waiting_approval', fr: id, line: outcome.reason, ...waitingFor(run.deps.m.afterApprovalOrMerge(state.pr.url, run.watching)) });
+    await notify({ event: 'waiting_approval', fr: id, line: outcome.reason, ...waitingFor(afterPerson(run, state, state.pr.url, run.deps.m.afterApprovalOrMerge)) });
     return { next: false, end: 'waiting_approval', message: outcome.reason };
   }
   const gate = outcome.gate;
@@ -1128,7 +1171,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
         }
       }
       updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_approval' }), ctx.now());
-      await notify({ event: 'waiting_approval', fr: id, line, ...waitingFor(run.deps.m.afterApproval(state.pr.url, run.watching)) });
+      await notify({ event: 'waiting_approval', fr: id, line, ...waitingFor(afterPerson(run, state, state.pr.url, run.deps.m.afterApproval)) });
       return { next: false, end: 'waiting_approval', message: line };
     }
     case 'red':
@@ -1136,6 +1179,14 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
     default:
       return fail(run, id, `the merge gate refused (${gate.verdict}): ${gate.reasons.map((r) => r.message).join('; ')}`);
   }
+}
+
+/**
+ * How an FR that waits for a person on GitHub goes on: a watching run by itself; an FR built in
+ * conversation, outside one, by `egon implement finish` (ADR-012 §2.7); else by the next run.
+ */
+function afterPerson(run: Run, state: FrState, url: string, next: (url: string, watching: boolean) => string): string {
+  return state.conversation && !run.watching ? run.deps.m.conversationAfterApproval(url, state.id) : next(url, run.watching);
 }
 
 /** Whether only files under the features path changed between two commits. */

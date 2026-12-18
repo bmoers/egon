@@ -12,11 +12,11 @@ import type { GitHub } from '../github/client.ts';
 import { openFr, type FrContext } from '../frctx.ts';
 import { operationOf } from '../local.ts';
 import type { Profile } from '../profile.ts';
-import { readAtRef, type Repo } from '../repo.ts';
+import { fetchOrigin, readAtRef, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
 import { readFrSnapshot, readFrState, saveFrSnapshot, updateFrState, type FrState } from '../state.ts';
 import { donePath } from '../checks/scope.ts';
-import { rememberMovedDraft } from '../drafts.ts';
+import { blobId, headBlob, rememberMovedDraft } from '../drafts.ts';
 import { buildFrSet, listFrPaths, loadFrFiles, loadTree } from '../store.ts';
 import { prepareWork, workMergeOpen, workState } from '../work.ts';
 import { localFrPaths } from './ready.ts';
@@ -50,7 +50,10 @@ export async function handOverText(ctx: Ctx, repo: Repo, profile: Profile, id: s
   const elsewhere = onBase.find((path) => !movable(path));
   if (elsewhere) throw new Refused(`FR ${id} is not open for a build: ${elsewhere} on ${base}`);
   const basePath = onBase.find(movable);
-  const localPath = localFrPaths(repo, features).filter(isId).find(movable);
+  // The checkout's file counts where the person wrote or changed it; an unchanged copy of this
+  // checkout's commit may be behind the base, whose text then holds.
+  let localPath = localFrPaths(repo, features).filter(isId).find(movable);
+  if (localPath && basePath && (await headBlob(ctx, repo, localPath)) === blobId(readFileSync(join(repo.main, localPath)))) localPath = undefined;
   const source = localPath ?? basePath;
   if (!source) throw new UsageError(`no FR ${id} in draft/, blocked/ or ready/ of this checkout or of ${base}`);
   const bytes = localPath ? readFileSync(join(repo.main, localPath)) : await readAtRef(ctx, repo, base, source);
@@ -89,6 +92,8 @@ export async function startConversation(ctx: Ctx, repo: Repo, gh: GitHub, profil
   if (known && known.status !== 'complete') throw new Refused(`FR ${id} is in work by egon run already (${known.stage}, ${known.status})`, runIt('See where it stands:', 'egon status'));
   if (profile.implement === 'off') throw new Refused(`the profile on origin/${profile.base} says implement: off; FRs of this project are built by egon run only (ADR-012 §2.9)`);
   if (operationOf(repo) === 'autonomous') throw new Refused('this checkout runs autonomously; an FR is built in a conversation only attended, in the person\'s own checkout (ADR-012 §2.2)');
+  // Checked against the base as it is now, not as this checkout last saw it.
+  await fetchOrigin(ctx, repo, await gh.gitEnv());
   const handed = await handOverText(ctx, repo, profile, id);
   const at = ctx.now().toISOString();
   const by = await gh.login();

@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, writeFileSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { scopeViolations } from '../core/checks/scope.ts';
 import { main } from '../core/cli.ts';
@@ -11,10 +12,10 @@ import { GitHub } from '../core/github/client.ts';
 import { MESSAGES } from '../core/i18n.ts';
 import { parseProfile } from '../core/profile.ts';
 import { loadBaseProfile } from '../core/repo.ts';
-import { driveConversation, type RunDeps } from '../core/run.ts';
-import { withLock } from '../core/runstate.ts';
-import { readFrState } from '../core/state.ts';
-import { cancelConversation, handIn, startConversation } from '../core/steps/implement.ts';
+import { finishConversation, type RunDeps } from '../core/run.ts';
+import { setHalt, withLock } from '../core/runstate.ts';
+import { readFrSnapshot, readFrState } from '../core/state.ts';
+import { cancelConversation, startConversation } from '../core/steps/implement.ts';
 import { testCtx } from './helpers/ctx.ts';
 import { frText, profileText, VALID_BODY } from './helpers/fr.ts';
 import { makeWorld, REVIEW_CLEAN, VERIFY, type World } from './helpers/run-world.ts';
@@ -53,10 +54,7 @@ async function start(w: World, id = '0002') {
 }
 
 async function finish(w: World, id = '0002', summary?: string) {
-  return withLock(w.r, 'implement finish', w.ctx.now(), async () => {
-    await handIn(w.ctx, w.r, id, summary);
-    return driveConversation(w.ctx, w.r, deps(w), id);
-  });
+  return withLock(w.r, 'implement finish', w.ctx.now(), () => finishConversation(w.ctx, w.r, deps(w), id, summary));
 }
 
 test('a draft of the checkout alone: reserved, built in its clone, handed over, reviewed, merged; never a build session', async (t) => {
@@ -233,4 +231,65 @@ test('egon status names the conversation and the hand-over it waits for', async 
   const out = ctx.captured.stdout.join('\n');
   assert.match(out, /^ {2}built in conversation by owner, from docs\/features\/draft\/0002-a-small-feature\.md$/m);
   assert.match(out, /^ {2}next: in the conversation, egon implement finish 0002$/m);
+});
+
+test('a PR a person merged: finish makes no hand-over and does what follows the merge; its notice names finish, not egon run', async (t) => {
+  const w = await draftWorld(t, profileText(`${VERIFY}\nmerge: manual`));
+  const { frc } = await start(w);
+  await w.build(frc.work);
+  const first = await finish(w);
+  assert.equal(first.end, 'waiting_approval');
+  const waiting = w.channel.notices.find((n) => n.event === 'waiting_approval');
+  assert.match(waiting?.next ?? '', /after the approval or the merge, in the conversation: egon implement finish 0002$/);
+  await w.mergeByHand(1);
+  const second = await finish(w);
+  assert.equal(second.handed, undefined);
+  assert.equal(readFrState(w.r, '0002')?.status, 'complete');
+});
+
+test('finish refuses while the queue is halted, as egon run does', async (t) => {
+  const w = await draftWorld(t);
+  const { frc } = await start(w);
+  await w.build(frc.work);
+  setHalt(w.r, { fr: '0001', reason: 'stop condition 9: red on main', at: 'then' });
+  await assert.rejects(finish(w), /halted since then: stop condition 9/);
+  assert.equal(w.sessions.length, 0);
+  assert.equal(w.fake.prs.length, 0);
+});
+
+test('after a finish that waits, the clone has the core\'s commits: the next commit of the person builds on them', async (t) => {
+  const w = await draftWorld(t);
+  w.fake.defaultChecks = [{ name: 'quality', status: 'in_progress', conclusion: null }];
+  const { frc } = await start(w);
+  await w.build(frc.work);
+  assert.equal((await finish(w)).waits, true);
+  const core = await w.repo.git.out(['rev-parse', 'HEAD'], { cwd: frc.worktree });
+  assert.equal(await w.repo.git.out(['rev-parse', 'HEAD'], { cwd: frc.work }), core);
+  writeFileSync(join(frc.work, 'src/a.ts'), 'export const a = 2;\n');
+  await w.repo.git.out(['commit', '--quiet', '-am', 'fix: a better a'], { cwd: frc.work });
+  w.fake.defaultChecks = [{ name: 'quality' }];
+  assert.equal((await finish(w)).waits, false);
+  assert.equal(readFrState(w.r, '0002')?.status, 'complete');
+});
+
+test('implement exec holds the lock: it refuses while another egon process works on the repository', async (t) => {
+  const w = await draftWorld(t);
+  await start(w);
+  writeFileSync(join(w.r.stateDir, 'lock'), `${JSON.stringify({ pid: process.ppid, host: hostname(), command: 'run', since: 'then' })}\n`);
+  const ctx = testCtx({ cwd: w.repo.work, env: w.repo.env });
+  assert.equal(await main(['implement', 'exec', '0002', 'verify'], ctx), EXIT.refused);
+  assert.match(ctx.captured.stderr.join('\n'), /another egon process holds this repository: 'run'/);
+});
+
+test('start fetches first and takes the base\'s text over an unchanged copy of a checkout that is behind', async (t) => {
+  const w = await makeWorld(t);
+  const READY = 'docs/features/ready/0001-a-small-feature.md';
+  const newer = frText({ body: VALID_BODY.replace('Do the thing.', 'Do the thing, corrected on main.') });
+  await w.pushToBase({ [READY]: newer }, 'docs: correct FR 0001');
+  // This checkout and its origin/main stay one commit behind, as before a fetch.
+  await w.repo.git.out(['reset', '--quiet', '--hard', 'HEAD~1'], { cwd: w.repo.work });
+  await w.repo.git.out(['update-ref', 'refs/remotes/origin/main', 'HEAD'], { cwd: w.repo.work });
+  await start(w, '0001');
+  assert.match(readFrSnapshot(w.r, '0001')?.toString('utf8') ?? '', /corrected on main/);
+  assert.equal(readFrState(w.r, '0001')?.conversation?.local, undefined);
 });

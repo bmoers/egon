@@ -83,6 +83,9 @@ checks.
   an FR in `draft/` of the checkout alone is not on the base, and the review must judge the text
   the build was handed. `finish` takes the file of the checkout again, checks it with
   `egon validate`, and keeps the new text: a person may change the FR while it is built (2.3).
+  The checkout's file counts where the person wrote or changed it; an unchanged copy of the
+  checkout's commit yields to the base's text, which `start` and `finish` fetch first (2026-12-18,
+  after the code review).
 - `egon implement exec <id> <command>` runs `setup`, `verify` or `uat` in the clone as
   `egon exec` does in a session: the same env, the same time limits, and only its result counts.
   `egon exec` itself stays a command of sessions, found by `EGON_WORK`.
@@ -130,7 +133,11 @@ can now, and ends saying where the FR stands and what it waits for; the next cal
 there. The skill calls it when the build is done, and again after a while when it waits for CI;
 the person can call it too, and `egon run` carries a handed-over FR on the same way. While an
 `egon run` holds the project's lock, `finish` refuses and says so (Boris, 2026-12-18): one
-process works on the run state at a time. The steps, each as in `egon run`:
+process works on the run state at a time; `egon implement exec` holds it too. While the queue is
+halted (ADR-005), `finish` refuses as `egon run` does. Once a person merged the FR's PR, `finish`
+makes no hand-over and goes on with what follows the merge (2.7). After its steps the clone takes
+the core's commits (finalize, a catch-up), so the person's next commit builds on them; added on
+2026-12-18 after the code review. The steps, each as in `egon run`:
 
 0. The hand-over: the FR's text from the checkout, checked and kept (2.2), and the clone's
    branch taken into the worktree, as after a build session.
