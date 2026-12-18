@@ -188,8 +188,8 @@ session. The review decides this by reading them against R1 to R3.
 ## Owner checklist
 
 - Before the release: `test/live/probes.ts` against the sandbox, with the new probe green. Done
-  on 2026-12-18: probe 10 green in all six rows, 73 of 74 in all (CLAUDE.md has the one miss,
-  which is not this change's).
+  on 2026-12-18: probe 10 green in all six rows, twice; 74 of 74 in the second run, after probe
+  5a learned that a session may decline a command without trying it (CLAUDE.md).
 - Before the release, in the sandbox: an FR whose first build the review sends back (a
   requirement the first build is told to miss), once with this change and once with the release
   before it: the time and the cost of the fix round, and that the FR's metrics equal the sum of
@@ -202,6 +202,16 @@ session. The review decides this by reading them against R1 to R3.
 - Built in conversation with Boris on 2026-12-18. ADR-004 §2.7 said "resumes"; the fork under
   an ID of its own is how, decided with "build" after the probe showed it works.
 - No review session ran: egon's own repository has no profile.
+- `/code-review high` on the branch, 2026-12-18, in the conversation that built it: four small
+  findings, no important one, all fixed. A question in a continued round has its test (R1.4);
+  figures that are a run's own move a kept total on; a fork that reports less than it inherited
+  (a parent's record of an earlier release, counted twice) counts nothing for that run rather
+  than the parent's history again; probe 5a takes a command the session declines.
+- `/security-review` on the branch, by a subagent that had not seen the build: no finding. Two
+  things from below its bar are in: totals in a run state that are not whole count as none,
+  and a session ID that could read as a flag starts no session.
+- Known and left: for an FR in work when this release arrives whose build session was resumed
+  before, the figures of the round before the update stay too high.
 
 ## Implementation notes
 

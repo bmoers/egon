@@ -513,10 +513,11 @@ Claude Code 2.1.350 (a one-off probe with `claude -p`, Haiku, the owner's login;
   too (tokens 36,474 at the parent's end, 74,712 at the fork's). `usage` is the run's own. So
   the core counts a record's share as the difference to the last total known; until FR 0027 it
   added every run's total, and a session resumed after a question counted its first run twice.
-- The probes that day: 73 of 74. The one miss was 5a (`autoMode` from `--settings`): the
-  session did not try the command and said "The auto-mode rules always block shell commands
-  containing …, so I didn't attempt it". The rule reached it; the probe counts a denial only
-  for a command that was tried, and needs to learn this.
+- The probes that day: 73 of 74, then 74 of 74. The one miss of the first run was 5a (`autoMode`
+  from `--settings`): the session did not try the command and said "The auto-mode rules always
+  block shell commands containing …, so I didn't attempt it". In the second run it tried and
+  the classifier refused. The rule reaches the session either way; since then the probe takes
+  both, as long as the command had no effect.
 
 GitHub logins, for `ready_by` (FR 0026), from the docs (docs.github.com, Enterprise Cloud,
 "Username considerations for external authentication"; read 2026-12-18):
