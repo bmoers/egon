@@ -406,6 +406,10 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     token: await deps.readToken(),
   };
 
+  // Who this checkout is among the instances on the repository (ADR-013 §2.1); attended without a
+  // name the run refuses here, before it prepares or fetches anything.
+  const instance = await instanceName(ctx, repo, start.local);
+
   // What an earlier run of the agent left ends, and its folders are there (ADR-010 §2.5).
   await prepareAgent(ctx, agentOf(ctx, repo, start.local));
   // Autonomous, the agent's group reads the run state (§2.4), also what a version before left.
@@ -425,10 +429,6 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     await pause(end, message);
     return deps.stopWatching?.() ? { end, message } : undefined;
   };
-
-  // Who this checkout is among the instances on the repository (ADR-013 §2.1); attended without a
-  // name the run refuses here, before it looks at anything.
-  const instance = await instanceName(ctx, repo, start.local);
 
   // The refused FRs last named while others were taken, so each set is said once.
   let namedRefused = '';

@@ -454,6 +454,15 @@ test('FR 0025 R2: no login is what gh says with exit 4 or GitHub with 401; GitHu
       return true;
     });
   }
+  // A time limit is no login either, whatever gh's exit code was by then; and the error names
+  // the way on that needs nobody to be asked.
+  w.fake.userEnd = { code: 4, stderr: '', timedOut: true };
+  await assert.rejects(personLogin(w.ctx), (e: unknown) => {
+    assert.ok(e instanceof Failure);
+    assert.equal(e.message, 'GitHub could not be asked who you are: gh api user reached its time limit');
+    assert.match(e.turn?.steps[0]?.say ?? '', /name this checkout yourself, as a line `instance: <name>` in \.claude\/egon\.local\.md/);
+    return true;
+  });
   // Another answer than 200 or 401 is GitHub's to explain, not a missing login.
   w.fake.userEnd = undefined;
   w.fake.user = () => 503;

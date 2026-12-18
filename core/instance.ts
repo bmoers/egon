@@ -26,11 +26,13 @@ export class NoInstanceName extends Refused {}
 export async function personLogin(ctx: Ctx): Promise<string | undefined> {
   const result = await ctx.gh.run(['api', '-i', '--method', 'GET', 'user']);
   const asked = 'GitHub could not be asked who you are';
-  if (result.timedOut) throw new Failure(`${asked}: gh api user reached its time limit`);
+  // A name of the checkout's own needs nobody to be asked: the way on where GitHub stays out of reach.
+  const named = { steps: [step(`If that lasts, name this checkout yourself, as a line \`instance: <name>\` in ${LOCAL_PATH}; then nobody is asked.`)] };
+  if (result.timedOut) throw new Failure(`${asked}: gh api user reached its time limit`, named);
   if (!/^HTTP\/[0-9.]+ [0-9]{3}/.test(result.stdout)) {
     if (result.code === 4) return undefined;
     const said = result.stderr.trim().split('\n').slice(-3).join(' ') || '(gh said nothing)';
-    throw new Failure(`${asked}: gh api user: ${describeEnd(result)}: ${said}`);
+    throw new Failure(`${asked}: gh api user: ${describeEnd(result)}: ${said}`, named);
   }
   const { status, body } = parseIncluded(result.stdout);
   if (status === 401) return undefined;
@@ -40,7 +42,7 @@ export async function personLogin(ctx: Ctx): Promise<string | undefined> {
   } catch {
     data = undefined;
   }
-  if (status !== 200) throw new Failure(`${asked}: HTTP ${status}${errorMessage(data)}`);
+  if (status !== 200) throw new Failure(`${asked}: HTTP ${status}${errorMessage(data)}`, named);
   const login = typeof data === 'object' && data !== null && 'login' in data ? (data as { login: unknown }).login : undefined;
   return typeof login === 'string' && INSTANCE_NAME.test(login) ? login : undefined;
 }

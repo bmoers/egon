@@ -166,7 +166,9 @@ and an autonomous Mac\
   only on the machine that made them until the first push, and egon never decides a stop for
   someone else.
 - A reservation elsewhere that is older than 24 hours and has no open pull request is named
-  once by a run and warned about by `egon doctor`, with its instance and its date.
+  once by a run and warned about by `egon doctor`, with its instance and its date. An open
+  blocking pull request of the FR (`fr/<id>-block`) counts as one: a block that waits for a
+  check or a person keeps its reservation (below) and is not left behind.
 - The way out is the owner's: `egon resume <id> --rebuild` or `--block` (ADR-005), or
   `egon implement cancel <id>` (ADR-012 §2.8), on their machine. Where that machine is gone, a
   person deletes `fr/<id>` on origin; then the FR is free. The instance that held it fails at

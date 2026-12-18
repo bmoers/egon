@@ -60,12 +60,14 @@ export const reserve: Command = {
       const { profile, ref } = await loadBaseProfile(ctx, repo);
       // One at a time per instance (ADR-013 §2.6): what another instance reserved holds nothing here.
       const remote = await remoteFrBranches(ctx, repo);
-      const elsewhere = await branchesElsewhere(ctx, repo, remote, profile.base, await instanceName(ctx, repo));
+      // Asked once, for the queue and for the reservation alike (FR 0025).
+      const instance = await instanceName(ctx, repo);
+      const elsewhere = await branchesElsewhere(ctx, repo, remote, profile.base, instance);
       const view = queueView(await loadFrSet(ctx, repo, ref, profile), remote, new Set(elsewhere.map((f) => f.id)));
       if (view.inProgress.length > 0) throw new Refused(`FR ${view.inProgress.join(', ')} is in progress; one at a time`);
       if (!view.eligible.includes(id)) throw new Refused(`FR ${id} cannot be taken now`, runIt('See why:', 'egon next'));
       const gh = await connect(ctx, repo, profile);
-      const r = await reserveFr(ctx, repo, gh, profile, id);
+      const r = await reserveFr(ctx, repo, gh, profile, id, undefined, instance);
       if (!r.reserved) throw new Refused(r.reason);
       ctx.out.print(`reserved fr/${id}; worktree ${r.frc.worktree}`);
       return EXIT.ok;
