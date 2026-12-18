@@ -164,13 +164,20 @@ What's next drops it from "Not yet". The review decides this by reading them aga
 
 - Before the release, in the sandbox: one FR that stops (a scope stop), from the block to
   `blocked/`; `fr/<id>` is on origin while the blocking pull request is open and gone after.
+  Done on 2026-12-18 (sandbox-open #14): the branch was deleted four seconds after the merge.
 - The style guide for the page, so the section "Built elsewhere" can be checked against it.
 
 ## Review record
 
 - Built in conversation with Boris on 2026-12-18, from the code review of FR 0024 (egon #99).
   The way of R1 is ADR-013 §2.7's, decided by Boris with "build".
-- No review session ran: egon's own repository has no profile.
+- No review session ran: egon's own repository has no profile. `/code-review high` on the branch,
+  2026-12-18, in the conversation that built it: five small findings, no important one, all
+  fixed. `egon reserve` resolves the name once (no test: the command needs an origin on GitHub,
+  which the test world has not); a failure to ask GitHub names `instance` as the way on; ADR-013
+  §2.7 counts an open blocking pull request, so a block that waits is not "left behind"; the
+  run resolves the name before it prepares or fetches anything; the time limit of `gh api user`
+  has its test.
 
 ## Implementation notes
 
@@ -186,4 +193,5 @@ What's next drops it from "Not yet". The review decides this by reading them aga
   a last failure.
 - **next** (R5): every `EgonError` on the way to the name leaves it empty; one line says why.
 - **Tests:** `test/block.test.ts`, `test/reservation.test.ts`; the fake GitHub's `userEnd`.
-- **Not done:** the owner checklist. Nothing of this ran against GitHub.
+- **Live:** one FR that stops, in the open sandbox, as the app (CLAUDE.md, 2026-12-18). R2 to R5
+  did not run live: the tests have them.
