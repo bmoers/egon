@@ -8,7 +8,7 @@ import { Failure, runIt, UsageError } from './errors.ts';
 import { readFr, type Fr } from './fr.ts';
 import { parseProfile, PROFILE_PATH, type Profile } from './profile.ts';
 import { loadBaseProfile, locateRepo, readAtRef, type Repo } from './repo.ts';
-import { readFrState, readProfileSnapshot, type FrState } from './state.ts';
+import { readFrSnapshot, readFrState, readProfileSnapshot, type Conversation, type FrState } from './state.ts';
 import { listFrPaths } from './store.ts';
 import { workPath } from './work.ts';
 import { isWorktree } from './worktree.ts';
@@ -47,6 +47,18 @@ export async function readyFrAt(ctx: Ctx, repo: Repo, ref: string, profile: Prof
 }
 
 /**
+ * An FR built in conversation, from the text the person handed over (ADR-012 §2.2): it need not be
+ * in ready/ on the base, and it stays the measure after the merge, when it lies in done/.
+ */
+export function conversationFr(repo: Repo, id: string, conversation: Conversation, profile: Profile): Fr {
+  const bytes = readFrSnapshot(repo, id);
+  if (!bytes) throw new Failure(`run state of FR ${id} has no FR text (fr.md), which an FR built in conversation is read from`);
+  const read = readFr(conversation.path, bytes, profile.paths.features);
+  if (!read.fr) throw new Failure(read.problems.join('\n'));
+  return read.fr;
+}
+
+/**
  * `frAt` reads the FR from another commit than the base: `run` uses the commit the FR started
  * from once the PR is merged and the FR lies in done/ on the base. `worktree: 'optional'` is for
  * a merged FR whose post_merge is done: finish needs no worktree, and one that is gone (a
@@ -73,9 +85,10 @@ export async function openFr(
     ({ profile, ref: baseRef } = await loadBaseProfile(ctx, repo));
   }
   const agent = agentOf(ctx, repo);
+  const frOf = (): Promise<Fr> => (state?.conversation ? Promise.resolve(conversationFr(repo, id, state.conversation, profile)) : readyFrAt(ctx, repo, frAt ?? baseRef, profile, id));
   // Inside a session: the clone is all it has; the core's worktree is not the agent's to read.
   if (ctx.config.work !== '') {
-    const fr = await readyFrAt(ctx, repo, frAt ?? baseRef, profile, id);
+    const fr = await frOf();
     return { repo, id, worktree: ctx.config.work, agent, work: ctx.config.work, profile, baseRef, fr, ...(state ? { state } : {}) };
   }
   const worktree = state?.worktree ?? join(repo.worktreesDir, id);
@@ -92,7 +105,7 @@ export async function openFr(
     const repairable = state !== undefined && ['running', 'waiting_input', 'waiting_approval'].includes(state.status);
     throw new UsageError(`FR ${id} has no worktree at ${worktree}`, repairable ? runIt(`Recreate it from fr/${id}:`, 'egon doctor --fix') : undefined);
   }
-  const fr = await readyFrAt(ctx, repo, frAt ?? baseRef, profile, id);
+  const fr = await frOf();
   return { repo, id, worktree, agent, work: workPath(agent, id), profile, baseRef, fr, ...(state ? { state } : {}) };
 }
 

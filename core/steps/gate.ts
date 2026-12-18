@@ -14,7 +14,7 @@
 // reviewDecision tells a pending code-owner review under classic protection only; under a
 // ruleset it stays empty (live, 01.12.2026). UNKNOWN is asked again, never taken as fine.
 import { commitProblems, hasSkipMarker } from '../checks/commits.ts';
-import { branchCommits, changedPaths } from '../checks/range.ts';
+import { branchCommits, changedPaths, existsAt } from '../checks/range.ts';
 import { appendedSectionProblem, donePath, scopeViolations } from '../checks/scope.ts';
 import type { Ctx } from '../context.ts';
 import { frPathIn, SECTION, type Fr } from '../fr.ts';
@@ -130,10 +130,12 @@ export async function mergeGate(ctx: Ctx, repo: Repo, gh: GitHub, input: GateInp
   const show = (path: string) => ctx.git.bytes(['show', `${head}:${path}`], { cwd });
   if (input.kind === 'code') {
     const done = donePath(fr, profile);
-    const moved = changes.some((c) => c.path === fr.path && c.status === 'D') && changes.some((c) => c.path === done && c.status === 'A');
-    if (!moved) no('refused', `the diff does not move ${fr.path} to done/`);
+    // An FR built in conversation from a draft on no branch comes to done/ new (ADR-012 §2.2).
+    const frOnBase = await existsAt(ctx, cwd, base, fr.path);
+    const moved = (!frOnBase || changes.some((c) => c.path === fr.path && c.status === 'D')) && changes.some((c) => c.path === done && c.status === 'A');
+    if (!moved) no('refused', frOnBase ? `the diff does not move ${fr.path} to done/` : `the diff does not add ${done}`);
     const doneBytes = moved ? await show(done) : undefined;
-    for (const v of scopeViolations(changes, fr, profile, doneBytes)) no('refused', `${v.path}: ${v.reason}`);
+    for (const v of scopeViolations(changes, fr, profile, doneBytes, frOnBase)) no('refused', `${v.path}: ${v.reason}`);
     const others = changes.filter((c) => c.path.startsWith(`${profile.paths.features}/`) && c.path !== fr.path && c.path !== done);
     if (others.length > 0) no('refused', 'the diff changes more than one FR');
     const reviewed = input.state?.reviewed;

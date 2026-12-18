@@ -66,3 +66,8 @@ export async function uncommitted(ctx: Ctx, worktree: string): Promise<string[]>
   });
   return out.split('\0').filter((entry) => entry !== '');
 }
+
+/** Whether `path` exists at `commit`: an FR file the branch moves, or one it adds (ADR-012 §2.2). */
+export async function existsAt(ctx: Ctx, cwd: string, commit: string, path: string): Promise<boolean> {
+  return ctx.git.ok(['cat-file', '-e', `${commit}:${path}`], { cwd });
+}

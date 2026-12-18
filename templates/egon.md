@@ -39,6 +39,7 @@ merge: auto                    # auto | manual | auto-unprotected | auto-unprote
                                # auto needs a protected base with a required check (ADR-006)
 required_checks: []            # auto-unprotected*: the CI jobs egon's gate wants green, by job name
 identity: user                 # user | app (app: Phase 1 step 10)
+implement: on                  # on | off: /egon:implement, an FR built in a person's conversation (ADR-012)
 language: en                   # language of everything written into the repository and GitHub
 permission_mode: auto          # auto | acceptEdits | dontAsk; bypassPermissions only autonomous
 sessions:                      # model and effort per role; egon doctor shows what runs where

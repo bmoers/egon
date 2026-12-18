@@ -127,6 +127,15 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 - **Setup:** `/egon:setup` guides through `doctor`'s findings and acts only after a yes, and
   asks for every setting of the profile, each with a proposal from the repository (FR 0010);
   `/egon:status`, `/egon:run`; templates for `.claude/egon.md` and `.claude/egon.local.md`.
+- **Building in conversation** (ADR-012, 2026-12-18): `/egon:implement <id>` builds an FR in the
+  person's own Claude Code conversation, in the FR's clone, with `egon implement start`, `exec`,
+  `finish` and `cancel`. The core reserves it as `egon run` does, keeps the FR's text as handed
+  over (a draft of the checkout alone too), and `finish` drives it with the steps of `egon run`
+  as far as they go now: checks, finalize with the specs, the independent review, push, PR, CI,
+  merge as the profile says; it never waits, and findings, stops, a red check and a question of
+  the review go back to the conversation, without a limit of rounds. `egon run` never starts a
+  build session for it, and leaves a reservation of another machine alone instead of failing it.
+  `implement: off` in the profile refuses it.
 - **Repairs:** `egon doctor --fix` recreates the missing worktree of an FR in progress and the
   entries of `info/exclude`, and touches nothing that needs a decision (FR 0012); `egon cleanup`
   lists what finished FRs left behind and removes it with `--yes`, never the kept work of a
@@ -248,6 +257,8 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   That a re-run comes as a new check run, with a new ID under the same name, is not checked
   live: the core keeps waiting while the list (GitHub's default `filter=latest`, "the most
   recent check runs") still shows the old one, either way.
+- `/egon:implement` (ADR-012) has not run live: its steps are covered by tests, and the clone
+  below `.egon/work/` was not part of the live check of ADR-012 §5.
 - No FRs written by egon itself (ADR-009 is not written), no parallel builds, no adapter for the
   `command` channel.
 - `telegram` in a group (ADR-008 §2.2) ran live with one person (sandbox #73, 2026-12-09): a

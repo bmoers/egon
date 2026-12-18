@@ -268,9 +268,35 @@ export interface FrState {
    */
   readonly stop?: { readonly condition: string; readonly needed: string; readonly pr: { readonly number: number; readonly url: string } };
   readonly agentConfigBaseline?: AgentConfigBaseline;
+  /**
+   * Built in a person's conversation, `/egon:implement` (ADR-012): no build session ever starts
+   * for it. A round without a hand-over waits for the person.
+   */
+  readonly conversation?: Conversation;
   readonly sessions: readonly SessionRecord[];
   readonly questions: readonly QuestionRecord[];
   readonly commands: readonly CommandRecord[];
+}
+
+/** An FR built in conversation (ADR-012 §2.2): who started it, where its text comes from, the last hand-over. */
+export interface Conversation {
+  /** The person's login, as `gh` names it. */
+  readonly by: string;
+  readonly at: string;
+  /**
+   * Repository-relative path of the FR file the branch moves to done/: where it lies on the base,
+   * or, for a draft of the checkout alone, where it lies there. Its text is kept as `fr.md`.
+   */
+  readonly path: string;
+  /** The FR file in the person's checkout the text comes from, if there is one (drafts.ts settles it). */
+  readonly local?: string;
+  /** The last hand-over by `egon implement finish`: the round and the clone's commit it took. */
+  readonly handedIn?: { readonly round: number; readonly sha: string; readonly at: string };
+}
+
+/** Whether the person handed the FR over for its current round (ADR-012 §2.4). */
+export function handedIn(state: FrState): boolean {
+  return state.conversation?.handedIn?.round === state.fixRound;
 }
 
 /** The state of an FR the moment it is reserved: Build / Running, nothing counted yet. */
@@ -281,6 +307,7 @@ export function initialFrState(fields: {
   readonly worktree: string;
   readonly startedAt: string;
   readonly agentConfigBaseline?: AgentConfigBaseline;
+  readonly conversation?: Conversation;
 }): FrState {
   return {
     version: STATE_VERSION,
@@ -418,6 +445,25 @@ export function saveProfileSnapshot(repo: Repo, id: string, bytes: Buffer): void
 export function readProfileSnapshot(repo: Repo, id: string): Buffer | undefined {
   try {
     return readFileSync(join(frStateDir(repo, id), 'profile.md'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+/**
+ * The FR's text as the person handed it over (ADR-012 §2.2): an FR built in conversation is read
+ * from here, not from ready/ on the base, where it need not be.
+ */
+export function saveFrSnapshot(repo: Repo, id: string, bytes: Buffer): void {
+  const dir = frStateDir(repo, id);
+  stateDirOf(repo, dir);
+  writeAtomic(join(dir, 'fr.md'), bytes, stateModes(repo).file);
+}
+
+export function readFrSnapshot(repo: Repo, id: string): Buffer | undefined {
+  try {
+    return readFileSync(join(frStateDir(repo, id), 'fr.md'));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;

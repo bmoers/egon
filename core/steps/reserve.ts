@@ -14,12 +14,18 @@ import type { GitHub } from '../github/client.ts';
 import { PROFILE_PATH, type Profile } from '../profile.ts';
 import { fetchOrigin, readAtRef, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
-import { frStateDir, initialFrState, readFrState, saveProfileSnapshot, updateFrState, writeFrState } from '../state.ts';
+import { frStateDir, initialFrState, readFrState, saveFrSnapshot, saveProfileSnapshot, updateFrState, writeFrState, type Conversation } from '../state.ts';
 import { prepareWork, workPath } from '../work.ts';
 
 export type ReserveResult = { readonly reserved: true; readonly frc: FrContext } | { readonly reserved: false; readonly reason: string };
 
-export async function reserve(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, id: string): Promise<ReserveResult> {
+/** An FR built in a person's conversation (ADR-012 §2.2): its record and the text they handed over. */
+export interface ConversationStart {
+  readonly conversation: Conversation;
+  readonly text: Buffer;
+}
+
+export async function reserve(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, id: string, conversation?: ConversationStart): Promise<ReserveResult> {
   await fetchOrigin(ctx, repo, await gh.gitEnv());
   const baseRef = `origin/${profile.base}`;
   const baseSha = await ctx.git.out(['rev-parse', '--verify', `${baseRef}^{commit}`], { cwd: repo.main });
@@ -57,7 +63,8 @@ export async function reserve(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile
   appendEvent(repo, now, { event: 'reserved', fr: id, detail: baseSha });
   await ctx.git.out(['worktree', 'add', '--quiet', '-b', `fr/${id}`, worktree, baseSha], { cwd: repo.main });
   saveProfileSnapshot(repo, id, profileBytes);
-  writeFrState(repo, initialFrState({ id, base: profile.base, baseSha, worktree, startedAt: now.toISOString() }));
+  if (conversation) saveFrSnapshot(repo, id, conversation.text);
+  writeFrState(repo, initialFrState({ id, base: profile.base, baseSha, worktree, startedAt: now.toISOString(), ...(conversation ? { conversation: conversation.conversation } : {}) }));
 
   const frc = await openFr(ctx, id, repo);
   updateFrState(repo, id, (s) => ({ ...s, title: frc.fr.meta.title, path: frc.fr.path, ...(frc.fr.area === undefined ? {} : { area: frc.fr.area }) }));
