@@ -22,7 +22,7 @@ import { freeBranch, openPull, propose } from './propose.ts';
 const name = (path: string) => path.split('/').pop() ?? '';
 
 /** The FR files under the features path of this checkout, drafts not yet committed included. */
-function localFrPaths(repo: Repo, features: string): string[] {
+export function localFrPaths(repo: Repo, features: string): string[] {
   const root = join(repo.main, features);
   if (!existsSync(root)) return [];
   return (readdirSync(root, { recursive: true, encoding: 'utf8' }) as string[])

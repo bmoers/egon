@@ -80,6 +80,11 @@ export interface Messages {
   readonly downRed: (ended: string) => string;
   readonly downNext: string;
   readonly notReserved: (reason: string) => string;
+  /** FRs reserved on origin by another machine or a conversation (ADR-012 §2.2). */
+  readonly reservedElsewhere: (ids: string) => string;
+  /** An FR built in a person's conversation waits for its hand-over (ADR-012 §2.4). */
+  readonly conversationWaits: (id: string, round: number) => string;
+  readonly conversationNext: (id: string) => string;
   readonly queueGoesOn: string;
   readonly fixThenResume: (id: string) => string;
   readonly stateMissing: (id: string) => string;
@@ -93,6 +98,8 @@ export interface Messages {
   /** `watching`: run waits and looks again by itself; else the person starts it again. */
   readonly afterApprovalOrMerge: (url: string, watching: boolean) => string;
   readonly afterApproval: (url: string, watching: boolean) => string;
+  /** An FR built in conversation that waits for a person on GitHub, outside a watching run (ADR-012 §2.7). */
+  readonly conversationAfterApproval: (url: string, id: string) => string;
   readonly afterMerge: (url: string, watching: boolean) => string;
   readonly stopped: (condition: string, pr: number) => string;
   readonly toGoOn: (url: string, needed: string) => string;
@@ -581,6 +588,9 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     downRed: (ended) => `down failed for the local instance (${ended}); the uat result stands`,
     downNext: 'the next down tries again; its log is in the run state',
     notReserved: (r) => `not reserved: ${r}`,
+    reservedElsewhere: (ids) => `reserved on origin without run state here, so in work elsewhere (another machine, or a conversation there): ${ids}; egon leaves them`,
+    conversationWaits: (id, round) => (round === 0 ? `FR ${id} is built in a conversation and waits for the person to hand it over` : `FR ${id} is built in a conversation and is back with the person (fix round ${round})`),
+    conversationNext: (id) => `in the conversation: egon implement finish ${id}`,
     queueGoesOn: 'the run continues with the queue',
     fixThenResume: (id) => `fix the cause, then egon resume ${id}`,
     stateMissing: (id) => `fr/${id} exists on origin, but the run state of FR ${id} is missing`,
@@ -594,6 +604,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     releasedDone: (id, base, archive) => `FR ${id} is in done/ on ${base}: egon releases it (worktree and branches removed, run state kept as ${archive})`,
     afterApprovalOrMerge: (url, w) => `${url}; ${w ? 'egon is watching and continues after the approval or the merge' : 'after the approval or the merge, start egon run again'}`,
     afterApproval: (url, w) => `${url}; ${w ? 'egon is watching and continues after the approval' : 'after the approval, start egon run again'}`,
+    conversationAfterApproval: (url, id) => `${url}; after the approval or the merge, in the conversation: egon implement finish ${id}`,
     afterMerge: (url, w) => `${url}; ${w ? 'egon is watching and continues after the merge' : 'after the merge, start egon run again'}`,
     stopped: (c, pr) => `stop condition ${c}; the FR goes to blocked/ with PR #${pr}`,
     ci: {
@@ -772,6 +783,9 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     downRed: (ended) => `down der lokalen Instanz ist fehlgeschlagen (${ended}); das Ergebnis von uat gilt`,
     downNext: 'das nächste down versucht es wieder; sein Log liegt im Laufzustand',
     notReserved: (r) => `nicht reserviert: ${r}`,
+    reservedElsewhere: (ids) => `auf origin reserviert, aber ohne Laufzustand hier, also anderswo in Arbeit (ein anderer Rechner oder eine Konversation dort): ${ids}; egon lässt sie`,
+    conversationWaits: (id, round) => (round === 0 ? `FR ${id} wird in einer Konversation gebaut und wartet auf die Übergabe durch die Person` : `FR ${id} wird in einer Konversation gebaut und ist zurück bei der Person (Fix-Runde ${round})`),
+    conversationNext: (id) => `in der Konversation: egon implement finish ${id}`,
     queueGoesOn: 'der Lauf macht mit der Warteschlange weiter',
     fixThenResume: (id) => `Ursache beheben, dann egon resume ${id}`,
     stateMissing: (id) => `fr/${id} gibt es auf origin, aber der Laufzustand von FR ${id} fehlt`,
@@ -785,6 +799,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     releasedDone: (id, base, archive) => `FR ${id} liegt auf ${base} in done/: egon lässt ihn los (Worktree und Branches entfernt, Laufzustand aufbewahrt als ${archive})`,
     afterApprovalOrMerge: (url, w) => `${url}; ${w ? 'egon wartet und macht nach der Freigabe oder dem Merge weiter' : 'nach der Freigabe oder dem Merge egon run neu starten'}`,
     afterApproval: (url, w) => `${url}; ${w ? 'egon wartet und macht nach der Freigabe weiter' : 'nach der Freigabe egon run neu starten'}`,
+    conversationAfterApproval: (url, id) => `${url}; nach der Freigabe oder dem Merge, in der Konversation: egon implement finish ${id}`,
     afterMerge: (url, w) => `${url}; ${w ? 'egon wartet und macht nach dem Merge weiter' : 'nach dem Merge egon run neu starten'}`,
     stopped: (c, pr) => `Stoppbedingung ${c}; der FR geht mit PR #${pr} nach blocked/`,
     ci: {

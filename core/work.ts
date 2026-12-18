@@ -77,6 +77,35 @@ async function fetchWork(ctx: Ctx, frc: FrContext): Promise<string> {
  * Anything else is for a person.
  */
 export async function prepareWork(ctx: Ctx, frc: FrContext): Promise<string> {
+  const { core, theirs } = await syncClone(ctx, frc);
+  const { agent, work, id } = frc;
+  const branch = `fr/${id}`;
+  if (theirs === core) return core;
+  if (await ctx.git.ok(['merge-base', '--is-ancestor', theirs, core], { cwd: frc.worktree })) {
+    await agentGitOut(ctx, agent, work, ['merge', '--quiet', '--ff-only', `refs/remotes/origin/${branch}`]);
+    return core;
+  }
+  if (await ctx.git.ok(['merge-base', '--is-ancestor', core, theirs], { cwd: frc.worktree })) {
+    await ctx.git.out(['merge', '--quiet', '--ff-only', theirs], { cwd: frc.worktree });
+    appendEvent(frc.repo, ctx.now(), { event: 'work-taken', fr: id, detail: `${core.slice(0, 7)} -> ${theirs.slice(0, 7)}` });
+    return theirs;
+  }
+  throw new Failure(`the clone ${work} and the worktree ${frc.worktree} diverged (${theirs.slice(0, 7)} and ${core.slice(0, 7)}); a person needs to look at it`);
+}
+
+/**
+ * An FR built in conversation goes back to the person (ADR-012 §2.6): the clone follows the core
+ * (finalize, a catch-up), never the other way round. What the person committed since stays in
+ * the clone for the next hand-over, which takes it (`prepareWork`).
+ */
+export async function followCore(ctx: Ctx, frc: FrContext): Promise<void> {
+  const { core, theirs } = await syncClone(ctx, frc);
+  if (theirs === core || !(await ctx.git.ok(['merge-base', '--is-ancestor', theirs, core], { cwd: frc.worktree }))) return;
+  await agentGitOut(ctx, frc.agent, frc.work, ['merge', '--quiet', '--ff-only', `refs/remotes/origin/fr/${frc.id}`]);
+}
+
+/** The clone exists, on fr/<id>, with the core's branch and base fetched: the commits of both. */
+async function syncClone(ctx: Ctx, frc: FrContext): Promise<{ readonly core: string; readonly theirs: string }> {
   if (ctx.config.work !== '') throw new Failure('a session does not prepare clones');
   const { agent, work, id } = frc;
   const branch = `fr/${id}`;
@@ -92,19 +121,7 @@ export async function prepareWork(ctx: Ctx, frc: FrContext): Promise<string> {
   // The project's local env files, anew before every session and command (FR 0021).
   await placeLocalEnv(ctx, frc.repo, agent, frc.profile, work);
 
-  const core = await head(ctx, frc.worktree);
-  const theirs = await fetchWork(ctx, frc);
-  if (theirs === core) return core;
-  if (await ctx.git.ok(['merge-base', '--is-ancestor', theirs, core], { cwd: frc.worktree })) {
-    await agentGitOut(ctx, agent, work, ['merge', '--quiet', '--ff-only', `refs/remotes/origin/${branch}`]);
-    return core;
-  }
-  if (await ctx.git.ok(['merge-base', '--is-ancestor', core, theirs], { cwd: frc.worktree })) {
-    await ctx.git.out(['merge', '--quiet', '--ff-only', theirs], { cwd: frc.worktree });
-    appendEvent(frc.repo, ctx.now(), { event: 'work-taken', fr: id, detail: `${core.slice(0, 7)} -> ${theirs.slice(0, 7)}` });
-    return theirs;
-  }
-  throw new Failure(`the clone ${work} and the worktree ${frc.worktree} diverged (${theirs.slice(0, 7)} and ${core.slice(0, 7)}); a person needs to look at it`);
+  return { core: await head(ctx, frc.worktree), theirs: await fetchWork(ctx, frc) };
 }
 
 /**

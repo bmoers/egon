@@ -29,26 +29,35 @@ export const exec: Command = {
   writes: false,
   async run(ctx, args) {
     const { positionals } = parse('exec', args, {}, { min: 1, max: 1 });
-    const name = positionals[0] as CommandName;
-    if (name === 'up' || name === 'down') {
-      throw new UsageError(`exec does not run ${name}: egon exec uat runs the whole cycle, up, uat and down (ADR-004 §2.2)`);
-    }
-    if (!EXECUTABLE.includes(name)) {
-      throw new UsageError(`exec runs ${EXECUTABLE.join(', ')}; not '${name}'`);
-    }
-    const frc = await openFrFromCwd(ctx);
-    if (name === 'uat') return cycle(ctx, frc);
-    const result = await execProfileCommand(ctx, frc, name);
-    if (result.skipped) {
-      ctx.out.print(`${name}: not set in the profile, nothing ran`);
-      return EXIT.ok;
-    }
-    if (result.output !== '') ctx.out.print(tail(result.output, SHOWN_LINES));
-    ctx.out.print(`${name}: ${result.ok ? 'passed' : 'FAILED'} (${result.ended}) at ${result.sha.slice(0, 7)}${result.clean ? '' : ', with uncommitted changes'}; log: ${result.log}`);
-    if (result.timedOut) return EXIT.failed;
-    return result.ok ? EXIT.ok : EXIT.refused;
+    const name = executable(positionals[0] ?? '');
+    return execFor(ctx, await openFrFromCwd(ctx), name);
   },
 };
+
+/** The command a person or session may run, by its name; up and down never (ADR-004 §2.2). */
+export function executable(name: string): CommandName {
+  if (name === 'up' || name === 'down') {
+    throw new UsageError(`exec does not run ${name}: egon exec uat runs the whole cycle, up, uat and down (ADR-004 §2.2)`);
+  }
+  if (!(EXECUTABLE as readonly string[]).includes(name)) {
+    throw new UsageError(`exec runs ${EXECUTABLE.join(', ')}; not '${name}'`);
+  }
+  return name as CommandName;
+}
+
+/** Runs one command of the profile in the FR's clone: a session's `egon exec`, or `egon implement exec` (ADR-012 §2.2). */
+export async function execFor(ctx: Ctx, frc: FrContext, name: CommandName): Promise<ExitCode> {
+  if (name === 'uat') return cycle(ctx, frc);
+  const result = await execProfileCommand(ctx, frc, name);
+  if (result.skipped) {
+    ctx.out.print(`${name}: not set in the profile, nothing ran`);
+    return EXIT.ok;
+  }
+  if (result.output !== '') ctx.out.print(tail(result.output, SHOWN_LINES));
+  ctx.out.print(`${name}: ${result.ok ? 'passed' : 'FAILED'} (${result.ended}) at ${result.sha.slice(0, 7)}${result.clean ? '' : ', with uncommitted changes'}; log: ${result.log}`);
+  if (result.timedOut) return EXIT.failed;
+  return result.ok ? EXIT.ok : EXIT.refused;
+}
 
 async function cycle(ctx: Ctx, frc: FrContext): Promise<ExitCode> {
   if (!hasStage(frc.profile, 'local')) {

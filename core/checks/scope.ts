@@ -50,6 +50,12 @@ export function scopeViolations(
   profile: Profile,
   /** The FR file in done/ at the end of the branch, if it is there. */
   doneBytes: Buffer | undefined,
+  /**
+   * Whether the FR file lies at its path on the branch's merge base. An FR built in conversation
+   * from a draft of the person's checkout alone is on no branch (ADR-012 §2.2): it comes to done/
+   * new instead of being moved.
+   */
+  frOnBase = true,
 ): ScopeViolation[] {
   const violations: ScopeViolation[] = [];
   const done = donePath(fr, profile);
@@ -66,7 +72,7 @@ export function scopeViolations(
       continue;
     }
     if (path === done) {
-      if (kind !== 'A' || status.get(fr.path) !== 'D') {
+      if (kind !== 'A' || (frOnBase && status.get(fr.path) !== 'D')) {
         violations.push({ path, reason: 'the FR appears in done/ without being moved from ready/' });
         continue;
       }
