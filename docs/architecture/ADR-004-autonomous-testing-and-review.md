@@ -22,7 +22,9 @@ agent, and none for `remote` (§2.8; Boris);
 2026-12-14, red CI egon cannot explain or fix is a question to a person, and the CI log in a
 brief is read whole and shown by its failures first (§2.7; Boris);
 2026-12-16, a red `verify` on the base is tried again on the same commit by itself, three
-times at most, and `egon resume --verify-base` starts over (§2.4 no. 1; Boris)\
+times at most, and `egon resume --verify-base` starts over (§2.4 no. 1; Boris);
+2026-12-18, a fix round resumes the build session instead of starting a new one (§2.7; Boris),
+not built yet\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -406,8 +408,26 @@ The result goes to the PR as a comment and, when switched on, to `<reviews>/<id>
 
 ### 2.7 Fix loop
 
-- Findings from review, `verify`, `pr`, `uat` and red CI go to a new build session. Then the
-  core decides how the review runs again (Boris, 2026-12-03):
+- Findings from review, `verify`, `pr`, `uat` and red CI go back to the build session: the core
+  resumes it (`--resume`, its session ID) with a fixed text that names the round's brief
+  (Boris, 2026-12-18; not built yet). Until then every fix round started a new build session,
+  which read the repository again before it could fix a line.
+  - An FR has one build session over all its rounds, conflict rounds included. Model, effort
+    and isolation are passed again on every resume (ADR-002 §2.5).
+  - A new session, as before, where there is none to resume: no build session of the FR ended
+    with a status, or the resume ends without one (the transcript is gone, `claude` refuses
+    it). Once per round, and the event log says so.
+  - The review stays a fresh session and sees nothing of the builder's conversation (ADR-002
+    §2.1). The brief binds the builder as before. A builder that remembers why it built
+    something may hold on to it against a finding; the review of the fix checks that.
+  - The reason: in the event log of a project (six FRs, 2026-12-02 to 2026-12-06, Opus at
+    `high`), fix rounds took 30 % of the time from the start to `post_merge`, the first build
+    22 %, the first review 24 %, the wait for CI and the merge 22 %, the core and its own
+    checks 1 %.
+  - To measure in the sandbox before and after: the time and cost of a fix round, and that the
+    cost of a resumed session is counted once (the totals of a session run on over its results,
+    CLAUDE.md).
+- After a fix round the core decides how the review runs again (Boris, 2026-12-03):
   - **Follow-up** when three things hold. The commit of the last review is an ancestor of the
     new head, and no merge commit lies between them. Every file the fix changed outside
     `paths.features` was already in the diff of the last review (merge base to its commit).
@@ -519,9 +539,9 @@ The result goes to the PR as a comment and, when switched on, to `<reviews>/<id>
 
 - A project is as autonomously testable as its commands are. What `verify` does not check,
   only the review still checks.
-- The cost per FR: one build session, one review session, and one of each per fix round, plus
-  `pick` when there is something to choose. The review of a fix round is a follow-up unless
-  2.7 asks for the full one. Measured in the `metrics` block (ADR-003).
+- The cost per FR: one build session, resumed for every fix round, and one review session per
+  round, plus `pick` when there is something to choose. The review of a fix round is a
+  follow-up unless 2.7 asks for the full one. Measured in the `metrics` block (ADR-003).
 - Checked in the sandbox run (2026-12-01, Claude Code 2.1.333): `/code-review` and
   `/security-review` run in `claude -p` from the skill `review`, through the `Skill` tool;
   `/code-review` with `high fr/<id>` as a forked run.
