@@ -11,7 +11,7 @@ import { operationOf } from '../local.ts';
 import { locateRepo } from '../repo.ts';
 import { frStates } from '../run.ts';
 import { processAlive, readHalt, readLastFailure, readLock, readWatch, type LastFailure } from '../runstate.ts';
-import type { FrState } from '../state.ts';
+import { handedIn, type FrState } from '../state.ts';
 
 function frLines(s: FrState): string[] {
   const lines = [`FR ${s.id}${s.area ? ` (${s.area})` : ''}: ${s.stage} / ${s.status}, fix round ${s.fixRound}${s.pr ? `, PR #${s.pr.number} ${s.pr.url}` : ''}`];
@@ -19,6 +19,11 @@ function frLines(s: FrState): string[] {
   const open = s.questions.find((q) => !q.answer);
   if (open) lines.push(`  question since ${open.askedAt}: ${open.text}`, '  next: answer in a channel; egon run waits for it');
   if (s.status === 'waiting_approval') lines.push('  next: approve or merge the PR, then egon run');
+  // Built in a person's conversation (ADR-012): who, and whether the round waits for their hand-over.
+  if (s.conversation) {
+    lines.push(`  built in conversation by ${s.conversation.by}, from ${s.conversation.local ?? s.conversation.path}`);
+    if (s.status === 'running' && !handedIn(s)) lines.push(`  next: in the conversation, egon implement finish ${s.id}`);
+  }
   const last = s.sessions.at(-1);
   if (last) lines.push(`  last session: ${last.kind} ${last.id}, round ${last.round}, ${last.outcome ?? 'running or interrupted'}`);
   return lines;

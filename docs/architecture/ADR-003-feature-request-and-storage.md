@@ -93,6 +93,7 @@ env_pass: []                   # machine variables for profile commands and sess
 merge: auto                    # auto | manual | auto-unprotected | auto-unprotected-codeowners (ADR-006)
 required_checks: []            # with auto-unprotected*: the checks the gate wants green, at least one (ADR-006)
 identity: user                 # user | app (ADR-006)
+implement: on                  # on | off: an FR built in a person's conversation (ADR-012)
 language: en                   # language of everything egon writes to the repo and on GitHub
 permission_mode: auto          # auto | acceptEdits | dontAsk | bypassPermissions
 sessions:                      # model and effort per role; the core passes both at the start

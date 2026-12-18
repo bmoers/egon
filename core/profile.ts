@@ -66,6 +66,7 @@ const KEY_TREE: KeyTree = {
   merge: null,
   required_checks: null,
   identity: null,
+  implement: null,
   language: null,
   permission_mode: null,
   sessions: {
@@ -178,6 +179,8 @@ export interface Profile {
    */
   readonly requiredChecks: readonly string[];
   readonly identity: 'user' | 'app';
+  /** Whether a person may build an FR in their own conversation, `/egon:implement` (ADR-012 §2.9). */
+  readonly implement: 'on' | 'off';
   readonly language: string;
   readonly permissionMode: PermissionMode;
   readonly sessions: Readonly<Record<Role, RoleSettings>> & {
@@ -564,6 +567,7 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
     f.problem('required_checks', `does nothing with merge: ${merge}, where the base's protection names the checks; remove it, or set merge: auto-unprotected (ADR-006 §2.1)`);
   }
   const identity = f.oneOf(top['identity'], 'identity', ['user', 'app'] as const, 'user');
+  const implement = f.oneOf(top['implement'], 'implement', ['on', 'off'] as const, 'on');
   const language = f.string(top['language'], 'language', 'en');
   if (!/^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(language)) {
     f.problem('language', 'must be a language code such as en or de-CH');
@@ -642,6 +646,7 @@ export function parseProfile(text: string, source: string = PROFILE_PATH): Profi
     merge,
     requiredChecks,
     identity,
+    implement,
     language,
     permissionMode,
     sessions: {

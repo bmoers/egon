@@ -225,6 +225,13 @@ can also put an FR there by hand. Once that pull request is merged, `egon run`, 
 `egon ready` or `egon doctor --fix` removes the draft from your checkout, as long as it is
 unchanged; a changed draft stays, and `egon doctor` names it.
 
+**Or build it right here.** `/egon:implement <id>` builds a draft or a ready FR in your own
+conversation instead of a build session: you watch it grow, steer it and decide on the spot
+(ADR-012). egon reserves the FR first, and after you hand it over (`egon implement finish`) does
+the rest as for any FR: its checks, the specs, an independent review that never sees your
+conversation, the pull request, CI and the merge as your profile says. Findings come back to the
+conversation. `implement: off` in the profile turns it off for a project.
+
 **Models and effort.** `sessions` in `.claude/egon.md` sets them for the three kinds of session:
 `pick` chooses the next FR, `build` builds it, `review` reviews it. An FR chooses its own build:
 `/egon:new` recommends a model and an effort for it and writes

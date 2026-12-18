@@ -93,8 +93,16 @@ export function prBody(fr: Fr, state: FrState, review: ReviewDone, unprotected?:
     '',
     '## Why this FR',
     '',
-    state.pick ? quote(state.pick.reason) : 'It was the only FR that could be taken.',
+    state.pick ? quote(state.pick.reason) : state.conversation ? `A person chose it and built it in their own conversation.` : 'It was the only FR that could be taken.',
     '',
+    ...(state.conversation
+      ? [
+          '## Built in conversation',
+          '',
+          `${state.conversation.by} built this FR in their own Claude Code conversation with \`/egon:implement\` (ADR-012): egon checked, finalized and reviewed it as any other, with an independent review session.`,
+          '',
+        ]
+      : []),
     ...evidenceLines(fr, review),
     ...builtLines(state),
   ];

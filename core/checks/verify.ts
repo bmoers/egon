@@ -9,7 +9,7 @@ import type { FrContext } from '../frctx.ts';
 import { updateFrState } from '../state.ts';
 import { agentConfigChanges } from './agent-config.ts';
 import { commitProblems } from './commits.ts';
-import { branchCommits, changedPaths, head, mergeBase, uncommitted } from './range.ts';
+import { branchCommits, changedPaths, existsAt, head, mergeBase, uncommitted } from './range.ts';
 import { donePath, scopeViolations } from './scope.ts';
 import { workState } from '../work.ts';
 
@@ -70,7 +70,14 @@ export async function verifyFr(ctx: Ctx, frc: FrContext): Promise<VerifyResult> 
   const doneBytes = changes.some((c) => c.path === done)
     ? await ctx.git.bytes(['show', `HEAD:${done}`], { cwd: worktree })
     : undefined;
-  for (const v of scopeViolations(changes, frc.fr, frc.profile, doneBytes)) {
+  // The person changed the FR's text since the last finalize (ADR-012 §2.2): done/ still has the
+  // old one, and finalize writes it anew right after this check.
+  // Only the text: a done/ file that was not moved there is still refused.
+  const frOnBase = await existsAt(ctx, worktree, base, frc.fr.path);
+  const moved = changes.some((c) => c.path === done && c.status === 'A') && (!frOnBase || changes.some((c) => c.path === frc.fr.path && c.status === 'D'));
+  const rewrite = frc.state?.conversation !== undefined && frc.state.finalized === undefined && moved;
+  for (const v of scopeViolations(changes, frc.fr, frc.profile, doneBytes, frOnBase)) {
+    if (rewrite && v.path === done) continue;
     findings.push({ source: 'scope', message: `${v.path}: ${v.reason}` });
   }
 

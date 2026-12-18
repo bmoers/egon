@@ -6,7 +6,7 @@ import type { Ctx } from '../context.ts';
 import { Failure, Refused, runIt } from '../errors.ts';
 import type { FrContext } from '../frctx.ts';
 import { SECTION } from '../fr.ts';
-import { changedPaths, head, mergeBase, uncommitted } from '../checks/range.ts';
+import { changedPaths, existsAt, head, mergeBase, uncommitted } from '../checks/range.ts';
 import { donePath, scopeViolations } from '../checks/scope.ts';
 import { appendEvent } from '../runstate.ts';
 import { activeSeconds, readFrState, updateFrState, type FrState, type QuestionRecord } from '../state.ts';
@@ -47,11 +47,13 @@ export function metricsOf(state: FrState, now: Date): Metrics {
   };
 }
 
-export function implementationNotes(metrics: Metrics, questions: readonly QuestionRecord[]): string {
+export function implementationNotes(metrics: Metrics, questions: readonly QuestionRecord[], conversation = false): string {
   const lines = [
     `## ${SECTION.implementationNotes}`,
     '',
     '```metrics',
+    // Built in a person's conversation: tokens and cost are the core's sessions' alone (ADR-012 §2.4).
+    ...(conversation ? ['build: conversation'] : []),
     `duration_minutes: ${metrics.durationMinutes}`,
     `fix_rounds: ${metrics.fixRounds}`,
     ...(metrics.tokens === undefined ? [] : [`tokens: ${metrics.tokens}`]),
@@ -98,18 +100,22 @@ export async function finalize(ctx: Ctx, frc: FrContext): Promise<FinalizeResult
   const base = await mergeBase(ctx, worktree, frc.baseRef);
   const specs = await specsAfter(ctx, worktree, base, frc.profile, frc.fr);
 
+  // In ready/, or for an FR built in conversation in draft/ or ready/ (ADR-012 §2.2).
   const ready = frc.fr.path;
   const done = donePath(frc.fr, frc.profile);
   const inHead = async (path: string) => ctx.git.ok(['cat-file', '-e', `HEAD:${path}`], { cwd: worktree });
-  const first = await inHead(ready);
-  if (first) {
+  const moved = await inHead(ready);
+  let first = moved;
+  if (moved) {
     await moveFile(ctx, worktree, ready, done);
   } else if (!(await inHead(done))) {
-    throw new Failure(`FR ${frc.id} is neither in ready/ nor in done/ at ${sha.slice(0, 7)}`);
+    // A draft written in the person's checkout alone is on no branch: it comes to done/ new.
+    if (!state.conversation) throw new Failure(`FR ${frc.id} is neither in ready/ nor in done/ at ${sha.slice(0, 7)}`);
+    first = true;
   }
 
   const now = ctx.now();
-  const content = withNotes(frc.fr.bytes, implementationNotes(metricsOf(state, now), state.questions));
+  const content = withNotes(frc.fr.bytes, implementationNotes(metricsOf(state, now), state.questions, state.conversation !== undefined));
   await stageExact(ctx, worktree, done, content);
   // The specs follow the FR in the same commit.
   await writeSpecs(ctx, worktree, specs);
@@ -125,7 +131,7 @@ export async function finalize(ctx: Ctx, frc: FrContext): Promise<FinalizeResult
   // The commit the core just made must pass its own scope check; anything else is a bug.
   const changes = await changedPaths(ctx, worktree, base, 'HEAD');
   const doneBytes = await ctx.git.bytes(['show', `HEAD:${done}`], { cwd: worktree });
-  const violations = scopeViolations(changes, frc.fr, frc.profile, doneBytes).filter(
+  const violations = scopeViolations(changes, frc.fr, frc.profile, doneBytes, await existsAt(ctx, worktree, base, ready)).filter(
     (v) => v.path === done || v.path === ready,
   );
   if (violations.length > 0) {

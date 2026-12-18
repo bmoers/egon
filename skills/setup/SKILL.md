@@ -144,7 +144,7 @@ Ask first how egon is to run for this repository on this Mac:
         `test_env`;
      2. the commands: `commands.*`, `lockfiles`, `weakening_patterns`, `env_pass`, `local_env`,
         `env_allow`;
-     3. merge and identity: `merge`, `identity`, `language`, `permission_mode`;
+     3. merge and identity: `merge`, `identity`, `implement`, `language`, `permission_mode`;
      4. the sessions and the review: `sessions.*`, `review.*`;
      5. the limits: `limits.*`.
 

@@ -3,7 +3,7 @@
 // Paths the branch changed that its FR does not allow (ADR-004 §2.6). Read-only.
 import { frIdArg, parse } from '../args.ts';
 import { agentConfigChanges } from '../checks/agent-config.ts';
-import { changedPaths, mergeBase } from '../checks/range.ts';
+import { changedPaths, existsAt, mergeBase } from '../checks/range.ts';
 import { donePath, scopeViolations } from '../checks/scope.ts';
 import type { Command } from '../cli.ts';
 import { EXIT } from '../errors.ts';
@@ -23,7 +23,7 @@ export const scope: Command = {
     const doneBytes = changes.some((c) => c.path === done)
       ? await ctx.git.bytes(['show', `HEAD:${done}`], { cwd: frc.worktree })
       : undefined;
-    const violations = scopeViolations(changes, frc.fr, frc.profile, doneBytes);
+    const violations = scopeViolations(changes, frc.fr, frc.profile, doneBytes, await existsAt(ctx, frc.worktree, base, frc.fr.path));
     const agentConfig = await agentConfigChanges(ctx, frc.worktree, base, frc.state?.agentConfigBaseline);
     if (flags['json'] === true) {
       ctx.out.print(JSON.stringify({ changed: changes.length, violations, agentConfig }, null, 2));

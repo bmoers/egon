@@ -80,6 +80,11 @@ export interface Messages {
   readonly downRed: (ended: string) => string;
   readonly downNext: string;
   readonly notReserved: (reason: string) => string;
+  /** FRs reserved on origin by another machine or a conversation (ADR-012 §2.2). */
+  readonly reservedElsewhere: (ids: string) => string;
+  /** An FR built in a person's conversation waits for its hand-over (ADR-012 §2.4). */
+  readonly conversationWaits: (id: string, round: number) => string;
+  readonly conversationNext: (id: string) => string;
   readonly queueGoesOn: string;
   readonly fixThenResume: (id: string) => string;
   readonly stateMissing: (id: string) => string;
@@ -581,6 +586,9 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     downRed: (ended) => `down failed for the local instance (${ended}); the uat result stands`,
     downNext: 'the next down tries again; its log is in the run state',
     notReserved: (r) => `not reserved: ${r}`,
+    reservedElsewhere: (ids) => `reserved on origin without run state here, so in work elsewhere (another machine, or a conversation there): ${ids}; egon leaves them`,
+    conversationWaits: (id, round) => (round === 0 ? `FR ${id} is built in a conversation and waits for the person to hand it over` : `FR ${id} is built in a conversation and is back with the person (fix round ${round})`),
+    conversationNext: (id) => `in the conversation: egon implement finish ${id}`,
     queueGoesOn: 'the run continues with the queue',
     fixThenResume: (id) => `fix the cause, then egon resume ${id}`,
     stateMissing: (id) => `fr/${id} exists on origin, but the run state of FR ${id} is missing`,
@@ -772,6 +780,9 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     downRed: (ended) => `down der lokalen Instanz ist fehlgeschlagen (${ended}); das Ergebnis von uat gilt`,
     downNext: 'das nächste down versucht es wieder; sein Log liegt im Laufzustand',
     notReserved: (r) => `nicht reserviert: ${r}`,
+    reservedElsewhere: (ids) => `auf origin reserviert, aber ohne Laufzustand hier, also anderswo in Arbeit (ein anderer Rechner oder eine Konversation dort): ${ids}; egon lässt sie`,
+    conversationWaits: (id, round) => (round === 0 ? `FR ${id} wird in einer Konversation gebaut und wartet auf die Übergabe durch die Person` : `FR ${id} wird in einer Konversation gebaut und ist zurück bei der Person (Fix-Runde ${round})`),
+    conversationNext: (id) => `in der Konversation: egon implement finish ${id}`,
     queueGoesOn: 'der Lauf macht mit der Warteschlange weiter',
     fixThenResume: (id) => `Ursache beheben, dann egon resume ${id}`,
     stateMissing: (id) => `fr/${id} gibt es auf origin, aber der Laufzustand von FR ${id} fehlt`,

@@ -1,7 +1,7 @@
 # ADR-012: Building an FR in conversation
 
 **Status:** Accepted (Boris, 2026-12-18), after the open points of the draft were decided and
-the live check passed (section 5); not built yet\
+the live check passed (section 5); built on 2026-12-18, with the changes of that day marked\
 **Date:** 2026-12-18\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -50,7 +50,7 @@ checks.
 | ---------------------- | --------------------------------------------- | ------------------------------------------------------------------------ |
 | Start                  | the core takes the FR from `ready/`           | a person names the FR, in `draft/` or `ready/` (2.2)                     |
 | Reservation, worktree  | `reserve` (ADR-004 §2.4 no. 1)                | the same, by `egon implement start <id>`                                 |
-| Build                  | session `build`, isolated, deny rules         | the person's conversation, following `skills/build/SKILL.md`             |
+| Build                  | session `build`, isolated, deny rules         | the person's conversation in the FR's clone (`skills/build/`)            |
 | Questions              | over a channel (ADR-008)                      | in the conversation; no channel                                          |
 | Checks, finalize       | the core                                      | the same, by `egon implement finish <id>` (2.4)                          |
 | Review                 | session `review`, fresh                       | the same session, started by `finish` (2.5)                              |
@@ -71,14 +71,33 @@ checks.
   then brings it straight to `done/`. An FR in `blocked/` only as in `egon ready`, after a
   person changed what its `## Blocked` names.
 - The worktree is the core's, `.egon/worktrees/<id>` on `fr/<id>` from `origin/<base>`, with
-  `setup` run and the baseline of the agent configuration taken (ADR-004 §2.3). The person's
-  checkout stays as it is. The conversation writes only below the worktree's path, which `start`
-  prints and `egon brief` names. Claude Code treats that path as the checkout and loads the
-  worktree's `CLAUDE.md` once it reads a file there (section 5).
+  `setup` run and the baseline of the agent configuration taken (ADR-004 §2.3). **The
+  conversation works in the FR's clone**, `.egon/work/<id>`, where a build session works
+  (ADR-010 §2.4, `core/work.ts`): the worktree is the copy the core checks, finalizes and pushes
+  from, and nobody else works in it; the core takes the clone's branch as after a session.
+  Corrected on 2026-12-18 while building it: the draft named the worktree. The person's checkout
+  stays as it is. The conversation writes only below the clone's path, which `start` prints.
+  Claude Code treats that path as the checkout and loads its `CLAUDE.md` once it reads a file
+  there (section 5).
+- The FR's text is kept in the run state as it was handed over, as the profile is (a snapshot):
+  an FR in `draft/` of the checkout alone is not on the base, and the review must judge the text
+  the build was handed. `finish` takes the file of the checkout again, checks it with
+  `egon validate`, and keeps the new text: a person may change the FR while it is built (2.3).
+- `egon implement exec <id> <command>` runs `setup`, `verify` or `uat` in the clone as
+  `egon exec` does in a session: the same env, the same time limits, and only its result counts.
+  `egon exec` itself stays a command of sessions, found by `EGON_WORK`.
 - The run state records the FR with the mode `conversation`, so `egon status`, the page and
-  `egon doctor` see it. `egon run` starts no session for it: it carries it on only from the
-  published PR on (2.4).
+  `egon doctor` see it. `egon run` starts no session for it: until the person hands it over, it
+  waits for the person, and after that it carries it on as `finish` does (2.4). The queue is
+  serial (ADR-002 §2.3): while an FR is built in conversation, `egon run` on this machine takes
+  no other.
 - Attended only (ADR-002 §2.5): the conversation is the person's, on their machine.
+- **A reservation of another machine** (Boris, 2026-12-18): a run that finds `fr/<id>` on
+  origin without run state of its own, without a local branch `fr/<id>` and without the FR's
+  worktree or clone takes it as an FR in work elsewhere, a conversation or a run on another
+  Mac. It says so once, leaves it, and the queue goes on. Until then such a branch made the FR
+  Failed ("run state missing") and held the queue; where the local branch or a folder of the FR
+  is there, the run state was lost here, and that stays Failed.
 
 ### 2.3 Building
 
@@ -104,9 +123,12 @@ checks.
 `finish` never waits (Boris, 2026-12-18). Each call reads the FR's run state, goes as far as it
 can now, and ends saying where the FR stands and what it waits for; the next call goes on from
 there. The skill calls it when the build is done, and again after a while when it waits for CI;
-the person can call it too, and a running `egon run` carries a published FR on the same way. The
-steps, each as in `egon run`:
+the person can call it too, and `egon run` carries a handed-over FR on the same way. While an
+`egon run` holds the project's lock, `finish` refuses and says so (Boris, 2026-12-18): one
+process works on the run state at a time. The steps, each as in `egon run`:
 
+0. The hand-over: the FR's text from the checkout, checked and kept (2.2), and the clone's
+   branch taken into the worktree, as after a build session.
 1. The worktree is clean; the commits are Conventional Commits without a CI skip marker, and the
    branch's first one carries the tests alone, with type `test` (ADR-004 §2.4 no. 3).
 2. `verify` in the core's env (ADR-002 §2.5), and with `local` in `test_env` the cycle `up`,
@@ -138,6 +160,11 @@ what ADR-002 §2.1 calls independent, and it is the one judge the conversation c
 on every commit `finish` would publish, with the rule of ADR-004 §2.7 for a follow-up review; the
 person cannot skip it (Boris, 2026-12-18).
 
+**A question of the review is a finding** (Boris, 2026-12-18): it says the FR is unclear, and the
+answer belongs in the FR, not in a channel. `finish` shows it to the person; the person changes
+the FR or has it changed on their word, and the next `finish` keeps the new text and reviews it
+again. No channel and no answer: the FR stays the only measure.
+
 ### 2.6 Fix rounds
 
 - Findings of the review, a red check of `finish` and a red CI go back to the conversation:
@@ -163,11 +190,14 @@ person cannot skip it (Boris, 2026-12-18).
 
 ### 2.8 Cancel
 
-`egon implement cancel <id>` gives the FR up: it removes the reservation on origin, keeps the
-local commits as `fr/<id>-cancelled-<n>` as `block()` keeps those of a blocked attempt
-(ADR-005), removes the worktree and leaves the FR where it was. Only a person starts it. An open
-PR is closed with a comment that says so. Nothing is moved to `blocked/`: the person was there
-and knows why.
+`egon implement cancel <id>` gives the FR up as egon lets go of an FR merged without it
+(`releaseFr`): it closes an open PR with a comment that says so, removes the reservation on
+origin, keeps the local commits as `fr/<id>-blocked-<n>`, the name `block()` gives the work of a
+blocked attempt (ADR-005) and `egon cleanup` never deletes, removes the worktree and the clone
+where they are clean, moves the run state aside, and leaves the FR where it was. Only a person
+starts it. Nothing is moved to `blocked/`: the person was there and knows why. Changed while
+building it (2026-12-18): the draft named the branch `fr/<id>-cancelled-<n>`, a name `egon
+cleanup` would not know.
 
 ### 2.9 The profile's `implement`
 
@@ -228,7 +258,9 @@ Decided by Boris on 2026-12-18:
 
 **The live check**, 2026-12-18, Claude Code 2.1.350, Sonnet, `claude -p` with the owner's full
 setup (user settings, plugins, hooks) in a throwaway repository below `~/Apps` with a worktree at
-`.egon/worktrees/0001` on `fr/0001`, `.egon/` in `.gitignore`; the working folder the checkout:
+`.egon/worktrees/0001` on `fr/0001`, `.egon/` in `.gitignore`; the working folder the checkout.
+The conversation works in the clone `.egon/work/<id>` instead (2.2), a repository of its own below
+the same `.egon/`; Claude Code goes by the path, and that is not checked live:
 
 - **The worktree is treated as the checkout.** The same five calls (Read, Edit, Write, a
   `git -C <worktree> add` and `commit`, `cd <worktree> && node …`) gave the same result below
