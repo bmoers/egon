@@ -456,6 +456,24 @@ Under a ruleset (not classic branch protection), `reviewDecision` of a PR stays 
 shows it only as `mergeStateStatus: BLOCKED` with the code owner in `reviewRequests` (checked
 live on 2026-12-01, sandbox PR #12). The gate reads all three.
 
+A reservation as a commit (ADR-013 §2.4), checked live on 2026-12-18 in the sandbox (gh 2.106.0,
+git 2.56.1; a one-off probe with the core's GitHub client as the app, on branches below `probe/`,
+removed after):
+
+- `POST git/commits` with the base commit as parent and the base's tree answers 201 with the
+  app's token; the commit has `<slug>[bot]` as author and `GitHub` as committer and is verified.
+  `POST git/refs` at it answers 201, a second one for the same branch 422, at another commit and
+  at the same. `compare/main...<branch>` then says one commit ahead, no file, and gives its
+  message.
+- **A branch created through the API starts the workflows `on: push` that match it**, once, at a
+  commit that existed before and at a new one alike, with the app as the actor.
+- **A push to a branch that is gone creates it anew** (`[new branch]`, exit 0). A branch deleted
+  and made again at the base commit itself takes a push of work begun before (a fast-forward);
+  deleted and made again at a commit of its own, it refuses that push (`! [rejected] … (fetch
+  first)`).
+- With the app's token `GET user` answers 403 "Resource not accessible by integration"; the same
+  `gh` without the token, attended, answers with the person's login.
+
 Merging on a base without protection (FR 0019, ADR-006 §2.1), checked live on 2026-12-12 in
 `bmoers/egon-sandbox-open` (public, no ruleset, no branch protection, the app installed; a job
 `ci` on pull requests and on pushes to `main`; `merge: auto-unprotected`, `required_checks:

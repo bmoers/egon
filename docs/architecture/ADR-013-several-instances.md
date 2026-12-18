@@ -1,7 +1,7 @@
 # ADR-013: Several instances of egon on one repository
 
-**Status:** Proposed (Boris decided its points on 2026-12-18; the live checks of section 5 are
-left before it is accepted and built)\
+**Status:** Proposed (Boris decided its points on 2026-12-18; the live check of section 5
+passed the same day, but for the run of two instances, which needs the build)\
 **Date:** 2026-12-18\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -218,15 +218,33 @@ Decided by Boris on 2026-12-18:
 | The halt after a red base                | per instance, as today (2.8)                                           |
 | A person without a `gh` login            | `egon ready` and `take: mine` refuse and say how to log in (2.1)       |
 
-To check live in the sandbox before this is built, none of it done yet:
+**The live check**, 2026-12-18, in the sandbox (private, the app installed, a ruleset on
+`main`), gh 2.106.0, git 2.56.1: a one-off probe with the core's own GitHub client as the app,
+on branches below `probe/`, never `fr/<id>`, all removed after.
 
-- `POST /git/commits` and `POST /git/refs` at that commit with the app's installation token
-  (`contents: write`), and that a second `POST /git/refs` for the same FR answers 422.
-- Which workflows a branch created at a new commit starts, against one created at the base's
-  commit as today.
-- A push onto a branch that was deleted and reserved again at the same base commit is refused as
-  not a fast-forward.
-- Attended with `identity: app`: the person's own `gh` login is still there to read their login
-  from.
-- Two instances on the sandbox, one `mine` and one `all`, with FRs of two logins and one pair
-  that overlaps.
+- **A commit and a ref at it, as the app:** `POST /git/commits` with the base commit as parent
+  and the base's tree answered 201. The commit has `<slug>[bot]` as author and `GitHub` as
+  committer and is verified. `POST /git/refs` at it answered 201; a second one for the same
+  branch answered 422, at another commit and at the same one, and the ref stayed where it was.
+  `compare/main...<branch>` said one commit ahead and no file, and gave the message with its
+  trailer.
+- **Workflows:** a branch created through the API started the workflow `on: push` once, at a
+  commit that existed before and at a new one alike, with the app as the actor (a workflow on a
+  probe commit, not on `main`). A reservation by commit starts nothing that today's does not.
+- **A push after the reservation was removed:**
+
+  | The branch                                              | The push of work begun on the first reservation |
+  | ------------------------------------------------------- | ----------------------------------------------- |
+  | deleted                                                 | creates it anew (`[new branch]`)                |
+  | deleted, reserved again with a commit, same base commit | refused (`! [rejected] … (fetch first)`)        |
+  | deleted, made again at the base commit itself, as today | goes through, a fast-forward                    |
+
+  So the commit closes the gap of 2.4, and the core must look at the branch before it pushes:
+  git alone does not refuse a branch that is gone.
+- **The person's login beside the app:** with the app's token `GET /user` answered 403
+  "Resource not accessible by integration"; the same `gh` without the token, attended, answered
+  with the person's login.
+- **Not run:** two instances on the sandbox, one `mine` and one `all`, with FRs of two logins and
+  a pair that overlaps. It needs the build and belongs to its owner checklist.
+
+Nothing found in the check changes a decision above.
