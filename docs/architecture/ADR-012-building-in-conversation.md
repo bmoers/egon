@@ -55,7 +55,7 @@ checks.
 | Checks, finalize       | the core                                      | the same, by `egon implement finish <id>` (2.4)                          |
 | Review                 | session `review`, fresh                       | the same session, started by `finish` (2.5)                              |
 | Push, PR, CI           | the core                                      | the same, by `finish`                                                    |
-| Fix round              | a new `build` session, at most N              | back to the conversation, no counter (2.6)                               |
+| Fix round              | the `build` session, resumed, at most N       | back to the conversation, no counter (2.6)                               |
 | Merge                  | the core after `merge-gate`, per `merge`      | the same, by `finish` or `egon run` (2.7)                                |
 | `post_merge`, `finish` | the core                                      | the same, by `finish` or `egon run`                                      |
 
