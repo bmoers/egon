@@ -32,9 +32,10 @@ export interface ConversationStart {
   readonly text: Buffer;
 }
 
-export async function reserve(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, id: string, conversation?: ConversationStart): Promise<ReserveResult> {
+/** `named`: this instance's name, where the caller resolved it already (a run does, once at its start). */
+export async function reserve(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, id: string, conversation?: ConversationStart, named?: string): Promise<ReserveResult> {
   // Who reserves, before anything reaches GitHub: without a name nothing is reserved (ADR-013 §2.1).
-  const instance = await instanceName(ctx, repo);
+  const instance = named ?? (await instanceName(ctx, repo));
   await fetchOrigin(ctx, repo, await gh.gitEnv());
   const baseRef = `origin/${profile.base}`;
   const baseSha = await ctx.git.out(['rev-parse', '--verify', `${baseRef}^{commit}`], { cwd: repo.main });

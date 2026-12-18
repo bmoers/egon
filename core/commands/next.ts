@@ -4,7 +4,7 @@
 import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';
 import { branchesElsewhere, elsewhereLine } from '../elsewhere.ts';
-import { EXIT, Refused } from '../errors.ts';
+import { EgonError, EXIT } from '../errors.ts';
 import { instanceName } from '../instance.ts';
 import { queueView } from '../queue.ts';
 import { fetchOrigin, loadBaseProfile, locateRepo, remoteFrBranches } from '../repo.ts';
@@ -22,10 +22,14 @@ export const next: Command = {
     const { profile, ref } = await loadBaseProfile(ctx, repo);
     const set = await loadFrSet(ctx, repo, ref, profile);
     const remote = await remoteFrBranches(ctx, repo);
-    // Whose each branch is (ADR-013 §2.5); without a name of its own, none can be this instance's.
+    // Whose each branch is (ADR-013 §2.5). Where the name cannot be had (no login, local settings
+    // that do not parse, GitHub out of reach), none can be this instance's, and the queue is
+    // shown all the same.
+    let nameless: string | undefined;
     const instance = await instanceName(ctx, repo).catch((error: unknown) => {
-      if (error instanceof Refused) return '';
-      throw error;
+      if (!(error instanceof EgonError)) throw error;
+      nameless = error.message.split('\n')[0] ?? '';
+      return '';
     });
     const elsewhere = await branchesElsewhere(ctx, repo, remote, profile.base, instance);
     const view = queueView(set, remote, new Set(elsewhere.map((f) => f.id)));
@@ -35,6 +39,7 @@ export const next: Command = {
       return EXIT.ok;
     }
     const lines: string[] = [`from ${ref}`];
+    if (nameless !== undefined && elsewhere.length > 0) lines.push(`no branch is listed as this instance's: ${nameless}`);
     if (view.inProgress.length > 0) {
       lines.push(`in progress: ${view.inProgress.join(', ')} (nothing else is taken meanwhile)`);
     }

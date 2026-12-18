@@ -5,7 +5,9 @@
 **Updated:** 2026-12-01, after the concept review;
 2026-12-11, the test stages of ADR-004 §2.2 in 2.3 and 2.4; merging without protection in 2.3;
 2026-12-14, red CI egon cannot explain or fix is a question first; stop 12; an FR done by hand
-is let go, and a closed PR waits for `resume --rebuild` or `--block` (2.1, 2.2, 2.3; Boris)\
+is let go, and a closed PR waits for `resume --rebuild` or `--block` (2.1, 2.2, 2.3; Boris);
+ 2026-12-18, the reservation `fr/<id>` stays until the blocking PR is merged (2.2; ADR-013 §2.7,
+ FR 0025; Boris)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -53,11 +55,15 @@ condition with its number and evidence; the core carries it out.
 
 ### 2.2 What a stop triggers
 
-| Where                   | Action                                                                                                                                                                 |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| before the first push   | FR to `blocked/` with an appended `## Blocked` (reason, finding, what it takes to go on), as a PR of its own without code; delete the remote branch of the reservation |
-| with an open PR         | close the PR with the reason as a comment (the commits stay reachable through the PR), delete the remote branch `fr/<id>`, FR to `blocked/` as above                   |
-| after the merge (no. 9) | move nothing; record the halt of the queue as a file in the run state, report                                                                                          |
+| Where                   | Action                                                                                                                                                                                                           |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| before the first push   | FR to `blocked/` with an appended `## Blocked` (reason, finding, what it takes to go on), as a PR of its own without code; the reservation `fr/<id>` stays on origin until that PR is merged, then it is deleted |
+| with an open PR         | close the PR with the reason as a comment (the commits stay reachable through the PR), FR to `blocked/` as above; `fr/<id>` stays and goes as above                                                              |
+| after the merge (no. 9) | move nothing; record the halt of the queue as a file in the run state, report                                                                                                                                    |
+
+The reservation outlives the block until the FR lies in `blocked/` (Boris, 2026-12-18; ADR-013
+§2.7): as long as the blocking PR is open the FR is still in `ready/`, and without `fr/<id>`
+another instance would take it as eligible. The core deletes the branch only while it is its own.
 
 Always: a notice over the channels (ADR-008), an entry in the run state, no further attempts
 at this FR.

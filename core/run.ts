@@ -53,7 +53,7 @@ import { publish } from './steps/publish.ts';
 import { remoteUat } from './steps/remote-uat.ts';
 import { doneAt, releaseFr } from './steps/release.ts';
 import { branchesElsewhere } from './elsewhere.ts';
-import { instanceName } from './instance.ts';
+import { instanceName, NoInstanceName } from './instance.ts';
 import { reservationProblem } from './reservation.ts';
 import { reserve } from './steps/reserve.ts';
 import { designBrief, missingShots, prepareShots, ScreensMissing, screensOf, shotPairs } from './shots.ts';
@@ -262,6 +262,9 @@ export async function runQueue(ctx: Ctx, repo: Repo, deps: RunDeps, lockTakenOve
   } catch (error) {
     // Stopped by a signal (shutdown.ts): no unexpected error, nothing to tell or keep.
     if (error instanceof Stopping) throw error;
+    // No name for this checkout (ADR-013 §2.1): a start condition with its ways out, for the
+    // person at the terminal; nothing unexpected to tell the channels or to keep.
+    if (error instanceof NoInstanceName) throw error;
     const text = errorText(error).split('\n').map((l) => l.trim()).filter((l) => l !== '').join('; ').slice(0, 600);
     // Started again by launchd a few minutes later, an autonomous run may end the same way: said
     // once, and kept for egon status (second Mac, 2026-12-05). Attended, a person started it and
@@ -591,7 +594,7 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
       return { end: 'failed', message: picked.message };
     }
     at.fr = picked.id;
-    const reserved = await reserve(ctx, repo, run.gh, base, picked.id);
+    const reserved = await reserve(ctx, repo, run.gh, base, picked.id, undefined, instance);
     if (!reserved.reserved) {
       await notify({ event: 'info', fr: picked.id, line: m.notReserved(reserved.reason), next: m.queueGoesOn });
       continue;
