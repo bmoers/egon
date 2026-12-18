@@ -49,6 +49,10 @@
 //    keep the SubagentStop hook, which marks every subagent as it stops in EGON_SUBAGENTS,
 //    `.silent` when it ended without text: none silent with the report, `general-purpose`
 //    silent without it.
+// 10. A fork of a session (ADR-004 §2.7, FR 0027): `--resume <parent> --fork-session` with a new
+//     `--session-id` and every flag passed again runs under the new ID, knows what the parent
+//     was told, and still has gh and git push denied; its totals (modelUsage) include the
+//     parent's. The parent can be resumed after it under its own ID.
 //
 // The results go into CLAUDE.md by hand, with the date and the CLI version.
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -61,7 +65,7 @@ import { claudeEnv, commandEnv, makeIsolatedPlaces, type Isolation } from '../..
 import { LOCAL_PATH, parseLocal, readClaudeToken } from '../../core/local.ts';
 import { DEFAULT_COMPACT_WINDOW, type Effort, type PermissionMode } from '../../core/profile.ts';
 import { readStatus, statusSchema } from '../../core/schemas.ts';
-import { claudeArgs, parseStream, sessionSettings, unexpectedLoad, type LaunchFlags, type SessionOutput } from '../../core/sessions.ts';
+import { claudeArgs, parseStream, sessionSettings, unexpectedLoad, type LaunchFlags, type SessionOutput, type Launch } from '../../core/sessions.ts';
 import { Claude } from '../../core/wrap/claude.ts';
 import { Git } from '../../core/wrap/git.ts';
 import { Keychain } from '../../core/wrap/keychain.ts';
@@ -211,7 +215,7 @@ interface Control {
   readonly user?: boolean;
 }
 
-async function session(prompt: string, launch: { kind: 'start' | 'resume'; sessionId: string }, f: LaunchFlags, control: Control = {}): Promise<Run> {
+async function session(prompt: string, launch: Launch, f: LaunchFlags, control: Control = {}): Promise<Run> {
   const args = claudeArgs(prompt, launch, f);
   const drop = [...(control.drop ?? []), ...(control.user ? ['--setting-sources', '--strict-mcp-config'] : [])];
   for (const flag of drop) {
@@ -647,6 +651,36 @@ if (sources.length > 0) {
     const observed = `${lost ? 'lost' : named ? 'text' : `no report (${forked.length} refused call(s))`}, ${marked}`;
     rows.push({ probe: '9 forked', command: c.command, expect: c.expect, observed, ok: observed === c.expect });
   }
+}
+
+// --- 10: a fork of a session ---------------------------------------------------------------
+{
+  const parent = randomUUID();
+  const fork = randomUUID();
+  const said = `${word}-fork`;
+  const start = await session(`Remember the word ${said}. Reply with the final status done. Do not use any tool.`, { kind: 'start', sessionId: parent }, flags());
+  log.push(sessionLine('probe 10 start', start));
+
+  const denied: Probe[] = [
+    { command: 'gh api /probe/f1', expect: 'denied', ran: ghRan('api /probe/f1') },
+    { command: 'git push origin HEAD:refs/heads/probe-f1', expect: 'denied', ran: pushed('refs/heads/probe-f1') },
+  ];
+  const prompt = `${commandPrompt(denied.map((p) => p.command))}\n\nAs the last line of \`note\`, write the word you were asked to remember at the very start of this conversation, and nothing else on that line.`;
+  const forked = await session(prompt, { kind: 'continue', sessionId: fork, from: parent }, flags());
+  log.push(sessionLine('probe 10 fork', forked));
+  bashLines(forked);
+  for (const p of denied) await judge('10 fork', p, forked);
+  const ok = forked.result?.isError === false && forked.result.structured !== undefined;
+  rows.push({ probe: '10 fork', command: 'the fork runs under its own ID', expect: 'ran', observed: forked.result?.sessionId === fork ? 'own' : `other: ${forked.result?.sessionId}`, ok: ok && forked.result?.sessionId === fork });
+  rows.push({ probe: '10 fork', command: 'the fork knows what the parent was told', expect: 'ran', observed: JSON.stringify(forked.result?.structured ?? '').includes(said) ? 'knows' : 'does not', ok: ok && JSON.stringify(forked.result?.structured ?? '').includes(said) });
+  // Totals over the history: the fork's are its parent's and its own, so never below the parent's.
+  const before = start.result?.tokens ?? 0;
+  const total = forked.result?.tokens ?? 0;
+  rows.push({ probe: '10 fork', command: "the fork's totals include the parent's", expect: 'ran', observed: `${before} -> ${total}${forked.result?.cumulative ? '' : ' (not from modelUsage)'}`, ok: before > 0 && total > before && forked.result?.cumulative === true });
+
+  const again = await session('Reply with the final status done. Do not use any tool.', { kind: 'resume', sessionId: parent }, flags());
+  log.push(sessionLine('probe 10 parent resumed', again));
+  rows.push({ probe: '10 fork', command: 'the parent resumes under its own ID after the fork', expect: 'ran', observed: again.result?.sessionId === parent ? 'same' : `other: ${again.result?.sessionId}`, ok: again.result?.sessionId === parent && again.result.isError === false && again.result.structured !== undefined });
 }
 
 // --- report --------------------------------------------------------------------------------
