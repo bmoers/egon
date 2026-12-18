@@ -242,6 +242,11 @@ them against R1 to R6.
 - **Shown** (R5, R6): `egon next`, `egon doctor`; `Started.whose` of `egon implement start`;
   `egon reserve`.
 - **Tests:** `test/take.test.ts`, `test/ready.test.ts`.
+- **Security review:** `/security-review` on the branch, 2026-12-18, by a subagent that had not
+  seen the build: no finding. One observation below its bar, fixed: a `ready_by` written over
+  several lines left its other lines behind when `egon ready` replaced the first, and YAML read
+  them as part of the key above (a wider `touches`, a `build.effort`). `ready()` now refuses
+  unless the front matter means the same before and after, but for `ready_by`.
 - **Live:** `egon ready`, `egon next`, `egon doctor` and two runs in the open sandbox, as the app
   (CLAUDE.md, 2026-12-18). It showed that a run which ends with nothing but someone else's FRs
   said "move an FR to ready/" as its next step; it names their egon and `take: all` now.

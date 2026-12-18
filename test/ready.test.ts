@@ -480,3 +480,15 @@ test('FR 0026 R1: ready_by is a GitHub login or a problem that names the key', (
     assert.equal(r.fr?.meta.readyBy, undefined, bad);
   }
 });
+
+test('FR 0026: a ready_by over several lines is refused, since replacing it would move its lines to the key above', async (t) => {
+  const w = await world(t);
+  // The list below ready_by would be read as two more entries of touches once its first line is gone.
+  w.local('0004-a-small-feature.md', frText({ id: '0004', touches: '\n  - src/', frontmatter: 'ready_by:\n  - README.md' }));
+  await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0004'), (e: unknown) => e instanceof Refused && /FR 0004: its ready_by cannot be replaced without changing the rest of the front matter/.test(e.message));
+  assert.deepEqual(w.fake.prs, []);
+  // The same for the build's settings, which the rewrite would have widened without a problem left.
+  w.local('0004-a-small-feature.md', frText({ id: '0004', frontmatter: 'build:\n  model: sonnet\nready_by:\n  effort: max' }));
+  await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0004'), /ready_by cannot be replaced/);
+  assert.deepEqual(w.fake.prs, []);
+});

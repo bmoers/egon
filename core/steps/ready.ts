@@ -180,7 +180,18 @@ export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, 
   if (ids.length === 1 && refused[0]) throw refused[0];
   // Before anything is checked: the text in ready/ carries the person's login, replacing one a
   // blocked FR brought along.
-  for (const [i, m] of moves.entries()) moves[i] = { ...m, text: withReadyBy(m.text, login) };
+  // The one line is all that may change: a `ready_by` written over several lines would leave its
+  // other lines behind, where YAML reads them as part of the key above (a wider `touches`, say).
+  // So the front matter must mean the same before and after, but for `ready_by`.
+  for (const [i, m] of moves.entries()) {
+    const text = withReadyBy(m.text, login);
+    const before = readFr(m.target, Buffer.from(m.text), features).fr?.meta;
+    const after = readFr(m.target, Buffer.from(text), features).fr?.meta;
+    if (!before || !after || JSON.stringify({ ...before, readyBy: undefined }) !== JSON.stringify({ ...after, readyBy: undefined })) {
+      throw new Refused(`FR ${m.id}: its ready_by cannot be replaced without changing the rest of the front matter; write it as one line, ready_by: <login>, or remove it, then egon ready ${ids.join(' ')}`);
+    }
+    moves[i] = { ...m, text };
+  }
   const together = `no pull request: the ${ids.length} FRs go together or not at all`;
   if (refused.length > 0) throw new Refused([...refused.map((e) => e.message), together].join('\n\n'));
 
