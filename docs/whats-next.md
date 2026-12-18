@@ -146,7 +146,8 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   without run state here is read from its reservation: another instance's is named once with
   who and since when and listed by `egon status`, `egon next` and the page; one under this
   instance's name is named, not Failed, and `egon doctor` warns. Left of ADR-013: `ready_by`
-  and `take`, the overlap of `touches`, the notice after 24 hours.
+  and `take`, the overlap of `touches`, the notice after 24 hours, and the block that frees an
+  FR too early (below, "Not yet").
 - **Repairs:** `egon doctor --fix` recreates the missing worktree of an FR in progress and the
   entries of `info/exclude`, and touches nothing that needs a decision (FR 0012); `egon cleanup`
   lists what finished FRs left behind and removes it with `--yes`, never the kept work of a
@@ -256,6 +257,11 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
 
 ### Not yet
 
+- **A block frees the FR before it is blocked** (ADR-013 §2.7, open; found by the code review
+  of FR 0024): `block()` deletes `fr/<id>` before its blocking pull request is merged, so
+  another instance can take the FR meanwhile. To fix with the next part of ADR-013, **before**
+  two instances run on one repository for real. With it, the four small findings of that
+  review (FR 0024, review record).
 - **macOS only:** the Keychain and the notifications are macOS; no Linux, no Docker image.
 - **Autonomous only in the sandbox:** the sandbox ran under launchd on two Macs; no real
   project has run autonomously yet.
