@@ -73,12 +73,26 @@ const REQUIRED: readonly string[] = [
   SECTION.ownerChecklist,
 ];
 
-/** A GitHub login, as `ready_by` holds one (ADR-013 §2.2); an enterprise's managed users have a `_`. */
+/**
+ * A GitHub login, as `ready_by` holds one (ADR-013 §2.2): alphanumeric characters and dashes, and
+ * for an enterprise's managed users an underscore before the enterprise's short code, 39
+ * characters at most with it (GitHub Docs, read 2026-12-18; CLAUDE.md).
+ */
 export const GITHUB_LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/;
 
 /** Whether two logins are the same person's: GitHub's are not case-sensitive. */
 export function sameLogin(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
+}
+
+/**
+ * The login an FR is someone else's by, for a person who names it themselves (ADR-013 §2.3): its
+ * `ready_by`, where that is another login than theirs. Undefined for their own, for nobody's, and
+ * where their login is not known.
+ */
+export function someoneElses(fr: Pick<Fr, 'meta'> | undefined, login: string | undefined): string | undefined {
+  const owner = fr?.meta.readyBy;
+  return owner !== undefined && login !== undefined && !sameLogin(owner, login) ? owner : undefined;
 }
 
 /**

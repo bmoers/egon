@@ -43,13 +43,15 @@ export function queueView(set: FrSet, reserved: ReadonlySet<string>, elsewhere: 
       inProgress.push(fr.id);
       continue;
     }
+    // Whose it is comes first: someone else's FR is theirs with its problems too, which their own
+    // egon reports to them (ADR-013 §2.3).
+    if (mine !== undefined && fr.meta.readyBy !== undefined && !sameLogin(fr.meta.readyBy, mine)) {
+      others.push({ id: fr.id, by: fr.meta.readyBy });
+      continue;
+    }
     const problems = set.problems.get(fr.path);
     if (problems && problems.length > 0) {
       refused.push({ id: fr.id, path: fr.path, problems });
-      continue;
-    }
-    if (mine !== undefined && fr.meta.readyBy !== undefined && !sameLogin(fr.meta.readyBy, mine)) {
-      others.push({ id: fr.id, by: fr.meta.readyBy });
       continue;
     }
     const missing = fr.meta.dependsOn.filter((dep) => !done.has(dep));

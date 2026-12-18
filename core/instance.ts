@@ -5,7 +5,8 @@
 import type { Ctx } from './context.ts';
 import { Failure, Refused, step } from './errors.ts';
 import { errorMessage, parseIncluded } from './github/client.ts';
-import { INSTANCE_NAME, LOCAL_PATH, loadLocal, type LocalSettings } from './local.ts';
+import { GITHUB_LOGIN } from './fr.ts';
+import { LOCAL_PATH, loadLocal, type LocalSettings } from './local.ts';
 import type { Repo } from './repo.ts';
 import { describeEnd } from './wrap/proc.ts';
 
@@ -50,7 +51,9 @@ export async function personLogin(ctx: Ctx): Promise<string | undefined> {
   }
   if (status !== 200) throw new Failure(`${asked}: HTTP ${status}${errorMessage(data)}`, named);
   const login = typeof data === 'object' && data !== null && 'login' in data ? (data as { login: unknown }).login : undefined;
-  return typeof login === 'string' && INSTANCE_NAME.test(login) ? login : undefined;
+  // By the login's own form (fr.ts), not the wider one of a name a person sets: it goes into
+  // `ready_by`, which is checked by the same pattern.
+  return typeof login === 'string' && GITHUB_LOGIN.test(login) ? login : undefined;
 }
 
 /**

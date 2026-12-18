@@ -6,6 +6,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { main } from '../core/cli.ts';
 import { EXIT, UsageError } from '../core/errors.ts';
+import { someoneElses } from '../core/fr.ts';
 import { GitHub } from '../core/github/client.ts';
 import { MESSAGES } from '../core/i18n.ts';
 import { NoPersonLogin, whoIsHere } from '../core/instance.ts';
@@ -117,6 +118,8 @@ test('R4.5: only someone else\'s FRs: nothing to take, no session, and the notic
   const r = await w.run();
   assert.equal(r.end, 'idle');
   assert.equal(r.message, "nothing to take; left to whoever moved them to ready/: 0015 is mona's");
+  // The way on is theirs, not "move an FR to ready/".
+  assert.equal(w.channel.notices.at(-1)?.next, 'their egon builds them, or one set to take: all');
   assert.deepEqual(w.sessions, []);
   assert.equal(await w.fake.refSha('refs/heads/fr/0015'), undefined);
 });
@@ -161,4 +164,29 @@ test('R6.1: a person who names an FR in egon implement start takes it, and is to
   own.fake.user = () => 'ben';
   const mine = await withLock(own.r, 'implement start', own.ctx.now(), () => startConversation(own.ctx, own.r, new GitHub(own.ctx, { owner: 'o', name: 'r' }, async () => undefined), profile, '0016'));
   assert.equal(mine.whose, undefined);
+});
+
+test('R6: someone else\'s FR, for a person who names it: by ready_by, never for their own, nobody\'s, or without a login', () => {
+  const fr = (readyBy?: string) => ({ meta: { ...(readyBy === undefined ? {} : { readyBy }) } }) as Parameters<typeof someoneElses>[0];
+  assert.equal(someoneElses(fr('mona'), 'ben'), 'mona');
+  assert.equal(someoneElses(fr('Ben'), 'ben'), undefined);
+  assert.equal(someoneElses(fr(), 'ben'), undefined);
+  assert.equal(someoneElses(fr('mona'), undefined), undefined);
+  assert.equal(someoneElses(undefined, 'ben'), undefined);
+});
+
+test('R4: someone else\'s FR with a problem is theirs to hear of: left to them, not refused here', async (t) => {
+  // An entry of touches that is agent configuration: refused by every check of the FR.
+  const w = await makeWorld(t, { frs: { [READY('0015')]: frText({ id: '0015', frontmatter: 'ready_by: mona', touches: '[.claude/]' }), [READY('0016')]: frText({ id: '0016', frontmatter: 'ready_by: ben' }) } });
+  w.fake.user = () => 'ben';
+  const ctx = testCtx({ cwd: w.repo.work, env: w.repo.env, gh: w.fake.runner });
+  assert.equal(await main(['next'], ctx), EXIT.ok);
+  const out = ctx.captured.stdout.join('\n');
+  assert.match(out, /^left to mona: 0015$/m);
+  assert.doesNotMatch(out, /not taken: 0015/);
+  // Set to take all, it is this instance's to report.
+  settings(w, 'take: all');
+  const all = testCtx({ cwd: w.repo.work, env: w.repo.env, gh: w.fake.runner });
+  assert.equal(await main(['next'], all), EXIT.ok);
+  assert.match(all.captured.stdout.join('\n'), /^not taken: 0015/m);
 });

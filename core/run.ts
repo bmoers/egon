@@ -569,7 +569,8 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
       const waitingLine = view.waiting.length > 0 ? m.nothingToTakeWaiting(view.waiting.map((w) => `${w.id} -> ${w.on.join(', ')}`).join('; ')) : m.nothingToTake;
       const withRefused = refused ? `${waitingLine}; ${m.notTaken(refused)}` : waitingLine;
       const line = others ? `${withRefused}; ${m.leftToOthers(view.others)}` : withRefused;
-      await notify({ event: 'info', line, next: refused ? m.fixRefused : watching ? m.watchingNext : m.moveToReady });
+      // With nothing left but someone else's FRs, the way on is theirs, not a new FR (live, 2026-12-18).
+      await notify({ event: 'info', line, next: refused ? m.fixRefused : watching ? m.watchingNext : others ? m.othersNext : m.moveToReady });
       const ended = await settle('idle', line);
       if (ended) return ended;
       continue;
