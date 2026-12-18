@@ -497,6 +497,36 @@ with `egon ready` from the same branch, sandbox #11, merged by the owner's login
 - Not run live: a full run with `identity: user`, a second instance beside a running FR, a
   branch that is gone or reserved again (the tests have them).
 
+GitHub logins, for `ready_by` (FR 0026), from the docs (docs.github.com, Enterprise Cloud,
+"Username considerations for external authentication"; read 2026-12-18):
+
+- "Usernames for user accounts on GitHub can only contain alphanumeric characters and dashes."
+  A managed user's is the identity provider's name, every other character turned into a dash
+  (`mona.the.octocat` becomes `mona-the-octocat`), then an underscore and the enterprise's short
+  code of three to eight alphanumeric characters (`mona-cat_octo`); 39 characters at most with
+  both, 30 on GHE.com with data residency.
+- So a login has letters, digits, `-` and, for a managed user, one `_`, and never a dot. Not
+  found in the docs: the maximum length of an ordinary account's login; the core takes 39 for
+  every login.
+
+`ready_by` and `take` (FR 0026), live on 2026-12-18 in `bmoers/egon-sandbox-open`, egon from the
+branch of FR 0026, attended on the owner's Mac, as the app, Claude Code 2.1.350, Sonnet (FRs 0008
+and 0009, two small functions):
+
+- `egon ready 0008 0009` opened sandbox #15 as the app, both FRs with `ready_by: bmoers` as the
+  last line of their front matter (the person's login beside the app's token), and its
+  description said whose they are. On that branch, 0009 was handed to another login by a commit
+  that changed the one line; the owner merged.
+- `egon next` said "eligible: 0008" and "left to someone-else: 0009"; `egon doctor` said "take:
+  mine: its run takes the FRs bmoers moved to ready/, and those without ready_by".
+- `egon run --once` with the default `take: mine` said once "left to whoever moved them to
+  ready/: 0009 is someone-else's", built and merged 0008 (sandbox #16), never reserved `fr/0009`,
+  and ended "nothing to take; left to whoever moved them to ready/: 0009 is someone-else's".
+- With `take: all` in the local settings, the next run built and merged 0009 (sandbox #17). In
+  `done/` it keeps `ready_by: someone-else`. Each FR: build 0.07 USD, review 0.12 to 0.19 USD.
+- Not run live: a second person with their own egon, `take: mine` without a `gh` login, an
+  autonomous Mac (the tests have the last two).
+
 A block that keeps the reservation (FR 0025, ADR-013 §2.7), live on 2026-12-18 in
 `bmoers/egon-sandbox-open`, egon from the branch of FR 0025, attended on the owner's Mac, as the
 app, Claude Code 2.1.350, Sonnet (FR 0007, whose requirement needs a line in `package.json` that

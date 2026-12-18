@@ -216,7 +216,7 @@ them against R1 to R6.
 
 - Before the release, in the sandbox: two FRs in `ready/`, one with the owner's login and one
   with another; a run with `take: mine` builds the first and names the second; a run with
-  `take: all` builds it.
+  `take: all` builds it. Done on 2026-12-18 (sandbox-open #15 to #17).
 - After the release, on every Mac that runs egon attended without a `gh` login: log in, or set
   `take: all`.
 - With the pins raised: tell everyone who runs egon on a shared repository that FRs already in
@@ -242,4 +242,12 @@ them against R1 to R6.
 - **Shown** (R5, R6): `egon next`, `egon doctor`; `Started.whose` of `egon implement start`;
   `egon reserve`.
 - **Tests:** `test/take.test.ts`, `test/ready.test.ts`.
-- **Not done:** the owner checklist. Nothing of this ran against GitHub.
+- **Live:** `egon ready`, `egon next`, `egon doctor` and two runs in the open sandbox, as the app
+  (CLAUDE.md, 2026-12-18). It showed that a run which ends with nothing but someone else's FRs
+  said "move an FR to ready/" as its next step; it names their egon and `take: all` now.
+- **Review:** `/code-review high` on the branch, 2026-12-18, in the conversation that built it:
+  four small findings, no important one, all fixed. Whose an FR is comes before its problems in
+  the queue, so someone else's refused FR is left to them; `personLogin` checks the login by
+  `GITHUB_LOGIN`; the characters of a login were read in GitHub's docs (CLAUDE.md);
+  `someoneElses` in `core/fr.ts` serves `egon implement start` and `egon reserve`, and has its
+  test.
