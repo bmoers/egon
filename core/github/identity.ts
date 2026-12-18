@@ -18,15 +18,8 @@ export function usesApp(profile: Profile, operation: Operation): boolean {
   return profile.identity === 'app' || operation === 'autonomous';
 }
 
-export function tokenSource(ctx: Ctx, profile: Profile, local: LocalSettings, repo: RepoName): TokenSource {
-  // Autonomous, the sessions run as the agent user and cannot read the app's key or token
-  // (ADR-002 §2.5, ADR-010 §2.5); the app is then the only identity.
-  if (!usesApp(profile, local.operation)) return async () => undefined;
-  return appToken(ctx, local, repo);
-}
-
-/** The app's installation token; the key is read at the first call, the token reused for its hour. */
-function appToken(ctx: Ctx, local: LocalSettings, repo: RepoName): TokenSource {
+/** The app of the local settings; its key is read at the first call that needs it. */
+function appOf(ctx: Ctx, local: LocalSettings): GitHubApp {
   const app = local.app;
   if (!app) {
     throw new UsageError(`identity: app needs app_id and app_key in ${LOCAL_PATH}`, {
@@ -34,8 +27,33 @@ function appToken(ctx: Ctx, local: LocalSettings, repo: RepoName): TokenSource {
       steps: [step(`Name the app's ID and where its key is (${SECRET_FORMS}); /egon:setup guides you through it:`, 'app_id: "<ID>"', 'app_key: keychain')],
     });
   }
-  const github = new GitHubApp(ctx, app.id, () => readAppKey(new Keychain(ctx.config.env), app));
+  return new GitHubApp(ctx, app.id, () => readAppKey(new Keychain(ctx.config.env), app));
+}
+
+/** The app's installation token; the key is read at the first call, the token reused for its hour. */
+function appToken(ctx: Ctx, local: LocalSettings, repo: RepoName): TokenSource {
+  const github = appOf(ctx, local);
   return async () => (await github.token(repo)).token;
+}
+
+/**
+ * The login GitHub shows for what an app does: `<slug>[bot]`, the `user.login` of a pull request
+ * it opens and the author of the commits it makes (live, 2026-12-18). One per app, not per
+ * machine: two Macs with keys of the same app are the same bot.
+ */
+export function botLogin(slug: string): string {
+  return `${slug}[bot]`;
+}
+
+/**
+ * The GitHub client of a repository as the core acts there: the person's gh login, or the app
+ * with its bot's login. Autonomous, the sessions run as the agent user and cannot read the app's
+ * key or token (ADR-002 §2.5, ADR-010 §2.5); the app is then the only identity.
+ */
+export function clientFor(ctx: Ctx, profile: Profile, local: LocalSettings, repo: RepoName): GitHub {
+  if (!usesApp(profile, local.operation)) return new GitHub(ctx, repo, async () => undefined);
+  const app = appOf(ctx, local);
+  return new GitHub(ctx, repo, async () => (await app.token(repo)).token, async () => botLogin((await app.info()).slug));
 }
 
 /**
@@ -71,5 +89,5 @@ export function originToken(ctx: Ctx): TokenSource {
 
 export async function connect(ctx: Ctx, repo: Repo, profile: Profile): Promise<GitHub> {
   const name = await originRepoName(ctx, repo);
-  return new GitHub(ctx, name, tokenSource(ctx, profile, loadLocal(repo).settings, name));
+  return clientFor(ctx, profile, loadLocal(repo).settings, name);
 }
