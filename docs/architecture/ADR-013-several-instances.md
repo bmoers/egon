@@ -1,7 +1,10 @@
 # ADR-013: Several instances of egon on one repository
 
 **Status:** Accepted (Boris, 2026-12-18), after its points were decided and the live check
-passed (section 5); not built yet. The run of two instances is left for the build\
+passed (section 5). Built in part (FR 0024): the instance's name (2.1), the reservation commit
+(2.4) and a branch without run state here (2.5). Left: `ready_by` and `take` (2.2, 2.3), the
+overlap of `touches` (2.6), the notice of a reservation left behind (2.7), a block that frees
+the FR too early (2.7, open), and the run of two instances\
 **Date:** 2026-12-18\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -168,6 +171,15 @@ and an autonomous Mac\
   `egon implement cancel <id>` (ADR-012 §2.8), on their machine. Where that machine is gone, a
   person deletes `fr/<id>` on origin; then the FR is free. The instance that held it fails at
   its next push (2.4) and keeps its commits.
+- **Open: a block frees the FR before it is blocked** (found by the code review of FR 0024,
+  2026-12-18). `block()` deletes `fr/<id>` on origin and only then opens the blocking pull
+  request (ADR-005 §2.2). Until that is merged the FR lies in `ready/` without a branch, which
+  is what another instance takes as eligible: it can reserve and build an FR that is being
+  blocked. With one instance nobody else looks; with several it is a real window, as long as
+  the blocking pull request waits for its checks or for a person. To decide and build with the
+  next part of this ADR, before two instances run on one repository for real. The way that
+  suggests itself: the reservation stays on origin until the blocking pull request is merged,
+  and `finishBlock` removes it; the FR's work is kept on its local branch as today.
 
 ### 2.8 What stays per instance
 
@@ -220,10 +232,14 @@ and an autonomous Mac\
   someone else's, elsewhere, overlap), `egon ready` and `egon validate` (`ready_by`), the local
   settings (`take`, `instance`), `egon implement start` (whose FR), `egon doctor`,
   `egon status`, `egon next`, the page and `egon cleanup`.
-- Built already, with ADR-012 (2026-12-18): a run leaves a `fr/<id>` without run state, local
-  branch or folder of the FR here alone and names it once. Left of 2.5: the name and the time
-  from the reservation commit, the heading in `egon status` and on the page, and `egon next`,
-  which still calls such a branch a leftover where its FR is not in `ready/`.
+- Built with FR 0024: `instance` and its default, the reservation commit in `reserve`, the check
+  of the own reservation before a push and at every look, and 2.5 with its notices, `egon
+  status`, `egon next`, `egon doctor` and the page. `egon cleanup` needed no change: it removes
+  nothing on origin. Two things the ADR left open were settled in building it. The reservation
+  is left out of the commit checks by its form (one parent, the parent's tree, a reservation's
+  message), not only by the run state, since the merge gate has none. And a reservation is read
+  relative to `origin/<base>` as the last fetch left it, so `egon doctor` fetches before it
+  reads one.
 - These change with the build: ADR-001 §2 (the branch reserves and names its instance),
   ADR-002 §2.3 nos. 1, 2, 5 and 7, ADR-003 §2.2 and §2.3, ADR-004 §2.4 nos. 1 and 3, ADR-012
   §2.2, and the index.

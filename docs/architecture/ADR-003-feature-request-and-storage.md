@@ -8,7 +8,8 @@
 2026-12-11, `test_env` as a list of stages, `deploy_environment`, `uat_secrets`,
 `limits.deploy_minutes`, without `env_url` (ADR-004 §2.2); `paths.design` and `design`
 (ADR-007) in the profile (Boris);
-2026-12-11, after the review of that draft: `deploy_url`, `uat_secrets` for `remote` only\
+2026-12-11, after the review of that draft: `deploy_url`, `uat_secrets` for `remote` only;
+2026-12-18, `instance` in the local settings (2.2; ADR-013, FR 0024)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -51,7 +52,9 @@ creates them, and `egon doctor` warns when one is missing on the base.
 `.claude/egon.md` in the repo: YAML front matter for the values, text for project-specific
 instructions to the sessions. **The core reads the profile as of `origin/<base>`, never from
 the FR branch.** Next to it, `.claude/egon.local.md` (ignored through `info/exclude`) for
-values per machine: the operation mode (`operation: attended | autonomous`), the language in
+values per machine: the operation mode (`operation: attended | autonomous`), the name of this
+instance among those on the repository (`instance`, by default the person's GitHub login, or
+`autonomous`; ADR-013 §2.1), the language in
 which the core talks to the human (`language`, otherwise the profile's), channels and
 `notify_repeat` (ADR-008), the GitHub App (`app_id`, `app_key: keychain`)
 (ADR-006), the token for the sessions (required: `claude_token: keychain` with

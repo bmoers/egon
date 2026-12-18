@@ -43,10 +43,20 @@ test('reserve: 201 creates fr/<id> on origin, a worktree, frozen profile, state,
   const r = await reserve(w.ctx, w.r, w.gh, w.profile, '0001');
   assert.equal(r.reserved, true);
   const main = await w.fake.refSha('refs/heads/main');
-  assert.equal(await w.fake.refSha('refs/heads/fr/0001'), main);
+  // The reservation is a commit of its own on the base commit, with no file changed, that names
+  // the instance (ADR-013 §2.4); the base commit stays the base.
+  const reserved = (await w.fake.refSha('refs/heads/fr/0001')) ?? '';
+  const inOrigin = (args: string[]) => w.fake.git.out(args, { cwd: w.repo.origin });
+  assert.equal(await inOrigin(['rev-parse', `${reserved}^`]), main);
+  assert.equal(await inOrigin(['rev-parse', `${reserved}^{tree}`]), await inOrigin(['rev-parse', `${main}^{tree}`]));
+  assert.equal((await inOrigin(['show', '-s', '--format=%B', reserved])).trim(), 'chore(fr): reserve 0001\n\nEgon-Instance: owner');
   assert.ok(existsSync(join(w.r.worktreesDir, '0001', 'README.md')));
+  assert.equal(await w.repo.git.out(['rev-parse', 'HEAD'], { cwd: join(w.r.worktreesDir, '0001') }), reserved);
   const state = readFrState(w.r, '0001');
   assert.equal(state?.baseSha, main);
+  assert.equal(state?.reservation?.sha, reserved);
+  assert.equal(state?.reservation?.instance, 'owner');
+  assert.match(state?.reservation?.at ?? '', /^[0-9]{4}-[0-9]{2}-[0-9]{2}T/);
   assert.equal(state?.title, 'A small feature', 'the title for the local page');
   assert.match(state?.path ?? '', /^docs\/features\/ready\/0001-[a-z0-9-]+\.md$/, 'the FR file, for its link on the local page');
   assert.equal(state?.stage, 'build');
@@ -61,9 +71,19 @@ test('reserve: taken when fr/<id> exists; other HTTP answers are failures, never
   const taken = await reserve(w.ctx, w.r, w.gh, w.profile, '0001');
   assert.deepEqual(taken, { reserved: false, reason: 'fr/0001 already exists on origin (HTTP 422)' });
   assert.equal(readFrState(w.r, '0001'), undefined);
+  assert.equal(existsSync(join(w.r.worktreesDir, '0001')), false, 'no worktree');
+  assert.equal(await w.repo.git.ok(['rev-parse', '--verify', '--quiet', 'refs/heads/fr/0001'], { cwd: w.repo.work }), false, 'no local branch');
 
   w.fake.forceRefStatus = 403;
   await assert.rejects(reserve(w.ctx, w.r, w.gh, w.profile, '0002'), /HTTP 403; not reserved/);
+
+  // A reservation commit GitHub refuses: nothing is reserved, and the ref is never asked for.
+  w.fake.forceRefStatus = undefined;
+  w.fake.forceCommitStatus = 403;
+  const before = w.fake.restCalls().filter((c) => c.endsWith('git/refs')).length;
+  await assert.rejects(reserve(w.ctx, w.r, w.gh, w.profile, '0002'), /the reservation commit: HTTP 403 forced; not reserved/);
+  assert.equal(w.fake.restCalls().filter((c) => c.endsWith('git/refs')).length, before);
+  assert.equal(await w.fake.refSha('refs/heads/fr/0002'), undefined);
 });
 
 test('reserve: leftovers of an earlier attempt are never reset', async (t) => {

@@ -473,6 +473,29 @@ removed after):
   first)`).
 - With the app's token `GET user` answers 403 "Resource not accessible by integration"; the same
   `gh` without the token, attended, answers with the person's login.
+- **With a person's token** (`gh api` as the owner in `bmoers/egon-sandbox-open`, the same day):
+  `POST git/commits` answers 201 too; the commit has the person as author and committer and is
+  **not verified** (`unsigned`), unlike the app's. GitHub returns the message without its last
+  line break. `POST git/refs` at it 201, a second one 422, `compare` one commit ahead and no
+  file.
+
+The reservation commit in `egon run` (FR 0024), first live run on 2026-12-18 in
+`bmoers/egon-sandbox-open`, egon from the branch of FR 0024, attended on the owner's Mac, as the
+app, Claude Code 2.1.350, Sonnet (FR 0006, a function with three scenarios, brought to `ready/`
+with `egon ready` from the same branch, sandbox #11, merged by the owner's login):
+
+- `egon run --once` merged sandbox #12 as the app without a fix round, two minutes from reserve
+  to finish; build 20 s and 0.13 USD, review 23 s and 0.19 USD.
+- The pull request's commits: `chore(fr): reserve 0006` by `egon-works[bot]`, then the session's
+  `test(shout): …` and `feat(shout): …`, then `chore(fr): finalize 0006`. The build session left
+  the reservation alone and committed its tests after it; `tests_commit` is the `test` one. The
+  event `reserved` and the run state name the commit and the instance (`bmoers`, the person's
+  login beside the app's token).
+- The squash commit on `main` has no reservation commit; `fr/0006` was deleted on origin by
+  `finish`, and no worktree, clone or local branch of the FR was left.
+- `egon doctor` from the branch said "this checkout is the instance bmoers (your GitHub login)".
+- Not run live: a full run with `identity: user`, a second instance beside a running FR, a
+  branch that is gone or reserved again (the tests have them).
 
 Merging on a base without protection (FR 0019, ADR-006 §2.1), checked live on 2026-12-12 in
 `bmoers/egon-sandbox-open` (public, no ruleset, no branch protection, the app installed; a job

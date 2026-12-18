@@ -21,8 +21,13 @@ export const APP_KEY_SERVICE = 'egon-github-app-key';
 const TOKEN_DAYS = 365;
 const WARN_DAYS = 14;
 
+/** The name of an instance (ADR-013 §2.1): as a GitHub login may be, since that is its default. */
+export const INSTANCE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,38}$/;
+
 export interface LocalSettings {
   readonly operation: 'attended' | 'autonomous';
+  /** This checkout's name among the instances of egon on the repository (ADR-013 §2.1); absent: its default. */
+  readonly instance?: string;
   /** What the core says to this person (page, notices, notifications); absent: the profile's. */
   readonly language?: string;
   /** Only a stricter mode than the profile's; absent means the profile's. */
@@ -92,6 +97,7 @@ export function parseLocal(text: string, source: string = LOCAL_PATH): LocalSett
   const f = new Fields(source);
   const top = f.map(parseYaml(frontmatter, source), '', [
     'operation',
+    'instance',
     'language',
     'permission_mode',
     'notify_repeat',
@@ -103,6 +109,8 @@ export function parseLocal(text: string, source: string = LOCAL_PATH): LocalSett
     'app_key',
   ]);
   const operation = f.oneOf(top['operation'], 'operation', ['attended', 'autonomous'] as const, 'attended');
+  const instance = top['instance'] === undefined ? undefined : f.string(top['instance'], 'instance', '');
+  if (instance !== undefined && !INSTANCE_NAME.test(instance)) f.problem('instance', 'must be a short name: letters, digits, . _ -, at most 39 characters, starting with a letter or a digit');
   const permissionMode =
     top['permission_mode'] === undefined ? undefined : f.oneOf(top['permission_mode'], 'permission_mode', PERMISSION_MODES, 'dontAsk');
   const notifyRepeat = f.positiveInt(top['notify_repeat'], 'notify_repeat', 60);
@@ -179,6 +187,7 @@ export function parseLocal(text: string, source: string = LOCAL_PATH): LocalSett
   if (f.problems.length > 0) throw new UsageError(f.problems.join('\n'));
   return {
     operation,
+    ...(instance === undefined ? {} : { instance }),
     ...(language === undefined ? {} : { language }),
     ...(permissionMode === undefined ? {} : { permissionMode }),
     notifyRepeat,

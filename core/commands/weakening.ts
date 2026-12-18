@@ -3,7 +3,8 @@
 // Raw material for the review session (ADR-004 §2.5): what changed in the files of the tests
 // commit, and added lines matching weakening_patterns. Judging it is the session's job.
 import { frIdArg, parse } from '../args.ts';
-import { branchCommits, mergeBase } from '../checks/range.ts';
+import { mergeBase } from '../checks/range.ts';
+import { workCommits } from '../reservation.ts';
 import { weakening as report } from '../checks/weakening.ts';
 import type { Command } from '../cli.ts';
 import { EXIT, Failure } from '../errors.ts';
@@ -18,7 +19,7 @@ export const weakening: Command = {
     const { flags, positionals } = parse('weakening', args, { json: { type: 'boolean' } }, { min: 1, max: 1 });
     const frc = await openFr(ctx, frIdArg(positionals[0]));
     const testsCommit =
-      frc.state?.testsCommit ?? (await branchCommits(ctx, frc.worktree, frc.baseRef))[0]?.sha;
+      frc.state?.testsCommit ?? (await workCommits(ctx, frc.worktree, frc.baseRef, frc.id)).commits[0]?.sha;
     if (!testsCommit) throw new Failure(`FR ${frc.id} has no commits yet`);
     const base = await mergeBase(ctx, frc.worktree, frc.baseRef);
     const r = await report(ctx, frc.worktree, base, testsCommit, frc.profile.weakeningPatterns);

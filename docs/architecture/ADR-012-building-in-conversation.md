@@ -105,7 +105,8 @@ checks.
   conversation does not make another machine's run Failed, read from what lies here. ADR-013,
   once built, replaces it: its reservation commit names the instance (§2.4), so a reservation of
   this instance whose run state was lost is told apart by that commit, not by a branch or folder
-  left here, and is named instead of Failed; nothing of the rule above is undone.
+  left here, and is named instead of Failed; nothing of the rule above is undone. Built with
+  FR 0024: the rule above now holds for a branch without a reservation commit alone.
 
 ### 2.3 Building
 

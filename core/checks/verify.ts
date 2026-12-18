@@ -9,7 +9,8 @@ import type { FrContext } from '../frctx.ts';
 import { updateFrState } from '../state.ts';
 import { agentConfigChanges } from './agent-config.ts';
 import { commitProblems } from './commits.ts';
-import { branchCommits, changedPaths, existsAt, head, mergeBase, uncommitted } from './range.ts';
+import { changedPaths, existsAt, head, mergeBase, uncommitted } from './range.ts';
+import { workCommits } from '../reservation.ts';
 import { donePath, scopeViolations } from './scope.ts';
 import { workState } from '../work.ts';
 
@@ -54,7 +55,12 @@ export async function verifyFr(ctx: Ctx, frc: FrContext): Promise<VerifyResult> 
   }
   const dirty = [...inClone, ...inCore];
 
-  const commits = await branchCommits(ctx, worktree, frc.baseRef);
+  // The reservation the branch starts at is the core's, not the FR's work (ADR-013 §2.4).
+  const { commits, reservation } = await workCommits(ctx, worktree, frc.baseRef, frc.id);
+  const reserved = frc.state?.reservation?.sha;
+  if (reserved !== undefined && reservation !== reserved) {
+    findings.push({ source: 'commits', message: `the branch does not start at its reservation ${reserved.slice(0, 7)} any more: the branch history was rewritten` });
+  }
   for (const problem of commitProblems(commits)) findings.push({ source: 'commits', message: problem });
   const testsCommit = commits[0]?.sha;
   const known = frc.state?.testsCommit;

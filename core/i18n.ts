@@ -5,6 +5,7 @@
 // stay as they are. Headings and keys in FR files are read by the core and stay English.
 
 import type { BaseThen, NoticeEvent, Waiting } from './channels.ts';
+import type { ElsewhereFr } from './runstate.ts';
 import type { Stage, Status } from './state.ts';
 import type { ToolsNews } from './tools.ts';
 
@@ -80,13 +81,17 @@ export interface Messages {
   readonly downRed: (ended: string) => string;
   readonly downNext: string;
   readonly notReserved: (reason: string) => string;
-  /** FRs reserved on origin by another machine or a conversation (ADR-012 §2.2). */
-  readonly reservedElsewhere: (ids: string) => string;
+  /** FRs another instance reserved (ADR-013 §2.5), each with who holds it and since when, where its reservation says. */
+  readonly reservedElsewhere: (frs: readonly ElsewhereFr[]) => string;
+  /** A reservation that names this instance, without run state here (ADR-013 §2.5). */
+  readonly reservedHereWithoutState: (frs: readonly ElsewhereFr[]) => string;
   /** An FR built in a person's conversation waits for its hand-over (ADR-012 §2.4). */
   readonly conversationWaits: (id: string, round: number) => string;
   readonly conversationNext: (id: string) => string;
   readonly queueGoesOn: string;
   readonly fixThenResume: (id: string) => string;
+  /** The way on for an FR whose reservation is gone or someone else's now (ADR-013 §2.7). */
+  readonly letGoHere: (id: string, conversation: boolean) => string;
   readonly stateMissing: (id: string) => string;
   readonly restoreOrDelete: string;
   readonly prClosed: (n: number) => string;
@@ -211,6 +216,12 @@ export interface PageMessages {
   readonly openCount: (n: number) => string;
   readonly inProgress: string;
   readonly frCount: (n: number) => string;
+  /** FRs another instance of egon builds (ADR-013 §2.5), as the run last saw them on origin. */
+  readonly elsewhere: string;
+  readonly elsewhereBy: (instance: string | undefined) => string;
+  readonly elsewhereLost: string;
+  readonly elsewhereSince: string;
+  readonly elsewhereSeen: string;
   readonly notices: string;
   readonly newestFirst: string;
   readonly counter: (n: number) => string;
@@ -320,6 +331,15 @@ function deadlineAt(iso: string, locale: string): string {
   return `${part('weekday').replace(/\.$/, '')} ${part('day')}.${part('month')}. ${part('hour')}:${part('minute')} ${part('timeZoneName')}`;
 }
 
+/**
+ * The command that lets an FR go here whose reservation is gone or someone else's (ADR-013 §2.7):
+ * one built in a conversation is cancelled, also where it is in no folder of the base yet; any
+ * other is released by resume.
+ */
+export function letGoCommand(id: string, conversation: boolean): string {
+  return conversation ? `egon implement cancel ${id}` : `egon resume ${id} --rebuild`;
+}
+
 function inParts(minutes: number, h: string, min: string): string {
   const hours = Math.floor(minutes / 60);
   if (hours === 0) return `${minutes} ${min}`;
@@ -353,6 +373,11 @@ const PAGE_EN: PageMessages = {
   openCount: (n) => `${n} open, soonest deadline first`,
   inProgress: 'In progress',
   frCount: (n) => (n === 1 ? '1 FR' : `${n} FRs`),
+  elsewhere: 'Built elsewhere',
+  elsewhereBy: (instance) => (instance ? `Built by ${instance}` : 'Built by someone unknown'),
+  elsewhereLost: 'Reserved under this instance\'s name, without run state here',
+  elsewhereSince: 'reserved',
+  elsewhereSeen: 'seen on origin',
   notices: 'Notices',
   newestFirst: 'newest first',
   counter: (n) => (n === 1 ? 'open question' : 'open questions'),
@@ -449,6 +474,11 @@ const PAGE_DE: PageMessages = {
   openCount: (n) => `${n} offen, früheste Frist zuerst`,
   inProgress: 'In Arbeit',
   frCount: (n) => (n === 1 ? '1 FR' : `${n} FRs`),
+  elsewhere: 'Anderswo in Arbeit',
+  elsewhereBy: (instance) => (instance ? `Gebaut von ${instance}` : 'Gebaut von jemand Unbekanntem'),
+  elsewhereLost: 'Unter dem Namen dieser Instanz reserviert, ohne Laufzustand hier',
+  elsewhereSince: 'reserviert',
+  elsewhereSeen: 'auf origin gesehen',
   notices: 'Meldungen',
   newestFirst: 'neueste zuerst',
   counter: (n) => (n === 1 ? 'offene Frage' : 'offene Fragen'),
@@ -588,11 +618,14 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     downRed: (ended) => `down failed for the local instance (${ended}); the uat result stands`,
     downNext: 'the next down tries again; its log is in the run state',
     notReserved: (r) => `not reserved: ${r}`,
-    reservedElsewhere: (ids) => `reserved on origin without run state here, so in work elsewhere (another machine, or a conversation there): ${ids}; egon leaves them`,
+    reservedElsewhere: (frs) => frs.map((f) => `FR ${f.id} is built elsewhere: ${f.instance ?? 'by someone unknown'}${f.since ? `, since ${deadlineAt(f.since, PAGE_EN.locale)}` : ''}`).join('; '),
+    reservedHereWithoutState: (frs) =>
+      `reserved on origin under this instance's name, but without run state here: ${frs.map((f) => `fr/${f.id}${f.since ? ` (since ${deadlineAt(f.since, PAGE_EN.locale)})` : ''}`).join(', ')}; the run state was lost, or another checkout has the same instance name. egon leaves ${frs.length === 1 ? 'it' : 'them'}`,
     conversationWaits: (id, round) => (round === 0 ? `FR ${id} is built in a conversation and waits for the person to hand it over` : `FR ${id} is built in a conversation and is back with the person (fix round ${round})`),
     conversationNext: (id) => `in the conversation: egon implement finish ${id}`,
     queueGoesOn: 'the run continues with the queue',
     fixThenResume: (id) => `fix the cause, then egon resume ${id}`,
+    letGoHere: (id, conversation) => `a person decides: ${letGoCommand(id, conversation)} lets the FR go here and keeps its commits on a branch`,
     stateMissing: (id) => `fr/${id} exists on origin, but the run state of FR ${id} is missing`,
     restoreOrDelete: 'a person decides: restore the run state, or delete the branch',
     prClosed: (n) => `PR #${n} was closed without a merge`,
@@ -783,11 +816,14 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     downRed: (ended) => `down der lokalen Instanz ist fehlgeschlagen (${ended}); das Ergebnis von uat gilt`,
     downNext: 'das nächste down versucht es wieder; sein Log liegt im Laufzustand',
     notReserved: (r) => `nicht reserviert: ${r}`,
-    reservedElsewhere: (ids) => `auf origin reserviert, aber ohne Laufzustand hier, also anderswo in Arbeit (ein anderer Rechner oder eine Konversation dort): ${ids}; egon lässt sie`,
+    reservedElsewhere: (frs) => frs.map((f) => `FR ${f.id} wird anderswo gebaut: ${f.instance ?? 'von jemand Unbekanntem'}${f.since ? `, seit ${deadlineAt(f.since, PAGE_DE.locale)}` : ''}`).join('; '),
+    reservedHereWithoutState: (frs) =>
+      `auf origin unter dem Namen dieser Instanz reserviert, aber ohne Laufzustand hier: ${frs.map((f) => `fr/${f.id}${f.since ? ` (seit ${deadlineAt(f.since, PAGE_DE.locale)})` : ''}`).join(', ')}; der Laufzustand ging verloren, oder ein anderer Checkout trägt denselben Instanznamen. egon lässt ${frs.length === 1 ? 'ihn' : 'sie'}`,
     conversationWaits: (id, round) => (round === 0 ? `FR ${id} wird in einer Konversation gebaut und wartet auf die Übergabe durch die Person` : `FR ${id} wird in einer Konversation gebaut und ist zurück bei der Person (Fix-Runde ${round})`),
     conversationNext: (id) => `in der Konversation: egon implement finish ${id}`,
     queueGoesOn: 'der Lauf macht mit der Warteschlange weiter',
     fixThenResume: (id) => `Ursache beheben, dann egon resume ${id}`,
+    letGoHere: (id, conversation) => `ein Mensch entscheidet: ${letGoCommand(id, conversation)} lässt den FR hier los und behält seine Commits auf einem Branch`,
     stateMissing: (id) => `fr/${id} gibt es auf origin, aber der Laufzustand von FR ${id} fehlt`,
     restoreOrDelete: 'ein Mensch entscheidet: Laufzustand wiederherstellen oder den Branch löschen',
     prClosed: (n) => `PR #${n} wurde ohne Merge geschlossen`,

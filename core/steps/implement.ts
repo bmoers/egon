@@ -22,6 +22,7 @@ import { prepareWork, workMergeOpen, workState } from '../work.ts';
 import { localFrPaths } from './ready.ts';
 import { releaseFr, type Released } from './release.ts';
 import { reserve } from './reserve.ts';
+import { instanceName, personLogin } from '../instance.ts';
 
 const name = (path: string) => path.split('/').pop() ?? '';
 
@@ -96,7 +97,9 @@ export async function startConversation(ctx: Ctx, repo: Repo, gh: GitHub, profil
   await fetchOrigin(ctx, repo, await gh.gitEnv());
   const handed = await handOverText(ctx, repo, profile, id);
   const at = ctx.now().toISOString();
-  const by = await gh.login();
+  // The person at this checkout, by their own gh login, also where the core acts as the app: an
+  // installation token has no user to name (live, 2026-12-18). Without one, the instance's name.
+  const by = (await personLogin(ctx)) ?? (await instanceName(ctx, repo));
   const r = await reserve(ctx, repo, gh, profile, id, { conversation: { by, at, path: handed.path, ...(handed.local ? { local: handed.local } : {}) }, text: handed.text });
   if (!r.reserved) throw new Refused(`FR ${id} was not reserved: ${r.reason}`);
   appendEvent(repo, ctx.now(), { event: 'conversation-started', fr: id, detail: by });

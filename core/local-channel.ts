@@ -34,7 +34,7 @@ import type { LookAgain } from './look.ts';
 import type { Repo } from './repo.ts';
 import { frStates } from './run.ts';
 import { parseProfile } from './profile.ts';
-import { readHalt, readNoticeEvents, readWatch } from './runstate.ts';
+import { readElsewhere, readHalt, readNoticeEvents, readWatch } from './runstate.ts';
 import { lastSteps, runningSession } from './session-log.ts';
 import { readFrState, readProfileSnapshot, type FrState } from './state.ts';
 import { run as defaultRun, type RunResult, type Runner } from './wrap/proc.ts';
@@ -498,7 +498,7 @@ export class LocalChannel implements Channel {
       return [s.id, s.stage, s.status, s.fixRound, s.sessions.length, s.pr?.number, running?.id, running?.log ? lastSteps(running.log).join('\n') : undefined];
     });
     const base = readBaseVerify(this.#repo);
-    const text = JSON.stringify([frs, readHalt(this.#repo)?.at, readWatch(this.#repo)?.next, base?.sha, base?.ok]);
+    const text = JSON.stringify([frs, readHalt(this.#repo)?.at, readWatch(this.#repo)?.next, base?.sha, base?.ok, readElsewhere(this.#repo)?.frs]);
     return createHash('sha256').update(text).digest('hex').slice(0, 16);
   }
 
@@ -541,6 +541,7 @@ export class LocalChannel implements Channel {
     // Only while this run holds the lock; the page lives no longer anyway.
     const watch = readWatch(this.#repo);
     const base = readBaseVerify(this.#repo);
+    const elsewhere = readElsewhere(this.#repo);
     return dashboardPage(
       {
         repo: this.#repoName,
@@ -550,6 +551,7 @@ export class LocalChannel implements Channel {
         ...(base ? { base } : {}),
         questions: this.#questions(),
         frs,
+        ...(elsewhere ? { elsewhere } : {}),
         notices: [...this.#notices, ...this.#earlier].slice(0, MAX_NOTICES),
         formKey: this.#formKey,
         look: this.#options.look !== undefined,

@@ -8,6 +8,7 @@ import { queueView } from '../core/queue.ts';
 import { loadBaseProfile, locateRepo, readBlobs, remoteFrBranches } from '../core/repo.ts';
 import { loadFrSet } from '../core/store.ts';
 import { testCtx } from './helpers/ctx.ts';
+import { FakeGitHub } from './helpers/fake-github.ts';
 import { frText, profileText } from './helpers/fr.ts';
 import { makeRepo, type TestRepo } from './helpers/repo.ts';
 import type { TestContext } from 'node:test';
@@ -98,7 +99,9 @@ test('readBlobs reads many files in one process, byte-exact, and reports missing
 
 test('egon next and validate from the command line', async (t) => {
   const repo = await setup(t);
-  const ctx = testCtx({ cwd: repo.work, env: repo.env });
+  // next asks gh who the person is, to tell this instance's branches from others' (ADR-013 §2.5).
+  const gh = new FakeGitHub(repo.origin, repo.env).runner;
+  const ctx = testCtx({ cwd: repo.work, env: repo.env, gh });
   assert.equal(await main(['next'], ctx), EXIT.ok);
   const out = ctx.captured.stdout.join('\n');
   assert.match(out, /eligible: 0002/);
@@ -106,7 +109,7 @@ test('egon next and validate from the command line', async (t) => {
   assert.match(out, /not taken: 0004/);
   assert.match(out, /agent configuration/);
 
-  const json = testCtx({ cwd: repo.work, env: repo.env });
+  const json = testCtx({ cwd: repo.work, env: repo.env, gh });
   assert.equal(await main(['next', '--json'], json), EXIT.ok);
   assert.deepEqual((JSON.parse(json.captured.stdout.join('')) as { eligible: string[] }).eligible, ['0002']);
 

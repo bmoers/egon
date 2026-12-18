@@ -5,9 +5,11 @@ import { readFileSync } from 'node:fs';
 import { frIdArg, parse } from '../args.ts';
 import type { Command } from '../cli.ts';
 import type { Ctx } from '../context.ts';
+import { branchesElsewhere } from '../elsewhere.ts';
 import { EXIT, Refused, runIt, UsageError } from '../errors.ts';
 import { readyFrAt } from '../frctx.ts';
 import { connect } from '../github/identity.ts';
+import { instanceName } from '../instance.ts';
 import { parseProfile, PROFILE_PATH, type Profile } from '../profile.ts';
 import { queueView } from '../queue.ts';
 import { fetchOrigin, loadBaseProfile, locateRepo, remoteFrBranches, type Repo } from '../repo.ts';
@@ -56,7 +58,10 @@ export const reserve: Command = {
       if (halt) throw new Refused(`the queue has been halted since ${halt.at} (FR ${halt.fr}: ${halt.reason})`, runIt('Once the cause is fixed, lift the halt:', 'egon resume'));
       await fetchOrigin(ctx, repo);
       const { profile, ref } = await loadBaseProfile(ctx, repo);
-      const view = queueView(await loadFrSet(ctx, repo, ref, profile), await remoteFrBranches(ctx, repo));
+      // One at a time per instance (ADR-013 §2.6): what another instance reserved holds nothing here.
+      const remote = await remoteFrBranches(ctx, repo);
+      const elsewhere = await branchesElsewhere(ctx, repo, remote, profile.base, await instanceName(ctx, repo));
+      const view = queueView(await loadFrSet(ctx, repo, ref, profile), remote, new Set(elsewhere.map((f) => f.id)));
       if (view.inProgress.length > 0) throw new Refused(`FR ${view.inProgress.join(', ')} is in progress; one at a time`);
       if (!view.eligible.includes(id)) throw new Refused(`FR ${id} cannot be taken now`, runIt('See why:', 'egon next'));
       const gh = await connect(ctx, repo, profile);

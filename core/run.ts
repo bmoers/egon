@@ -37,7 +37,7 @@ import { prBody, readReview, reviewComment, saveReview } from './review-result.t
 import { catchUpMessage, dropRound, resolutionProblem, resolved, startMerge } from './steps/conflict.ts';
 import { specPathsOf } from './specs.ts';
 import { SpecsNotApplied } from './steps/specs.ts';
-import { appendEvent, clearLastFailure, clearWatch, readHalt, readLastFailure, readLock, setLastFailure, setWatch, type LastFailure } from './runstate.ts';
+import { appendEvent, clearLastFailure, clearWatch, readHalt, readLastFailure, readLock, setElsewhere, setLastFailure, setWatch, type ElsewhereFr, type LastFailure } from './runstate.ts';
 import type { BuildDone, ReviewDone, StopReport } from './schemas.ts';
 import { runSession, settingsLocalPath, type RunStart, type SessionOutcome } from './session-run.ts';
 import { oneLine } from './text.ts';
@@ -52,10 +52,13 @@ import { postMerge } from './steps/post-merge.ts';
 import { publish } from './steps/publish.ts';
 import { remoteUat } from './steps/remote-uat.ts';
 import { doneAt, releaseFr } from './steps/release.ts';
+import { branchesElsewhere } from './elsewhere.ts';
+import { instanceName } from './instance.ts';
+import { reservationProblem } from './reservation.ts';
 import { reserve } from './steps/reserve.ts';
 import { designBrief, missingShots, prepareShots, ScreensMissing, screensOf, shotPairs } from './shots.ts';
 import { loadFrSet } from './store.ts';
-import { baseCloneProblem, followCore, openConflictMerge, resetWork, workMergeOpen, workPath } from './work.ts';
+import { baseCloneProblem, followCore, openConflictMerge, resetWork, workMergeOpen } from './work.ts';
 import { projectLevel, releaseHostLevel } from './host/level.ts';
 import { daemonLabel, defaultSystem } from './host/system.ts';
 import { liveSession } from './live-session.ts';
@@ -420,10 +423,16 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     return deps.stopWatching?.() ? { end, message } : undefined;
   };
 
+  // Who this checkout is among the instances on the repository (ADR-013 §2.1); attended without a
+  // name the run refuses here, before it looks at anything.
+  const instance = await instanceName(ctx, repo, start.local);
+
   // The refused FRs last named while others were taken, so each set is said once.
   let namedRefused = '';
-  // The same for reservations of another machine (ADR-012 §2.2).
+  // The same for FRs reserved elsewhere, and for this instance's reservations without run state
+  // (ADR-013 §2.5).
   let namedElsewhere = '';
+  let namedLost = '';
   queue: for (;;) {
     await fetchOrigin(ctx, repo, await run.gh.gitEnv());
     // As far as the pin needs it first: a release that cannot read a newer profile still follows
@@ -490,13 +499,19 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     const remote = await remoteFrBranches(ctx, repo);
     const open = new Set<string>([...remote]);
     for (const s of frStates(repo)) if (s.status !== 'complete') open.add(s.id);
-    // A reservation of another machine, or of a conversation there, is theirs (ADR-012 §2.2): said
-    // once, and left out; the queue goes on without it.
-    const elsewhere: string[] = [];
-    for (const id of [...open].sort()) if (await reservedElsewhere(ctx, repo, id)) elsewhere.push(id);
-    if (elsewhere.join(', ') !== namedElsewhere && elsewhere.length > 0) await notify({ event: 'info', line: m.reservedElsewhere(elsewhere.join(', ')), next: m.queueGoesOn });
-    namedElsewhere = elsewhere.join(', ');
-    for (const id of elsewhere) open.delete(id);
+    // A branch on origin without run state here (ADR-013 §2.5): another instance's is theirs, and
+    // one that names this instance has lost its run state. Each is said once and left out, and
+    // the queue goes on without it; what the run saw is kept for egon status and the page.
+    const seen = await branchesElsewhere(ctx, repo, remote, forPin.base, instance);
+    for (const f of seen) open.delete(f.id);
+    setElsewhere(repo, { lookedAt: ctx.now().toISOString(), frs: seen });
+    const elsewhere = seen.filter((f) => !f.mine);
+    const lost = seen.filter((f) => f.mine);
+    const key = (frs: readonly ElsewhereFr[]) => frs.map((f) => `${f.id} ${f.instance ?? ''}`).join(', ');
+    if (key(elsewhere) !== namedElsewhere && elsewhere.length > 0) await notify({ event: 'info', line: m.reservedElsewhere(elsewhere), next: m.queueGoesOn });
+    namedElsewhere = key(elsewhere);
+    if (key(lost) !== namedLost && lost.length > 0) await notify({ event: 'info', line: m.reservedHereWithoutState(lost), next: m.restoreOrDelete });
+    namedLost = key(lost);
     if (open.size > 0) {
       for (const id of [...open].sort()) {
         at.fr = id;
@@ -526,7 +541,7 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     }
 
     const set = await loadFrSet(ctx, repo, ref, base);
-    const view = queueView(set, await remoteFrBranches(ctx, repo));
+    const view = queueView(set, await remoteFrBranches(ctx, repo), new Set(seen.map((f) => f.id)));
     // An FR in ready/ that egon refuses is named with why, not hidden behind nothing to take
     // (live, 2026-12-02: an FR with design waited without a word), nor behind the others it
     // takes: once, when the refused ones change (Boris, 2026-12-05).
@@ -723,15 +738,26 @@ async function choose(
 
 // --- one FR ------------------------------------------------------------------------------
 
-function setFailed(run: Run, id: string, message: string): Driven {
+function setFailed(run: Run, id: string, message: string, lost = false): Driven {
   const now = run.ctx.now();
-  updateFrState(run.repo, id, (s) => ({ ...s, status: 'failed', failure: { at: now.toISOString(), message } }), now);
+  updateFrState(run.repo, id, (s) => ({ ...s, status: 'failed', failure: { at: now.toISOString(), message, ...(lost ? { lost: true as const } : {}) } }), now);
   return { next: false, end: 'failed', message };
 }
 
 async function fail(run: Run, id: string, message: string): Promise<Driven> {
   const driven = setFailed(run, id, message);
   await run.notify({ event: 'failed', fr: id, line: message, next: run.deps.m.fixThenResume(id) });
+  return driven;
+}
+
+/**
+ * Failed because fr/<id> on origin is gone or not this instance's any more (ADR-013 §2.4): fixing
+ * and resuming would only fail again, so the way on that is named lets the FR go here, by the
+ * command that does so for this FR.
+ */
+async function failLost(run: Run, state: FrState, message: string): Promise<Driven> {
+  const driven = setFailed(run, state.id, message, true);
+  await run.notify({ event: 'failed', fr: state.id, line: message, next: run.deps.m.letGoHere(state.id, state.conversation !== undefined) });
   return driven;
 }
 
@@ -895,6 +921,13 @@ async function driveSteps(run: Run, id: string): Promise<Driven> {
         await run.notify({ event: 'info', fr: id, line, next: run.deps.m.decideClosed(id, operationOf(repo) === 'autonomous'), closedPr: state.pr.number });
         return { next: false, end: 'closed', message: line };
       }
+    }
+
+    // 2. Still this instance's own: fr/<id> on origin is its reservation or descends from it
+    // (ADR-013 §2.4). Asked once per look; the push asks again.
+    if (steps === 0) {
+      const problem = await reservationProblem(ctx, repo, run.gh, state);
+      if (problem) return failLost(run, state, problem);
     }
 
     const frc = await openFr(ctx, id, repo);
@@ -1081,6 +1114,10 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
     // Merged by its own gate alone, the description says so (ADR-006 §2.1).
     const protection = isUnprotectedMerge(frc.profile.merge) ? await baseProtection(gh, frc.profile.base) : undefined;
     const unprotected = protection && !isProtectedForMerge(protection) ? { base: frc.profile.base, rules: protection.protected, checks: requiredChecksOf(protection, frc.profile) } : undefined;
+    // Only onto this instance's own reservation (ADR-013 §2.4); the sessions took their time
+    // since the look at the start. Failed here, not an unexpected end of the run: a person decides.
+    const notMine = await reservationProblem(ctx, repo, gh, state);
+    if (notMine) return failLost(run, state, notMine);
     await publish(ctx, frc, gh, { title: review.title, body: prBody(frc.fr, state, review, unprotected), comment: reviewComment(review, sha) });
     return 'again';
   }
@@ -1598,17 +1635,6 @@ async function waitForPerson(run: Run, frc: FrContext, state: FrState): Promise<
   const line = run.deps.m.conversationWaits(frc.id, state.fixRound);
   await run.notify({ event: 'info', fr: frc.id, line, next: run.deps.m.conversationNext(frc.id) });
   return { next: false, end: 'conversation', message: line };
-}
-
-/**
- * A reservation of another machine, or of a conversation there (ADR-012 §2.2): fr/<id> on origin,
- * and here no run state, no blocked state, no local branch and no folder of the FR. With any of
- * them, the run state was lost here, which stays Failed (ADR-001 §2).
- */
-async function reservedElsewhere(ctx: Ctx, repo: Repo, id: string): Promise<boolean> {
-  if (readFrState(repo, id) || readBlockState(repo, id)) return false;
-  if (existsSync(join(repo.worktreesDir, id)) || existsSync(workPath(agentOf(ctx, repo), id))) return false;
-  return !(await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/fr/${id}`], { cwd: repo.main }));
 }
 
 /** A stop: block the FR (ADR-005 §2.2), then merge the blocking PR. */

@@ -34,7 +34,9 @@ and the merge. The FR is the only measure of what to build.
   WHEN and THEN. Write them and commit them alone with type `test`, for example
   `test(slug): cover R1.1 to R3.2`. Run them once before you write any code: a scenario that is
   already green says the FR or the test is off; name it in your summary. Then the code, in
-  commits of its own. In a fix round the tests commit exists already: a further test goes
+  commits of its own. The branch starts at a commit of the core's, `chore(fr): reserve <id>`,
+  which changes no file: leave it as it is, never amend it or rebase over it; your tests commit
+  is the first after it. In a fix round the tests commit exists already: a further test goes
   into a new commit. An FR in the earlier form has `## Acceptance requirements` and
   `## Test requirements` instead: there every `Tn` is such a test.
 - **The approach binds.** Where the FR has `## Approach`, build it that way; the review checks

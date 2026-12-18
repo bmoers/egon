@@ -15,6 +15,7 @@ import type { Command } from '../cli.ts';
 import { EXIT, Refused, UsageError } from '../errors.ts';
 import { connect } from '../github/identity.ts';
 import { fetchOrigin, loadBaseProfile, locateRepo } from '../repo.ts';
+import { reservationProblem } from '../reservation.ts';
 import { appendEvent, clearHalt, readHalt, withLock } from '../runstate.ts';
 import { haltStillRed } from '../steps/post-merge.ts';
 import { readFrState, updateFrState } from '../state.ts';
@@ -142,6 +143,14 @@ export async function decideClosed(ctx: Ctx, repo: Repo, id: string, decision: '
     throw new Refused(`FR ${id} is in ${where} on ${ref}, not only in ready/; ${folders.length === 1 && folders[0] === 'done' ? 'egon run releases it by itself' : 'nothing to decide'}`);
   }
   const gh = github ?? (await connect(ctx, repo, profile));
+  // Its reservation is gone on origin, or someone else's now (ADR-013 §2.4, §2.7): the FR cannot
+  // go on here, with or without a pull request. Letting it go keeps its commits on a branch and
+  // leaves a branch that is not this instance's where it is.
+  const lost = state && !b && state.status !== 'complete' ? await reservationProblem(ctx, repo, gh, state) : undefined;
+  if (lost && decision === 'rebuild') {
+    const r = await releaseFr(ctx, repo, gh, id, `A person let FR ${id} go here (egon resume --rebuild): ${lost.split(':')[0]}.`);
+    return `FR ${id} released here (run state kept as ${r.archive}${r.keptBranch ? `, its work on ${r.keptBranch}` : ''}); whoever holds fr/${id} on origin builds it, or the next egon run takes it once that branch is gone`;
+  }
   const pr = b ? b.pr : state?.pr;
   if (!pr) throw new Refused(`FR ${id} has no pull request yet; nothing was closed`);
   const now = (await gh.pr(pr.number)).state;

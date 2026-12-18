@@ -20,6 +20,7 @@ import { markedProject, prerequisites } from './host/install.ts';
 import { defaultSystem, loaded as daemonLoaded, markedAccounts, project, stopped as daemonStopped, EGON_HOST, type HostSystem } from './host/system.ts';
 import { frStates } from './run.ts';
 import type { Ctx } from './context.ts';
+import { branchesElsewhere } from './elsewhere.ts';
 import { EgonError, stepsText } from './errors.ts';
 import { envFileNames, gitIdentity, reservation } from './env.ts';
 import { readLocalEnv } from './local-env.ts';
@@ -29,6 +30,7 @@ import { GitHub } from './github/client.ts';
 import { appFormUrl, ForeignApp, GitHubApp, keyFingerprint, missingPermissions, readAppKey } from './github/app.ts';
 import { originRepoName, type RepoName } from './github/client.ts';
 import { connect, localHere, usesApp } from './github/identity.ts';
+import { instanceName } from './instance.ts';
 import { APP_KEY_SERVICE, CLAUDE_TOKEN_SERVICE, loadLocal, operationOf, readClaudeToken, tokenExpiry, LOCAL_PATH, type LocalSettings, type NotifyMethod, type TelegramSettings } from './local.ts';
 import { findOnPath, LSREGISTER, resolveNotifier } from './local-channel.ts';
 import { bunfigCredentialLines, isBunProject, packageManagerAt, playwrightInstall, sessionBunfig } from './bun.ts';
@@ -36,7 +38,7 @@ import { keeperPaths, specFilePath, specKeeperPaths } from './fr.ts';
 import { liveSession } from './live-session.ts';
 import { formatCompactWindow, formatSize, hasStage, isUnprotectedMerge, PROFILE_PATH, type BuildLimit, type Profile } from './profile.ts';
 import { personDockerHost } from './cycle.ts';
-import { fetchOrigin, loadBaseProfile, readAtRef, locateRepo, type Repo } from './repo.ts';
+import { fetchOrigin, loadBaseProfile, readAtRef, locateRepo, remoteFrBranches, type Repo } from './repo.ts';
 import { headBlob, movedDraftState, settleMovedDrafts } from './drafts.ts';
 import { describeSecret } from './secret.ts';
 import { readHalt, readLock } from './runstate.ts';
@@ -697,6 +699,30 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
         detail: agent ? `project ${p.project} (${p.coreUser}, ${p.agentUser}) is set up; its daemon ${p.label} is not loaded` : `project ${p.project} has no user ${p.agentUser}`,
         fix: `in your own terminal: each secret with ${HOST} secret <name> (install --yes names the commands), then ${HOST} install --yes; it loads the daemon once egon doctor passes as ${p.coreUser}`,
       });
+    });
+  }
+
+  // --- the instance (ADR-013) ------------------------------------------------------------------
+  // Who this checkout is among the instances on the repository, and what on origin carries its
+  // name without run state here: lost, or another checkout has the same name.
+  if (profile && local) {
+    const base = profile.base;
+    const settings = local;
+    await guard('instance', async () => {
+      const instance = await instanceName(ctx, r, settings);
+      add({ area: 'instance', level: 'ok', detail: `this checkout is the instance ${instance}${settings.instance === undefined ? (settings.operation === 'autonomous' ? ' (autonomous operation)' : ' (your GitHub login)') : ''}` });
+      const remote = await remoteFrBranches(ctx, r);
+      // A reservation is read from the branch and the base as origin has them now.
+      if (remote.size > 0) await fetchOrigin(ctx, r);
+      const lost = (await branchesElsewhere(ctx, r, remote, base, instance)).filter((f) => f.mine);
+      for (const f of lost) {
+        add({
+          area: 'instance',
+          level: 'warn',
+          detail: `fr/${f.id} on origin is reserved under this instance's name${f.since ? ` since ${f.since}` : ''}, but FR ${f.id} has no run state here`,
+          fix: `restore the run state, or delete the branch (git push origin --delete fr/${f.id}); if another checkout has the same name, give this one its own: instance in ${LOCAL_PATH}`,
+        });
+      }
     });
   }
 

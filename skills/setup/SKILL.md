@@ -133,7 +133,10 @@ Ask first how egon is to run for this repository on this Mac:
      `.git/info/exclude` of the repository (the path doctor names), never to `.gitignore`.
    - **Local settings:** create `.claude/egon.local.md` from
      `${CLAUDE_PLUGIN_ROOT}/templates/egon.local.md`; ask for the language the person
-     wants to be addressed in and whether the local page should run (`channels.local`). Leave
+     wants to be addressed in and whether the local page should run (`channels.local`). Where
+     the person runs egon on this repository from more than one checkout, ask for a name for
+     this one (`instance`); otherwise leave the line commented out, and the name is their
+     GitHub login. Leave
      the two lines of the Claude token as the template has them, commented out:
      `egon secret claude-token` notes them (step 3).
    - **Profile** (`.claude/egon.md`): the person decides every setting; nothing stays on a

@@ -5,6 +5,7 @@ import { appendFileSync, closeSync, openSync, readFileSync, readSync, rmSync, st
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { Failure, Refused } from './errors.ts';
+import { INSTANCE_NAME } from './local.ts';
 import type { Repo } from './repo.ts';
 import { stateDirOf, stateModes, writeAtomic } from './state.ts';
 
@@ -178,6 +179,56 @@ export function clearWatch(repo: Repo): void {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
+}
+
+/** A fr/<id> on origin that has no run state here, as the last run saw it (ADR-013 §2.5). */
+export interface ElsewhereFr {
+  readonly id: string;
+  /** The instance its reservation commit names; absent for a branch without one. */
+  readonly instance?: string;
+  /** The reservation commit's date. */
+  readonly since?: string;
+  /** It names this instance: its run state was lost here, or another checkout has the same name. */
+  readonly mine?: true;
+}
+
+/** What `egon status` and the page show of origin without asking it: the run's last look. */
+export interface Elsewhere {
+  readonly lookedAt: string;
+  readonly frs: readonly ElsewhereFr[];
+}
+
+const ISO_TIME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$/;
+
+export function readElsewhere(repo: Repo): Elsewhere | undefined {
+  try {
+    const raw = JSON.parse(readFileSync(join(repo.stateDir, 'elsewhere.json'), 'utf8')) as { lookedAt?: unknown; frs?: unknown };
+    if (typeof raw.lookedAt !== 'string' || !ISO_TIME.test(raw.lookedAt) || !Array.isArray(raw.frs)) return undefined;
+    const frs: ElsewhereFr[] = [];
+    for (const f of raw.frs as { id?: unknown; instance?: unknown; since?: unknown; mine?: unknown }[]) {
+      if (typeof f !== 'object' || f === null || typeof f.id !== 'string' || !/^[0-9]{4}$/.test(f.id)) continue;
+      frs.push({
+        id: f.id,
+        ...(typeof f.instance === 'string' && INSTANCE_NAME.test(f.instance) ? { instance: f.instance } : {}),
+        ...(typeof f.since === 'string' && ISO_TIME.test(f.since) ? { since: f.since } : {}),
+        ...(f.mine === true ? { mine: true as const } : {}),
+      });
+    }
+    return { lookedAt: raw.lookedAt, frs };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Kept only while there is something to show: without such a branch the file goes. */
+export function setElsewhere(repo: Repo, elsewhere: Elsewhere): void {
+  const path = join(repo.stateDir, 'elsewhere.json');
+  if (elsewhere.frs.length === 0) {
+    rmSync(path, { force: true });
+    return;
+  }
+  ensureStateDir(repo);
+  writeAtomic(path, `${JSON.stringify(elsewhere, null, 2)}\n`, stateModes(repo).file);
 }
 
 export interface EventEntry {

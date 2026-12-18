@@ -9,7 +9,7 @@
 import type { BaseVerify } from './base-verify.ts';
 import type { AskedQuestion, ChannelAnswer, Notice, NoticeEvent } from './channels.ts';
 import type { Messages, PageStatus } from './i18n.ts';
-import type { Halt, Watch } from './runstate.ts';
+import type { Elsewhere, Halt, Watch } from './runstate.ts';
 import { metricsOf } from './steps/finalize.ts';
 import { activeSeconds, type FrState, type Stage } from './state.ts';
 
@@ -100,6 +100,8 @@ export interface DashboardData {
   readonly base?: BaseVerify;
   readonly questions: readonly PageQuestion[];
   readonly frs: readonly PageFr[];
+  /** FRs reserved on origin without run state here, as the run last saw them (ADR-013 §2.5). */
+  readonly elsewhere?: Elsewhere;
   readonly notices: readonly PageNotice[];
   readonly formKey: string;
   readonly version: string;
@@ -331,7 +333,7 @@ function frCard(p: PageFr, data: DashboardData, m: Messages): string {
           `<div class="alert tone-failed" role="group" aria-label="${e(m.page.status.failed)}">`,
           `<p class="alert__title">${icon('failed')}${e(m.page.failedSince)} ${clock(s.failure.at, m, data.now)}</p>`,
           `<pre class="pre" tabindex="0">${e(s.failure.message)}</pre>`,
-          next(m.fixThenResume(s.id), m),
+          next(s.failure.lost ? m.letGoHere(s.id, s.conversation !== undefined) : m.fixThenResume(s.id), m),
           '</div>',
         ]
       : []),
@@ -488,6 +490,29 @@ export function openQuestions(questions: readonly PageQuestion[], now: Date): Pa
   return questions.filter((q) => !q.answer && !q.answeredIn && Date.parse(q.question.deadline) > now.getTime());
 }
 
+/**
+ * FRs another instance builds: who, and since when. Only when there is one; the name and the date
+ * come from a commit on origin and are data, escaped like everything else on the page.
+ */
+function elsewhereSection(data: DashboardData, m: Messages): string[] {
+  const seen = data.elsewhere;
+  if (!seen || seen.frs.length === 0) return [];
+  return [
+    '<section class="section" id="elsewhere" aria-labelledby="elsewhere-t">',
+    `<div class="section__head"><h2 class="section__title" id="elsewhere-t">${e(m.page.elsewhere)}</h2><span class="section__count">${e(m.page.frCount(seen.frs.length))}</span></div>`,
+    ...seen.frs.map((f) => {
+      const id = `elsewhere-${f.id}`;
+      return [
+        `<article class="card fr" id="${e(id)}" aria-labelledby="${e(id)}-t">`,
+        `<header class="card__head">${frId(f.id, undefined, m, `${id}-id`)}<h3 class="card__title" id="${e(id)}-t">${e(f.mine ? m.page.elsewhereLost : m.page.elsewhereBy(f.instance))}</h3></header>`,
+        `<div class="card__meta">${f.since ? `<span>${e(m.page.elsewhereSince)} ${clock(f.since, m, data.now)}</span>` : ''}<span>${e(m.page.elsewhereSeen)} ${clock(seen.lookedAt, m, data.now)}</span></div>`,
+        '</article>',
+      ].join('\n');
+    }),
+    '</section>',
+  ];
+}
+
 export function dashboardPage(data: DashboardData, m: Messages): string {
   const open = openQuestions(data.questions, data.now).sort((a, b) => Date.parse(a.question.deadline) - Date.parse(b.question.deadline));
   const closed = data.questions.filter((q) => !open.includes(q));
@@ -537,6 +562,7 @@ export function dashboardPage(data: DashboardData, m: Messages): string {
     ...(data.frs.length === 0 ? [empty(m.page.nothingInProgress, m.page.nothingInProgressText, undefined, 'idle')] : []),
     ...data.frs.map((f) => frCard(f, data, m)),
     '</section>',
+    ...elsewhereSection(data, m),
     '</div>',
     '<section class="section" id="notices" aria-labelledby="notices-t">',
     `<div class="section__head"><h2 class="section__title" id="notices-t">${e(m.page.notices)}</h2>${data.notices.length > 0 ? `<span class="section__count">${e(m.page.newestFirst)}</span>` : ''}</div>`,

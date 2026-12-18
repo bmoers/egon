@@ -12,6 +12,7 @@ import { SECTION, type Fr } from '../fr.ts';
 import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
 import { fetchOrigin, type Repo } from '../repo.ts';
+import { dropOwnBranch } from '../reservation.ts';
 import { appendEvent } from '../runstate.ts';
 import { frStateDir, readFrState, stateDirOf, stateModes, updateFrState } from '../state.ts';
 import { blockingStop } from '../stops.ts';
@@ -104,8 +105,8 @@ export async function block(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, 
     await gh.call('POST', gh.path(`issues/${state.pr.number}/comments`), { body: `Blocked.\n\n${section}` }, [201]);
     await gh.call('PATCH', gh.path(`pulls/${state.pr.number}`), { state: 'closed' });
   }
-  const deleted = await gh.request('DELETE', gh.path(`git/refs/heads/fr/${id}`));
-  if (![204, 404, 422].includes(deleted.status)) throw new Failure(`deleting fr/${id} on origin: HTTP ${deleted.status}`);
+  // Only this instance's own reservation goes; one someone else made since stays (ADR-013 §2.7).
+  if (!(await dropOwnBranch(ctx, repo, gh, id, state))) appendEvent(repo, now, { event: 'branch-left', fr: id, detail: `fr/${id} on origin is not this instance's reservation` });
 
   // The FR's own work: the worktree goes when clean, the branch stays under another name.
   const keptBranch = await keepWork(ctx, repo, id, state?.worktree);

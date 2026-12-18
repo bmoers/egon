@@ -204,6 +204,11 @@ export interface FrState {
   readonly base: string;
   /** Commit of origin/<base> the FR started from. */
   readonly baseSha: string;
+  /**
+   * The commit this instance reserved the FR with (ADR-013 §2.4): fr/<id> on origin must be it or
+   * descend from it. Absent in an FR reserved by a release before that, which goes by `baseSha`.
+   */
+  readonly reservation?: { readonly sha: string; readonly instance: string; readonly at: string };
   readonly worktree: string;
   readonly startedAt: string;
   readonly stage: Stage;
@@ -259,7 +264,8 @@ export interface FrState {
   /** What each build session said it built, by round, for the PR description (ADR-011 §2.4). */
   readonly built?: readonly { readonly round: number; readonly summary: string }[];
   readonly pr?: { readonly number: number; readonly url: string };
-  readonly failure?: { readonly at: string; readonly message: string };
+  /** `lost`: its reservation on origin is gone or someone else's now (ADR-013 §2.4); the way on is to let the FR go here. */
+  readonly failure?: { readonly at: string; readonly message: string; readonly lost?: true };
   /**
    * The stop that blocked the FR (FR 0001): its condition, what it takes to continue, and the
    * blocking PR; the card of a blocked FR shows it. It says something only while `status` is
@@ -304,6 +310,7 @@ export function initialFrState(fields: {
   readonly id: string;
   readonly base: string;
   readonly baseSha: string;
+  readonly reservation?: FrState['reservation'];
   readonly worktree: string;
   readonly startedAt: string;
   readonly agentConfigBaseline?: AgentConfigBaseline;

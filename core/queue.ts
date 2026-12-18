@@ -1,12 +1,15 @@
 // Which FR may be taken next (ADR-002 §2.3): serial; only FRs in ready/ whose depends_on all
-// lie in done/; an FR is reserved while it lies in ready/ and fr/<id> exists on origin.
+// lie in done/; an FR is reserved while it lies in ready/ and fr/<id> exists on origin. One that
+// another instance reserved is neither in progress here nor to be taken (ADR-013 §2.5).
 import type { FrSet } from './store.ts';
 
 export interface QueueView {
-  /** FRs in ready/ with fr/<id> on origin: started. While there is one, nothing else is taken. */
+  /** FRs in ready/ with fr/<id> on origin, open here: started. While there is one, nothing else is taken. */
   readonly inProgress: readonly string[];
-  /** fr/<id> on origin whose FR is not in ready/ (left over, e.g. after a failed finish). */
+  /** fr/<id> on origin, open here, whose FR is not in ready/ (left over, e.g. after a failed finish). */
   readonly leftovers: readonly string[];
+  /** fr/<id> on origin that is not open here, its FR in ready/ or not (ADR-013 §2.5). */
+  readonly elsewhere: readonly string[];
   /** Could be taken, in ID order. */
   readonly eligible: readonly string[];
   /** Valid, but waiting for FRs in depends_on to reach done/. */
@@ -15,7 +18,7 @@ export interface QueueView {
   readonly refused: readonly { readonly id: string; readonly path: string; readonly problems: readonly string[] }[];
 }
 
-export function queueView(set: FrSet, reserved: ReadonlySet<string>): QueueView {
+export function queueView(set: FrSet, reserved: ReadonlySet<string>, elsewhere: ReadonlySet<string> = new Set()): QueueView {
   const done = new Set(set.frs.filter((fr) => fr.status === 'done').map((fr) => fr.id));
   const ready = set.frs.filter((fr) => fr.status === 'ready');
   const readyIds = new Set(ready.map((fr) => fr.id));
@@ -26,6 +29,7 @@ export function queueView(set: FrSet, reserved: ReadonlySet<string>): QueueView 
   const refused: { id: string; path: string; problems: readonly string[] }[] = [];
 
   for (const fr of ready) {
+    if (elsewhere.has(fr.id)) continue;
     if (reserved.has(fr.id)) {
       inProgress.push(fr.id);
       continue;
@@ -39,6 +43,6 @@ export function queueView(set: FrSet, reserved: ReadonlySet<string>): QueueView 
     if (missing.length > 0) waiting.push({ id: fr.id, on: missing });
     else eligible.push(fr.id);
   }
-  const leftovers = [...reserved].filter((id) => !readyIds.has(id)).sort();
-  return { inProgress, leftovers, eligible, waiting, refused };
+  const leftovers = [...reserved].filter((id) => !readyIds.has(id) && !elsewhere.has(id)).sort();
+  return { inProgress, leftovers, elsewhere: [...elsewhere].sort(), eligible, waiting, refused };
 }

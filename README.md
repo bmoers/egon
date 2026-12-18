@@ -347,6 +347,12 @@ and looks at GitHub again every two minutes. It ends when the queue halts, when 
 with Ctrl-C; `egon run --once` or `watch: false` in `.claude/egon.local.md` ends it instead of
 watching.
 
+**More than one egon on a repository.** Every checkout that runs egon has a name: your GitHub
+login, `autonomous` on an autonomous Mac, or `instance` in `.claude/egon.local.md` where you run
+it from two checkouts. A reservation is a commit that carries that name, so every `fr/<id>` on
+GitHub says who builds it and since when. An FR another egon builds is never touched here: the
+run names it once and goes on, and `egon status`, `egon next` and the page list it (ADR-013).
+
 While it runs, its local page shows every FR with a link to its file, the session at work with
 its model, effort and last action, and any open question; it reloads by itself. In another
 terminal, `egon watch` follows the sessions step by step, one FR after the other until Ctrl-C,

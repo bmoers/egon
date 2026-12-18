@@ -20,6 +20,7 @@ import type { Runner } from '../core/wrap/proc.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
 import { fakeRunner, result, tempDir, testCtx } from './helpers/ctx.ts';
 import { FakeGitHub } from './helpers/fake-github.ts';
+import { reservationMessage } from '../core/reservation.ts';
 import { frText, profileText } from './helpers/fr.ts';
 import { makeRepo } from './helpers/repo.ts';
 import { secretFile, secretsDir } from './helpers/secret.ts';
@@ -944,4 +945,33 @@ test('T9: what egon cleanup would remove is a warning naming it; --fix does not 
   assert.equal(warning?.fix, 'egon cleanup lists them; egon cleanup --yes removes them');
   await repairRunState(s.ctx, r);
   assert.ok(existsSync(join(r.worktreesDir, '0005', '.DS_Store')));
+});
+
+test('instance: doctor names this checkout, and warns about a reservation under its name without run state here; another instance\'s is no finding (ADR-013)', async (t) => {
+  const s = await setup(t);
+  const run = async () => find(await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect }), 'instance');
+  assert.deepEqual(await run(), [{ area: 'instance', level: 'ok', detail: 'this checkout is the instance owner (your GitHub login)' }]);
+
+  const inOrigin = (args: string[]) => s.fake.git.out(args, { cwd: s.repo.origin });
+  const main = await inOrigin(['rev-parse', 'refs/heads/main']);
+  const reserveAs = async (id: string, instance: string) =>
+    inOrigin(['update-ref', `refs/heads/fr/${id}`, await inOrigin(['-c', 'user.name=x', '-c', 'user.email=x@example.invalid', 'commit-tree', await inOrigin(['rev-parse', `${main}^{tree}`]), '-p', main, '-m', reservationMessage(id, instance)])]);
+  await reserveAs('0015', 'mona');
+  await reserveAs('0016', 'owner');
+  const checks = await run();
+  assert.equal(checks.length, 2);
+  assert.equal(checks[1]?.level, 'warn');
+  assert.match(checks[1]?.detail ?? '', /^fr\/0016 on origin is reserved under this instance's name since [0-9T:.Z-]+, but FR 0016 has no run state here$/);
+  assert.match(checks[1]?.fix ?? '', /^restore the run state, or delete the branch \(git push origin --delete fr\/0016\); if another checkout has the same name/);
+
+  // Named in the local settings, and without a login: the name stands, and gh is not asked for it.
+  const named = await setup(t, { local: `${LOCAL_OK.replace(/\n---\n[^]*$/, '')}\ninstance: studio\n---\n` });
+  named.fake.user = () => 401;
+  assert.deepEqual(find(await doctor(named.ctx, { keychain: named.keychain, userSettings: named.userSettings, connect: named.connect }), 'instance'), [{ area: 'instance', level: 'ok', detail: 'this checkout is the instance studio' }]);
+  const nameless = await setup(t);
+  nameless.fake.user = () => 401;
+  const [none] = find(await doctor(nameless.ctx, { keychain: nameless.keychain, userSettings: nameless.userSettings, connect: nameless.connect }), 'instance');
+  assert.equal(none?.level, 'error');
+  assert.match(none?.detail ?? '', /no name among the instances/);
+  assert.match(none?.fix ?? '', /gh auth login/);
 });

@@ -10,6 +10,7 @@ import { afterMergeChecklist, readFr } from '../fr.ts';
 import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
 import { fetchOrigin, followBase, readAtRef, type Repo } from '../repo.ts';
+import { dropOwnBranch } from '../reservation.ts';
 import { appendEvent } from '../runstate.ts';
 import { readFrState, updateFrState } from '../state.ts';
 import { listFrPaths } from '../store.ts';
@@ -38,10 +39,8 @@ export async function finish(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile,
     // Squash-merged, so git does not see it as merged; the PR holds the commits.
     await ctx.git.out(['branch', '-D', `fr/${id}`], { cwd: repo.main });
   }
-  const deleted = await gh.request('DELETE', gh.path(`git/refs/heads/fr/${id}`));
-  if (deleted.status !== 204 && deleted.status !== 422 && deleted.status !== 404) {
-    throw new Failure(`deleting fr/${id} on origin: HTTP ${deleted.status}`);
-  }
+  // Its own reservation, merged: the branch goes. One someone else made since stays (ADR-013 §2.7).
+  await dropOwnBranch(ctx, repo, gh, id, state);
 
   await fetchOrigin(ctx, repo, await gh.gitEnv());
   const ref = `origin/${profile.base}`;
