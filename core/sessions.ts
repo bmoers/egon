@@ -159,10 +159,18 @@ export type Launch = { readonly kind: 'start' | 'resume'; readonly sessionId: st
  * - `--strict-mcp-config` without `--mcp-config`: no MCP server at all, until a profile field
  *   allows the project's.
  */
+/** A session ID as it goes onto the command line: the core's are UUIDs; letters, digits and dashes, never a leading dash. */
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
+
 export function claudeArgs(prompt: string, launch: Launch, flags: LaunchFlags): string[] {
   // The last guard before the command line: the model comes from the profile or the FR's
   // build, both checked when read; an FR edited on the base after it started is read again.
   if (!MODEL_NAME.test(flags.model)) throw new Failure(`'${flags.model}' is not a model name; no session starts with it`);
+  // The IDs come from the core and from its run state, a file: never something that reads as a
+  // flag, whatever that file holds.
+  for (const id of [launch.sessionId, ...(launch.kind === 'continue' ? [launch.from] : [])]) {
+    if (!SESSION_ID.test(id)) throw new Failure(`'${id}' is not a session ID; no session starts with it`);
+  }
   return [
     '-p',
     prompt,

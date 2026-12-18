@@ -345,8 +345,8 @@ const ZERO: TokenUsage = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
 
 /** What a session's history came to when it last ran: the totals kept, else its own figures plus what it inherited. */
 export function totalsOf(s: SessionRecord): SessionTotals {
-  if (s.totals) return s.totals;
-  const before = s.inherited;
+  if (wellFormed(s.totals)) return s.totals;
+  const before = wellFormed(s.inherited) ? s.inherited : undefined;
   const cost = s.costUsd === undefined && before?.costUsd === undefined ? undefined : (s.costUsd ?? 0) + (before?.costUsd ?? 0);
   return { tokens: (s.tokens ?? 0) + (before?.tokens ?? 0), usage: addUsage(before?.usage, s.usage ?? ZERO), ...(cost === undefined ? {} : { costUsd: cost }) };
 }
@@ -363,7 +363,11 @@ export function counted(s: SessionRecord, result: { readonly tokens: number | un
   if (!result || result.usage === undefined || result.tokens === undefined) return {};
   const now: SessionTotals = { tokens: result.tokens, usage: result.usage, ...(result.costUsd === undefined ? {} : { costUsd: result.costUsd }) };
   const known = result.cumulative ? totalsOf(s) : undefined;
-  const base = known && now.tokens >= known.tokens ? known : undefined;
+  // What a session inherited may be too high: a record of an earlier release that was resumed
+  // counted its first run twice. A fork that reports less than it inherited then has no share
+  // that can be told, and counts nothing for this run rather than its parent's history again.
+  const overInherited = known !== undefined && now.tokens < known.tokens && s.continues !== undefined && !wellFormed(s.totals) && s.tokens === undefined;
+  const base = overInherited ? now : known && now.tokens >= known.tokens ? known : undefined;
   const minus = (a: number, b: number | undefined) => Math.max(0, a - (b ?? 0));
   const own: TokenUsage = {
     input: minus(now.usage.input, base?.usage.input),
@@ -375,9 +379,26 @@ export function counted(s: SessionRecord, result: { readonly tokens: number | un
     tokens: (s.tokens ?? 0) + minus(now.tokens, base?.tokens),
     usage: addUsage(s.usage, own),
     ...(now.costUsd === undefined ? {} : { costUsd: (s.costUsd ?? 0) + minus(now.costUsd, base?.costUsd) }),
-    // Kept only where they are totals: a run's own figures say nothing of the history.
-    ...(result.cumulative ? { totals: now } : {}),
+    // The history's total: as reported, or, for figures that are the run's own, a total kept
+    // before moved on by them, so the next run that reports totals does not count this one again.
+    ...(result.cumulative ? { totals: now } : wellFormed(s.totals) ? { totals: addTotals(s.totals, now) } : {}),
   };
+}
+
+/**
+ * Totals as the core wrote them. The run state is a file a person may have edited: totals that
+ * are not whole count as none, never as an error at a session's end, which would leave the
+ * session open and resumed again at every run.
+ */
+function wellFormed(t: SessionTotals | undefined): t is SessionTotals {
+  const n = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+  const u = t?.usage as Partial<TokenUsage> | undefined;
+  return t !== undefined && n(t.tokens) && u !== undefined && n(u.input) && n(u.cacheRead) && n(u.cacheWrite) && n(u.output) && (t.costUsd === undefined || n(t.costUsd));
+}
+
+function addTotals(a: SessionTotals, b: SessionTotals): SessionTotals {
+  const cost = a.costUsd === undefined && b.costUsd === undefined ? undefined : (a.costUsd ?? 0) + (b.costUsd ?? 0);
+  return { tokens: a.tokens + b.tokens, usage: addUsage(a.usage, b.usage), ...(cost === undefined ? {} : { costUsd: cost }) };
 }
 
 function addUsage(a: TokenUsage | undefined, b: TokenUsage): TokenUsage {

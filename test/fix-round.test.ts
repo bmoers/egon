@@ -115,6 +115,9 @@ test('the arguments of a fork: its own ID first, then the session it continues; 
   assert.deepEqual(claudeArgs('x', { kind: 'resume', sessionId: 'old' }, flags).slice(0, 4), ['-p', 'x', '--resume', 'old']);
   assert.equal(claudeArgs('x', { kind: 'resume', sessionId: 'old' }, flags).includes('--fork-session'), false);
   assert.deepEqual(claudeArgs('x', { kind: 'start', sessionId: 'a' }, flags).slice(0, 4), ['-p', 'x', '--session-id', 'a']);
+  // An ID from a run state someone edited never reads as a flag.
+  assert.throws(() => claudeArgs('x', { kind: 'continue', sessionId: 'new', from: '--dangerously-skip-permissions' }, flags), /is not a session ID/);
+  assert.throws(() => claudeArgs('x', { kind: 'resume', sessionId: '-p' }, flags), /is not a session ID/);
 });
 
 test('R3.1: a session resumed after a question is counted once: the second run\'s total holds the first', () => {
@@ -155,6 +158,9 @@ test('R3.3: a record of an earlier release keeps its figures; figures that are n
   assert.equal(plain.costUsd?.toFixed(2), '0.12');
   assert.equal(plain.totals, undefined);
   assert.deepEqual(counted(old, undefined), {});
+  // Totals in a run state someone edited: not whole, so none; the session's end never throws on them.
+  const broken = { ...old, totals: { tokens: 5 } } as unknown as SessionRecord;
+  assert.equal({ ...broken, ...counted(broken, { tokens: 1820, usage: usage(140), costUsd: 0.14, cumulative: true }) }.costUsd?.toFixed(2), '0.14');
 });
 
 test('R3.2 in a run: the records of two rounds add up to the total the last session reported', async (t) => {
@@ -173,4 +179,57 @@ test('R3.2 in a run: the records of two rounds add up to the total the last sess
   assert.deepEqual(sessions.map((s) => s.costUsd?.toFixed(2)), ['0.30', '0.12']);
   assert.deepEqual(sessions.map((s) => s.tokens), [3900, 1560]);
   assert.deepEqual(sessions[1]?.inherited, { tokens: 3900, usage: usage(300), costUsd: 0.3 });
+});
+
+test('R1.4: a continued session that asks is resumed by its own ID with the answer, and stays what it continues', async (t) => {
+  const w = await sentBack(t, 1);
+  w.channel.answer = () => ({ text: '80 characters', sender: 'boris', at: '2026-12-01T09:30:00Z' });
+  const script = w.script;
+  let asked = false;
+  w.script = async (s) => {
+    // Round 1's build, the fork, asks once; its resume builds.
+    if (s.kind === 'build' && builds(w).length === 2 && !asked) {
+      asked = true;
+      return stream(s.sessionId, { status: 'question', question: { text: 'Default length?', context: 'T3', options: ['40', '80'] } }, models(420, 0.42));
+    }
+    if (s.kind === 'resume') {
+      await w.build(s.cwd, { 'src/a.ts': 'export const a = 2;\n' });
+      return stream(s.sessionId, { status: 'done', summary: 'built a' }, models(500, 0.5));
+    }
+    const out = await script(s);
+    return s.kind === 'build' ? stream(s.sessionId, out, models(300, 0.3)) : out;
+  };
+  assert.equal((await w.run()).end, 'idle');
+  const fork = builds(w)[1];
+  const forkId = arg(fork?.args ?? [], '--session-id');
+  const resumed = w.calls.find((c) => c.args[2] === '--resume');
+  assert.ok(resumed);
+  assert.equal(resumed.args[3], forkId, 'by the fork\'s own ID');
+  assert.equal(resumed.args.includes('--fork-session'), false);
+  const sessions = (readFrState(w.r, '0001')?.sessions ?? []).filter((s) => s.kind === 'build');
+  assert.equal(sessions.length, 2);
+  assert.equal(sessions[1]?.continues, sessions[0]?.id);
+  assert.equal(sessions[1]?.runs, 2);
+  // 0.30 for round 0; the fork's history ends at 0.50, so its own two runs are 0.20.
+  assert.deepEqual(sessions.map((s) => s.costUsd?.toFixed(2)), ['0.30', '0.20']);
+  assert.deepEqual(sessions[1]?.inherited, { tokens: 3900, usage: usage(300), costUsd: 0.3 });
+});
+
+test('R3.3: figures that are the run\'s own move a kept total on; a fork that reports less than it inherited counts nothing for that run', () => {
+  const kept: SessionRecord = { kind: 'build', id: 'a', round: 0, startedAt: 't', runs: 1, tokens: 1300, usage: usage(100), costUsd: 0.1, totals: { tokens: 1300, usage: usage(100), costUsd: 0.1 } };
+  const plain = { ...kept, ...counted(kept, { tokens: 26, usage: usage(2), costUsd: 0.02, cumulative: false }) };
+  assert.deepEqual({ ...plain.totals, costUsd: plain.totals?.costUsd?.toFixed(2) }, { tokens: 1326, usage: usage(102), costUsd: '0.12' });
+  const next = { ...plain, ...counted(plain, { tokens: 1924, usage: usage(148), costUsd: 0.15, cumulative: true }) };
+  assert.equal(next.tokens, 1924, 'the run without totals is not counted again');
+  assert.equal(next.costUsd?.toFixed(2), '0.15');
+
+  // The parent's record of an earlier release says 0.24 for a history of 0.14.
+  const fork: SessionRecord = { kind: 'build', id: 'b', round: 1, startedAt: 't', runs: 1, continues: 'a', inherited: { tokens: 3120, usage: usage(240), costUsd: 0.24 } };
+  const first = { ...fork, ...counted(fork, { tokens: 2600, usage: usage(200), costUsd: 0.2, cumulative: true }) };
+  assert.equal(first.tokens, 0);
+  assert.equal(first.costUsd, 0);
+  assert.deepEqual(first.totals, { tokens: 2600, usage: usage(200), costUsd: 0.2 });
+  // From then on its runs are told by the total it kept.
+  const second = { ...first, runs: 2, ...counted({ ...first, runs: 2 }, { tokens: 2990, usage: usage(230), costUsd: 0.23, cumulative: true }) };
+  assert.equal(second.costUsd?.toFixed(2), '0.03');
 });
