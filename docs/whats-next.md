@@ -145,12 +145,15 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   FR go here. A branch
   without run state here is read from its reservation: another instance's is named once with
   who and since when and listed by `egon status`, `egon next` and the page; one under this
-  instance's name is named, not Failed, and `egon doctor` warns. Left of ADR-013: `ready_by`
-  and `take`, the overlap of `touches`, the notice after 24 hours. A block keeps the FR's
+  instance's name is named, not Failed, and `egon doctor` warns. A block keeps the FR's
   reservation until its blocking pull request is merged, so no other instance takes an FR that
   is being blocked; a missing login is told apart from GitHub out of reach; a run asks once who
   the person is and refuses without a name; `egon next` shows the queue whatever the name
-  (FR 0025).
+  (FR 0025). `egon ready` writes `ready_by`, the login of who moved the FR to `ready/`, and with
+  `take: mine`, the default attended, a run builds its person's FRs and those without one;
+  `take: all`, the default autonomous, builds everyone's; someone else's is named once and in
+  `egon next`; a person who names an FR takes it (FR 0026). Left of ADR-013 after that: the
+  overlap of `touches`, the notice after 24 hours, the run of two instances.
 - **Repairs:** `egon doctor --fix` recreates the missing worktree of an FR in progress and the
   entries of `info/exclude`, and touches nothing that needs a decision (FR 0012); `egon cleanup`
   lists what finished FRs left behind and removes it with `--yes`, never the kept work of a

@@ -1,10 +1,10 @@
 # ADR-013: Several instances of egon on one repository
 
 **Status:** Accepted (Boris, 2026-12-18), after its points were decided and the live check
-passed (section 5). Built in part (FR 0024): the instance's name (2.1), the reservation commit
-(2.4) and a branch without run state here (2.5). Left: `ready_by` and `take` (2.2, 2.3), the
-overlap of `touches` (2.6), the notice of a reservation left behind (2.7), and the run of two
-instances. A block keeps the reservation until it is merged (2.7; FR 0025)\
+passed (section 5). Built: the instance's name (2.1), the reservation commit (2.4), a branch
+without run state here (2.5), FR 0024; a block that keeps the reservation until it is merged
+(2.7), FR 0025; `ready_by` and `take` (2.2, 2.3), FR 0026. Left: the overlap of `touches` (2.6),
+the notice of a reservation left behind (2.7), and the run of two instances\
 **Date:** 2026-12-18\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -246,6 +246,11 @@ and an autonomous Mac\
   ADR-002 §2.3 nos. 1, 2, 5 and 7, ADR-003 §2.2 and §2.3, ADR-004 §2.4 nos. 1 and 3, ADR-012
   §2.2, and the index.
 - An FR in `ready/` from before has no `ready_by` and is taken by whoever comes first, as today.
+- Built with FR 0026: `ready_by` in the front matter, written by `egon ready` as the last line
+  of it; `take` in the local settings; the run asks gh once for the name and the login; an FR
+  left to someone else is in the queue's view as `others`, named once, and in `egon next` as
+  "left to <login>". `egon reserve <id>` takes a named FR whoever's it is, as `egon implement
+  start` does (2.3): both are a person naming the FR.
 
 ## 5. Decisions and what is left
 

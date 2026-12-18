@@ -28,6 +28,8 @@ export interface LocalSettings {
   readonly operation: 'attended' | 'autonomous';
   /** This checkout's name among the instances of egon on the repository (ADR-013 §2.1); absent: its default. */
   readonly instance?: string;
+  /** Which eligible FRs the run takes by itself (ADR-013 §2.3): its person's and nobody's, or all. */
+  readonly take: 'mine' | 'all';
   /** What the core says to this person (page, notices, notifications); absent: the profile's. */
   readonly language?: string;
   /** Only a stricter mode than the profile's; absent means the profile's. */
@@ -98,6 +100,7 @@ export function parseLocal(text: string, source: string = LOCAL_PATH): LocalSett
   const top = f.map(parseYaml(frontmatter, source), '', [
     'operation',
     'instance',
+    'take',
     'language',
     'permission_mode',
     'notify_repeat',
@@ -111,6 +114,10 @@ export function parseLocal(text: string, source: string = LOCAL_PATH): LocalSett
   const operation = f.oneOf(top['operation'], 'operation', ['attended', 'autonomous'] as const, 'attended');
   const instance = top['instance'] === undefined ? undefined : f.string(top['instance'], 'instance', '');
   if (instance !== undefined && !INSTANCE_NAME.test(instance)) f.problem('instance', 'must be a short name: letters, digits, . _ -, at most 39 characters, starting with a letter or a digit');
+  // Attended, an instance builds what its person handed over; an autonomous Mac has no person and
+  // builds what anyone hands over (ADR-013 §2.3).
+  const take = f.oneOf(top['take'], 'take', ['mine', 'all'] as const, operation === 'autonomous' ? 'all' : 'mine');
+  if (operation === 'autonomous' && top['take'] === 'mine') f.problem('take', 'cannot be mine with operation: autonomous: an autonomous Mac has no login of a person; it takes all');
   const permissionMode =
     top['permission_mode'] === undefined ? undefined : f.oneOf(top['permission_mode'], 'permission_mode', PERMISSION_MODES, 'dontAsk');
   const notifyRepeat = f.positiveInt(top['notify_repeat'], 'notify_repeat', 60);
@@ -188,6 +195,7 @@ export function parseLocal(text: string, source: string = LOCAL_PATH): LocalSett
   return {
     operation,
     ...(instance === undefined ? {} : { instance }),
+    take,
     ...(language === undefined ? {} : { language }),
     ...(permissionMode === undefined ? {} : { permissionMode }),
     notifyRepeat,

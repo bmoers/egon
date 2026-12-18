@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ctx } from '../context.ts';
 import { Failure, Refused, runIt, UsageError } from '../errors.ts';
-import { frPathIn, readFr, SECTION, withoutSections, type Fr } from '../fr.ts';
+import { frPathIn, readFr, SECTION, withoutSections, type Fr, sameLogin } from '../fr.ts';
 import type { GitHub } from '../github/client.ts';
 import { openFr, type FrContext } from '../frctx.ts';
 import { operationOf } from '../local.ts';
@@ -82,6 +82,8 @@ export async function handOverText(ctx: Ctx, repo: Repo, profile: Profile, id: s
 
 export interface Started {
   readonly frc: FrContext;
+  /** The login in the FR's `ready_by`, where it is another person's than the one who starts (ADR-013 §2.3). */
+  readonly whose?: string;
   /** False when it was started before: nothing changed. */
   readonly started: boolean;
 }
@@ -105,7 +107,10 @@ export async function startConversation(ctx: Ctx, repo: Repo, gh: GitHub, profil
   const r = await reserve(ctx, repo, gh, profile, id, { conversation: { by, at, path: handed.path, ...(handed.local ? { local: handed.local } : {}) }, text: handed.text }, instance);
   if (!r.reserved) throw new Refused(`FR ${id} was not reserved: ${r.reason}`);
   appendEvent(repo, ctx.now(), { event: 'conversation-started', fr: id, detail: by });
-  return { frc: r.frc, started: true };
+  // A person who names an FR takes it, whoever moved it to ready/; it is said, not refused.
+  const owner = handed.fr.meta.readyBy;
+  const whose = owner !== undefined && login !== undefined && !sameLogin(owner, login) ? owner : undefined;
+  return { frc: r.frc, started: true, ...(whose ? { whose } : {}) };
 }
 
 /** What a hand-over changed. */

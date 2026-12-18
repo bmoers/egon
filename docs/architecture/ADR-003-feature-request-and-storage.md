@@ -9,7 +9,8 @@
 `limits.deploy_minutes`, without `env_url` (ADR-004 §2.2); `paths.design` and `design`
 (ADR-007) in the profile (Boris);
 2026-12-11, after the review of that draft: `deploy_url`, `uat_secrets` for `remote` only;
-2026-12-18, `instance` in the local settings (2.2; ADR-013, FR 0024)\
+2026-12-18, `instance` in the local settings (2.2; ADR-013, FR 0024); `take` there and
+`ready_by` in an FR (2.2, 2.3; ADR-013, FR 0026)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -54,7 +55,8 @@ instructions to the sessions. **The core reads the profile as of `origin/<base>`
 the FR branch.** Next to it, `.claude/egon.local.md` (ignored through `info/exclude`) for
 values per machine: the operation mode (`operation: attended | autonomous`), the name of this
 instance among those on the repository (`instance`, by default the person's GitHub login, or
-`autonomous`; ADR-013 §2.1), the language in
+`autonomous`; ADR-013 §2.1), which FRs its run takes by itself (`take: mine | all`, by default
+`mine` attended and `all` autonomous; ADR-013 §2.3), the language in
 which the core talks to the human (`language`, otherwise the profile's), channels and
 `notify_repeat` (ADR-008), the GitHub App (`app_id`, `app_key: keychain`)
 (ADR-006), the token for the sessions (required: `claude_token: keychain` with
@@ -235,18 +237,19 @@ maps every requirement to its evidence; that is egon's rule, no requirement of t
 
 Front matter (read with `yaml`, IDs as strings):
 
-| Field              | Required     | Content                                                                     |
-| ------------------ | ------------ | --------------------------------------------------------------------------- |
-| `id`               | yes          | equal to the number in the file name                                        |
-| `title`            | yes          | title                                                                       |
-| `origin`           | yes          | `owner` or `agent`                                                          |
-| `caused_by`        | with `agent` | the FR this one came from (ADR-009)                                         |
-| `depends_on`       | yes          | list of FR IDs, empty allowed                                               |
-| `touches`          | yes          | paths in the syntax below                                                   |
-| `new_dependencies` | yes          | what is added (packages, binaries, Actions, secrets); empty = nothing       |
-| `design`           | with UI      | `true`: the FR has screens in `<paths.design>/screens/<id>/` (ADR-007)      |
-| `contracts`        | no           | affected contracts or references                                            |
-| `build`            | no           | `model`, `effort` of the build session, within the limit of the FR's origin |
+| Field              | Required     | Content                                                                        |
+| ------------------ | ------------ | ------------------------------------------------------------------------------ |
+| `id`               | yes          | equal to the number in the file name                                           |
+| `title`            | yes          | title                                                                          |
+| `origin`           | yes          | `owner` or `agent`                                                             |
+| `caused_by`        | with `agent` | the FR this one came from (ADR-009)                                            |
+| `depends_on`       | yes          | list of FR IDs, empty allowed                                                  |
+| `touches`          | yes          | paths in the syntax below                                                      |
+| `new_dependencies` | yes          | what is added (packages, binaries, Actions, secrets); empty = nothing          |
+| `design`           | with UI      | `true`: the FR has screens in `<paths.design>/screens/<id>/` (ADR-007)         |
+| `contracts`        | no           | affected contracts or references                                               |
+| `build`            | no           | `model`, `effort` of the build session, within the limit of the FR's origin    |
+| `ready_by`         | no           | GitHub login of who moved the FR to `ready/`; `egon ready` writes it (ADR-013) |
 
 **IDs are quoted:** `id: "0001"`, `depends_on: ["0001", "0002"]`, `caused_by: "0003"`. Without
 quotes, YAML with the default schema reads an ID as a number (`0003` as 3, `0010` as 8 under

@@ -353,6 +353,11 @@ it from two checkouts. A reservation is a commit that carries that name, so ever
 GitHub says who builds it and since when. An FR another egon builds is never touched here: the
 run names it once and goes on, and `egon status`, `egon next` and the page list it (ADR-013).
 
+`egon ready` notes in each FR who moved it to `ready/` (`ready_by`, your GitHub login), and your
+`egon run` builds yours and those nobody is named for: your questions come to your channels.
+`take: all` in `.claude/egon.local.md` lets a checkout build everyone's, which is what an
+autonomous Mac does. `egon implement start <id>` builds the FR you name, whoever's it is.
+
 While it runs, its local page shows every FR with a link to its file, the session at work with
 its model, effort and last action, and any open question; it reloads by itself. In another
 terminal, `egon watch` follows the sessions step by step, one FR after the other until Ctrl-C,

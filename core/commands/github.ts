@@ -9,7 +9,8 @@ import { branchesElsewhere } from '../elsewhere.ts';
 import { EXIT, Refused, runIt, UsageError } from '../errors.ts';
 import { readyFrAt } from '../frctx.ts';
 import { connect } from '../github/identity.ts';
-import { instanceName } from '../instance.ts';
+import { sameLogin } from '../fr.ts';
+import { instanceName, personLogin } from '../instance.ts';
 import { parseProfile, PROFILE_PATH, type Profile } from '../profile.ts';
 import { queueView } from '../queue.ts';
 import { fetchOrigin, loadBaseProfile, locateRepo, remoteFrBranches, type Repo } from '../repo.ts';
@@ -61,12 +62,17 @@ export const reserve: Command = {
       // One at a time per instance (ADR-013 §2.6): what another instance reserved holds nothing here.
       const remote = await remoteFrBranches(ctx, repo);
       // Asked once, for the queue and for the reservation alike (FR 0025).
-      const instance = await instanceName(ctx, repo);
+      const login = await personLogin(ctx);
+      const instance = await instanceName(ctx, repo, undefined, { login });
       const elsewhere = await branchesElsewhere(ctx, repo, remote, profile.base, instance);
-      const view = queueView(await loadFrSet(ctx, repo, ref, profile), remote, new Set(elsewhere.map((f) => f.id)));
+      // A person names the FR, so take does not decide (ADR-013 §2.3): whose it is, is said below.
+      const set = await loadFrSet(ctx, repo, ref, profile);
+      const view = queueView(set, remote, new Set(elsewhere.map((f) => f.id)));
       if (view.inProgress.length > 0) throw new Refused(`FR ${view.inProgress.join(', ')} is in progress; one at a time`);
       if (!view.eligible.includes(id)) throw new Refused(`FR ${id} cannot be taken now`, runIt('See why:', 'egon next'));
       const gh = await connect(ctx, repo, profile);
+      const owner = set.frs.find((fr) => fr.id === id && fr.status === 'ready')?.meta.readyBy;
+      if (owner !== undefined && login !== undefined && !sameLogin(owner, login)) ctx.out.print(`FR ${id} is ${owner}'s (ready_by): you named it, so it is reserved here all the same.`);
       const r = await reserveFr(ctx, repo, gh, profile, id, undefined, instance);
       if (!r.reserved) throw new Refused(r.reason);
       ctx.out.print(`reserved fr/${id}; worktree ${r.frc.worktree}`);

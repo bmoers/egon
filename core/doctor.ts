@@ -30,7 +30,7 @@ import { GitHub } from './github/client.ts';
 import { appFormUrl, ForeignApp, GitHubApp, keyFingerprint, missingPermissions, readAppKey } from './github/app.ts';
 import { originRepoName, type RepoName } from './github/client.ts';
 import { connect, localHere, usesApp } from './github/identity.ts';
-import { instanceName } from './instance.ts';
+import { whoIsHere } from './instance.ts';
 import { APP_KEY_SERVICE, CLAUDE_TOKEN_SERVICE, loadLocal, operationOf, readClaudeToken, tokenExpiry, LOCAL_PATH, type LocalSettings, type NotifyMethod, type TelegramSettings } from './local.ts';
 import { findOnPath, LSREGISTER, resolveNotifier } from './local-channel.ts';
 import { bunfigCredentialLines, isBunProject, packageManagerAt, playwrightInstall, sessionBunfig } from './bun.ts';
@@ -709,8 +709,11 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     const base = profile.base;
     const settings = local;
     await guard('instance', async () => {
-      const instance = await instanceName(ctx, r, settings);
+      const here = await whoIsHere(ctx, r, settings);
+      const instance = here.instance;
       add({ area: 'instance', level: 'ok', detail: `this checkout is the instance ${instance}${settings.instance === undefined ? (settings.operation === 'autonomous' ? ' (autonomous operation)' : ' (your GitHub login)') : ''}` });
+      // Which FRs its run takes by itself (ADR-013 §2.3), and by which login it tells.
+      add({ area: 'instance', level: 'ok', detail: here.take === 'mine' ? `take: mine: its run takes the FRs ${here.login ?? ''} moved to ready/, and those without ready_by` : 'take: all: its run takes every eligible FR, whoever moved it to ready/' });
       const remote = await remoteFrBranches(ctx, r);
       // A reservation is read from the branch and the base as origin has them now.
       if (remote.size > 0) await fetchOrigin(ctx, r);

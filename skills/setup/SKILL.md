@@ -136,7 +136,9 @@ Ask first how egon is to run for this repository on this Mac:
      wants to be addressed in and whether the local page should run (`channels.local`). Where
      the person runs egon on this repository from more than one checkout, ask for a name for
      this one (`instance`); otherwise leave the line commented out, and the name is their
-     GitHub login. Leave
+     GitHub login. Where more than one person runs egon on the repository, say that each egon
+     builds the FRs its own person moved to `ready/` (`take: mine`, the default), and ask
+     whether this one should build everyone's (`take: all`); with one person, leave it. Leave
      the two lines of the Claude token as the template has them, commented out:
      `egon secret claude-token` notes them (step 3).
    - **Profile** (`.claude/egon.md`): the person decides every setting; nothing stays on a

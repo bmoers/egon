@@ -5,7 +5,7 @@ import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';
 import { branchesElsewhere, elsewhereLine } from '../elsewhere.ts';
 import { EgonError, EXIT } from '../errors.ts';
-import { instanceName } from '../instance.ts';
+import { whoIsHere } from '../instance.ts';
 import { queueView } from '../queue.ts';
 import { fetchOrigin, loadBaseProfile, locateRepo, remoteFrBranches } from '../repo.ts';
 import { loadFrSet } from '../store.ts';
@@ -26,25 +26,30 @@ export const next: Command = {
     // that do not parse, GitHub out of reach), none can be this instance's, and the queue is
     // shown all the same.
     let nameless: string | undefined;
-    const instance = await instanceName(ctx, repo).catch((error: unknown) => {
+    const here = await whoIsHere(ctx, repo).catch((error: unknown) => {
       if (!(error instanceof EgonError)) throw error;
       nameless = error.message.split('\n')[0] ?? '';
-      return '';
+      return undefined;
     });
-    const elsewhere = await branchesElsewhere(ctx, repo, remote, profile.base, instance);
-    const view = queueView(set, remote, new Set(elsewhere.map((f) => f.id)));
+    const elsewhere = await branchesElsewhere(ctx, repo, remote, profile.base, here?.instance ?? '');
+    // With take: mine, an FR another person moved to ready/ is left to them (ADR-013 §2.3); where
+    // nobody could be asked whose they are, none is told apart.
+    const mine = here?.take === 'mine' ? here.login : undefined;
+    const view = queueView(set, remote, new Set(elsewhere.map((f) => f.id)), mine);
 
     if (flags['json'] === true) {
       ctx.out.print(JSON.stringify({ ...view, elsewhere }, null, 2));
       return EXIT.ok;
     }
     const lines: string[] = [`from ${ref}`];
-    if (nameless !== undefined && elsewhere.length > 0) lines.push(`no branch is listed as this instance's: ${nameless}`);
+    if (nameless !== undefined) lines.push(`no branch and no FR is told apart as this instance's: ${nameless}`);
     if (view.inProgress.length > 0) {
       lines.push(`in progress: ${view.inProgress.join(', ')} (nothing else is taken meanwhile)`);
     }
     lines.push(`eligible: ${view.eligible.length > 0 ? view.eligible.join(', ') : 'none'}`);
     for (const w of view.waiting) lines.push(`waiting: ${w.id} on ${w.on.join(', ')}`);
+    // By whose they are: their egon builds them, or one set to take: all.
+    for (const by of [...new Set(view.others.map((o) => o.by))]) lines.push(`left to ${by}: ${view.others.filter((o) => o.by === by).map((o) => o.id).join(', ')}`);
     for (const r of view.refused) {
       lines.push(`not taken: ${r.id} (${r.path})`);
       for (const problem of r.problems) lines.push(`  ${problem}`);

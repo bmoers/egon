@@ -8,8 +8,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ctx } from '../context.ts';
-import { Failure, Refused, UsageError } from '../errors.ts';
-import { FR_FILE_NAME, frPathIn, readFr, SECTION, withoutSections } from '../fr.ts';
+import { Failure, Refused, runIt, UsageError } from '../errors.ts';
+import { FR_FILE_NAME, frPathIn, readFr, SECTION, withoutSections, withReadyBy } from '../fr.ts';
+import { personLogin } from '../instance.ts';
 import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
 import { changedOnBaseSince, fetchOrigin, readAtRef, type Repo } from '../repo.ts';
@@ -153,6 +154,10 @@ async function movedBy(ctx: Ctx, repo: Repo, base: string, branch: string, featu
 export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, ...requested: string[]): Promise<string[]> {
   const ids = [...new Set(requested)].sort();
   if (ids.length === 0) throw new UsageError('egon ready takes the ID of at least one FR');
+  // Whose the FRs are from now on (ADR-013 §2.2): the person who hands them over, by their own gh
+  // login, also where the pull request is the app's. Without one nothing is opened.
+  const login = await personLogin(ctx);
+  if (login === undefined) throw new Refused('egon ready writes who moved an FR to ready/ (ready_by), and gh has no login to say who you are', runIt('Log in to GitHub, then run egon ready again:', 'gh auth login'));
   await fetchOrigin(ctx, repo, await gh.gitEnv());
   // Drafts an earlier egon ready moved and the base has now: gone from this checkout first.
   const settled = await settleMovedDrafts(ctx, repo, profile);
@@ -173,6 +178,9 @@ export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, 
     }
   }
   if (ids.length === 1 && refused[0]) throw refused[0];
+  // Before anything is checked: the text in ready/ carries the person's login, replacing one a
+  // blocked FR brought along.
+  for (const [i, m] of moves.entries()) moves[i] = { ...m, text: withReadyBy(m.text, login) };
   const together = `no pull request: the ${ids.length} FRs go together or not at all`;
   if (refused.length > 0) throw new Refused([...refused.map((e) => e.message), together].join('\n\n'));
 
@@ -235,6 +243,8 @@ export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, 
     ...(designChanged.length > 0
       ? [`With ${single ? 'its' : 'their'} screens and the changes to the design system (ADR-007 §2.2): ${designChanged.length} file(s) below \`${profile.paths.design}/\`. The images show what the FR${single ? '' : 's'} ask${single ? 's' : ''} for; read them with the requirements.`, '']
       : []),
+    `${single ? 'It is' : 'They are'} ${login}'s from here on (\`ready_by\`): with \`take: mine\`, the egon of ${login} builds ${single ? 'it' : 'them'}; one set to \`take: all\`, like an autonomous Mac, builds ${single ? 'it' : 'them'} too.`,
+    '',
     `A person merges this pull request; egon never does. Once it is on the base, \`egon run\` takes ${single ? 'the FR when its dependencies are' : 'each FR when its dependencies are'} done; a run that watches sees ${single ? 'it' : 'them'} within two minutes.`,
   ].join('\n');
   const branch = await freeBranch(ctx, repo, gh, single ? `docs/fr-${single.id}-ready` : `docs/frs-${ids[0]}-${ids[ids.length - 1]}-ready`);
