@@ -1,5 +1,6 @@
 // Starting an FR (ADR-002 §2.3, ADR-004 §2.4 no. 1): reserve fr/<id> on origin through the API
-// (only HTTP 201 is a reservation), lay out the worktree and the agent's clone (ADR-010 §2.4),
+// (only HTTP 201 is a reservation), at a commit that names this instance (ADR-013 §2.4), lay out
+// the worktree on it and the agent's clone (ADR-010 §2.4),
 // freeze the profile in the run state, run `setup`, and take the baseline of the agent
 // configuration (ADR-004 §2.3).
 import { existsSync, readdirSync, renameSync } from 'node:fs';
@@ -10,9 +11,11 @@ import type { Ctx } from '../context.ts';
 import { Failure, runIt } from '../errors.ts';
 import { execProfileCommand, tail } from '../exec.ts';
 import { openFr, type FrContext } from '../frctx.ts';
-import type { GitHub } from '../github/client.ts';
+import { errorMessage, type GitHub } from '../github/client.ts';
+import { instanceName } from '../instance.ts';
 import { PROFILE_PATH, type Profile } from '../profile.ts';
 import { fetchOrigin, readAtRef, type Repo } from '../repo.ts';
+import { reservationMessage } from '../reservation.ts';
 import { appendEvent } from '../runstate.ts';
 import { frStateDir, initialFrState, readFrState, saveFrSnapshot, saveProfileSnapshot, updateFrState, writeFrState, type Conversation } from '../state.ts';
 import { prepareWork, workPath } from '../work.ts';
@@ -26,6 +29,8 @@ export interface ConversationStart {
 }
 
 export async function reserve(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, id: string, conversation?: ConversationStart): Promise<ReserveResult> {
+  // Who reserves, before anything reaches GitHub: without a name nothing is reserved (ADR-013 §2.1).
+  const instance = await instanceName(ctx, repo);
   await fetchOrigin(ctx, repo, await gh.gitEnv());
   const baseRef = `origin/${profile.base}`;
   const baseSha = await ctx.git.out(['rev-parse', '--verify', `${baseRef}^{commit}`], { cwd: repo.main });
@@ -53,18 +58,38 @@ export async function reserve(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile
   const work = workPath(agentOf(ctx, repo), id);
   if (existsSync(work)) throw new Failure(`the clone ${work} already exists`, runIt('See what it holds and whether it can go:', 'egon cleanup'));
 
-  const r = await gh.request('POST', gh.path('git/refs'), { ref: `refs/heads/fr/${id}`, sha: baseSha });
+  // The reservation is a commit of its own on the base commit, with the base's tree: it says who
+  // reserved and when, and work begun on one reservation cannot be pushed onto another (live,
+  // 2026-12-18). GitHub makes it, so its ID is GitHub's to say. A commit whose ref is refused
+  // below is an object nobody refers to.
+  const tree = await ctx.git.out(['rev-parse', '--verify', `${baseSha}^{tree}`], { cwd: repo.main });
+  const made = await gh.request<{ sha?: unknown }>('POST', gh.path('git/commits'), { message: reservationMessage(id, instance), tree, parents: [baseSha] });
+  const commit = made.status === 201 && typeof made.data === 'object' && made.data !== null ? made.data.sha : undefined;
+  if (typeof commit !== 'string' || !/^[0-9a-f]{40,64}$/.test(commit)) {
+    throw new Failure(`reserving fr/${id}: the reservation commit: HTTP ${made.status}${errorMessage(made.data)}; not reserved`);
+  }
+  const r = await gh.request('POST', gh.path('git/refs'), { ref: `refs/heads/fr/${id}`, sha: commit });
   if (r.status === 422 || r.status === 409) {
     return { reserved: false, reason: `fr/${id} already exists on origin (HTTP ${r.status})` };
   }
   if (r.status !== 201) throw new Failure(`reserving fr/${id}: HTTP ${r.status}; not reserved`);
 
   const now = ctx.now();
-  appendEvent(repo, now, { event: 'reserved', fr: id, detail: baseSha });
-  await ctx.git.out(['worktree', 'add', '--quiet', '-b', `fr/${id}`, worktree, baseSha], { cwd: repo.main });
+  appendEvent(repo, now, { event: 'reserved', fr: id, detail: `${commit} on ${baseSha} by ${instance}` });
+  // The commit exists on GitHub alone until this fetch of the one branch.
+  const fetched = await ctx.git.run(['fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/fr/${id}:refs/remotes/origin/fr/${id}`], { cwd: repo.main, env: await gh.gitEnv(), timeoutMs: 120_000 });
+  const have = fetched.code === 0 ? await ctx.git.run(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/fr/${id}^{commit}`], { cwd: repo.main }) : undefined;
+  if (have?.code !== 0 || have.stdout.trim() !== commit) {
+    throw new Failure(
+      `fr/${id} is reserved on origin at ${commit.slice(0, 7)}, but that commit could not be fetched${fetched.code === 0 ? '' : `: ${fetched.stderr.trim()}`}; nothing was started here`,
+      runIt('Once origin can be reached, delete the reservation; the next run reserves anew:', `git push origin --delete fr/${id}`),
+    );
+  }
+  const at = new Date(await ctx.git.out(['show', '-s', '--format=%cI', commit], { cwd: repo.main })).toISOString();
+  await ctx.git.out(['worktree', 'add', '--quiet', '-b', `fr/${id}`, worktree, commit], { cwd: repo.main });
   saveProfileSnapshot(repo, id, profileBytes);
   if (conversation) saveFrSnapshot(repo, id, conversation.text);
-  writeFrState(repo, initialFrState({ id, base: profile.base, baseSha, worktree, startedAt: now.toISOString(), ...(conversation ? { conversation: conversation.conversation } : {}) }));
+  writeFrState(repo, initialFrState({ id, base: profile.base, baseSha, reservation: { sha: commit, instance, at }, worktree, startedAt: now.toISOString(), ...(conversation ? { conversation: conversation.conversation } : {}) }));
 
   const frc = await openFr(ctx, id, repo);
   updateFrState(repo, id, (s) => ({ ...s, title: frc.fr.meta.title, path: frc.fr.path, ...(frc.fr.area === undefined ? {} : { area: frc.fr.area }) }));

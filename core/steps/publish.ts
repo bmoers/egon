@@ -7,6 +7,7 @@ import type { Ctx } from '../context.ts';
 import { Failure, Refused } from '../errors.ts';
 import type { FrContext } from '../frctx.ts';
 import type { GitHub } from '../github/client.ts';
+import { reservationProblem } from '../reservation.ts';
 import { appendEvent } from '../runstate.ts';
 import { readFrState, updateFrState } from '../state.ts';
 
@@ -31,6 +32,11 @@ export function titleProblem(title: string): string | undefined {
 }
 
 export async function pushBranch(ctx: Ctx, frc: FrContext, gh: GitHub): Promise<void> {
+  // Only onto this instance's own reservation (ADR-013 §2.4): git would create a branch that is
+  // gone anew, and push onto one someone made again at the base commit.
+  const state = readFrState(frc.repo, frc.id);
+  const problem = state ? await reservationProblem(ctx, frc.repo, gh, state) : undefined;
+  if (problem) throw new Failure(problem);
   // The one branch, by explicit refspec; never a tag along with it (push.followTags).
   const result = await ctx.git.run(['push', '--quiet', '--no-follow-tags', 'origin', `HEAD:refs/heads/fr/${frc.id}`], {
     cwd: frc.worktree,

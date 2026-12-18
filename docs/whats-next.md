@@ -136,6 +136,17 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   the review go back to the conversation, without a limit of rounds. `egon run` never starts a
   build session for it, and leaves a reservation of another machine alone instead of failing it.
   `implement: off` in the profile refuses it.
+- **Several instances on one repository, first part** (ADR-013, FR 0024): every checkout has a
+  name (`instance`, by default the person's GitHub login, or `autonomous`); a reservation is a
+  commit through the API that names it, and `fr/<id>` at that commit; the checks leave that
+  commit out; before every push and at every look the core checks that the branch on origin
+  still contains its own reservation, else the FR is Failed and nothing is pushed; egon deletes
+  a `fr/<id>` on origin only while it is its own, and `egon resume <id> --rebuild` lets such an
+  FR go here. A branch
+  without run state here is read from its reservation: another instance's is named once with
+  who and since when and listed by `egon status`, `egon next` and the page; one under this
+  instance's name is named, not Failed, and `egon doctor` warns. Left of ADR-013: `ready_by`
+  and `take`, the overlap of `touches`, the notice after 24 hours.
 - **Repairs:** `egon doctor --fix` recreates the missing worktree of an FR in progress and the
   entries of `info/exclude`, and touches nothing that needs a decision (FR 0012); `egon cleanup`
   lists what finished FRs left behind and removes it with `--yes`, never the kept work of a
@@ -259,6 +270,9 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   recent check runs") still shows the old one, either way.
 - `/egon:implement` (ADR-012) has not run live: its steps are covered by tests, and the clone
   below `.egon/work/` was not part of the live check of ADR-012 §5.
+- The reservation commit (FR 0024) has not run live in `egon run`: the calls it rests on were
+  checked live as the app (ADR-013 section 5), `POST /git/commits` with a person's token
+  (`identity: user`) was not, and two instances side by side wait for the rest of ADR-013.
 - No FRs written by egon itself (ADR-009 is not written), no parallel builds, no adapter for the
   `command` channel.
 - `telegram` in a group (ADR-008 §2.2) ran live with one person (sandbox #73, 2026-12-09): a

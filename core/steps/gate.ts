@@ -14,7 +14,8 @@
 // reviewDecision tells a pending code-owner review under classic protection only; under a
 // ruleset it stays empty (live, 01.12.2026). UNKNOWN is asked again, never taken as fine.
 import { commitProblems, hasSkipMarker } from '../checks/commits.ts';
-import { branchCommits, changedPaths, existsAt } from '../checks/range.ts';
+import { changedPaths, existsAt } from '../checks/range.ts';
+import { workCommits } from '../reservation.ts';
 import { appendedSectionProblem, donePath, scopeViolations } from '../checks/scope.ts';
 import type { Ctx } from '../context.ts';
 import { frPathIn, SECTION, type Fr } from '../fr.ts';
@@ -158,7 +159,8 @@ export async function mergeGate(ctx: Ctx, repo: Repo, gh: GitHub, input: GateInp
     }
   }
 
-  const commits = await branchCommits(ctx, cwd, baseRef, head);
+  // Without the reservation the branch of an FR starts at (ADR-013 §2.4); a blocking PR has none.
+  const { commits } = await workCommits(ctx, cwd, baseRef, input.fr.id, head);
   for (const problem of commitProblems(commits, { testsFirst: input.kind === 'code' })) no('refused', problem);
 
   if (pr.reviewDecision === 'REVIEW_REQUIRED') no('wait_approval', 'a review by a code owner is pending');

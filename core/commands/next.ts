@@ -3,7 +3,9 @@
 // Which FR the core would take next, and why the others are not taken. Read-only.
 import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';
-import { EXIT } from '../errors.ts';
+import { branchesElsewhere, elsewhereLine } from '../elsewhere.ts';
+import { EXIT, Refused } from '../errors.ts';
+import { instanceName } from '../instance.ts';
 import { queueView } from '../queue.ts';
 import { fetchOrigin, loadBaseProfile, locateRepo, remoteFrBranches } from '../repo.ts';
 import { loadFrSet } from '../store.ts';
@@ -19,10 +21,17 @@ export const next: Command = {
     await fetchOrigin(ctx, repo);
     const { profile, ref } = await loadBaseProfile(ctx, repo);
     const set = await loadFrSet(ctx, repo, ref, profile);
-    const view = queueView(set, await remoteFrBranches(ctx, repo));
+    const remote = await remoteFrBranches(ctx, repo);
+    // Whose each branch is (ADR-013 §2.5); without a name of its own, none can be this instance's.
+    const instance = await instanceName(ctx, repo).catch((error: unknown) => {
+      if (error instanceof Refused) return '';
+      throw error;
+    });
+    const elsewhere = await branchesElsewhere(ctx, repo, remote, profile.base, instance);
+    const view = queueView(set, remote, new Set(elsewhere.map((f) => f.id)));
 
     if (flags['json'] === true) {
-      ctx.out.print(JSON.stringify(view, null, 2));
+      ctx.out.print(JSON.stringify({ ...view, elsewhere }, null, 2));
       return EXIT.ok;
     }
     const lines: string[] = [`from ${ref}`];
@@ -38,6 +47,9 @@ export const next: Command = {
     for (const id of view.leftovers) {
       lines.push(`leftover branch: fr/${id} on origin, but FR ${id} is not in ready/`);
     }
+    const theirs = elsewhere.filter((f) => !f.mine);
+    if (theirs.length > 0) lines.push(`reserved elsewhere: ${theirs.map(elsewhereLine).join(', ')}`);
+    for (const f of elsewhere.filter((f) => f.mine)) lines.push(`reserved without run state here: ${elsewhereLine(f)}; restore the run state, or delete the branch`);
     ctx.out.print(lines.join('\n'));
     return EXIT.ok;
   },

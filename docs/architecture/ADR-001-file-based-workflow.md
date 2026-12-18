@@ -2,7 +2,8 @@
 
 **Status:** Accepted\
 **Date:** 2026-11-30\
-**Updated:** 2026-12-01, after the concept review\
+**Updated:** 2026-12-01, after the concept review;
+2026-12-18, the reservation is a commit that names its instance (§2; ADR-013, FR 0024)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project that uses it\
@@ -39,13 +40,13 @@ places:
 
 ### 2.1 Folders and stages
 
-| Folder                   | Stage and status                         | Who moves it                                                                 |
-| ------------------------ | ---------------------------------------- | ---------------------------------------------------------------------------- |
-| `docs/features/draft/`   | Backlog, Plan                            | a human with Claude, in conversation                                         |
-| `docs/features/ready/`   | Plan / Complete = Build / Ready          | a human, this is the handover; egon only for its own FRs under ADR-009       |
-| (branch `fr/<id>`)       | Build, Review; Running, Waiting…, Failed | the core creates the branch through the API and so reserves the FR (ADR-002) |
-| `docs/features/done/`    | Deploy / Complete = in `main`            | the core, in the same PR as the code                                         |
-| `docs/features/blocked/` | Blocked = stop condition (ADR-005)       | the core, with a section `## Blocked` in the file, in a PR of its own        |
+| Folder                   | Stage and status                         | Who moves it                                                                                                                |
+| ------------------------ | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `docs/features/draft/`   | Backlog, Plan                            | a human with Claude, in conversation                                                                                        |
+| `docs/features/ready/`   | Plan / Complete = Build / Ready          | a human, this is the handover; egon only for its own FRs under ADR-009                                                      |
+| (branch `fr/<id>`)       | Build, Review; Running, Waiting…, Failed | the core creates the branch through the API, at a commit that names its instance, and so reserves the FR (ADR-002, ADR-013) |
+| `docs/features/done/`    | Deploy / Complete = in `main`            | the core, in the same PR as the code                                                                                        |
+| `docs/features/blocked/` | Blocked = stop condition (ADR-005)       | the core, with a section `## Blocked` in the file, in a PR of its own                                                       |
 
 The paths are defaults and can be set per project in the profile (ADR-003). The client
 project sets `fr/`.

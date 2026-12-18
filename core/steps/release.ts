@@ -8,6 +8,7 @@ import type { Ctx } from '../context.ts';
 import { errorText, Failure } from '../errors.ts';
 import type { GitHub } from '../github/client.ts';
 import type { Repo } from '../repo.ts';
+import { dropOwnBranch } from '../reservation.ts';
 import { appendEvent } from '../runstate.ts';
 import { readFrState } from '../state.ts';
 import { listFrPaths } from '../store.ts';
@@ -63,8 +64,8 @@ export async function releaseFr(ctx: Ctx, repo: Repo, gh: GitHub, id: string, wh
     }
   }
   if (state?.pr && (await closeIfOpen(gh, state.pr.number, why))) closed.push(state.pr.number);
-  const deleted = await gh.request('DELETE', gh.path(`git/refs/heads/fr/${id}`));
-  if (![204, 404, 422].includes(deleted.status)) throw new Failure(`deleting fr/${id} on origin: HTTP ${deleted.status}`);
+  // Only this instance's own reservation goes; one someone else made since stays (ADR-013 §2.7).
+  if (!(await dropOwnBranch(ctx, repo, gh, id, state))) appendEvent(repo, ctx.now(), { event: 'branch-left', fr: id, detail: `fr/${id} on origin is not this instance's reservation` });
   // A blocked FR's work was kept when it was blocked; else it is kept now.
   const keptBranch = (await keepWork(ctx, repo, id, state?.worktree)) ?? b?.keptBranch;
   const archive = archiveRunState(repo, id, keptBranch);

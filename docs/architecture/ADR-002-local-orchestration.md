@@ -11,7 +11,9 @@
 2026-12-11, Docker for the test stage `local` (2.5, 4; ADR-004 §2.2, ADR-010 §2.12);
 2026-12-12, names the profile allows by name (`env_allow`) and the project's local env files
 (2.5; ADR-004 §2.2; Boris);
-2026-12-13, Bun's registry names and its global configuration (2.5; FR 0022; Boris)\
+2026-12-13, Bun's registry names and its global configuration (2.5; FR 0022; Boris);
+2026-12-18, the reservation is a commit that names its instance, and serial holds per instance
+(2.3 nos. 1, 2 and 5; ADR-013, FR 0024; Boris)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon\
@@ -93,14 +95,19 @@ Decided by Boris for the first client project, here in general form:
 
 1. **Serial first.** As long as an FR has a branch `fr/<id>` (Running, Waiting…, Failed),
    egon takes no other. An FR that waits, also for an answer over a channel, holds up the
-   queue and is reported.
-2. **Reservation.** The core creates `fr/<id>` through the API (`POST /git/refs`). Only the
-   response 201 is a reservation; anything else means: already taken. An FR is reserved as
-   long as it is in `ready/` and `fr/<id>` exists on `origin`.
+   queue and is reported. This holds per instance (ADR-013 §2.6): an FR another instance
+   reserved is never driven here and does not hold this instance's queue.
+2. **Reservation.** The core creates a commit through the API that names its instance
+   (`POST /git/commits`: the base commit as its parent, the base's tree), and `fr/<id>` at it
+   (`POST /git/refs`; ADR-013 §2.4). Only the response 201 of the ref is a reservation;
+   anything else means: already taken. An FR is reserved as long as `fr/<id>` exists on
+   `origin`; before every push the core checks that the branch still contains its own
+   reservation.
 3. **Eligible** FRs are only those in `ready/` whose `depends_on` are all in `done/`.
 4. **Catching up** means: merging the base into the branch, never a rebase (ADR-006).
 5. **Later, phase 4:** build in parallel, merge serially; a wave contains only FRs whose
-   `touches` do not overlap. Until then one instance of egon per repository.
+   `touches` do not overlap. Several instances of egon on one repository, each serial in
+   itself: ADR-013.
 6. **End of a run** (Boris, 2026-12-01; watching 2026-12-02): `run` works through FR after FR.
    Where nothing is eligible, an FR waits for an approval or a merge, the base is red or a PR
    was closed, it **watches**: it says so once, looks at GitHub again every two minutes, and goes

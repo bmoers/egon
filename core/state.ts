@@ -204,6 +204,11 @@ export interface FrState {
   readonly base: string;
   /** Commit of origin/<base> the FR started from. */
   readonly baseSha: string;
+  /**
+   * The commit this instance reserved the FR with (ADR-013 §2.4): fr/<id> on origin must be it or
+   * descend from it. Absent in an FR reserved by a release before that, which goes by `baseSha`.
+   */
+  readonly reservation?: { readonly sha: string; readonly instance: string; readonly at: string };
   readonly worktree: string;
   readonly startedAt: string;
   readonly stage: Stage;
@@ -304,6 +309,7 @@ export function initialFrState(fields: {
   readonly id: string;
   readonly base: string;
   readonly baseSha: string;
+  readonly reservation?: FrState['reservation'];
   readonly worktree: string;
   readonly startedAt: string;
   readonly agentConfigBaseline?: AgentConfigBaseline;

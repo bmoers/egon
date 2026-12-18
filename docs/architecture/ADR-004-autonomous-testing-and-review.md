@@ -24,7 +24,9 @@ brief is read whole and shown by its failures first (§2.7; Boris);
 2026-12-16, a red `verify` on the base is tried again on the same commit by itself, three
 times at most, and `egon resume --verify-base` starts over (§2.4 no. 1; Boris);
 2026-12-18, a fix round resumes the build session instead of starting a new one (§2.7; Boris),
-not built yet\
+not built yet;
+2026-12-18, the reservation is a commit, and the tests commit is the first after it (§2.4 nos. 1
+and 3; ADR-013, FR 0024)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -287,7 +289,8 @@ the run. A change is `Failed` (ADR-005 2.3); no further session starts (Boris, 2
 
 ### 2.4 Flow from build to merge
 
-1. `reserve`: branch `fr/<id>` on `origin`, through the API (ADR-002). Before the first build,
+1. `reserve`: a commit that names the instance, and branch `fr/<id>` at it on `origin`, through
+   the API (ADR-002, ADR-013 §2.4). Before the first build,
    `verify` runs on the base; a green result holds for its base commit. Red is a state of
    the queue with a notice, not a `Failed` FR: no FR starts and no session starts, and a new
    base commit is checked again on its own (Boris, 2026-12-01; ADR-002 §2.3 no. 8). This way
@@ -312,7 +315,7 @@ the run. A change is `Failed` (ADR-005 2.3); no further session starts (Boris, 2
    it built the FR, and the core puts it into the PR description (ADR-011 §2.4).
 3. Core: `verify`, `scope`, `weakening`. Whether `verify` is green, the core determines
    itself: command, exit code, commit, clean working tree. `tests_commit` is the branch's
-   first commit; the core checks that it carries the type `test`. With `local` in
+   first commit after the reservation; the core checks that it carries the type `test`. With `local` in
    `test_env`, also the cycle `up`, `uat`, `down` (§2.2).
 4. Core, `finalize`: FR to `done/`, `## Implementation notes` with `metrics`, the specs its
    requirements name and their index (ADR-011 §2.5), one commit.
