@@ -23,8 +23,8 @@ agent, and none for `remote` (§2.8; Boris);
 brief is read whole and shown by its failures first (§2.7; Boris);
 2026-12-16, a red `verify` on the base is tried again on the same commit by itself, three
 times at most, and `egon resume --verify-base` starts over (§2.4 no. 1; Boris);
-2026-12-18, a fix round resumes the build session instead of starting a new one (§2.7; Boris),
-not built yet;
+2026-12-18, a fix round continues the build session instead of starting a new one, by a fork,
+and a session is counted once (§2.7; Boris; FR 0027);
 2026-12-18, the reservation is a commit, and the tests commit is the first after it (§2.4 nos. 1
 and 3; ADR-013, FR 0024)\
 **Author:** Boris, with Claude\
@@ -411,25 +411,36 @@ The result goes to the PR as a comment and, when switched on, to `<reviews>/<id>
 
 ### 2.7 Fix loop
 
-- Findings from review, `verify`, `pr`, `uat` and red CI go back to the build session: the core
-  resumes it (`--resume`, its session ID) with a fixed text that names the round's brief
-  (Boris, 2026-12-18; not built yet). Until then every fix round started a new build session,
-  which read the repository again before it could fix a line.
-  - An FR has one build session over all its rounds, conflict rounds included. Model, effort
-    and isolation are passed again on every resume (ADR-002 §2.5).
-  - A new session, as before, where there is none to resume: no build session of the FR ended
-    with a status, or the resume ends without one (the transcript is gone, `claude` refuses
-    it). Once per round, and the event log says so.
+- Findings from review, `verify`, `pr`, `uat` and red CI go back to the build session: a fix
+  round continues it (Boris, 2026-12-18; built with FR 0027). Until then every fix round started
+  a new build session, which read the repository again before it could fix a line.
+  - **By a fork.** The core starts the round's session with `--resume <the FR's last build
+    session that ended with done>`, `--fork-session` and a new `--session-id`: it knows what
+    that session knew and has an ID, a record, a log and a cost of its own, so "is this round
+    built" stays a question of the round's own session. The prompt is the fixed command
+    `/egon:build <id>`, as for a new session: the skill is read again and reads the round's
+    brief. A conflict round is a fix round.
+  - Model, effort, permission mode, settings, plugin dir and isolation are passed again, as on
+    every resume (ADR-002 §2.5): a fork keeps none of them by itself.
+  - A new session, as before, where there is none to continue: no build session of the FR ended
+    with `done`, or the continued session of this round ended without a status (the transcript
+    is gone, `claude` refuses it). That failure is the round's first (ADR-005 §2.3), the next
+    attempt is a new session, and the event `build-continue-failed` says so.
   - The review stays a fresh session and sees nothing of the builder's conversation (ADR-002
     §2.1). The brief binds the builder as before. A builder that remembers why it built
-    something may hold on to it against a finding; the review of the fix checks that.
+    something may hold on to it against a finding; the build skill says a finding is judged
+    against the FR, and the review of the fix checks it.
+  - **A session is counted once.** Claude Code's totals of a run (`modelUsage`,
+    `total_cost_usd`) run on over the session's whole history, its earlier runs and, for a
+    fork, its parent's. A record's tokens and cost are the difference to the last total known:
+    its own, or what it inherited when it continued another. Until FR 0027 the core added every
+    run's total, so a session resumed after a question counted its first run twice.
   - The reason: in the event log of a project (six FRs, 2026-12-02 to 2026-12-06, Opus at
     `high`), fix rounds took 30 % of the time from the start to `post_merge`, the first build
     22 %, the first review 24 %, the wait for CI and the merge 22 %, the core and its own
     checks 1 %.
-  - To measure in the sandbox before and after: the time and cost of a fix round, and that the
-    cost of a resumed session is counted once (the totals of a session run on over its results,
-    CLAUDE.md).
+  - To measure in the sandbox before and after: the time and cost of a fix round. A long review
+    may outlast the prompt cache, and the round then reads its whole history again.
 - After a fix round the core decides how the review runs again (Boris, 2026-12-03):
   - **Follow-up** when three things hold. The commit of the last review is an ancestor of the
     new head, and no merge commit lies between them. Every file the fix changed outside

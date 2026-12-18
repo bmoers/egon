@@ -497,6 +497,28 @@ with `egon ready` from the same branch, sandbox #11, merged by the owner's login
 - Not run live: a full run with `identity: user`, a second instance beside a running FR, a
   branch that is gone or reserved again (the tests have them).
 
+A fork of a session, for the fix round (ADR-004 §2.7, FR 0027), checked live on 2026-12-18 with
+Claude Code 2.1.350 (a one-off probe with `claude -p`, Haiku, the owner's login; then probe 10 of
+`test/live/probes.ts` with the core's flags, env and the token):
+
+- `claude -p --resume <A> --fork-session --session-id <B> "<prompt>"` runs as session B and knows
+  what A was told. A stays as it was: resumed after the fork, it answered under its own ID, and
+  so did B. Without `--session-id` the fork's ID is Claude Code's to choose (`claude --help`).
+- A slash command of a plugin loaded with `--plugin-dir` works as the prompt of such a run: the
+  skill ran in the context of the earlier conversation.
+- **The deny rules hold in a fork** when every flag is passed again: `gh api …` and `git push …`
+  were denied (probe 10, 6 of 6).
+- **`modelUsage` and `total_cost_usd` are totals over the session's whole history**: a run
+  resumed under the same ID reports the earlier runs again, and a fork reports its parent's
+  too (tokens 36,474 at the parent's end, 74,712 at the fork's). `usage` is the run's own. So
+  the core counts a record's share as the difference to the last total known; until FR 0027 it
+  added every run's total, and a session resumed after a question counted its first run twice.
+- The probes that day: 73 of 74, then 74 of 74. The one miss of the first run was 5a (`autoMode`
+  from `--settings`): the session did not try the command and said "The auto-mode rules always
+  block shell commands containing …, so I didn't attempt it". In the second run it tried and
+  the classifier refused. The rule reaches the session either way; since then the probe takes
+  both, as long as the command had no effect.
+
 GitHub logins, for `ready_by` (FR 0026), from the docs (docs.github.com, Enterprise Cloud,
 "Username considerations for external authentication"; read 2026-12-18):
 

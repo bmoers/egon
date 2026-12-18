@@ -246,6 +246,11 @@ change (`review.code_review: auto`). `sessions.compact_window` (default `1M`) se
 session's context gets before Claude Code compacts it; since Claude Code 2.1.334 its own default
 is about 400k for Sonnet and Opus.
 
+**Fix rounds.** When the review or a check sends an FR back, the builder goes on where it
+stopped: the round's build session continues the one before it, so it does not read the
+repository again before it fixes a line. The review stays a fresh session every time, and never
+sees the builder's conversation.
+
 ### Specs
 
 `docs/specs/` holds what the system does today, one spec per capability

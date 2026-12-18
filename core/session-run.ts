@@ -18,7 +18,7 @@ import type { Repo } from './repo.ts';
 import { appendEvent } from './runstate.ts';
 import { readStatus, statusSchema, type DoneOf, type ReviewExpectation, type SessionStatus, type StopReport } from './schemas.ts';
 import { claudeArgs, hookNode, parseStream, sessionSettings, unexpectedLoad, type SessionInit } from './sessions.ts';
-import { logDir, readFrState, stateDirOf, stateModes, updateFrState, type PendingConflict, type SessionKind, type SessionLoaded, type SessionRecord, type TokenUsage } from './state.ts';
+import { logDir, readFrState, stateDirOf, stateModes, updateFrState, type PendingConflict, type SessionKind, type SessionLoaded, type SessionRecord, type SessionTotals, type TokenUsage } from './state.ts';
 import { quote } from './steps/files.ts';
 import { openConflictMerge, prepareBaseWork, prepareWork, takeWork, workState } from './work.ts';
 import { throwIfStopping, type RunResult } from './wrap/proc.ts';
@@ -46,7 +46,11 @@ export interface SessionRequest<K extends SessionKind> {
    * A new session, or the same one again: with the owner's answer to its question, or, without
    * one, after the run was interrupted while it worked.
    */
-  readonly launch: { readonly kind: 'start'; readonly sessionId: string } | { readonly kind: 'resume'; readonly sessionId: string; readonly answer?: string };
+  readonly launch:
+    | { readonly kind: 'start'; readonly sessionId: string }
+    | { readonly kind: 'resume'; readonly sessionId: string; readonly answer?: string }
+    /** A new session that continues `from`: a fix round's build (ADR-004 §2.7). */
+    | { readonly kind: 'continue'; readonly sessionId: string; readonly from: string };
   /** For review: the FR's numbers, so a clean review must cover them. */
   readonly expect?: ReviewExpectation;
   /** For the build of a conflict round: the merge the core opens in the clone first. */
@@ -207,12 +211,17 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
   // The record of this session: in the FR's run state, or, for pick, only here until run
   // hangs it on the FR it chose.
   let current: SessionRecord = { kind, id: sessionId, round: req.round, startedAt };
+  // A session that continues another starts from that one's totals: Claude Code counts them into
+  // its own (FR 0027).
+  const from = req.launch.kind === 'continue' ? req.launch.from : undefined;
+  const parent = from !== undefined && id ? readFrState(repo, id)?.sessions.find((s) => s.id === from) : undefined;
+  const continues = from === undefined ? {} : { continues: from, ...(parent ? { inherited: totalsOf(parent) } : {}) };
   const update = (change: (s: SessionRecord) => SessionRecord) => {
     if (id) record(repo, id, sessionId, (s) => (current = change(s)));
     else current = change(current);
   };
-  update((s) => ({ ...s, kind, id: sessionId, round: req.round, startedAt: s.startedAt || startedAt, runs: (s.runs ?? 0) + 1, brief: req.brief, log }));
-  appendEvent(repo, ctx.now(), { event: 'session-start', ...(id ? { fr: id } : {}), detail: `${kind} ${sessionId} (${req.launch.kind}, ${model}, ${effort}, ${permissionMode})` });
+  update((s) => ({ ...s, kind, id: sessionId, round: req.round, startedAt: s.startedAt || startedAt, runs: (s.runs ?? 0) + 1, brief: req.brief, log, ...(s.continues === undefined ? continues : {}) }));
+  appendEvent(repo, ctx.now(), { event: 'session-start', ...(id ? { fr: id } : {}), detail: `${kind} ${sessionId} (${req.launch.kind === 'continue' ? `continues ${req.launch.from}` : req.launch.kind}, ${model}, ${effort}, ${permissionMode})` });
 
   // The log grows while the session runs, so egon watch and the local page can follow it; a
   // runner that hands over no pieces (a stub) leaves the whole output for the end.
@@ -243,16 +252,12 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
   }
 
   const end = (outcome: SessionRecord['outcome'], failure?: string) => {
-    const used = out.result?.usage;
-    const cost = out.result?.costUsd;
     update((s) => ({
       ...s,
       endedAt: ctx.now().toISOString(),
       outcome,
       ...(failure ? { failure } : {}),
-      ...(out.result?.tokens === undefined ? {} : { tokens: (s.tokens ?? 0) + out.result.tokens }),
-      ...(used ? { usage: addUsage(s.usage, used) } : {}),
-      ...(cost === undefined ? {} : { costUsd: (s.costUsd ?? 0) + cost }),
+      ...counted(s, out.result),
       ...(out.result?.durationMs === undefined ? {} : { durationMs: (s.durationMs ?? 0) + out.result.durationMs }),
       ...(loaded ? { loaded } : {}),
     }));
@@ -336,6 +341,66 @@ export async function runSession<K extends SessionKind>(ctx: Ctx, start: RunStar
 }
 
 /** Creates or updates the record of one session of an FR. */
+const ZERO: TokenUsage = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
+
+/** What a session's history came to when it last ran: the totals kept, else its own figures plus what it inherited. */
+export function totalsOf(s: SessionRecord): SessionTotals {
+  if (wellFormed(s.totals)) return s.totals;
+  const before = wellFormed(s.inherited) ? s.inherited : undefined;
+  const cost = s.costUsd === undefined && before?.costUsd === undefined ? undefined : (s.costUsd ?? 0) + (before?.costUsd ?? 0);
+  return { tokens: (s.tokens ?? 0) + (before?.tokens ?? 0), usage: addUsage(before?.usage, s.usage ?? ZERO), ...(cost === undefined ? {} : { costUsd: cost }) };
+}
+
+/**
+ * A run's part of a record's tokens, usage and cost (FR 0027). Claude Code's totals run on over a
+ * session's history, its earlier runs and, for a fork, its parent's (live, 2026-12-18), so the
+ * run's own share is the difference to the last total known: the one kept, what the session
+ * inherited when it continued another, or for a record of an earlier release its own figures.
+ * A total below that one, and figures that are no totals (`usage`), count as the run's own:
+ * never a negative number.
+ */
+export function counted(s: SessionRecord, result: { readonly tokens: number | undefined; readonly usage: TokenUsage | undefined; readonly costUsd: number | undefined; readonly cumulative: boolean } | undefined): Partial<SessionRecord> {
+  if (!result || result.usage === undefined || result.tokens === undefined) return {};
+  const now: SessionTotals = { tokens: result.tokens, usage: result.usage, ...(result.costUsd === undefined ? {} : { costUsd: result.costUsd }) };
+  const known = result.cumulative ? totalsOf(s) : undefined;
+  // What a session inherited may be too high: a record of an earlier release that was resumed
+  // counted its first run twice. A fork that reports less than it inherited then has no share
+  // that can be told, and counts nothing for this run rather than its parent's history again.
+  const overInherited = known !== undefined && now.tokens < known.tokens && s.continues !== undefined && !wellFormed(s.totals) && s.tokens === undefined;
+  const base = overInherited ? now : known && now.tokens >= known.tokens ? known : undefined;
+  const minus = (a: number, b: number | undefined) => Math.max(0, a - (b ?? 0));
+  const own: TokenUsage = {
+    input: minus(now.usage.input, base?.usage.input),
+    cacheRead: minus(now.usage.cacheRead, base?.usage.cacheRead),
+    cacheWrite: minus(now.usage.cacheWrite, base?.usage.cacheWrite),
+    output: minus(now.usage.output, base?.usage.output),
+  };
+  return {
+    tokens: (s.tokens ?? 0) + minus(now.tokens, base?.tokens),
+    usage: addUsage(s.usage, own),
+    ...(now.costUsd === undefined ? {} : { costUsd: (s.costUsd ?? 0) + minus(now.costUsd, base?.costUsd) }),
+    // The history's total: as reported, or, for figures that are the run's own, a total kept
+    // before moved on by them, so the next run that reports totals does not count this one again.
+    ...(result.cumulative ? { totals: now } : wellFormed(s.totals) ? { totals: addTotals(s.totals, now) } : {}),
+  };
+}
+
+/**
+ * Totals as the core wrote them. The run state is a file a person may have edited: totals that
+ * are not whole count as none, never as an error at a session's end, which would leave the
+ * session open and resumed again at every run.
+ */
+function wellFormed(t: SessionTotals | undefined): t is SessionTotals {
+  const n = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+  const u = t?.usage as Partial<TokenUsage> | undefined;
+  return t !== undefined && n(t.tokens) && u !== undefined && n(u.input) && n(u.cacheRead) && n(u.cacheWrite) && n(u.output) && (t.costUsd === undefined || n(t.costUsd));
+}
+
+function addTotals(a: SessionTotals, b: SessionTotals): SessionTotals {
+  const cost = a.costUsd === undefined && b.costUsd === undefined ? undefined : (a.costUsd ?? 0) + (b.costUsd ?? 0);
+  return { tokens: a.tokens + b.tokens, usage: addUsage(a.usage, b.usage), ...(cost === undefined ? {} : { costUsd: cost }) };
+}
+
 function addUsage(a: TokenUsage | undefined, b: TokenUsage): TokenUsage {
   return { input: (a?.input ?? 0) + b.input, cacheRead: (a?.cacheRead ?? 0) + b.cacheRead, cacheWrite: (a?.cacheWrite ?? 0) + b.cacheWrite, output: (a?.output ?? 0) + b.output };
 }

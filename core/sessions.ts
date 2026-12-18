@@ -141,7 +141,12 @@ export interface LaunchFlags {
 }
 
 /** A new session under an ID the core chose, or a resumed one. */
-export type Launch = { readonly kind: 'start' | 'resume'; readonly sessionId: string };
+/**
+ * A new session, the same one again, or a new one that continues another: `continue` forks the
+ * session `from` under the ID `sessionId`, so it knows what that one knew and has a transcript,
+ * a log and a cost of its own (ADR-004 §2.7; live, 2026-12-18).
+ */
+export type Launch = { readonly kind: 'start' | 'resume'; readonly sessionId: string } | { readonly kind: 'continue'; readonly sessionId: string; readonly from: string };
 
 /**
  * The argument list of `claude`; the prompt goes first, so no variadic flag can take it.
@@ -154,15 +159,25 @@ export type Launch = { readonly kind: 'start' | 'resume'; readonly sessionId: st
  * - `--strict-mcp-config` without `--mcp-config`: no MCP server at all, until a profile field
  *   allows the project's.
  */
+/** A session ID as it goes onto the command line: the core's are UUIDs; letters, digits and dashes, never a leading dash. */
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
+
 export function claudeArgs(prompt: string, launch: Launch, flags: LaunchFlags): string[] {
   // The last guard before the command line: the model comes from the profile or the FR's
   // build, both checked when read; an FR edited on the base after it started is read again.
   if (!MODEL_NAME.test(flags.model)) throw new Failure(`'${flags.model}' is not a model name; no session starts with it`);
+  // The IDs come from the core and from its run state, a file: never something that reads as a
+  // flag, whatever that file holds.
+  for (const id of [launch.sessionId, ...(launch.kind === 'continue' ? [launch.from] : [])]) {
+    if (!SESSION_ID.test(id)) throw new Failure(`'${id}' is not a session ID; no session starts with it`);
+  }
   return [
     '-p',
     prompt,
-    launch.kind === 'start' ? '--session-id' : '--resume',
+    launch.kind === 'resume' ? '--resume' : '--session-id',
     launch.sessionId,
+    // The fork of another session: it runs under the ID above and leaves that one as it is.
+    ...(launch.kind === 'continue' ? ['--resume', launch.from, '--fork-session'] : []),
     '--output-format',
     'stream-json',
     '--verbose',
@@ -227,6 +242,12 @@ export interface SessionResult {
   /** By kind; from modelUsage, which counts forked skills such as /code-review (usage does not). */
   readonly usage: TokenUsage | undefined;
   readonly costUsd: number | undefined;
+  /**
+   * The figures are totals over the session's whole history, its earlier runs and, for a fork,
+   * its parent's: they come from `modelUsage` (live, 2026-12-18). False when they are this run's
+   * own, from `usage`.
+   */
+  readonly cumulative: boolean;
   /** How long this call ran (`duration_ms`): a session's time without waiting for an answer. */
   readonly durationMs: number | undefined;
   readonly denials: readonly { readonly tool: string; readonly input: unknown }[];
@@ -293,7 +314,7 @@ const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v)
  * subagents; `usage` does not (seen live: a review with /code-review, 01.12.2026). `usage`
  * and `total_cost_usd` only when modelUsage is missing.
  */
-function usageOf(e: Obj): { usage: TokenUsage; costUsd: number | undefined } | undefined {
+function usageOf(e: Obj): { usage: TokenUsage; costUsd: number | undefined; cumulative: boolean } | undefined {
   const models = isObj(e['modelUsage']) ? Object.values(e['modelUsage']).filter(isObj) : [];
   if (models.length > 0) {
     return {
@@ -304,6 +325,7 @@ function usageOf(e: Obj): { usage: TokenUsage; costUsd: number | undefined } | u
         output: models.reduce((s, m) => s + num(m['outputTokens']), 0),
       },
       costUsd: models.reduce((s, m) => s + num(m['costUSD']), 0),
+      cumulative: true,
     };
   }
   const u = e['usage'];
@@ -311,6 +333,7 @@ function usageOf(e: Obj): { usage: TokenUsage; costUsd: number | undefined } | u
   return {
     usage: { input: num(u['input_tokens']), cacheRead: num(u['cache_read_input_tokens']), cacheWrite: num(u['cache_creation_input_tokens']), output: num(u['output_tokens']) },
     costUsd: typeof e['total_cost_usd'] === 'number' ? e['total_cost_usd'] : undefined,
+    cumulative: false,
   };
 }
 
@@ -331,6 +354,7 @@ function readResult(e: Obj): SessionResult | undefined {
     tokens: used ? totalTokens(used.usage) : undefined,
     usage: used?.usage,
     costUsd: used?.costUsd,
+    cumulative: used?.cumulative ?? false,
     durationMs: typeof e['duration_ms'] === 'number' ? e['duration_ms'] : undefined,
     denials: denials.map((d) => ({ tool: str(d['tool_name']), input: d['tool_input'] })),
     text: str(e['result']),
@@ -353,6 +377,7 @@ function mergeResults(before: SessionResult, now: SessionResult): SessionResult 
     tokens: now.tokens ?? before.tokens,
     usage: now.usage ?? before.usage,
     costUsd: now.costUsd ?? before.costUsd,
+    cumulative: now.usage ? now.cumulative : before.cumulative,
     durationMs: before.durationMs === undefined && now.durationMs === undefined ? undefined : duration,
     denials: [...before.denials, ...now.denials],
   };
