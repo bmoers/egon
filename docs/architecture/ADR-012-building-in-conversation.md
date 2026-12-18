@@ -1,7 +1,7 @@
 # ADR-012: Building an FR in conversation
 
 **Status:** Proposed (2026-12-18). The open points of the draft were decided by Boris the same
-day (section 5); accepted after the live check named there\
+day, and the live check passed (section 5)\
 **Date:** 2026-12-18\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -73,7 +73,8 @@ checks.
 - The worktree is the core's, `.egon/worktrees/<id>` on `fr/<id>` from `origin/<base>`, with
   `setup` run and the baseline of the agent configuration taken (ADR-004 §2.3). The person's
   checkout stays as it is. The conversation writes only below the worktree's path, which `start`
-  prints and `egon brief` names.
+  prints and `egon brief` names. Claude Code treats that path as the checkout and loads the
+  worktree's `CLAUDE.md` once it reads a file there (section 5).
 - The run state records the FR with the mode `conversation`, so `egon status`, the page and
   `egon doctor` see it. `egon run` starts no session for it: it carries it on only from the
   published PR on (2.4).
@@ -225,7 +226,32 @@ Decided by Boris on 2026-12-18:
 | A switch in the profile  | `implement: on \| off`, default `on` (2.9)                    |
 | Name                     | `/egon:implement`, next to the core's `/egon:build`           |
 
-Left before the ADR is accepted, a **live check**: the worktree lies below `.egon/worktrees/`
-inside the checkout, Claude Code's working folder, so its file tools and Bash reach it; whether
-they work there without prompts in the person's usual permission mode, and whether the
-project's `CLAUDE.md` of the checkout, not of the worktree, is the one the conversation reads.
+**The live check**, 2026-12-18, Claude Code 2.1.350, Sonnet, `claude -p` with the owner's full
+setup (user settings, plugins, hooks) in a throwaway repository below `~/Apps` with a worktree at
+`.egon/worktrees/0001` on `fr/0001`, `.egon/` in `.gitignore`; the working folder the checkout:
+
+- **The worktree is treated as the checkout.** The same five calls (Read, Edit, Write, a
+  `git -C <worktree> add` and `commit`, `cd <worktree> && node …`) gave the same result below
+  the worktree as at the checkout's root, in each mode:
+
+  | Mode          | Read | Edit, Write | Bash (`git commit`, `node`) |
+  | ------------- | ---- | ----------- | --------------------------- |
+  | `acceptEdits` | ok   | ok          | refused, as at the root     |
+  | `auto`        | ok   | ok          | ok, as at the root          |
+  | `default`     | ok   | refused     | refused, as at the root     |
+
+  `claude -p` cannot prompt, so a refusal there is a prompt in a conversation. In `auto` the
+  commit landed on `fr/0001`.
+- **Both `CLAUDE.md` files load:** the checkout's at the start, the worktree's after the first
+  Read below it, as a system reminder (docs: "How CLAUDE.md files load", subdirectories under
+  the working folder load on demand). The worktree's is the base's at the reservation, and an
+  FR never changes it (`touches`, the agent configuration), so it says the same as the
+  checkout's when the checkout is up to date, and the newer one when not.
+- **Only the checkout's project skills:** a skill in the worktree's `.claude/skills/` did not
+  appear after the Read; the one of the same name from the checkout stayed. `/egon:implement`
+  and the build skill come from the plugin, not from the project.
+- By the way: in a repository below Claude Code's own temporary folder
+  (`/private/tmp/claude-<uid>/…`) the project's `CLAUDE.md` did not load at all; a live check
+  of instructions belongs below the home folder.
+
+Nothing found in the check changes a decision above.
