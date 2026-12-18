@@ -39,6 +39,13 @@ and the merge. The FR is the only measure of what to build.
   is the first after it. In a fix round the tests commit exists already: a further test goes
   into a new commit. An FR in the earlier form has `## Acceptance requirements` and
   `## Test requirements` instead: there every `Tn` is such a test.
+- **A fix round may continue you.** The core then starts the round from the session that built
+  the FR, so you still know why the code is as it is. Three things hold all the same. What you
+  remember of the code holds only as far as the commits say: look at the branch as it is now
+  (`git log`, `git status`), since the core committed after you (its finalize commit, a merge of
+  the base). The brief of this round replaces every earlier one: read it again, as in step 1.
+  And a finding is judged against the FR, never against what you meant when you built: where
+  the FR bears the finding out, fix it.
 - **The approach binds.** Where the FR has `## Approach`, build it that way; the review checks
   the diff against it. If it cannot work, that is a question, or stop 2 when only another
   approach would do.

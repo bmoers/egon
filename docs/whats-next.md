@@ -154,6 +154,11 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   `take: all`, the default autonomous, builds everyone's; someone else's is named once and in
   `egon next`; a person who names an FR takes it (FR 0026). Left of ADR-013 after that: the
   overlap of `touches`, the notice after 24 hours, the run of two instances.
+- **A fix round continues the build session** (ADR-004 §2.7, FR 0027): the round's build is a
+  fork of the FR's last build session, under an ID of its own and with every flag passed again,
+  so it starts from what the builder knows; a new session where none can be continued. A
+  session's tokens and cost are counted once: Claude Code's totals run on over a session's
+  history, and until then a session resumed after a question counted its first run twice.
 - **Repairs:** `egon doctor --fix` recreates the missing worktree of an FR in progress and the
   entries of `info/exclude`, and touches nothing that needs a decision (FR 0012); `egon cleanup`
   lists what finished FRs left behind and removes it with `--yes`, never the kept work of a

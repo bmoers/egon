@@ -39,7 +39,7 @@ import { specPathsOf } from './specs.ts';
 import { SpecsNotApplied } from './steps/specs.ts';
 import { appendEvent, clearLastFailure, clearWatch, readHalt, readLastFailure, readLock, setElsewhere, setLastFailure, setWatch, type ElsewhereFr, type LastFailure } from './runstate.ts';
 import type { BuildDone, ReviewDone, StopReport } from './schemas.ts';
-import { runSession, settingsLocalPath, type RunStart, type SessionOutcome } from './session-run.ts';
+import { runSession, settingsLocalPath, type RunStart, type SessionOutcome, type SessionRequest } from './session-run.ts';
 import { oneLine } from './text.ts';
 import { CORE_QUESTION, handedIn, readFrState, shareRunState, updateFrState, type CiAction, type CiQuestion, type FrState, type NextRound, type PendingConflict, type SessionKind, type SessionRecord } from './state.ts';
 import { ciComment, ciEvidence, quotedEvidence, redChecks, type RedChecks } from './steps/red-ci.ts';
@@ -954,6 +954,19 @@ async function driveSteps(run: Run, id: string): Promise<Driven> {
   return fail(run, id, 'the run took 200 steps on this FR without finishing; a person needs to look at it');
 }
 
+/**
+ * How the build session of the current round starts (ADR-004 §2.7): it continues the FR's last
+ * build session that ended with `done`, as a fork under an ID of its own, so a fix round starts
+ * from what the builder knows. A new session where there is none to continue (the first build),
+ * and where a session of this round failed already: once per round, as ADR-005 §2.3 has it.
+ */
+export function buildLaunch(state: Pick<FrState, 'sessions' | 'fixRound'>, sessionId: string): SessionRequest<'build'>['launch'] {
+  const builds = state.sessions.filter((s) => s.kind === 'build');
+  const failedHere = builds.some((s) => s.round === state.fixRound && s.outcome === 'failed');
+  const before = [...builds].reverse().find((s) => s.outcome === 'done');
+  return before && !failedHere ? { kind: 'continue', sessionId, from: before.id } : { kind: 'start', sessionId };
+}
+
 /** One step for an FR; `again` when the next step follows right away. */
 async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven | 'again'> {
   const { ctx, repo, gh } = run;
@@ -1021,7 +1034,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   // Built in a person's conversation (ADR-012): never a build session; the round waits for them.
   if (state.conversation) {
     if (!handedIn(state)) return waitForPerson(run, frc, state);
-  } else if (!built) return handle(run, frc, 'build', state.fixRound, await session(run, frc, 'build', state.fixRound, { kind: 'start', sessionId: run.deps.newId() }));
+  } else if (!built) return handle(run, frc, 'build', state.fixRound, await session(run, frc, 'build', state.fixRound, buildLaunch(state, run.deps.newId())));
 
   // 5b. The merge a conflict round left to the session: it holds, or the round is lost.
   if (state.conflict) return settleConflict(run, frc, state.conflict);
@@ -1301,7 +1314,7 @@ async function reviewBriefMode(run: Run, frc: FrContext, state: FrState, base: s
 }
 
 /** Starts or resumes a session of an FR, with its brief. */
-async function session(run: Run, frc: FrContext, kind: SessionKind, round: number, launch: { kind: 'start'; sessionId: string } | { kind: 'resume'; sessionId: string; answer?: string }): Promise<SessionOutcome<SessionKind>> {
+async function session(run: Run, frc: FrContext, kind: SessionKind, round: number, launch: SessionRequest<SessionKind>['launch']): Promise<SessionOutcome<SessionKind>> {
   const { ctx, repo } = run;
   const state = readFrState(repo, frc.id) as FrState;
   // Before clones (up to 0.7) the merge of a conflict round stayed open in the core's worktree;
@@ -1387,6 +1400,9 @@ async function handle(run: Run, frc: FrContext, kind: SessionKind, round: number
     // ADR-005 §2.3: once more, then Failed. A review that changed the tree never again.
     const failures = (readFrState(repo, id)?.sessions ?? []).filter((s) => s.kind === kind && s.round === round && s.outcome === 'failed').length;
     if (/moved HEAD|left changes|left fr\//.test(out.message) || failures >= 2) return fail(run, id, `${kind} session failed: ${out.message}`);
+    // A continued build that ended without a status: the round falls back to a new session.
+    const continued = kind === 'build' ? (readFrState(repo, id)?.sessions ?? []).filter((s) => s.kind === 'build' && s.round === round && s.outcome === 'failed').at(-1) : undefined;
+    if (continued?.continues) appendEvent(repo, ctx.now(), { event: 'build-continue-failed', fr: id, detail: `round ${round}: ${continued.id} continued ${continued.continues}; a new session builds the round` });
     appendEvent(repo, ctx.now(), { event: 'session-restart', fr: id, detail: `${kind}: ${out.message}` });
     return 'again';
   }

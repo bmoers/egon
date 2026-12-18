@@ -82,6 +82,22 @@ export interface SessionRecord {
   readonly loaded?: SessionLoaded;
   /** The skills the core expects of it (SessionRequest.skills) that it ran, over all runs. */
   readonly skills?: readonly string[];
+  /** The session this one continues: a fix round's build forks the build session before it (ADR-004 §2.7). */
+  readonly continues?: string;
+  /**
+   * The totals Claude Code last reported for this session. They run on over its history, its
+   * parent's included, so the figures above are the difference to `inherited` (FR 0027).
+   */
+  readonly totals?: SessionTotals;
+  /** For a session that continues another: that one's totals when it was continued. */
+  readonly inherited?: SessionTotals;
+}
+
+/** Tokens and cost as Claude Code totals them over a session's history. */
+export interface SessionTotals {
+  readonly tokens: number;
+  readonly usage: TokenUsage;
+  readonly costUsd?: number;
 }
 
 /** What an answer to a question about a red check does, in the order of its options. */
