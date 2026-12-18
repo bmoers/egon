@@ -1,0 +1,232 @@
+# ADR-013: Several instances of egon on one repository
+
+**Status:** Proposed (Boris decided its points on 2026-12-18; the live checks of section 5 are
+left before it is accepted and built)\
+**Date:** 2026-12-18\
+**Author:** Boris, with Claude\
+**Decision maker:** Boris\
+**Scope:** egon, every project on which more than one instance works: two people, or a person
+and an autonomous Mac\
+**Origin:** a client project in which two people each run egon on the same repository
+(2026-12-18)
+
+## 1. Context
+
+- ADR-002 §2.3 no. 5 says "one instance of egon per repository" until phase 4. An **instance**
+  is one checkout with its run state: a person's `egon run`, a conversation of ADR-012, or the
+  daemon of an autonomous Mac (ADR-010).
+- The reservation is atomic already: the core creates `fr/<id>` through the API, and only HTTP
+  201 is a reservation (ADR-002 §2.3 no. 2). Two instances never both reserve one FR.
+- What fails is the step after it. Two instances choose the same FR; one gets 201, the other
+  422 and goes on. At its next look the other one takes **every** `fr/<id>` on origin for an open
+  FR of its own (`core/run.ts`), finds no run state for it, and ends with `Failed`: "fr/<id>
+  exists on origin, but the run state of FR <id> is missing". Seen in the event log of a project
+  on 2026-12-10 and 2026-12-16, with a person's run beside the autonomous Mac.
+- ADR-012 §2.2 says that `egon run`, "here or on an autonomous Mac", never takes an FR built in a
+  conversation. On another machine it does not take it, but it ends with that `Failed`.
+- A branch at the base's commit says neither who made it nor when. With `identity: app` every
+  instance is the same bot on GitHub.
+- Which FR an instance takes is not agreed on: each takes the next eligible one, so they meet at
+  the same FR again and again, and a question (ADR-008) goes to the channels of whichever
+  instance won, not to the person who knows the FR.
+
+## 2. Decision
+
+### 2.1 An instance and its name
+
+- Every checkout that runs egon is an instance. It has a name, `instance` in
+  `.claude/egon.local.md`: by default the person's GitHub login in attended operation and
+  `autonomous` in autonomous operation. Two instances of one person, or two autonomous Macs,
+  set their own.
+- The name is for people: it says in notices, in `egon status` and in `egon doctor` who holds an
+  FR. No rule depends on it but the one of 2.4, that an instance knows its own reservation.
+- The **login** of an instance is the GitHub login of the person at it, from their own `gh`
+  login, also where the core acts as the app. Without one, `egon ready` and `take: mine` refuse
+  and say how to log in. An autonomous Mac has none (ADR-010 §2.2).
+
+### 2.2 Whose FR: `ready_by`
+
+- `egon ready` writes `ready_by: <GitHub login>` into the front matter of every FR it moves to
+  `ready/`: the login of the person who runs it (Boris, 2026-12-18). The git history cannot say
+  it: the squash commit of the ready pull request carries the pull request's opener, with
+  `identity: app` the bot.
+- An FR without `ready_by` is anyone's: every FR in `ready/` before this ADR, and one a person
+  moved by hand.
+- An FR that comes back from `blocked/` gets the login of the person who brings it back.
+- To hand an FR to someone else, a pull request changes the field, and a person merges it, as
+  with every change to an FR in `ready/`.
+- `egon validate` checks the form of a GitHub login. Logins compare without regard to case. The
+  field is data: the core compares it and never runs it.
+
+| Field      | Required | Content                                                                          |
+| ---------- | -------- | -------------------------------------------------------------------------------- |
+| `ready_by` | no       | GitHub login of the person who moved the FR to `ready/`; written by `egon ready` |
+
+### 2.3 Which FRs an instance takes: `take`
+
+`take: mine | all` in `.claude/egon.local.md` (a value of the machine, ADR-003 §2.2):
+
+| Value  | The instance takes                                            | Default in |
+| ------ | ------------------------------------------------------------- | ---------- |
+| `mine` | eligible FRs whose `ready_by` is its login, and those without | attended   |
+| `all`  | every eligible FR                                             | autonomous |
+
+- Attended, `mine` is the default (Boris, 2026-12-18): in a project with one person nothing
+  changes, since every FR is theirs or has no `ready_by`.
+- An autonomous Mac takes `all`: it has no login, and it is there to build what people hand
+  over. `take: mine` in autonomous operation is refused. A person may set `all` attended.
+- `pick` chooses among the FRs the instance takes. An eligible FR it leaves to someone else is
+  named once, as a refused FR is ("0015 is <login>'s"), and `egon next` names it too.
+- Eligible stays what ADR-002 §2.3 no. 3 says. An FR of mine that depends on someone else's
+  waits until that one is in `done/`.
+
+### 2.4 The reservation names its instance
+
+- `reserve` first creates a commit through the API (`POST /git/commits`): the base commit as
+  its parent, the base's tree, the message `chore(fr): reserve <id>` with the trailer
+  `Egon-Instance: <name>`. Then it creates `fr/<id>` at that commit (`POST /git/refs`). Only the
+  201 of the second call is the reservation, as before; a commit whose ref was refused is an
+  object nobody refers to.
+- So the reservation is one atomic step that says who and when (the commit's date), without a
+  second ref or a place beside the branch that could disagree with it.
+- The worktree starts at that commit. "The branch's first commit carries the tests alone"
+  (ADR-004 §2.4 no. 3) means the first after the reservation. The base range of every check
+  stays the base commit; the reservation changes no file.
+- egon merges by squash only (ADR-006 §2.1), so the commit never reaches the base.
+- **An instance knows its own reservation by its commit**, kept in the run state. Before every
+  push, and whenever it looks at an FR of its own, the core checks that `fr/<id>` on origin is
+  that commit or descends from it. A branch that is gone, or one that starts at another
+  reservation, is a state the core did not make: `Failed`, nothing is pushed, a person decides.
+  That closes the one gap of a reservation a person removed (2.7): an instance that wakes up
+  later can no longer push onto a reservation someone else made at the same base commit.
+- Another instance's name and date are data from a commit message: shown as one line, without
+  control characters, never acted on.
+
+### 2.5 An FR reserved elsewhere
+
+- Open for an instance are the FRs it has run state or a blocking state for, and nothing else.
+  A `fr/<id>` on origin without them is **reserved elsewhere**.
+- The instance never drives it, fails on it or touches its branch, pull request or worktree, and
+  it is not eligible. It is named once when it appears ("FR 0015 is built elsewhere: <name>,
+  since <time>"); `egon status` and the local page list it under its own heading.
+- `egon doctor` and `egon cleanup` do not count such a branch among leftovers, also when its FR
+  is not in `ready/` (an FR built from `draft/` under ADR-012, or one merged elsewhere and not
+  finished yet).
+- **A reservation that names this instance without run state here** is what the `Failed` of
+  today was meant for (the run state lost, a new clone): the run names it at its start and goes
+  on with other FRs, and `egon doctor` warns. A person decides, as today: restore the run state
+  or delete the branch. Nothing is set to zero.
+- A branch without a reservation commit (made by an older release or by hand) is reserved
+  elsewhere, by someone unknown.
+
+### 2.6 Serial per instance, merged in order by GitHub
+
+- ADR-002 §2.3 no. 1 holds per instance: as long as one of its own FRs is open, an instance
+  takes no other. FRs reserved elsewhere do not hold its queue.
+- So several instances build at the same time, each one FR. This is "build in parallel, merge
+  serially" of ADR-002 §2.3 no. 5, across instances, not within one.
+- The order of merges is GitHub's. The gate refuses a head that does not contain the base
+  (`behind`), the core merges the base in (ADR-002 §2.3 no. 4), a conflict goes to a conflict
+  round, and the review after a merge of the base is a full one (ADR-004 §2.7).
+- **Overlap:** an instance does not take an FR whose `touches` overlap those of an FR reserved
+  elsewhere that lies in `ready/` on the base. It waits and is named with what it waits for,
+  like an FR that waits for `depends_on`. This is the rule ADR-002 §2.3 no. 5 planned for a wave.
+  It saves the conflict round and the full review; it is not what keeps the base correct. An FR
+  reserved elsewhere that is not on the base (built from `draft/`) cannot be compared and holds
+  nothing up.
+
+### 2.7 A reservation left behind
+
+- No heartbeat and no takeover. A closed laptop is not a dead run, the commits of a build exist
+  only on the machine that made them until the first push, and egon never decides a stop for
+  someone else.
+- A reservation elsewhere that is older than 24 hours and has no open pull request is named
+  once by a run and warned about by `egon doctor`, with its instance and its date.
+- The way out is the owner's: `egon resume <id> --rebuild` or `--block` (ADR-005), or
+  `egon implement cancel <id>` (ADR-012 §2.8), on their machine. Where that machine is gone, a
+  person deletes `fr/<id>` on origin; then the FR is free. The instance that held it fails at
+  its next push (2.4) and keeps its commits.
+
+### 2.8 What stays per instance
+
+- **The lock** (ADR-002 §2.3 no. 6): one run per checkout, as before.
+- **Channels** (ADR-008): each instance has its own. One Telegram bot serves one instance: of two
+  that poll the same bot, the later wins (`409 Conflict`, checked live on 2026-12-01). Several
+  bots may sit in one group, and answers count from the senders each instance registered. An
+  autonomous Mac that takes `all` asks over its own channels, whoever's FR it builds; a group
+  (ADR-008 §2.2) brings the people together.
+- **`verify` on the base** (ADR-002 §2.3 no. 8): each instance checks the base commit itself
+  before it starts an FR, so a base another instance broke starts nothing here either.
+- **The halt after a red base** (ADR-005 no. 9) is the instance's that merged, as today (Boris,
+  2026-12-18). The others go on by what `verify` on the base tells them.
+- **IDs of new FRs:** `egon id` looks at the base, the checkout and the branches of origin; two
+  drafts written at the same time can still meet, `egon validate` finds that on the base and
+  `egon ready` refuses it. Unchanged.
+
+### 2.9 What does not change
+
+- Only HTTP 201 is a reservation. An instance merges only FRs it reserved or, under ADR-012,
+  carries on from its own run state.
+- The hard rules of `CLAUDE.md`, ADR-005 and ADR-006.
+- Every instance of a repository runs the release its base pins (FR 0013), so all of them
+  reserve and read reservations the same way.
+
+## 3. Alternatives
+
+| Alternative                                                        | Why not                                                                                                                                                                                               |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An issue on GitHub where instances register and say what they take | Comments are not atomic, so it needs a protocol of its own (write, read back, the earliest wins); the app needs `issues: write` on every installation (ADR-006 §2.3); it doubles what the branch does |
+| Tolerate reservations elsewhere, but leave the choice as it is     | Works. Instances keep meeting at the same FR, each time a `pick` session for nothing, and a question goes to whoever won                                                                              |
+| Take the owner from the history of the move to `ready/`            | The squash commit carries the pull request's opener; with `identity: app` that is the bot                                                                                                             |
+| A second ref that names the owner (`refs/egon/owner/<id>/<name>`)  | Two refs that can disagree; it does not stop a late push onto someone else's reservation; whether GitHub takes such a ref from the app is unchecked                                                   |
+| No name at all, only "reserved elsewhere"                          | A lost run state and someone else's FR look the same, and a reservation left behind has nobody to ask                                                                                                 |
+| A heartbeat and a takeover after a time limit                      | The other machine may hold commits nobody else has; a sleeping laptop would lose its FR; egon would decide a stop for a person                                                                        |
+| A draft pull request at the reservation, as the visible claim      | Drafts exist on GitHub Free only in public repositories (github.com/pricing, read 2026-12-18); CI would run for every reservation                                                                     |
+| A service outside GitHub that hands out FRs                        | State outside the repository and GitHub, against ADR-001; one more thing to run                                                                                                                       |
+
+## 4. Consequences
+
+- Two people, or a person and an autonomous Mac, run egon on one repository. Each builds the
+  FRs handed to it; nobody fails on someone else's branch.
+- A question about an FR goes to the person who moved it to `ready/`, unless an autonomous Mac
+  builds it.
+- Every FR branch has one commit more, the reservation; it never reaches the base.
+- After someone else's merge, an FR in progress catches up and is reviewed in full again. With
+  several instances that happens more often than with one; the overlap rule keeps it away from
+  FRs that touch the same paths.
+- The core changes in `reserve` (the commit), the run loop (what is open), the queue (mine,
+  someone else's, elsewhere, overlap), `egon ready` and `egon validate` (`ready_by`), the local
+  settings (`take`, `instance`), `egon doctor`, `egon status`, the page and `egon cleanup`.
+- On acceptance these change with it: ADR-001 §2 (the branch reserves and names its instance),
+  ADR-002 §2.3 nos. 1, 2, 5 and 7, ADR-003 §2.2 and §2.3, ADR-004 §2.4 nos. 1 and 3, ADR-012
+  §2.2, and the index.
+- An FR in `ready/` from before has no `ready_by` and is taken by whoever comes first, as today.
+
+## 5. Decisions and what is left
+
+Decided by Boris on 2026-12-18:
+
+| Point                                    | Decision                                                               |
+| ---------------------------------------- | ---------------------------------------------------------------------- |
+| Whose FR                                 | the person who moved it to `ready/`; the value is a GitHub login (2.2) |
+| Attended                                 | `take: mine` is the default (2.3)                                      |
+| An autonomous Mac                        | a setting lets it take the FRs of all: `take: all`, its default (2.3)  |
+| An issue as the exchange                 | not needed: the reservation is atomic already (section 3)              |
+| How the reservation names its instance   | a commit (2.4), not a second ref, and not without a name               |
+| Overlap of `touches`                     | in (2.6)                                                               |
+| When a reservation counts as left behind | 24 hours without an open pull request, a fixed value (2.7)             |
+| The halt after a red base                | per instance, as today (2.8)                                           |
+| A person without a `gh` login            | `egon ready` and `take: mine` refuse and say how to log in (2.1)       |
+
+To check live in the sandbox before this is built, none of it done yet:
+
+- `POST /git/commits` and `POST /git/refs` at that commit with the app's installation token
+  (`contents: write`), and that a second `POST /git/refs` for the same FR answers 422.
+- Which workflows a branch created at a new commit starts, against one created at the base's
+  commit as today.
+- A push onto a branch that was deleted and reserved again at the same base commit is refused as
+  not a fast-forward.
+- Attended with `identity: app`: the person's own `gh` login is still there to read their login
+  from.
+- Two instances on the sandbox, one `mine` and one `all`, with FRs of two logins and one pair
+  that overlaps.
