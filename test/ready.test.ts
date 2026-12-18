@@ -13,11 +13,15 @@ import { locateRepo } from '../core/repo.ts';
 import { nextId, ready } from '../core/steps/ready.ts';
 import { movedDraftState, readMovedDrafts, settleMovedDrafts } from '../core/drafts.ts';
 import { testCtx } from './helpers/ctx.ts';
+import { withReadyBy, readFr } from '../core/fr.ts';
 import { FakeGitHub } from './helpers/fake-github.ts';
 import { frText, profileText } from './helpers/fr.ts';
 import { makeRepo } from './helpers/repo.ts';
 
 const REVIEW = '\n## Review record\n\nDecided in the conversation: the short form, because it is read on a phone.\n';
+
+/** The text as egon ready lays it into ready/ for the person of these tests (FR 0026). */
+const mine = (text: string) => withReadyBy(text, 'owner');
 
 async function world(t: TestContext) {
   const repo = await makeRepo(t);
@@ -63,7 +67,9 @@ test('egon ready: a PR that moves the checkout\'s draft to ready/, without its r
   assert.match(pr.body, /A person merges this pull request; egon never does/);
   const moved = await show(w, 'refs/heads/docs/fr-0003-ready', 'docs/features/ready/0003-a-small-feature.md');
   assert.equal(moved.code, 0);
-  assert.equal(moved.stdout, frText({ id: '0003' }), 'the review record is gone, nothing else changed');
+  // FR 0026, R2.1: and it says who moved it, as the last line of its front matter.
+  assert.equal(moved.stdout, mine(frText({ id: '0003' })), 'the review record is gone, ready_by is set, nothing else changed');
+  assert.match(moved.stdout, /\nready_by: owner\n---\n/);
   assert.match(lines, /opened https:\/\/github\.test\/o\/r\/pull\/1: FR 0003 to ready/);
   assert.match(lines, /the draft in this checkout stays until the pull request is merged; egon removes it then, as long as it's unchanged \(docs\/features\/draft\/0003-a-small-feature\.md\)/);
   assert.equal(existsSync(join(w.r.worktreesDir, 'docs-fr-0003-ready')), false, 'no worktree left behind');
@@ -99,7 +105,7 @@ test('egon ready: a blocked FR a person moved to draft/ and edited goes back to 
   await ready(w.ctx, w.r, w.profile, w.gh, '0006');
   const branch = 'refs/heads/docs/fr-0006-ready';
   const moved = await show(w, branch, 'docs/features/ready/0006-a-small-feature.md');
-  assert.equal(moved.stdout, frText({ id: '0006' }).replace('Input and expectation.', 'Input and the revised expectation.'));
+  assert.equal(moved.stdout, mine(frText({ id: '0006' }).replace('Input and expectation.', 'Input and the revised expectation.')));
   assert.notEqual((await show(w, branch, 'docs/features/blocked/0006-a-small-feature.md')).code, 0, 'blocked/ is left in the same PR');
   assert.match(w.fake.prs[0]?.body ?? '', /from `docs\/features\/draft\/0006-a-small-feature\.md`/);
 });
@@ -108,7 +114,7 @@ test('egon ready: a blocked FR edited where it lies goes back to ready/; its Blo
   const w = await withBlocked(t);
   await ready(w.ctx, w.r, w.profile, w.gh, '0006');
   const branch = 'refs/heads/docs/fr-0006-ready';
-  assert.equal((await show(w, branch, 'docs/features/ready/0006-a-small-feature.md')).stdout, frText({ id: '0006' }));
+  assert.equal((await show(w, branch, 'docs/features/ready/0006-a-small-feature.md')).stdout, mine(frText({ id: '0006' })));
   assert.notEqual((await show(w, branch, 'docs/features/blocked/0006-a-small-feature.md')).code, 0);
   assert.match(w.fake.prs[0]?.body ?? '', /Its Blocked section stays behind: in ready\/ the FR alone is the measure\. It leaves `docs\/features\/blocked\/0006-a-small-feature\.md` in the same pull request\./);
 });
@@ -121,7 +127,7 @@ test('egon ready: the branch of an earlier ready PR still on origin is left as i
   const lines = (await ready(w.ctx, w.r, w.profile, w.gh, '0006')).join('\n');
   assert.equal(w.fake.prs[0]?.head, 'docs/fr-0006-ready-2');
   assert.match(lines, /opened https:\/\/github\.test\/o\/r\/pull\/1: FR 0006 to ready/);
-  assert.equal((await show(w, 'refs/heads/docs/fr-0006-ready-2', 'docs/features/ready/0006-a-small-feature.md')).stdout, frText({ id: '0006' }));
+  assert.equal((await show(w, 'refs/heads/docs/fr-0006-ready-2', 'docs/features/ready/0006-a-small-feature.md')).stdout, mine(frText({ id: '0006' })));
   assert.equal((await w.fake.git.out(['rev-parse', 'refs/heads/docs/fr-0006-ready'], { cwd: w.repo.origin })), old, 'the old branch is untouched');
   assert.match((await ready(w.ctx, w.r, w.profile, w.gh, '0006')).join('\n'), /the PR for FR 0006 is open: https:\/\/github\.test\/o\/r\/pull\/1/);
   assert.equal(w.fake.prs.length, 1);
@@ -263,7 +269,7 @@ test('a blocked FR edited where it lies: once its ready PR is merged, egon sync 
   assert.match(out, /this checkout is at origin\/main now: 1 commit\(s\) brought in/);
   assert.equal(await w.repo.git.out(['rev-parse', 'HEAD'], { cwd: w.repo.work }), await w.repo.git.out(['rev-parse', 'origin/main'], { cwd: w.repo.work }));
   assert.equal(existsSync(join(w.repo.work, BLOCKED_0006)), false, 'blocked/ left with the merge');
-  assert.equal(readFileSync(join(w.repo.work, READY_0006), 'utf8'), REVISED_0006.replace(BLOCKED, ''), 'the edit is in ready/, tracked');
+  assert.equal(readFileSync(join(w.repo.work, READY_0006), 'utf8'), mine(REVISED_0006.replace(BLOCKED, '')), 'the edit is in ready/, tracked');
   assert.equal(await w.repo.git.out(['status', '--porcelain', '--untracked-files=no'], { cwd: w.repo.work }), '');
   assert.deepEqual(readMovedDrafts(w.r), [], 'forgotten');
   assert.deepEqual(await draftChecks(w.ctx, w.r, w.profile), []);
@@ -359,7 +365,7 @@ test('egon ready with several IDs: one PR moves them all, checked together, so a
   assert.match(pr?.body ?? '', /- FR 0003 "A small feature" from `docs\/features\/draft\/0003-a-small-feature\.md` to `docs\/features\/ready\/0003-a-small-feature\.md`\. Its review record stays behind/);
   const branch = 'refs/heads/docs/frs-0002-0007-ready';
   for (const id of ['0002', '0003', '0007']) assert.equal((await show(w, branch, `docs/features/ready/${id}-a-small-feature.md`)).code, 0, `${id} in ready/`);
-  assert.equal((await show(w, branch, 'docs/features/ready/0003-a-small-feature.md')).stdout, frText({ id: '0003' }), 'without its review record');
+  assert.equal((await show(w, branch, 'docs/features/ready/0003-a-small-feature.md')).stdout, mine(frText({ id: '0003' })), 'without its review record');
   assert.notEqual((await show(w, branch, 'docs/features/draft/0002-a-small-feature.md')).code, 0, "the base's draft leaves draft/");
   assert.match(lines, /opened https:\/\/github\.test\/o\/r\/pull\/1: FRs 0002, 0003, 0007 to ready/);
   assert.deepEqual(readMovedDrafts(w.r).map((d) => d.id).sort(), ['0003', '0007'], 'both drafts of this checkout wait for the merge');
@@ -420,4 +426,69 @@ test('once the PR of several is merged, every draft it moved goes from this chec
   assert.equal(existsSync(join(w.repo.work, DRAFT_0003)), false);
   assert.equal(existsSync(join(w.repo.work, 'docs/features/draft/0004-a-small-feature.md')), false);
   assert.deepEqual(readMovedDrafts(w.r), []);
+});
+
+test('FR 0026 R2: egon ready sets ready_by to the person who runs it, once, also for an FR that comes back from blocked/; again, the PR is unchanged', async (t) => {
+  const w = await world(t);
+  // Blocked on the base, with the login of whoever handed it over before.
+  w.repo.write({ 'docs/features/blocked/0006-a-small-feature.md': frText({ id: '0006', frontmatter: 'ready_by: mona', append: BLOCKED }) });
+  await w.repo.commit('chore(fr): block 0006');
+  await w.repo.push();
+  w.fake.user = () => 'ben';
+  await ready(w.ctx, w.r, w.profile, w.gh, '0006');
+  const branch = 'refs/heads/docs/fr-0006-ready';
+  const moved = (await show(w, branch, 'docs/features/ready/0006-a-small-feature.md')).stdout;
+  assert.equal(moved, withReadyBy(frText({ id: '0006' }), 'ben'));
+  assert.equal(moved.match(/^ready_by:/gm)?.length, 1);
+  assert.doesNotMatch(moved, /mona/);
+  assert.match(w.fake.prs[0]?.body ?? '', /It is ben's from here on \(`ready_by`\)/);
+
+  const head = await w.fake.refSha(branch);
+  await ready(w.ctx, w.r, w.profile, w.gh, '0006');
+  assert.equal(await w.fake.refSha(branch), head, 'the same person again: nothing new');
+  assert.equal(w.fake.prs.length, 1);
+});
+
+test('FR 0026 R2.3: without a gh login egon ready refuses before it opens anything', async (t) => {
+  const w = await world(t);
+  w.fake.userEnd = { code: 4, stderr: 'gh auth login' };
+  await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0003'), (e: unknown) => e instanceof Refused && /ready_by.*gh has no login/.test(e.message) && e.turn?.steps[0]?.copy?.[0] === 'gh auth login');
+  assert.deepEqual(w.fake.prs, []);
+  assert.equal(await w.fake.refSha('refs/heads/docs/fr-0003-ready'), undefined);
+});
+
+test('FR 0026: withReadyBy changes one line of the front matter and quotes what YAML would not read as text', () => {
+  const text = frText({ id: '0003' });
+  const set = withReadyBy(text, 'mona');
+  assert.equal(set, text.replace('\n---\n\n', '\nready_by: mona\n---\n\n'));
+  assert.equal(withReadyBy(set, 'ben'), text.replace('\n---\n\n', '\nready_by: ben\n---\n\n'), 'replaced, not added');
+  for (const login of ['007', 'true', 'Null', '1a']) {
+    const quoted = withReadyBy(text, login);
+    assert.match(quoted, new RegExp(`\\nready_by: "${login}"\\n---\\n`));
+    assert.equal(readFr('docs/features/ready/0003-a-small-feature.md', Buffer.from(quoted), 'docs/features').fr?.meta.readyBy, login);
+  }
+});
+
+test('FR 0026 R1: ready_by is a GitHub login or a problem that names the key', () => {
+  const read = (frontmatter: string) => readFr('docs/features/ready/0003-a-small-feature.md', Buffer.from(frText({ id: '0003', frontmatter })), 'docs/features');
+  assert.equal(read('ready_by: mona-2_x').fr?.meta.readyBy, 'mona-2_x');
+  assert.deepEqual(read('ready_by: mona').problems, []);
+  assert.equal(readFr('docs/features/ready/0003-a-small-feature.md', Buffer.from(frText({ id: '0003' })), 'docs/features').fr?.meta.readyBy, undefined);
+  for (const bad of ['ready_by: "mona lisa"', 'ready_by: ""', 'ready_by: [mona]', `ready_by: ${'m'.repeat(40)}`, 'ready_by: -mona']) {
+    const r = read(bad);
+    assert.ok(r.problems.some((p) => /ready_by/.test(p)), bad);
+    assert.equal(r.fr?.meta.readyBy, undefined, bad);
+  }
+});
+
+test('FR 0026: a ready_by over several lines is refused, since replacing it would move its lines to the key above', async (t) => {
+  const w = await world(t);
+  // The list below ready_by would be read as two more entries of touches once its first line is gone.
+  w.local('0004-a-small-feature.md', frText({ id: '0004', touches: '\n  - src/', frontmatter: 'ready_by:\n  - README.md' }));
+  await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0004'), (e: unknown) => e instanceof Refused && /FR 0004: its ready_by cannot be replaced without changing the rest of the front matter/.test(e.message));
+  assert.deepEqual(w.fake.prs, []);
+  // The same for the build's settings, which the rewrite would have widened without a problem left.
+  w.local('0004-a-small-feature.md', frText({ id: '0004', frontmatter: 'build:\n  model: sonnet\nready_by:\n  effort: max' }));
+  await assert.rejects(ready(w.ctx, w.r, w.profile, w.gh, '0004'), /ready_by cannot be replaced/);
+  assert.deepEqual(w.fake.prs, []);
 });

@@ -950,7 +950,11 @@ test('T9: what egon cleanup would remove is a warning naming it; --fix does not 
 test('instance: doctor names this checkout, and warns about a reservation under its name without run state here; another instance\'s is no finding (ADR-013)', async (t) => {
   const s = await setup(t);
   const run = async () => find(await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect }), 'instance');
-  assert.deepEqual(await run(), [{ area: 'instance', level: 'ok', detail: 'this checkout is the instance owner (your GitHub login)' }]);
+  assert.deepEqual(await run(), [
+    { area: 'instance', level: 'ok', detail: 'this checkout is the instance owner (your GitHub login)' },
+    // FR 0026, R5: what its run takes by itself, and by which login it tells.
+    { area: 'instance', level: 'ok', detail: 'take: mine: its run takes the FRs owner moved to ready/, and those without ready_by' },
+  ]);
 
   const inOrigin = (args: string[]) => s.fake.git.out(args, { cwd: s.repo.origin });
   const main = await inOrigin(['rev-parse', 'refs/heads/main']);
@@ -959,19 +963,29 @@ test('instance: doctor names this checkout, and warns about a reservation under 
   await reserveAs('0015', 'mona');
   await reserveAs('0016', 'owner');
   const checks = await run();
-  assert.equal(checks.length, 2);
-  assert.equal(checks[1]?.level, 'warn');
-  assert.match(checks[1]?.detail ?? '', /^fr\/0016 on origin is reserved under this instance's name since [0-9T:.Z-]+, but FR 0016 has no run state here$/);
-  assert.match(checks[1]?.fix ?? '', /^restore the run state, or delete the branch \(git push origin --delete fr\/0016\); if another checkout has the same name/);
+  assert.equal(checks.length, 3);
+  assert.equal(checks[2]?.level, 'warn');
+  assert.match(checks[2]?.detail ?? '', /^fr\/0016 on origin is reserved under this instance's name since [0-9T:.Z-]+, but FR 0016 has no run state here$/);
+  assert.match(checks[2]?.fix ?? '', /^restore the run state, or delete the branch \(git push origin --delete fr\/0016\); if another checkout has the same name/);
 
-  // Named in the local settings, and without a login: the name stands, and gh is not asked for it.
-  const named = await setup(t, { local: `${LOCAL_OK.replace(/\n---\n[^]*$/, '')}\ninstance: studio\n---\n` });
+  // Named in the local settings and set to take all, without a login: nobody is asked.
+  const named = await setup(t, { local: `${LOCAL_OK.replace(/\n---\n[^]*$/, '')}\ninstance: studio\ntake: all\n---\n` });
   named.fake.user = () => 401;
-  assert.deepEqual(find(await doctor(named.ctx, { keychain: named.keychain, userSettings: named.userSettings, connect: named.connect }), 'instance'), [{ area: 'instance', level: 'ok', detail: 'this checkout is the instance studio' }]);
+  assert.deepEqual(find(await doctor(named.ctx, { keychain: named.keychain, userSettings: named.userSettings, connect: named.connect }), 'instance'), [
+    { area: 'instance', level: 'ok', detail: 'this checkout is the instance studio' },
+    { area: 'instance', level: 'ok', detail: 'take: all: its run takes every eligible FR, whoever moved it to ready/' },
+  ]);
+  assert.equal(named.fake.restCalls().includes('GET user'), false);
+  // take: mine needs the person's login, with a name of its own or without.
   const nameless = await setup(t);
   nameless.fake.user = () => 401;
   const [none] = find(await doctor(nameless.ctx, { keychain: nameless.keychain, userSettings: nameless.userSettings, connect: nameless.connect }), 'instance');
   assert.equal(none?.level, 'error');
-  assert.match(none?.detail ?? '', /no name among the instances/);
-  assert.match(none?.fix ?? '', /gh auth login/);
+  assert.match(none?.detail ?? '', /take: mine.*gh has no login/);
+  assert.match(none?.fix ?? '', /gh auth login.*take: all/);
+  // Set to take all and without a name: the name is what is missing.
+  const all = await setup(t, { local: `${LOCAL_OK.replace(/\n---\n[^]*$/, '')}\ntake: all\n---\n` });
+  all.fake.user = () => 401;
+  const [noName] = find(await doctor(all.ctx, { keychain: all.keychain, userSettings: all.userSettings, connect: all.connect }), 'instance');
+  assert.match(noName?.detail ?? '', /no name among the instances/);
 });

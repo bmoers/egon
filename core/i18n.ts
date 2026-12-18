@@ -59,6 +59,9 @@ export interface Messages {
   readonly nothingToTakeWaiting: (waiting: string) => string;
   /** FRs in ready/ that egon does not take, with why (egon next shows the same). */
   readonly notTaken: (refused: string) => string;
+  /** FRs in ready/ another person moved there, left to their egon (ADR-013 §2.3). */
+  readonly leftToOthers: (others: readonly { readonly id: string; readonly by: string }[]) => string;
+  readonly othersNext: string;
   readonly fixRefused: string;
   readonly moveToReady: string;
   /** While run watches: what the person can do, and that egon takes it on its own. */
@@ -593,6 +596,8 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     nothingToTake: 'nothing to take',
     nothingToTakeWaiting: (w) => `nothing to take; waiting: ${w}`,
     notTaken: (r) => `not taken: ${r}`,
+    leftToOthers: (others) => `left to whoever moved them to ready/: ${others.map((o) => `${o.id} is ${o.by}'s`).join(', ')}`,
+    othersNext: 'their egon builds them, or one set to take: all',
     fixRefused: 'fix the FR and merge the fix; egon validate shows why',
     moveToReady: 'move an FR to ready/ and start egon run again',
     watchingNext: 'move an FR to ready/; egon is watching and takes it within a few minutes',
@@ -791,6 +796,8 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     nothingToTake: 'nichts zu nehmen',
     nothingToTakeWaiting: (w) => `nichts zu nehmen; wartet: ${w}`,
     notTaken: (r) => `nicht genommen: ${r}`,
+    leftToOthers: (others) => `bleibt bei dem, der sie nach ready/ gebracht hat: ${others.map((o) => `${o.id} ist von ${o.by}`).join(', ')}`,
+    othersNext: 'deren egon baut sie, oder eines mit take: all',
     fixRefused: 'den FR korrigieren und die Korrektur mergen; egon validate zeigt, warum',
     moveToReady: 'einen FR nach ready/ legen und egon run neu starten',
     watchingNext: 'einen FR nach ready/ legen; egon wartet und nimmt ihn in wenigen Minuten',

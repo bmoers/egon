@@ -54,8 +54,9 @@ export const implement: Command = {
 async function start(ctx: Ctx, repo: Repo, id: string): Promise<ExitCode> {
   const { profile } = await loadBaseProfile(ctx, repo);
   const gh = await connect(ctx, repo, profile);
-  const { frc, started } = await startConversation(ctx, repo, gh, profile, id);
+  const { frc, started, whose } = await startConversation(ctx, repo, gh, profile, id);
   const state = readFrState(repo, id);
+  if (whose) ctx.out.print(`FR ${id} is ${whose}'s (ready_by): you named it, so it is built here all the same.`);
   ctx.out.print(started ? `FR ${id} is reserved and built in this conversation: fr/${id} on origin, the clone below.` : `FR ${id} is built in a conversation already; nothing changed.`);
   ctx.out.print(`FR file: ${state?.conversation?.local ?? state?.conversation?.path ?? frc.fr.path}`);
   ctx.out.print(`clone (work here, commit here): ${frc.work}`);

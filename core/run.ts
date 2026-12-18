@@ -53,7 +53,7 @@ import { publish } from './steps/publish.ts';
 import { remoteUat } from './steps/remote-uat.ts';
 import { doneAt, releaseFr } from './steps/release.ts';
 import { branchesElsewhere } from './elsewhere.ts';
-import { instanceName, NoInstanceName } from './instance.ts';
+import { StartRefused, whoIsHere } from './instance.ts';
 import { reservationProblem } from './reservation.ts';
 import { reserve } from './steps/reserve.ts';
 import { designBrief, missingShots, prepareShots, ScreensMissing, screensOf, shotPairs } from './shots.ts';
@@ -262,9 +262,10 @@ export async function runQueue(ctx: Ctx, repo: Repo, deps: RunDeps, lockTakenOve
   } catch (error) {
     // Stopped by a signal (shutdown.ts): no unexpected error, nothing to tell or keep.
     if (error instanceof Stopping) throw error;
-    // No name for this checkout (ADR-013 §2.1): a start condition with its ways out, for the
+    // No name for this checkout, or no login for take: mine (ADR-013 §2.1, §2.3): a start
+    // condition with its ways out, for the
     // person at the terminal; nothing unexpected to tell the channels or to keep.
-    if (error instanceof NoInstanceName) throw error;
+    if (error instanceof StartRefused) throw error;
     const text = errorText(error).split('\n').map((l) => l.trim()).filter((l) => l !== '').join('; ').slice(0, 600);
     // Started again by launchd a few minutes later, an autonomous run may end the same way: said
     // once, and kept for egon status (second Mac, 2026-12-05). Attended, a person started it and
@@ -407,8 +408,12 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
   };
 
   // Who this checkout is among the instances on the repository (ADR-013 §2.1); attended without a
-  // name the run refuses here, before it prepares or fetches anything.
-  const instance = await instanceName(ctx, repo, start.local);
+  // name, or without a login for take: mine, the run refuses here, before it prepares or fetches
+  // anything.
+  const here = await whoIsHere(ctx, repo, start.local);
+  const instance = here.instance;
+  // With take: mine, the login whose FRs this run takes by itself (ADR-013 §2.3).
+  const mine = here.take === 'mine' ? here.login : undefined;
 
   // What an earlier run of the agent left ends, and its folders are there (ADR-010 §2.5).
   await prepareAgent(ctx, agentOf(ctx, repo, start.local));
@@ -436,6 +441,8 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
   // (ADR-013 §2.5).
   let namedElsewhere = '';
   let namedLost = '';
+  // And for FRs left to the person who moved them to ready/ (ADR-013 §2.3).
+  let namedOthers = '';
   queue: for (;;) {
     await fetchOrigin(ctx, repo, await run.gh.gitEnv());
     // As far as the pin needs it first: a release that cannot read a newer profile still follows
@@ -544,7 +551,7 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     }
 
     const set = await loadFrSet(ctx, repo, ref, base);
-    const view = queueView(set, await remoteFrBranches(ctx, repo), new Set(seen.map((f) => f.id)));
+    const view = queueView(set, await remoteFrBranches(ctx, repo), new Set(seen.map((f) => f.id)), mine);
     // An FR in ready/ that egon refuses is named with why, not hidden behind nothing to take
     // (live, 2026-12-02: an FR with design waited without a word), nor behind the others it
     // takes: once, when the refused ones change (Boris, 2026-12-05).
@@ -553,10 +560,17 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
       await notify({ event: 'info', line: m.notTaken(refused), next: m.fixRefused });
     }
     namedRefused = refused;
+    // FRs another person moved to ready/ stay theirs: said once when the set changes, while this
+    // run goes on with its own; with nothing else to take, the line of the end names them.
+    const others = view.others.map((o) => `${o.id} ${o.by}`).join(', ');
+    if (view.eligible.length > 0 && others !== '' && others !== namedOthers) await notify({ event: 'info', line: m.leftToOthers(view.others), next: m.othersNext });
+    namedOthers = others;
     if (view.eligible.length === 0) {
       const waitingLine = view.waiting.length > 0 ? m.nothingToTakeWaiting(view.waiting.map((w) => `${w.id} -> ${w.on.join(', ')}`).join('; ')) : m.nothingToTake;
-      const line = refused ? `${waitingLine}; ${m.notTaken(refused)}` : waitingLine;
-      await notify({ event: 'info', line, next: refused ? m.fixRefused : watching ? m.watchingNext : m.moveToReady });
+      const withRefused = refused ? `${waitingLine}; ${m.notTaken(refused)}` : waitingLine;
+      const line = others ? `${withRefused}; ${m.leftToOthers(view.others)}` : withRefused;
+      // With nothing left but someone else's FRs, the way on is theirs, not a new FR (live, 2026-12-18).
+      await notify({ event: 'info', line, next: refused ? m.fixRefused : watching ? m.watchingNext : others ? m.othersNext : m.moveToReady });
       const ended = await settle('idle', line);
       if (ended) return ended;
       continue;

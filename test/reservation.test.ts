@@ -9,7 +9,7 @@ import { dashboardPage } from '../core/dashboard.ts';
 import { EXIT, Failure, Refused, UsageError } from '../core/errors.ts';
 import { GitHub } from '../core/github/client.ts';
 import { MESSAGES } from '../core/i18n.ts';
-import { AUTONOMOUS_INSTANCE, instanceName, NoInstanceName, personLogin } from '../core/instance.ts';
+import { AUTONOMOUS_INSTANCE, instanceName, NoInstanceName, personLogin, StartRefused } from '../core/instance.ts';
 import { parseLocal } from '../core/local.ts';
 import { parseProfile } from '../core/profile.ts';
 import { decideClosed } from '../core/commands/resume.ts';
@@ -87,7 +87,11 @@ test('R1.4: without a name nothing is reserved, and GitHub is asked nothing but 
 test('R1.4: egon run refuses at its start without a name', async (t) => {
   const w = await makeWorld(t);
   w.fake.user = () => 401;
-  await assert.rejects(w.run(), (e: unknown) => e instanceof Refused && /no name among the instances/.test(e.message));
+  // Attended takes its person's FRs (take: mine, FR 0026): without a login it cannot tell whose they are.
+  await assert.rejects(w.run(), (e: unknown) => e instanceof StartRefused && /take: mine.*gh has no login/.test(e.message));
+  // Set to take all, the name is what is missing.
+  writeFileSync(join(w.repo.work, '.claude', 'egon.local.md'), '---\ntake: all\n---\n');
+  await assert.rejects(w.run(), (e: unknown) => e instanceof NoInstanceName && /no name among the instances/.test(e.message));
   assert.deepEqual(w.sessions, []);
 });
 
@@ -490,7 +494,7 @@ test('FR 0025 R3: a run asks once who the person is, and reserve uses that name'
 test('FR 0025 R4: egon run without a name is refused at the terminal; no notice as an unexpected error, no last failure', async (t) => {
   const w = await makeWorld(t);
   w.fake.userEnd = { code: 4, stderr: 'gh auth login' };
-  await assert.rejects(w.run(), (e: unknown) => e instanceof NoInstanceName && e.exitCode === EXIT.refused && e.turn?.steps[0]?.copy?.[0] === 'gh auth login');
+  await assert.rejects(w.run(), (e: unknown) => e instanceof StartRefused && e.exitCode === EXIT.refused && e.turn?.steps[0]?.copy?.[0] === 'gh auth login');
   assert.deepEqual(w.channel.notices, []);
   assert.equal(readLastFailure(w.r), undefined);
   // GitHub out of reach is another matter: that is a failure, and it is told.
@@ -508,7 +512,7 @@ test('FR 0025 R5: egon next shows the queue whatever the name: local settings th
   assert.equal(await main(['next'], ctx), EXIT.ok);
   const out = ctx.captured.stdout.join('\n');
   assert.match(out, /^eligible: 0001$/m);
-  assert.match(out, /^no branch is listed as this instance's: .*instanze/m);
+  assert.match(out, /^no branch and no FR is told apart as this instance's: .*instanze/m);
   // Not told apart without a name: listed as reserved elsewhere, never as this instance's.
   assert.match(out, /^reserved elsewhere: 0007 \(owner, since /m);
   assert.doesNotMatch(out, /without run state here/);

@@ -5,15 +5,22 @@
 import type { Ctx } from './context.ts';
 import { Failure, Refused, step } from './errors.ts';
 import { errorMessage, parseIncluded } from './github/client.ts';
-import { INSTANCE_NAME, LOCAL_PATH, loadLocal, type LocalSettings } from './local.ts';
+import { GITHUB_LOGIN } from './fr.ts';
+import { LOCAL_PATH, loadLocal, type LocalSettings } from './local.ts';
 import type { Repo } from './repo.ts';
 import { describeEnd } from './wrap/proc.ts';
 
 /** The name of an autonomous Mac's instance, where `instance` names no other. */
 export const AUTONOMOUS_INSTANCE = 'autonomous';
 
-/** No name for this checkout: an ordinary refusal with its ways out, never an unexpected end of a run. */
-export class NoInstanceName extends Refused {}
+/** A start condition a person has not met: an ordinary refusal with its ways out, never an unexpected end of a run. */
+export class StartRefused extends Refused {}
+
+/** No name for this checkout. */
+export class NoInstanceName extends StartRefused {}
+
+/** `take: mine` without a person's login to compare (ADR-013 §2.1). */
+export class NoPersonLogin extends StartRefused {}
 
 /**
  * The GitHub login of the person at this checkout, from their own `gh` login, also where the core
@@ -44,7 +51,9 @@ export async function personLogin(ctx: Ctx): Promise<string | undefined> {
   }
   if (status !== 200) throw new Failure(`${asked}: HTTP ${status}${errorMessage(data)}`, named);
   const login = typeof data === 'object' && data !== null && 'login' in data ? (data as { login: unknown }).login : undefined;
-  return typeof login === 'string' && INSTANCE_NAME.test(login) ? login : undefined;
+  // By the login's own form (fr.ts), not the wider one of a name a person sets: it goes into
+  // `ready_by`, which is checked by the same pattern.
+  return typeof login === 'string' && GITHUB_LOGIN.test(login) ? login : undefined;
 }
 
 /**
@@ -60,4 +69,30 @@ export async function instanceName(ctx: Ctx, repo: Pick<Repo, 'main'>, local: Lo
   throw new NoInstanceName('this checkout has no name among the instances of egon on the repository: gh has no login, and the local settings name no instance (ADR-013 §2.1)', {
     steps: [step('Log in to GitHub, so the name is your login:', 'gh auth login'), step(`Or name this checkout yourself, as a line \`instance: <name>\` in ${LOCAL_PATH}.`)],
   });
+}
+
+/** Who works at this checkout: its name, and with `take: mine` the login whose FRs it takes. */
+export interface Here {
+  readonly instance: string;
+  readonly take: LocalSettings['take'];
+  /** The person's GitHub login, where it was asked for. */
+  readonly login?: string;
+}
+
+/**
+ * The instance's name and what it takes, with one question to gh at most: the login serves the
+ * default name and `take: mine` alike. Autonomous, and with a name of its own and `take: all`,
+ * nobody is asked. `take: mine` without a login refuses, with both ways out (ADR-013 §2.1, §2.3).
+ */
+export async function whoIsHere(ctx: Ctx, repo: Pick<Repo, 'main'>, local: LocalSettings = loadLocal(repo).settings): Promise<Here> {
+  if (local.operation === 'autonomous') return { instance: local.instance ?? AUTONOMOUS_INSTANCE, take: local.take };
+  if (local.take === 'all' && local.instance !== undefined) return { instance: local.instance, take: 'all' };
+  const login = await personLogin(ctx);
+  if (local.take === 'mine' && login === undefined) {
+    throw new NoPersonLogin('this checkout takes the FRs its person moved to ready/ (take: mine), and gh has no login to tell whose they are (ADR-013 §2.3)', {
+      steps: [step('Log in to GitHub:', 'gh auth login'), step(`Or let this checkout take every eligible FR, with a line \`take: all\` in ${LOCAL_PATH}.`)],
+    });
+  }
+  const instance = await instanceName(ctx, repo, local, { login });
+  return { instance, take: local.take, ...(login === undefined ? {} : { login }) };
 }

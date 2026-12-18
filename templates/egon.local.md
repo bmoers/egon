@@ -3,6 +3,7 @@
 # this file into .git/info/exclude. It may only tighten the profile, never loosen it.
 operation: attended            # attended here; autonomous only in the core's settings, which sudo egon host install writes (ADR-010)
 # instance: studio             # this checkout's name among the egons on the repository; default: your GitHub login, or autonomous (ADR-013)
+# take: all                    # which FRs egon run takes by itself: mine (yours and nobody's, the default here) or all (ADR-013)
 # language: de                 # what the core says to you; default: the profile's language
 # claude_token: keychain       # the long-lived token from `claude setup-token`: egon secret claude-token notes it here; or file:<absolute path> (ADR-010)
 # claude_token_created: YYYY-MM-DD  # when it was made, so egon warns before it expires; egon secret claude-token notes it

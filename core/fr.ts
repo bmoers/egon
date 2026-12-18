@@ -73,6 +73,42 @@ const REQUIRED: readonly string[] = [
   SECTION.ownerChecklist,
 ];
 
+/**
+ * A GitHub login, as `ready_by` holds one (ADR-013 §2.2): alphanumeric characters and dashes, and
+ * for an enterprise's managed users an underscore before the enterprise's short code, 39
+ * characters at most with it (GitHub Docs, read 2026-12-18; CLAUDE.md).
+ */
+export const GITHUB_LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/;
+
+/** Whether two logins are the same person's: GitHub's are not case-sensitive. */
+export function sameLogin(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
+
+/**
+ * The login an FR is someone else's by, for a person who names it themselves (ADR-013 §2.3): its
+ * `ready_by`, where that is another login than theirs. Undefined for their own, for nobody's, and
+ * where their login is not known.
+ */
+export function someoneElses(fr: Pick<Fr, 'meta'> | undefined, login: string | undefined): string | undefined {
+  const owner = fr?.meta.readyBy;
+  return owner !== undefined && login !== undefined && !sameLogin(owner, login) ? owner : undefined;
+}
+
+/**
+ * The FR's text with `ready_by` set to `login`, as the last line of its front matter, replacing
+ * one that is there; every other line stays byte for byte. In quotes where YAML would read the
+ * login as something else than text (digits alone, `true`, `null`).
+ */
+export function withReadyBy(text: string, login: string): string {
+  const m = /^---\n([\s\S]*?)\n---(\n|$)/.exec(text);
+  if (!m) return text;
+  const plain = /^[A-Za-z][A-Za-z0-9_-]*$/.test(login) && !/^(true|false|null|yes|no|on|off|y|n)$/i.test(login);
+  const lines = (m[1] ?? '').split('\n').filter((line) => !/^ready_by\s*:/.test(line));
+  lines.push(`ready_by: ${plain ? login : `"${login}"`}`);
+  return `---\n${lines.join('\n')}\n---${m[2] ?? ''}${text.slice(m[0].length)}`;
+}
+
 const FRONTMATTER_KEYS = [
   'id',
   'title',
@@ -84,6 +120,7 @@ const FRONTMATTER_KEYS = [
   'design',
   'contracts',
   'build',
+  'ready_by',
 ];
 
 export interface Section {
@@ -113,6 +150,8 @@ export interface FrMeta {
   readonly hasNewDependencies: boolean;
   readonly design?: YamlValue;
   readonly build?: BuildOverride;
+  /** The GitHub login of the person who moved the FR to ready/ (ADR-013 §2.2); absent: anyone's. */
+  readonly readyBy?: string;
 }
 
 export interface Fr {
@@ -552,6 +591,10 @@ export function readFr(path: string, bytes: Buffer, featuresPath: string): FrRea
     }
   }
 
+  // Whose FR it is (ADR-013 §2.2): data, compared without regard to case and never run.
+  const readyBy = top['ready_by'] === undefined ? undefined : f.string(top['ready_by'], 'ready_by', '');
+  if (readyBy !== undefined && !GITHUB_LOGIN.test(readyBy)) f.problem('ready_by', 'must be the GitHub login of the person who moved the FR to ready/ (letters, digits, - and _, at most 39 characters); egon ready writes it');
+
   const newDependencies = top['new_dependencies'] ?? '';
   let build: BuildOverride | undefined;
   if (top['build'] !== undefined) {
@@ -581,6 +624,7 @@ export function readFr(path: string, bytes: Buffer, featuresPath: string): FrRea
     hasNewDependencies: hasContent(newDependencies),
     ...(top['design'] === undefined ? {} : { design: top['design'] }),
     ...(build === undefined ? {} : { build }),
+    ...(readyBy !== undefined && GITHUB_LOGIN.test(readyBy) ? { readyBy } : {}),
   };
   return {
     fr: { path, status, ...(area === undefined ? {} : { area }), id, slug, bytes, meta, sections },

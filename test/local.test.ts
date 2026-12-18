@@ -15,7 +15,7 @@ import { secretFile, secretsDir } from './helpers/secret.ts';
 const local = (yaml: string) => parseLocal(`---\n${yaml}\n---\n`);
 
 test('defaults: attended, no token, notices every 60 minutes, watching', () => {
-  assert.deepEqual(local(''), { operation: 'attended', notifyRepeat: 60, watch: true, channels: {} });
+  assert.deepEqual(local(''), { operation: 'attended', take: 'mine', notifyRepeat: 60, watch: true, channels: {} });
 });
 
 test('watch: true or false, nothing else', () => {

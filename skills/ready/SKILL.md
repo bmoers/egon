@@ -34,7 +34,9 @@ this work from the base (then ask).
 4. Say what comes next: one pull request `docs(fr): <id>, <id> to ready` that moves the files to
    `ready/`, checked as they will lie there, without their `## Review record` and `## Blocked`; for
    one FR from the branch `docs/fr-<id>-ready`, for several from `docs/frs-<first>-<last>-ready`.
-   A person merges it; then `egon run` takes each FR once its dependencies are done. They go
+   A person merges it; then `egon run` takes each FR once its dependencies are done.
+   `egon ready` writes `ready_by: <your GitHub login>` into each FR: with more than one egon on
+   the repository, yours builds them (never write that line yourself). They go
    together or not at all: if one would not pass, `egon ready` opens nothing. An FR with
    `design: true` takes `<paths.design>/screens/<id>/` and the changes to `<paths.design>/system/`
    into the same pull request, checked with the images and the manifest (ADR-007 §2.2); the person
