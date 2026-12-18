@@ -26,7 +26,8 @@ times at most, and `egon resume --verify-base` starts over (§2.4 no. 1; Boris);
 2026-12-18, a fix round continues the build session instead of starting a new one, by a fork,
 and a session is counted once (§2.7; Boris; FR 0027);
 2026-12-18, the reservation is a commit, and the tests commit is the first after it (§2.4 nos. 1
-and 3; ADR-013, FR 0024)\
+and 3; ADR-013, FR 0024);
+2026-12-19, `EGON_PR_AUTHOR` as the app is its bot's login (§2.1; Boris)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -75,6 +76,9 @@ codes:
 | `post_merge` | check after the merge (ADR-006)                                                                                   | no                       |
 | `report`     | report after each merged FR from the owner (ADR-003)                                                              | no                       |
 
+- `EGON_PR_AUTHOR` is the login the pull request will carry on GitHub: the person's, or as the
+  app `<slug>[bot]`, which the core takes from the app itself (an installation token has no
+  user to ask for).
 - Every command runs in the FR's worktree with `EGON_FR` and `EGON_WORKTREE`, under the
   time limit `limits.command_minutes`, in an env built anew without access to GitHub, Git
   hosts and cloud logins (ADR-002 2.5): what `verify` runs is code from the FR. `up` is the one

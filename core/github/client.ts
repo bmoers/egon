@@ -65,11 +65,17 @@ export class GitHub {
   readonly repo: RepoName;
   readonly #ctx: Ctx;
   readonly #token: TokenSource;
+  readonly #actor: (() => Promise<string>) | undefined;
 
-  constructor(ctx: Ctx, repo: RepoName, token: TokenSource) {
+  /**
+   * `actor`: the login the core's work shows on GitHub, where the token cannot be asked for it:
+   * an app's installation token has no user, and `GET user` answers it 403 (live, 2026-12-18).
+   */
+  constructor(ctx: Ctx, repo: RepoName, token: TokenSource, actor?: () => Promise<string>) {
     this.#ctx = ctx;
     this.repo = repo;
     this.#token = token;
+    this.#actor = actor;
   }
 
   /** `repos/<owner>/<name>/<rest>` */
@@ -137,8 +143,12 @@ export class GitHub {
     throw new Failure(`GitHub GET ${path}: more than 5000 items`);
   }
 
-  /** The login the core acts as on GitHub (EGON_PR_AUTHOR for `pr`). */
+  /**
+   * The login the core acts as on GitHub (EGON_PR_AUTHOR for `pr`): the person's, asked of GitHub,
+   * or as the app `<slug>[bot]`, which is the `user.login` of a pull request the app opens.
+   */
   async login(): Promise<string> {
+    if (this.#actor) return this.#actor();
     return (await this.call<{ login: string }>('GET', 'user')).login;
   }
 

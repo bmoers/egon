@@ -473,6 +473,12 @@ removed after):
   first)`).
 - With the app's token `GET user` answers 403 "Resource not accessible by integration"; the same
   `gh` without the token, attended, answers with the person's login.
+- A pull request the app opened has `user.login` `<slug>[bot]` and `user.type` `Bot` in the REST
+  API (`gh api repos/…/pulls/<n>`, sandbox-open #12, read 2026-12-19); `gh pr view --json author`
+  shows the same as `app/<slug>`. So `EGON_PR_AUTHOR` as the app is `<slug>[bot]`, from the
+  app's own data (`GET /app` with its JWT), one per app and not per machine. Until then the
+  core asked `GET user` with the installation token, and a project with `identity: app` and a
+  `pr` command would have ended every run there (read in the code, not run).
 - **With a person's token** (`gh api` as the owner in `bmoers/egon-sandbox-open`, the same day):
   `POST git/commits` answers 201 too; the commit has the person as author and committer and is
   **not verified** (`unsigned`), unlike the app's. GitHub returns the message without its last

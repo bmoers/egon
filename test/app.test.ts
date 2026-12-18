@@ -10,7 +10,7 @@ import { doctor } from '../core/doctor.ts';
 import { EXIT, UsageError } from '../core/errors.ts';
 import { appFormUrl, appJwt, ForeignApp, GitHubApp, keyFingerprint, missingPermissions, privateKey, readAppKey } from '../core/github/app.ts';
 import { GitHub } from '../core/github/client.ts';
-import { tokenSource } from '../core/github/identity.ts';
+import { botLogin, clientFor } from '../core/github/identity.ts';
 import { parseLocal } from '../core/local.ts';
 import { parseProfile } from '../core/profile.ts';
 import { KEYCHAIN } from '../core/secret.ts';
@@ -198,16 +198,15 @@ test('identity app: the installation token goes to gh as GH_TOKEN; without app s
   const local = parseLocal('---\napp_id: "42"\napp_key: keychain\n---\n');
   const kc = memoryKeychain();
   await kc.keychain.write('egon-github-app-key', '42', Buffer.from(PEM).toString('base64'));
-  const source = tokenSource(ctx, profile, local, { owner: 'o', name: 'r' });
-  // The source reads the key from the machine's Keychain; here through the in-memory one.
+  // The client reads the key from the machine's Keychain, at its first call; here through the in-memory one.
+  assert.ok(clientFor(ctx, profile, local, { owner: 'o', name: 'r' }) instanceof GitHub);
   const app = new GitHubApp(ctx, '42', async () => privateKey(PEM));
   const gh = new GitHub(ctx, { owner: 'o', name: 'r' }, async () => (await app.token({ owner: 'o', name: 'r' })).token);
   await gh.request('GET', gh.path('branches/main'));
   assert.equal(fake.calls.at(-1)?.token, 'ghs_token1');
   assert.ok(!fake.calls.some((c) => c.args.join(' ').includes('ghs_')), 'the token is in no argument of gh');
-  assert.equal(typeof source, 'function');
   assert.throws(
-    () => tokenSource(ctx, profile, parseLocal('---\n---\n'), { owner: 'o', name: 'r' }),
+    () => clientFor(ctx, profile, parseLocal('---\n---\n'), { owner: 'o', name: 'r' }),
     (e: unknown) =>
       e instanceof UsageError &&
       e.message === 'identity: app needs app_id and app_key in .claude/egon.local.md' &&
@@ -215,8 +214,10 @@ test('identity app: the installation token goes to gh as GH_TOKEN; without app s
       e.turn?.steps[0]?.copy?.join('\n') === 'app_id: "<ID>"\napp_key: keychain',
   );
   // Autonomous, the app is the only identity, with identity: user as well (ADR-006 §2.3).
-  assert.throws(() => tokenSource(ctx, parseProfile(profileText('')), parseLocal('---\noperation: autonomous\n---\n'), { owner: 'o', name: 'r' }), /identity: app needs app_id and app_key/);
-  assert.equal(await tokenSource(ctx, parseProfile(profileText('')), parseLocal('---\n---\n'), { owner: 'o', name: 'r' })(), undefined, 'identity user: the gh login');
+  assert.throws(() => clientFor(ctx, parseProfile(profileText('')), parseLocal('---\noperation: autonomous\n---\n'), { owner: 'o', name: 'r' }), /identity: app needs app_id and app_key/);
+  const person = clientFor(ctx, parseProfile(profileText('')), parseLocal('---\n---\n'), { owner: 'o', name: 'r' });
+  await person.request('GET', person.path('branches/main'));
+  assert.equal(fake.calls.at(-1)?.token, undefined, 'identity user: the gh login');
 });
 
 test('autonomous: git reaches origin with the app\'s token from the first call, before the profile; attended, in a session or outside a repository, gh\'s own login', async (t) => {
@@ -407,3 +408,30 @@ async function foreignDoctor(t: TestContext, type: 'Organization' | 'User') {
   else assert.match(checks[1]?.fix ?? '', /^o registers an app, signed in as o, with https:\/\/github\.com\/settings\/apps\/new\?name=o-egon&/);
   assert.equal(api.seen.filter((s) => s.url.endsWith('/app')).length, 1, 'GET /app once per doctor run');
 }
+
+test('the login the core acts as: as the app its bot\'s, from the app itself; an installation token is never asked who it is', async (t) => {
+  const key = secretFile(secretsDir(t), 'app.pem', PEM);
+  const repo = await makeRepo(t);
+  const fake = new FakeGitHub(repo.origin, repo.env);
+  // GitHub answers an installation token 403 on GET user (live, 2026-12-18).
+  fake.user = (token) => (token ? 403 : 'owner');
+  const api = fakeApi();
+  const ctx = testCtx({ cwd: repo.work, env: repo.env, gh: fake.runner, http: api.http, now: NOW });
+  const name = { owner: 'o', name: 'r' };
+  const app = clientFor(ctx, parseProfile(profileText('identity: app')), parseLocal(`---\napp_id: "42"\napp_key: file:${key}\n---\n`), name);
+  assert.equal(await app.login(), 'bmoers-egon[bot]');
+  assert.equal(fake.restCalls().includes('GET user'), false);
+  assert.ok(api.seen.some((s) => s.url.endsWith('/app')), 'asked of the app, with its JWT');
+  // The same client still works as the app for everything else.
+  await app.request('GET', app.path('branches/main'));
+  assert.equal(fake.calls.at(-1)?.token, 'ghs_token1');
+  // Autonomous, the app is the identity with identity: user too.
+  const autonomous = clientFor(ctx, parseProfile(profileText('')), parseLocal(`---\noperation: autonomous\napp_id: "42"\napp_key: file:${key}\n---\n`), name);
+  assert.equal(await autonomous.login(), 'bmoers-egon[bot]');
+  // A person: their own gh login, asked of GitHub.
+  const person = clientFor(ctx, parseProfile(profileText('')), parseLocal('---\n---\n'), name);
+  assert.equal(await person.login(), 'owner');
+  assert.equal(fake.calls.at(-1)?.token, undefined);
+  assert.equal(botLogin('egon-works'), 'egon-works[bot]');
+  assert.throws(() => clientFor(ctx, parseProfile(profileText('identity: app')), parseLocal('---\n---\n'), name), /identity: app needs app_id and app_key/);
+});
