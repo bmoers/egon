@@ -96,6 +96,8 @@ export class FakeGitHub {
    * installation token gets 403 there (live, 2026-12-18): `(token) => (token ? 403 : 'owner')`.
    */
   user: (token: string | undefined) => string | number = () => 'owner';
+  /** How gh ends on `GET user` without an answer from GitHub: 4 where it has no login, 1 where it cannot reach GitHub. */
+  userEnd: { code: number; stderr: string } | undefined;
   readonly calls: FakeCall[] = [];
   /** Called before each answer to check runs; tests use it to let CI "finish". */
   onChecksRead: ((sha: string, reads: number) => void) | undefined;
@@ -150,6 +152,7 @@ export class FakeGitHub {
     const body = input ? (JSON.parse(input) as Record<string, unknown>) : {};
     const page = Number(params.get('page') ?? '1');
     if (method === 'GET' && path === 'user') {
+      if (this.userEnd) return result('', this.userEnd.code, this.userEnd.stderr);
       const user = this.user(token);
       return typeof user === 'number' ? this.#answer(user, { message: 'Resource not accessible by integration' }) : this.#answer(200, { login: user });
     }

@@ -306,4 +306,6 @@ test('start as the app: the conversation is the person\'s, named by their own gh
   assert.equal(state?.conversation?.by, 'mona');
   assert.equal(state?.reservation?.instance, 'mona', 'and the reservation names the same instance as a run\'s would');
   assert.ok(w.fake.calls.some((c) => c.args[4]?.endsWith('git/commits') && c.token === 'ghs_installation'), 'the reservation itself is the app\'s');
+  // FR 0025, R3: asked once who the person is, for the conversation's record and the reservation alike.
+  assert.equal(w.fake.restCalls().filter((c) => c === 'GET user').length, 1);
 });
