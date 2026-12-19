@@ -3,8 +3,9 @@
 **Status:** Accepted (Boris, 2026-12-18), after its points were decided and the live check
 passed (section 5). Built: the instance's name (2.1), the reservation commit (2.4), a branch
 without run state here (2.5), FR 0024; a block that keeps the reservation until it is merged
-(2.7), FR 0025; `ready_by` and `take` (2.2, 2.3), FR 0026. Left: the overlap of `touches` (2.6),
-the notice of a reservation left behind (2.7), and the run of two instances\
+(2.7), FR 0025; `ready_by` and `take` (2.2, 2.3), FR 0026; the overlap of `touches` (2.6) and
+the notice of a reservation left behind (2.7), FR 0028. Left: the run of two instances side by
+side\
 **Date:** 2026-12-18\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -155,10 +156,27 @@ and an autonomous Mac\
   round, and the review after a merge of the base is a full one (ADR-004 §2.7).
 - **Overlap:** an instance does not take an FR whose `touches` overlap those of an FR reserved
   elsewhere that lies in `ready/` on the base. It waits and is named with what it waits for,
-  like an FR that waits for `depends_on`. This is the rule ADR-002 §2.3 no. 5 planned for a wave.
-  It saves the conflict round and the full review; it is not what keeps the base correct. An FR
-  reserved elsewhere that is not on the base (built from `draft/`) cannot be compared and holds
-  nothing up.
+  like an FR that waits for `depends_on`, and the run takes another FR that is free. This is the
+  rule ADR-002 §2.3 no. 5 planned for a wave. An FR reserved elsewhere that is not on the base
+  (built from `draft/`) cannot be compared and holds nothing up.
+  - **What overlaps** (Boris, 2026-12-19, FR 0028): an entry covers another when both are the
+    same, or when it is a folder and the other lies below it. Two FRs overlap when an entry of
+    one covers an entry of the other, in either direction: the same file, a file in the other's
+    folder, the same folder, a folder in the other's folder. A name that only starts like a
+    folder (`src/bill.ts` beside `src/billing/`) does not.
+  - **What it saves** is the conflict round: a build session and one of the FR's fix rounds.
+    Not the review: whichever FR is merged second is behind the base, and after a merge of the
+    base that changes more than FR files the review runs in full, with a conflict or without
+    (ADR-004 §2.7). So the rule is not what keeps the base correct, and it may be wrong in both
+    directions.
+  - **It is wide on purpose.** On egon's own 26 finished FRs (2026-12-19), 296 of 325 pairs
+    overlap; counting folders beside files added none, since no FR names folders alone. A
+    project whose FRs all name `src/` builds nearly one after the other across its instances.
+    `egon next` says what waits for what, and finer `touches` let more be built at the same
+    time.
+  - **A person is never refused by it:** `egon implement start <id>` and `egon reserve <id>`
+    take an FR that overlaps and say which FR elsewhere overlaps it in which entries. There is
+    no setting that turns the rule off.
 
 ### 2.7 A reservation left behind
 
@@ -169,6 +187,11 @@ and an autonomous Mac\
   once by a run and warned about by `egon doctor`, with its instance and its date. An open
   blocking pull request of the FR (`fr/<id>-block`) counts as one: a block that waits for a
   check or a person keeps its reservation (below) and is not left behind.
+  - Built with FR 0028. The age is the date of the reservation commit: a branch without one (an
+    earlier release, or made by hand) has no age and is never named. GitHub is asked for the
+    pull requests of an old reservation only, and a run keeps the answer for 15 minutes. A
+    branch under this instance's own name without run state is named as that (2.5), not as left
+    behind. `egon status` lists it with "left behind"; nothing is freed or deleted by it.
 - The way out is the owner's: `egon resume <id> --rebuild` or `--block` (ADR-005), or
   `egon implement cancel <id>` (ADR-012 §2.8), on their machine. Where that machine is gone, a
   person deletes `fr/<id>` on origin; then the FR is free. The instance that held it fails at
@@ -263,7 +286,7 @@ Decided by Boris on 2026-12-18:
 | An autonomous Mac                          | a setting lets it take the FRs of all: `take: all`, its default (2.3)                  |
 | An issue as the exchange                   | not needed: the reservation is atomic already (section 3)                              |
 | How the reservation names its instance     | a commit (2.4), not a second ref, and not without a name                               |
-| Overlap of `touches`                       | in (2.6)                                                                               |
+| Overlap of `touches`                       | in (2.6); files and folders alike (2026-12-19)                                         |
 | When a reservation counts as left behind   | 24 hours without an open pull request, a fixed value (2.7)                             |
 | The halt after a red base                  | per instance, as today (2.8)                                                           |
 | A person without a `gh` login              | `egon ready` and `take: mine` refuse and say how to log in (2.1)                       |
@@ -296,6 +319,6 @@ on branches below `probe/`, never `fr/<id>`, all removed after.
   "Resource not accessible by integration"; the same `gh` without the token, attended, answered
   with the person's login.
 - **Not run:** two instances on the sandbox, one `mine` and one `all`, with FRs of two logins and
-  a pair that overlaps. It needs the build and belongs to its owner checklist.
+  a pair that overlaps. The build is there since FR 0028; the run is on its owner checklist.
 
 Nothing found in the check changes a decision above.
