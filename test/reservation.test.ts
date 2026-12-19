@@ -29,6 +29,12 @@ const local = (yaml: string) => parseLocal(`---\n${yaml}\n---\n`);
 const gh = (w: World) => new GitHub(w.ctx, { owner: 'o', name: 'r' }, async () => undefined);
 const inOrigin = (w: World, args: string[], input?: string) => w.fake.git.out(args, { cwd: w.repo.origin, ...(input === undefined ? {} : { input }) });
 
+/**
+ * 0001, which the tests reserve elsewhere, and 0002 for the queue to go on with. Their `touches`
+ * do not overlap: an FR that overlaps one built elsewhere waits for it (FR 0028, test/overlap.test.ts).
+ */
+const APART = { 'docs/features/ready/0001-a-small-feature.md': frText({ touches: '[docs/elsewhere.md]' }), 'docs/features/ready/0002-a-small-feature.md': frText({ id: '0002' }) };
+
 /** A commit in origin with the tree of `parent`, unless `tree` names another. */
 async function commitIn(w: World, parents: string[], message: string, tree?: string): Promise<string> {
   const of = tree ?? (await inOrigin(w, ['rev-parse', `${parents[0]}^{tree}`]));
@@ -222,7 +228,7 @@ test('R4.5: an FR reserved by an earlier release goes by its base commit: there,
 });
 
 test('R5.1: another instance\'s reservation is named once with who and since when, never driven, and kept for egon status', async (t) => {
-  const w = await makeWorld(t, { frs: { 'docs/features/ready/0001-a-small-feature.md': frText(), 'docs/features/ready/0002-a-small-feature.md': frText({ id: '0002' }) } });
+  const w = await makeWorld(t, { frs: APART });
   const theirs = await reserveAs(w, '0001', 'mona');
   const since = new Date(await inOrigin(w, ['show', '-s', '--format=%cI', theirs])).toISOString();
   const r = await w.run();
@@ -246,7 +252,7 @@ test('R5.1: another instance\'s reservation is named once with who and since whe
 });
 
 test('R5.2: a reservation that names this instance without run state here is said, not Failed, and the queue goes on', async (t) => {
-  const w = await makeWorld(t, { frs: { 'docs/features/ready/0001-a-small-feature.md': frText(), 'docs/features/ready/0002-a-small-feature.md': frText({ id: '0002' }) } });
+  const w = await makeWorld(t, { frs: APART });
   const mine = await reserveAs(w, '0001', 'owner');
   // Also with a local branch left here: the commit says whose it is, not what lies around.
   await w.repo.git.out(['fetch', '--quiet', 'origin'], { cwd: w.repo.work });
@@ -305,7 +311,7 @@ test('R6.1: egon status lists what the last run saw reserved elsewhere, without 
 });
 
 test('R6.2: egon next names a branch of another instance as reserved elsewhere, in ready/ or not, never as in progress or left over', async (t) => {
-  const w = await makeWorld(t, { frs: { 'docs/features/ready/0001-a-small-feature.md': frText(), 'docs/features/ready/0002-a-small-feature.md': frText({ id: '0002' }) } });
+  const w = await makeWorld(t, { frs: APART });
   await reserveAs(w, '0001', 'mona');
   // Built from draft/ there: no FR 0007 in ready/ on the base.
   await reserveAs(w, '0007', 'mona');

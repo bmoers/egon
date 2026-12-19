@@ -91,6 +91,8 @@ export class FakeGitHub {
   forceRefStatus: number | undefined;
   /** Status to answer for POST git/commits regardless of state, to simulate errors. */
   forceCommitStatus: number | undefined;
+  /** Status to answer for a list of open pull requests regardless of state, to simulate errors. */
+  forcePullsStatus: number | undefined;
   /**
    * Who `GET user` answers for a call with this token, or the status it refuses with. A GitHub App's
    * installation token gets 403 there (live, 2026-12-18): `(token) => (token ? 403 : 'owner')`.
@@ -210,6 +212,7 @@ export class FakeGitHub {
       return this.#answer(201, { number: pr.number, html_url: this.#url(pr.number) });
     }
     if (method === 'GET' && rest === 'pulls') {
+      if (this.forcePullsStatus !== undefined) return this.#answer(this.forcePullsStatus, { message: 'forced' });
       // With head, the open PR of that branch; without, every open one, with its head branch.
       const head = params.get('head');
       const open = this.prs.filter((p) => p.state === 'OPEN' && (head === null || p.head === head.split(':')[1]));
