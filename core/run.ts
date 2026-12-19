@@ -37,7 +37,7 @@ import { prBody, readReview, reviewComment, saveReview } from './review-result.t
 import { catchUpMessage, dropRound, resolutionProblem, resolved, startMerge } from './steps/conflict.ts';
 import { specPathsOf } from './specs.ts';
 import { SpecsNotApplied } from './steps/specs.ts';
-import { appendEvent, clearLastFailure, clearWatch, readHalt, readLastFailure, readLock, setElsewhere, setLastFailure, setWatch, type ElsewhereFr, type LastFailure } from './runstate.ts';
+import { appendEvent, clearLastFailure, clearWatch, readElsewhere, readHalt, readLastFailure, readLock, setElsewhere, setLastFailure, setWatch, type ElsewhereFr, type LastFailure } from './runstate.ts';
 import type { BuildDone, ReviewDone, StopReport } from './schemas.ts';
 import { runSession, settingsLocalPath, type RunStart, type SessionOutcome, type SessionRequest } from './session-run.ts';
 import { oneLine } from './text.ts';
@@ -447,10 +447,14 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
   let namedLost = '';
   // And for FRs left to the person who moved them to ready/ (ADR-013 §2.3).
   let namedOthers = '';
-  // For FRs that wait for an overlapping FR built elsewhere (ADR-013 §2.6), and for reservations
-  // elsewhere that look left behind (ADR-013 §2.7).
+  // For FRs that wait for an overlapping FR built elsewhere (ADR-013 §2.6).
   let namedOverlap = '';
-  let namedLeft = '';
+  // A reservation elsewhere that looks left behind (ADR-013 §2.7) is named once per reservation,
+  // not once per run: an autonomous run starts again every night, and each start would say it
+  // again over Telegram (FR 0029). So the run begins with what an earlier one named, kept in the
+  // run state, by FR and date: a reservation of the same FR with another date is another one.
+  const reservation = (f: ElsewhereFr) => `${f.id} ${f.since ?? ''}`;
+  const toldLeft = new Set<string>((readElsewhere(repo)?.frs ?? []).filter((f) => f.told).map(reservation));
   // What GitHub said of an old reservation's pull requests, kept for a while: the run looks at
   // the queue far more often than that answer changes.
   const judged = new Map<string, { readonly since: string | undefined; readonly left: boolean; readonly at: number }>();
@@ -546,8 +550,12 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     for (const f of found) open.delete(f.id);
     // One of another instance that is older than 24 hours, not merged and without an open pull
     // request is named as left behind, once; nothing else follows from it (ADR-013 §2.7).
-    const seen: ElsewhereFr[] = [];
-    for (const f of found) seen.push((await isLeft(f, ref, base.paths.features)) ? { ...f, left: true } : f);
+    const looked: ElsewhereFr[] = [];
+    for (const f of found) looked.push((await isLeft(f, ref, base.paths.features)) ? { ...f, left: true } : f);
+    // What was named stays named as long as its branch is there, left behind at this look or not.
+    for (const told of [...toldLeft]) if (!looked.some((f) => reservation(f) === told)) toldLeft.delete(told);
+    const withTold = (): ElsewhereFr[] => looked.map((f) => (toldLeft.has(reservation(f)) ? { ...f, told: true as const } : f));
+    let seen = withTold();
     setElsewhere(repo, { lookedAt: ctx.now().toISOString(), frs: seen });
     const elsewhere = seen.filter((f) => !f.mine);
     const lost = seen.filter((f) => f.mine);
@@ -556,9 +564,17 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     namedElsewhere = key(elsewhere);
     if (key(lost) !== namedLost && lost.length > 0) await notify({ event: 'info', line: m.reservedHereWithoutState(lost), next: m.restoreOrDelete });
     namedLost = key(lost);
-    const left = elsewhere.filter((f) => f.left);
-    if (key(left) !== namedLeft && left.length > 0) await notify({ event: 'info', line: m.leftBehind(left), next: m.leftBehindNext });
-    namedLeft = key(left);
+    // Only what no run named yet, and remembered as named once the notice was handed to the
+    // channels: a run that ends between the two says it at its next start. A channel that fails
+    // to send it (Telegram out of reach) is not asked again, as with every notice; the event log
+    // has channel-failed, and egon status and egon doctor show the reservation.
+    const left = looked.filter((f) => f.left && !f.mine && !toldLeft.has(reservation(f)));
+    if (left.length > 0) {
+      await notify({ event: 'info', line: m.leftBehind(left), next: m.leftBehindNext, left });
+      for (const f of left) toldLeft.add(reservation(f));
+      seen = withTold();
+      setElsewhere(repo, { lookedAt: ctx.now().toISOString(), frs: seen });
+    }
     if (open.size > 0) {
       for (const id of [...open].sort()) {
         at.fr = id;

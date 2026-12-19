@@ -5,6 +5,7 @@
 // stay as they are. Headings and keys in FR files are read by the core and stay English.
 
 import type { BaseThen, NoticeEvent, Waiting } from './channels.ts';
+import { GITHUB_LOGIN } from './fr.ts';
 import type { Overlap } from './queue.ts';
 import type { ElsewhereFr } from './runstate.ts';
 import type { Stage, Status } from './state.ts';
@@ -171,6 +172,11 @@ export interface Messages {
     readonly closedPr: (fr: string, pr: number, machine: string, autonomous: boolean) => string;
     /** The run takes no FR and waits: what for and until when; it has not failed. */
     readonly waiting: (w: Waiting, status?: string, machine?: string) => string;
+    /**
+     * Reservations of other instances that look left behind (ADR-013 §2.7): the FR, the instance's
+     * name and the date go out, with the ways on and where the details are (FR 0029).
+     */
+    readonly leftBehind: (frs: readonly ElsewhereFr[], status?: string, machine?: string) => string;
     /** egon installed the pinned release itself (updated). */
     readonly updated: (release: string) => string;
     /** The tools of an autonomous Mac: tool names and versions only (ADR-010 §2.10). */
@@ -332,6 +338,22 @@ function durationParts(seconds: number, h: string, min: string, s: string): stri
  * zone's name, since a message in a chat is read later and elsewhere (`Do 10.12. 17:08 MEZ`,
  * `Thu 10 Dec, 17:08 CET`). The run state keeps the ISO time; one that does not parse stays as it is.
  */
+/**
+ * The reservations a Telegram message names (FR 0029): at most this many, and an instance's name
+ * only in the form of a GitHub login. A name may have dots (`mac-mini.2`), and Telegram makes a
+ * link of anything that reads as a domain, with a preview its server fetches, even in plain text:
+ * someone who can push a reservation could put a link into the person's chat from their own bot
+ * (security review of FR 0029). The terminal and the page show every name as it is.
+ */
+const TG_LEFT_MAX = 10;
+function tgLeft(frs: readonly ElsewhereFr[], hidden: string, locale: string): { readonly list: string; readonly more: number } {
+  const named = frs.slice(0, TG_LEFT_MAX).map((f) => {
+    const who = f.instance !== undefined && GITHUB_LOGIN.test(f.instance) ? f.instance : hidden;
+    return `FR ${f.id} (${who}${f.since ? `, ${deadlineAt(f.since, locale)}` : ''})`;
+  });
+  return { list: named.join(', '), more: frs.length - named.length };
+}
+
 function deadlineAt(iso: string, locale: string): string {
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return iso;
@@ -692,6 +714,12 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
         const egon = autonomous ? 'egon host do resume' : 'egon resume';
         return `PR #${pr} of FR ${fr} was closed without a merge; the queue on ${machine} is waiting for you: ${egon} ${fr} --rebuild rebuilds it, ${egon} ${fr} --block blocks it.`;
       },
+      leftBehind: (frs, status = 'egon status', machine = 'the machine') => {
+        const one = frs.length === 1 ? frs[0]?.id : undefined;
+        const id = one ?? '<id>';
+        const { list, more } = tgLeft(frs, 'an instance whose name is not shown here', PAGE_EN.locale);
+        return `Reserved more than 24 hours ago and without an open pull request: ${list}${more > 0 ? `, and ${more} more` : ''}. Nobody may be working on ${one ? 'it' : 'them'}. On the machine that holds ${one ? 'it' : 'one'}: egon resume ${id} --rebuild, or egon implement cancel ${id}. If that machine is gone: delete the branch fr/${id} on GitHub. Details on ${machine}: ${status}`;
+      },
       waiting: (w, status = 'egon status', machine = 'the machine') => {
         const details = `Details on ${machine}: ${status}`;
         switch (w.for) {
@@ -897,6 +925,12 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
       closedPr: (fr, pr, machine, autonomous) => {
         const egon = autonomous ? 'egon host do resume' : 'egon resume';
         return `PR #${pr} von FR ${fr} wurde ohne Merge geschlossen; die Warteschlange auf ${machine} wartet auf dich: ${egon} ${fr} --rebuild baut ihn neu, ${egon} ${fr} --block blockiert ihn.`;
+      },
+      leftBehind: (frs, status = 'egon status', machine = 'dem Rechner') => {
+        const one = frs.length === 1 ? frs[0]?.id : undefined;
+        const id = one ?? '<id>';
+        const { list, more } = tgLeft(frs, 'eine Instanz, deren Name hier nicht steht', PAGE_DE.locale);
+        return `Vor mehr als 24 Stunden reserviert und ohne offenen Pull Request: ${list}${more > 0 ? ` und ${more} weitere` : ''}. Vielleicht arbeitet niemand mehr daran. Auf dem Rechner, der ${one ? 'ihn' : 'einen'} hält: egon resume ${id} --rebuild oder egon implement cancel ${id}. Gibt es den Rechner nicht mehr: den Branch fr/${id} auf GitHub löschen. Details auf ${machine}: ${status}`;
       },
       waiting: (w, status = 'egon status', machine = 'dem Rechner') => {
         const details = `Details auf ${machine}: ${status}`;
