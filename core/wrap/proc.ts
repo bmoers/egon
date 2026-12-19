@@ -111,8 +111,13 @@ function signalGroup(pid: number, signal: NodeJS.Signals): void {
   try {
     process.kill(-pid, signal);
   } catch (error) {
-    // ESRCH: the group is already gone, which is the outcome we want.
-    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+    // ESRCH: the group is already gone, which is the outcome we want. EPERM: nothing in the
+    // group can be signalled from here. Either only zombies are left, which macOS answers so
+    // until they are reaped (checked on 15.7.4, 2026-12-19), or what is left runs as another
+    // user, the agent's, which the core ends through sudo (agent.ts, sweep). Every caller is a
+    // timer or an event handler, where an error thrown would end egon and help nobody.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'ESRCH' && code !== 'EPERM') throw error;
   }
 }
 

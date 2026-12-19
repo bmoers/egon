@@ -49,6 +49,53 @@ test('a time limit ends the whole process group, children included', async () =>
   assert.equal(alive(grandchild), false);
 });
 
+// A command that leaves a zombie in its own process group. The leader forks a keeper; the keeper
+// forks a child that exits at once, leaves the group, closes its output and never reaps the
+// child. Once the child is on its way out the keeper says so, and the leader prints the
+// keeper's process ID.
+const ZOMBIE_IN_GROUP = `
+$| = 1;
+pipe(my $ready, my $set) or die;
+my $keeper = fork();
+if ($keeper == 0) {
+  close($ready);
+  pipe(my $gone, my $held) or die;
+  my $child = fork();
+  if ($child == 0) { close($gone); exit 0 }
+  close($held);
+  setpgrp(0, 0);
+  close(STDIN); close(STDOUT); close(STDERR);
+  sysread($gone, my $eof, 1);
+  select(undef, undef, undef, 0.3);
+  syswrite($set, "$$\\n");
+  close($set);
+  sleep 20;
+  exit 0;
+}
+close($set);
+my $pid = <$ready>;
+print $pid;
+sleep 30;
+`;
+
+test('ending a command whose group holds only a zombie is no error', async () => {
+  // macOS answers a signal to such a group with EPERM, not ESRCH (checked on 15.7.4, 2026-12-19):
+  // the zombie is still a member and cannot be signalled. Until then the wrapper threw that from
+  // its close handler, where nothing catches it (seen once in the whole suite under load). Linux
+  // answers with success, so there this test passes either way. The end comes when the command
+  // says it is set up, not after a time, so the test does not depend on the machine's speed.
+  const stop = new AbortController();
+  const r = await run('perl', ['-e', ZOMBIE_IN_GROUP], { env, signal: stop.signal, killGraceMs: 200, onStdout: () => stop.abort() });
+  const keeper = Number(r.stdout.trim());
+  try {
+    assert.ok(keeper > 0, `the keeper's process ID: ${JSON.stringify(r.stdout)} ${r.stderr}`);
+    assert.equal(r.signal, 'SIGTERM');
+    assert.equal(alive(keeper), true, 'the keeper still holds the zombie');
+  } finally {
+    if (keeper > 0 && alive(keeper)) process.kill(keeper, 'SIGKILL');
+  }
+});
+
 test('a missing executable is a Failure', async () => {
   await assert.rejects(run('egon-no-such-binary', [], { env }), Failure);
 });
