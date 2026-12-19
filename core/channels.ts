@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import type { Ctx } from './context.ts';
 import { MESSAGES, type Messages } from './i18n.ts';
 import type { Repo } from './repo.ts';
-import { appendEvent } from './runstate.ts';
+import { appendEvent, type ElsewhereFr } from './runstate.ts';
 import { readFrState, updateFrState, type QuestionRecord, type Stage } from './state.ts';
 import type { ToolsNews } from './tools.ts';
 
@@ -75,6 +75,12 @@ export interface Notice {
    * leaves the machine says that, not that the run failed.
    */
   readonly waiting?: Waiting;
+  /**
+   * An info about reservations of other instances that look left behind (ADR-013 §2.7, FR 0029):
+   * each with its FR, its instance's name and its date, which may leave the machine, so that a
+   * channel that does says it with the ways on.
+   */
+  readonly left?: readonly ElsewhereFr[];
 }
 
 export interface AskedQuestion {

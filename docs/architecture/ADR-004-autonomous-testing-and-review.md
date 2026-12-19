@@ -341,6 +341,18 @@ result is there; it is run locally, before the first push.** The CI in the repos
 the deterministic gates, without secrets and without a model. With `remote` in `test_env` the
 deploy job is the exception: it holds the secrets of the test environment (§2.2).
 
+**The CI does not run beside the review** (Boris, 2026-12-19). Asked for speed: push after the
+local checks and open the pull request as a draft, so that the CI runs while the review does. It
+is not built. Measured in the event log of a public project of the owner's (eight pushes, 2 to
+6 December 2026, Opus): from the push to a green CI 1.1 to 1.7 minutes, of which up to 30
+seconds are the core's own interval of asking, beside a last review of 0.7 to 6.5 minutes and a
+median of 21 minutes per FR. The gain would be about a minute per FR. Against it: code would be
+on GitHub before the review has seen it, a secret the review finds included; the CI would run in
+every fix round; with `remote` in `test_env`, code nobody reviewed would be deployed; draft pull
+requests exist on GitHub Free only in public repositories (github.com/pricing, read 2026-12-18);
+and the core would get a second way through push, gate and merge. Not measured: a project whose
+CI takes as long as a review.
+
 ### 2.5 Against weakening
 
 `egon weakening` knows no test framework. It gives the review session two things: the
