@@ -178,7 +178,13 @@ Implementation of `telegram` (Boris, 2026-12-01):
   `[answered] FR <id>: <answer> (<channel>)`.
 - **What goes out leaves the machine:** notices only from the catalog, with FR ID and
   PR link, and the Mac's name; for `started` also the FR's title (one line, no control
-  characters, at most 120 characters) and its file on GitHub (2.3). Error and stop details stay
+  characters, at most 120 characters) and its file on GitHub (2.3); for a reservation of
+  another instance that looks left behind (ADR-013 §2.7) also that instance's name, a short name
+  by a fixed pattern and mostly a GitHub login, and the time it was reserved (Boris, 2026-12-19,
+  FR 0029): without the name the message does not say whom to ask. Only a name in the form of a
+  GitHub login goes out: an instance's name may have dots, and Telegram makes a link of a name
+  that reads as a domain, with a preview, also in plain text; such a name is left out (security
+  review of FR 0029). At most ten reservations per message. Error and stop details stay
   local (`egon status`). Questions with text, options and context, shortened. Never a diff, logs
   or command output. No `parse_mode`: plain text.
 - **A red base names its branch** (Boris, 2026-12-15). When `verify` is red on the base

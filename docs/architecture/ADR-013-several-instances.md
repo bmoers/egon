@@ -196,6 +196,18 @@ and an autonomous Mac\
     not ask. A branch under this instance's own name without run state is named as that (2.5),
     not as left behind. `egon status` lists it with "left behind"; nothing is freed or deleted
     by it.
+  - **Once per reservation, and over Telegram too** (Boris, 2026-12-19, FR 0029). "Once by a
+    run" was kept in the run's memory, and an autonomous run starts again at least every night.
+    The run state now remembers which reservation a run of this checkout named, by FR and date,
+    and a later run does not say it again, in the terminal, on the page or over Telegram;
+    `egon status` and `egon doctor` show it as long as it is there. A reservation of the same FR
+    with another date is another one. It is remembered once the notice was handed to the
+    channels, so a run that ends in between says it at its next start; a channel that fails to
+    send it is not asked again, as with every notice (the event log has `channel-failed`, and
+    `egon status` and `egon doctor` still show it). Telegram, which sends no other notice of
+    this kind, sends this one from its catalog, with the FR, the instance's name, the date, the
+    ways on and where the details are (ADR-008 §2.2): on an autonomous Mac nobody reads the
+    terminal. There is no reminder after a time.
 - The way out is the owner's: `egon resume <id> --rebuild` or `--block` (ADR-005), or
   `egon implement cancel <id>` (ADR-012 §2.8), on their machine. Where that machine is gone, a
   person deletes `fr/<id>` on origin; then the FR is free. The instance that held it fails at

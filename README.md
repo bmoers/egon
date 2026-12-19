@@ -367,8 +367,8 @@ Two egons do not start FRs that may change the same files: a run waits with an F
 overlap those of an FR another egon builds (the same file or folder, or one inside the other),
 and takes another that is free. `egon next` says what waits for what; an FR you name yourself is
 built all the same. Finer `touches` let more be built at the same time. A reservation another
-egon made more than 24 hours ago that has no open pull request is named once and by
-`egon doctor`: its machine may be gone. On that machine `egon resume <id> --rebuild` or
+egon made more than 24 hours ago that has no open pull request is named once, over Telegram too,
+and by `egon doctor`: its machine may be gone. On that machine `egon resume <id> --rebuild` or
 `egon implement cancel <id>` lets it go; without the machine, delete `fr/<id>` on GitHub. egon
 never frees someone else's reservation itself.
 
