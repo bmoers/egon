@@ -52,7 +52,7 @@ import { postMerge } from './steps/post-merge.ts';
 import { publish } from './steps/publish.ts';
 import { remoteUat } from './steps/remote-uat.ts';
 import { doneAt, releaseFr } from './steps/release.ts';
-import { branchesElsewhere } from './elsewhere.ts';
+import { branchesElsewhere, leftBehind, oldReservation } from './elsewhere.ts';
 import { StartRefused, whoIsHere } from './instance.ts';
 import { reservationProblem } from './reservation.ts';
 import { reserve } from './steps/reserve.ts';
@@ -295,6 +295,8 @@ export async function runQueue(ctx: Ctx, repo: Repo, deps: RunDeps, lockTakenOve
 
 /** How often the same unexpected end is said again while it lasts: once a day. */
 const REMIND_MS = 24 * 60 * 60 * 1000;
+/** How long the run keeps GitHub's answer on the pull requests of an old reservation elsewhere (ADR-013 §2.7). */
+const LEFT_RECHECK_MS = 15 * 60 * 1000;
 
 /**
  * What an unexpected end leaves in the run state, and whether it goes to the channels. Attended,
@@ -445,6 +447,32 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
   let namedLost = '';
   // And for FRs left to the person who moved them to ready/ (ADR-013 §2.3).
   let namedOthers = '';
+  // For FRs that wait for an overlapping FR built elsewhere (ADR-013 §2.6), and for reservations
+  // elsewhere that look left behind (ADR-013 §2.7).
+  let namedOverlap = '';
+  let namedLeft = '';
+  // What GitHub said of an old reservation's pull requests, kept for a while: the run looks at
+  // the queue far more often than that answer changes.
+  const judged = new Map<string, { readonly since: string | undefined; readonly left: boolean; readonly at: number }>();
+  const isLeft = async (f: ElsewhereFr, ref: string, features: string): Promise<boolean> => {
+    if (f.mine || !oldReservation(f, ctx.now())) return false;
+    const at = ctx.now().getTime();
+    const known = judged.get(f.id);
+    if (known && known.since === f.since && at - known.at < LEFT_RECHECK_MS) return known.left;
+    try {
+      const left = await leftBehind(run.gh, f, ctx.now(), () => doneAt(ctx, repo, ref, features, f.id));
+      judged.set(f.id, { since: f.since, left, at });
+      return left;
+    } catch (error) {
+      // Only a notice hangs on the answer: the run goes on with what it knew, says so in its
+      // log, and asks again after the same while.
+      if (!(error instanceof Failure)) throw error;
+      const left = known !== undefined && known.since === f.since && known.left;
+      judged.set(f.id, { since: f.since, left, at });
+      appendEvent(repo, ctx.now(), { event: 'left-behind-unknown', fr: f.id, detail: error.message.split('\n')[0] ?? '' });
+      return left;
+    }
+  };
   queue: for (;;) {
     await fetchOrigin(ctx, repo, await run.gh.gitEnv());
     // As far as the pin needs it first: a release that cannot read a newer profile still follows
@@ -514,8 +542,12 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     // A branch on origin without run state here (ADR-013 §2.5): another instance's is theirs, and
     // one that names this instance has lost its run state. Each is said once and left out, and
     // the queue goes on without it; what the run saw is kept for egon status and the page.
-    const seen = await branchesElsewhere(ctx, repo, remote, forPin.base, instance);
-    for (const f of seen) open.delete(f.id);
+    const found = await branchesElsewhere(ctx, repo, remote, forPin.base, instance);
+    for (const f of found) open.delete(f.id);
+    // One of another instance that is older than 24 hours, not merged and without an open pull
+    // request is named as left behind, once; nothing else follows from it (ADR-013 §2.7).
+    const seen: ElsewhereFr[] = [];
+    for (const f of found) seen.push((await isLeft(f, ref, base.paths.features)) ? { ...f, left: true } : f);
     setElsewhere(repo, { lookedAt: ctx.now().toISOString(), frs: seen });
     const elsewhere = seen.filter((f) => !f.mine);
     const lost = seen.filter((f) => f.mine);
@@ -524,6 +556,9 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     namedElsewhere = key(elsewhere);
     if (key(lost) !== namedLost && lost.length > 0) await notify({ event: 'info', line: m.reservedHereWithoutState(lost), next: m.restoreOrDelete });
     namedLost = key(lost);
+    const left = elsewhere.filter((f) => f.left);
+    if (key(left) !== namedLeft && left.length > 0) await notify({ event: 'info', line: m.leftBehind(left), next: m.leftBehindNext });
+    namedLeft = key(left);
     if (open.size > 0) {
       for (const id of [...open].sort()) {
         at.fr = id;
@@ -567,12 +602,20 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     const others = view.others.map((o) => `${o.id} ${o.by}`).join(', ');
     if (view.eligible.length > 0 && others !== '' && others !== namedOthers) await notify({ event: 'info', line: m.leftToOthers(view.others), next: m.othersNext });
     namedOthers = others;
+    // FRs that overlap one built elsewhere wait for it (ADR-013 §2.6): said once when the set
+    // changes, while this run takes another; with nothing else to take, the line of the end
+    // names them.
+    const overlapping = view.overlapping.map((o) => `${o.id} ${o.with.map((x) => `${x.id} ${x.entries.join(' ')}`).join(', ')}`).join('; ');
+    if (view.eligible.length > 0 && overlapping !== '' && overlapping !== namedOverlap) await notify({ event: 'info', line: m.waitsForElsewhere(view.overlapping), next: m.queueGoesOn });
+    namedOverlap = overlapping;
     if (view.eligible.length === 0) {
-      const waitingLine = view.waiting.length > 0 ? m.nothingToTakeWaiting(view.waiting.map((w) => `${w.id} -> ${w.on.join(', ')}`).join('; ')) : m.nothingToTake;
+      const waits = [...view.waiting.map((w) => `${w.id} -> ${w.on.join(', ')}`), ...view.overlapping.map((o) => `${o.id} -> ${o.with.map((x) => m.waitingElsewhere(x)).join(', ')}`)];
+      const waitingLine = waits.length > 0 ? m.nothingToTakeWaiting(waits.join('; ')) : m.nothingToTake;
       const withRefused = refused ? `${waitingLine}; ${m.notTaken(refused)}` : waitingLine;
       const line = others ? `${withRefused}; ${m.leftToOthers(view.others)}` : withRefused;
       // With nothing left but someone else's FRs, the way on is theirs, not a new FR (live, 2026-12-18).
-      await notify({ event: 'info', line, next: refused ? m.fixRefused : watching ? m.watchingNext : others ? m.othersNext : m.moveToReady });
+      // An FR that waits for one built elsewhere goes on by that one's merge, or by a person who names it.
+      await notify({ event: 'info', line, next: refused ? m.fixRefused : overlapping ? m.overlapNext : watching ? m.watchingNext : others ? m.othersNext : m.moveToReady });
       const ended = await settle('idle', line);
       if (ended) return ended;
       continue;

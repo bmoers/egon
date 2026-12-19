@@ -12,17 +12,19 @@ import type { GitHub } from '../github/client.ts';
 import { openFr, type FrContext } from '../frctx.ts';
 import { operationOf } from '../local.ts';
 import type { Profile } from '../profile.ts';
-import { fetchOrigin, readAtRef, type Repo } from '../repo.ts';
+import { fetchOrigin, readAtRef, remoteFrBranches, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
 import { readFrSnapshot, readFrState, saveFrSnapshot, updateFrState, type FrState } from '../state.ts';
 import { donePath } from '../checks/scope.ts';
 import { blobId, headBlob, rememberMovedDraft } from '../drafts.ts';
-import { buildFrSet, listFrPaths, loadFrFiles, loadTree } from '../store.ts';
+import { buildFrSet, listFrPaths, loadFrFiles, loadFrSet, loadTree } from '../store.ts';
 import { prepareWork, workMergeOpen, workState } from '../work.ts';
 import { localFrPaths } from './ready.ts';
 import { releaseFr, type Released } from './release.ts';
 import { reserve } from './reserve.ts';
 import { instanceName, personLogin } from '../instance.ts';
+import { branchesElsewhere } from '../elsewhere.ts';
+import { overlapsElsewhere, type Overlap } from '../queue.ts';
 
 const name = (path: string) => path.split('/').pop() ?? '';
 
@@ -86,6 +88,8 @@ export interface Started {
   readonly whose?: string;
   /** False when it was started before: nothing changed. */
   readonly started: boolean;
+  /** The FRs built elsewhere whose `touches` overlap this one's: said, never refused (ADR-013 §2.6). */
+  readonly overlaps?: readonly Overlap[];
 }
 
 /** `egon implement start`: refusals first, then the reservation exactly as `egon run`'s (ADR-012 §2.2). */
@@ -104,12 +108,17 @@ export async function startConversation(ctx: Ctx, repo: Repo, gh: GitHub, profil
   const login = await personLogin(ctx);
   const instance = await instanceName(ctx, repo, undefined, { login });
   const by = login ?? instance;
+  // What another instance builds that may change the same files, as origin has it now. A run
+  // would wait with this FR; a person who names it takes it and hears of it.
+  const base = `origin/${profile.base}`;
+  const elsewhere = await branchesElsewhere(ctx, repo, await remoteFrBranches(ctx, repo), profile.base, instance);
+  const overlaps = overlapsElsewhere(await loadFrSet(ctx, repo, base, profile), new Set(elsewhere.map((f) => f.id)), handed.fr.meta.touches);
   const r = await reserve(ctx, repo, gh, profile, id, { conversation: { by, at, path: handed.path, ...(handed.local ? { local: handed.local } : {}) }, text: handed.text }, instance);
   if (!r.reserved) throw new Refused(`FR ${id} was not reserved: ${r.reason}`);
   appendEvent(repo, ctx.now(), { event: 'conversation-started', fr: id, detail: by });
   // A person who names an FR takes it, whoever moved it to ready/; it is said, not refused.
   const whose = someoneElses(handed.fr, login);
-  return { frc: r.frc, started: true, ...(whose ? { whose } : {}) };
+  return { frc: r.frc, started: true, ...(whose ? { whose } : {}), ...(overlaps.length > 0 ? { overlaps } : {}) };
 }
 
 /** What a hand-over changed. */

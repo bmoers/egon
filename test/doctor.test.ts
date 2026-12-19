@@ -968,6 +968,31 @@ test('instance: doctor names this checkout, and warns about a reservation under 
   assert.match(checks[2]?.detail ?? '', /^fr\/0016 on origin is reserved under this instance's name since [0-9T:.Z-]+, but FR 0016 has no run state here$/);
   assert.match(checks[2]?.fix ?? '', /^restore the run state, or delete the branch \(git push origin --delete fr\/0016\); if another checkout has the same name/);
 
+  // FR 0028, R4: another instance's reservation older than 24 hours without an open pull request
+  // is a warning with its instance, its date and the ways on; a young one is not asked about.
+  const pulls = () => s.fake.restCalls().filter((c) => /pulls\?state=open&head=/.test(c));
+  assert.deepEqual(pulls(), [], 'mona\'s is minutes old');
+  const at = new Date(s.ctx.now().getTime() - 30 * 60 * 60 * 1000).toISOString();
+  const old = await s.fake.git.out(['-c', 'user.name=x', '-c', 'user.email=x@example.invalid', 'commit-tree', await inOrigin(['rev-parse', `${main}^{tree}`]), '-p', main, '-m', reservationMessage('0017', 'mona')], { cwd: s.repo.origin, env: { GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at } });
+  await inOrigin(['update-ref', 'refs/heads/fr/0017', old]);
+  const withOld = await run();
+  assert.equal(withOld.length, 4);
+  assert.equal(withOld[3]?.level, 'warn');
+  assert.match(withOld[3]?.detail ?? '', /^fr\/0017 on origin was reserved by mona on [0-9T:.Z-]+, more than 24 hours ago, and FR 0017 has no open pull request: nobody may be working on it$/);
+  assert.equal(withOld[3]?.fix, 'on the machine that holds it: egon resume 0017 --rebuild, or egon implement cancel 0017; if that machine is gone: git push origin --delete fr/0017, and the FR is free');
+  assert.equal(pulls().length, 2, 'the FR\'s branch and its blocking branch, for the old one alone');
+  // GitHub does not answer: a warning that says so, not an error of this checkout's instance.
+  s.fake.forcePullsStatus = 502;
+  const unasked = await run();
+  assert.equal(unasked.length, 4);
+  assert.equal(unasked[3]?.level, 'warn');
+  assert.match(unasked[3]?.detail ?? '', /^GitHub could not be asked whether fr\/0017, reserved elsewhere more than 24 hours ago, has an open pull request: GitHub GET .*HTTP 502/);
+  s.fake.forcePullsStatus = undefined;
+  // With an open blocking pull request it is not left behind.
+  const gh = await s.connect();
+  await gh.call('POST', gh.path('pulls'), { head: 'fr/0017-block', base: 'main', title: 'docs: block 0017', body: '' }, [201]);
+  assert.equal((await run()).length, 3);
+
   // Named in the local settings and set to take all, without a login: nobody is asked.
   const named = await setup(t, { local: `${LOCAL_OK.replace(/\n---\n[^]*$/, '')}\ninstance: studio\ntake: all\n---\n` });
   named.fake.user = () => 401;

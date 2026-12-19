@@ -26,6 +26,20 @@ export function covers(entry: string, path: string): boolean {
   return entry.endsWith('/') ? path.startsWith(entry) : path === entry;
 }
 
+/**
+ * Where the `touches` of two FRs overlap (ADR-013 §2.6): every entry of one that an entry of the
+ * other covers, each once, sorted. The same file, a file in the other's folder, the same folder
+ * and a folder in the other's folder all count; a name that only starts like a folder
+ * (`src/bill.ts` beside `src/billing/`) does not.
+ */
+export function overlap(a: readonly string[], b: readonly string[]): string[] {
+  const covered = new Set<string>();
+  for (const [mine, theirs] of [[a, b], [b, a]] as const) {
+    for (const entry of mine) if (theirs.some((other) => covers(other, entry))) covered.add(entry);
+  }
+  return [...covered].sort();
+}
+
 const AGENT_CONFIG_FILES = new Set(['claude.md', 'agents.md', '.mcp.json']);
 
 /**

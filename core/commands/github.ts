@@ -12,7 +12,7 @@ import { connect } from '../github/identity.ts';
 import { someoneElses } from '../fr.ts';
 import { instanceName, personLogin } from '../instance.ts';
 import { parseProfile, PROFILE_PATH, type Profile } from '../profile.ts';
-import { queueView } from '../queue.ts';
+import { overlapNote, queueView } from '../queue.ts';
 import { fetchOrigin, loadBaseProfile, locateRepo, remoteFrBranches, type Repo } from '../repo.ts';
 import { readHalt, withLock } from '../runstate.ts';
 import { readFrState, readProfileSnapshot } from '../state.ts';
@@ -69,12 +69,15 @@ export const reserve: Command = {
       const set = await loadFrSet(ctx, repo, ref, profile);
       const view = queueView(set, remote, new Set(elsewhere.map((f) => f.id)));
       if (view.inProgress.length > 0) throw new Refused(`FR ${view.inProgress.join(', ')} is in progress; one at a time`);
-      if (!view.eligible.includes(id)) throw new Refused(`FR ${id} cannot be taken now`, runIt('See why:', 'egon next'));
+      // One that overlaps an FR built elsewhere waits in a run; named by a person, it is taken (ADR-013 §2.6).
+      const overlaps = view.overlapping.find((o) => o.id === id)?.with;
+      if (!view.eligible.includes(id) && !overlaps) throw new Refused(`FR ${id} cannot be taken now`, runIt('See why:', 'egon next'));
       const gh = await connect(ctx, repo, profile);
       const owner = someoneElses(set.frs.find((fr) => fr.id === id && fr.status === 'ready'), login);
       if (owner !== undefined) ctx.out.print(`FR ${id} is ${owner}'s (ready_by): you named it, so it is reserved here all the same.`);
       const r = await reserveFr(ctx, repo, gh, profile, id, undefined, instance);
       if (!r.reserved) throw new Refused(r.reason);
+      if (overlaps) ctx.out.print(overlapNote(id, overlaps));
       ctx.out.print(`reserved fr/${id}; worktree ${r.frc.worktree}`);
       return EXIT.ok;
     });

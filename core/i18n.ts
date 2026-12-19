@@ -5,6 +5,7 @@
 // stay as they are. Headings and keys in FR files are read by the core and stay English.
 
 import type { BaseThen, NoticeEvent, Waiting } from './channels.ts';
+import type { Overlap } from './queue.ts';
 import type { ElsewhereFr } from './runstate.ts';
 import type { Stage, Status } from './state.ts';
 import type { ToolsNews } from './tools.ts';
@@ -86,6 +87,14 @@ export interface Messages {
   readonly notReserved: (reason: string) => string;
   /** FRs another instance reserved (ADR-013 §2.5), each with who holds it and since when, where its reservation says. */
   readonly reservedElsewhere: (frs: readonly ElsewhereFr[]) => string;
+  /** FRs that wait for FRs reserved elsewhere whose `touches` overlap theirs (ADR-013 §2.6). */
+  readonly waitsForElsewhere: (frs: readonly { readonly id: string; readonly with: readonly Overlap[] }[]) => string;
+  /** One such FR in the line of a run with nothing to take: what it waits for. */
+  readonly waitingElsewhere: (overlap: Overlap) => string;
+  readonly overlapNext: string;
+  /** Reservations elsewhere older than 24 hours without an open pull request (ADR-013 §2.7). */
+  readonly leftBehind: (frs: readonly ElsewhereFr[]) => string;
+  readonly leftBehindNext: string;
   /** A reservation that names this instance, without run state here (ADR-013 §2.5). */
   readonly reservedHereWithoutState: (frs: readonly ElsewhereFr[]) => string;
   /** An FR built in a person's conversation waits for its hand-over (ADR-012 §2.4). */
@@ -624,6 +633,12 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     downNext: 'the next down tries again; its log is in the run state',
     notReserved: (r) => `not reserved: ${r}`,
     reservedElsewhere: (frs) => frs.map((f) => `FR ${f.id} is built elsewhere: ${f.instance ?? 'by someone unknown'}${f.since ? `, since ${deadlineAt(f.since, PAGE_EN.locale)}` : ''}`).join('; '),
+    waitsForElsewhere: (frs) => frs.map((f) => `FR ${f.id} waits for ${f.with.map((o) => `FR ${o.id}, built elsewhere: their touches overlap in ${o.entries.join(', ')}`).join('; and for ')}`).join('; '),
+    waitingElsewhere: (o) => `${o.id} elsewhere (${o.entries.join(', ')})`,
+    overlapNext: 'egon takes it once the FR elsewhere is merged or let go; a person who wants it built now names it: /egon:implement <id>',
+    leftBehind: (frs) =>
+      frs.map((f) => `FR ${f.id} was reserved by ${f.instance ?? 'someone unknown'} on ${f.since ? deadlineAt(f.since, PAGE_EN.locale) : 'an unknown day'}, more than 24 hours ago, and has no open pull request: nobody may be working on it`).join('; '),
+    leftBehindNext: 'a person decides. On the machine that holds it: egon resume <id> --rebuild, or egon implement cancel <id>. If that machine is gone: delete fr/<id> on origin, and the FR is free',
     reservedHereWithoutState: (frs) =>
       `reserved on origin under this instance's name, but without run state here: ${frs.map((f) => `fr/${f.id}${f.since ? ` (since ${deadlineAt(f.since, PAGE_EN.locale)})` : ''}`).join(', ')}; the run state was lost, or another checkout has the same instance name. egon leaves ${frs.length === 1 ? 'it' : 'them'}`,
     conversationWaits: (id, round) => (round === 0 ? `FR ${id} is built in a conversation and waits for the person to hand it over` : `FR ${id} is built in a conversation and is back with the person (fix round ${round})`),
@@ -824,6 +839,12 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     downNext: 'das nächste down versucht es wieder; sein Log liegt im Laufzustand',
     notReserved: (r) => `nicht reserviert: ${r}`,
     reservedElsewhere: (frs) => frs.map((f) => `FR ${f.id} wird anderswo gebaut: ${f.instance ?? 'von jemand Unbekanntem'}${f.since ? `, seit ${deadlineAt(f.since, PAGE_DE.locale)}` : ''}`).join('; '),
+    waitsForElsewhere: (frs) => frs.map((f) => `FR ${f.id} wartet auf ${f.with.map((o) => `FR ${o.id}, der anderswo gebaut wird: ihre touches überschneiden sich in ${o.entries.join(', ')}`).join('; und auf ')}`).join('; '),
+    waitingElsewhere: (o) => `${o.id} anderswo (${o.entries.join(', ')})`,
+    overlapNext: 'egon nimmt ihn, sobald der FR anderswo gemergt oder losgelassen ist; wer ihn jetzt gebaut haben will, nennt ihn: /egon:implement <id>',
+    leftBehind: (frs) =>
+      frs.map((f) => `FR ${f.id} wurde von ${f.instance ?? 'jemand Unbekanntem'} am ${f.since ? deadlineAt(f.since, PAGE_DE.locale) : 'unbekannten Tag'} reserviert, vor mehr als 24 Stunden, und hat keinen offenen Pull Request: vielleicht arbeitet niemand mehr daran`).join('; '),
+    leftBehindNext: 'ein Mensch entscheidet. Auf dem Rechner, der ihn hält: egon resume <id> --rebuild oder egon implement cancel <id>. Gibt es den Rechner nicht mehr: fr/<id> auf origin löschen, dann ist der FR frei',
     reservedHereWithoutState: (frs) =>
       `auf origin unter dem Namen dieser Instanz reserviert, aber ohne Laufzustand hier: ${frs.map((f) => `fr/${f.id}${f.since ? ` (seit ${deadlineAt(f.since, PAGE_DE.locale)})` : ''}`).join(', ')}; der Laufzustand ging verloren, oder ein anderer Checkout trägt denselben Instanznamen. egon lässt ${frs.length === 1 ? 'ihn' : 'sie'}`,
     conversationWaits: (id, round) => (round === 0 ? `FR ${id} wird in einer Konversation gebaut und wartet auf die Übergabe durch die Person` : `FR ${id} wird in einer Konversation gebaut und ist zurück bei der Person (Fix-Runde ${round})`),

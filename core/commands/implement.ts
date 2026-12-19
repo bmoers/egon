@@ -15,6 +15,7 @@ import { openFr } from '../frctx.ts';
 import { uatTimeoutMs } from '../cycle.ts';
 import { connect } from '../github/identity.ts';
 import { hasStage } from '../profile.ts';
+import { overlapNote } from '../queue.ts';
 import { loadLocal } from '../local.ts';
 import { loadBaseProfile, locateRepo, type Repo } from '../repo.ts';
 import { defaultDeps, finishConversation, type ConversationResult } from '../run.ts';
@@ -54,9 +55,10 @@ export const implement: Command = {
 async function start(ctx: Ctx, repo: Repo, id: string): Promise<ExitCode> {
   const { profile } = await loadBaseProfile(ctx, repo);
   const gh = await connect(ctx, repo, profile);
-  const { frc, started, whose } = await startConversation(ctx, repo, gh, profile, id);
+  const { frc, started, whose, overlaps } = await startConversation(ctx, repo, gh, profile, id);
   const state = readFrState(repo, id);
   if (whose) ctx.out.print(`FR ${id} is ${whose}'s (ready_by): you named it, so it is built here all the same.`);
+  if (overlaps) ctx.out.print(overlapNote(id, overlaps));
   ctx.out.print(started ? `FR ${id} is reserved and built in this conversation: fr/${id} on origin, the clone below.` : `FR ${id} is built in a conversation already; nothing changed.`);
   ctx.out.print(`FR file: ${state?.conversation?.local ?? state?.conversation?.path ?? frc.fr.path}`);
   ctx.out.print(`clone (work here, commit here): ${frc.work}`);

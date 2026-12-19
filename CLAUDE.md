@@ -555,6 +555,38 @@ and 0009, two small functions):
 - Not run live: a second person with their own egon, `take: mine` without a `gh` login, an
   autonomous Mac (the tests have the last two).
 
+Two instances side by side (FR 0028, ADR-013 §2.6, §2.7), live on 2026-12-19 in
+`bmoers/egon-sandbox-open`, egon from the branch of FR 0028, attended on the owner's Mac, as the
+app, Claude Code 2.1.350, Sonnet. Two checkouts of the sandbox on one Mac: the owner's (instance
+`bmoers`, its login) and a second clone with `instance: second` and the same local settings and
+`.env`. FRs 0010 and 0011 name the same two files, 0012 files of its own (sandbox #20):
+
+- The first instance held 0010 with `egon implement start 0010`. In the second, `egon next`
+  said "eligible: 0012", "waiting: 0011 on 0010 elsewhere (src/repeat.js, test/repeat.test.js)"
+  and "reserved elsewhere: 0010 (bmoers, since …)".
+- `egon run --once` in the second said once that 0010 is built elsewhere and once that 0011
+  waits for it, built and merged 0012 (sandbox #21, 0.13 USD), never reserved `fr/0011`, and
+  ended "nothing to take; waiting: 0011 -> 0010 elsewhere (…)" with the way on.
+- `egon implement start 0011` in the second took it all the same and said first "FR 0011
+  overlaps FR 0010, built elsewhere, in …: you named it, so it is taken here all the same";
+  `egon implement cancel 0011` let it go.
+- A reservation left behind: a branch `fr/0013` pushed by hand, its reservation commit dated 30
+  hours back and naming an instance `gone-mac`, no FR 0013 on the base. `egon doctor` warned
+  with the instance, the date and both ways on; the run named it once after "built elsewhere";
+  `egon status` listed it with "left behind: older than 24 hours and no open pull request". The
+  question to GitHub (`GET pulls?state=open&head=<owner>:fr/0013`) went out as the app. Nothing
+  waited for it, and nothing touched the branch.
+- After `egon implement cancel 0010` in the first instance, `egon next` in the second said
+  "eligible: 0010, 0011", and its next run built and merged both, one after the other (sandbox
+  #22 and #23, 0.17 and 0.08 USD). The second, on the file the first had made, needed no
+  conflict round: it started after the first was merged.
+- `egon implement cancel` keeps a local branch `fr/<id>-blocked-<n>` also where nothing was
+  built yet, with the reservation commit alone.
+- Not run live: two people on two machines, an overlap of folders, a pick session with an FR
+  that waits beside two that are free, an old reservation with an open or a merged pull
+  request (the tests have them), and the notice on an autonomous Mac, where Telegram does not
+  send notices of the kind `info`.
+
 A block that keeps the reservation (FR 0025, ADR-013 §2.7), live on 2026-12-18 in
 `bmoers/egon-sandbox-open`, egon from the branch of FR 0025, attended on the owner's Mac, as the
 app, Claude Code 2.1.350, Sonnet (FR 0007, whose requirement needs a line in `package.json` that
@@ -1364,6 +1396,19 @@ probe, Sonnet, a `SubagentStop` hook in `--settings` that wrote its input to a f
   on 2026-12-12 (Claude Code 2.1.346, Homebrew's node 24.3.0): a session with egon's settings ran
   both hooks through the `opt` path, the forked `/code-review`'s report came back as text, and
   the mark was `.text`.
+
+A signal to a process group, checked live on 2026-12-19 (macOS 15.7.4, Node 24, a one-off probe:
+a group whose only member is a zombie, its parent alive in another group and not reaping it):
+
+- `kill(-pgid, 0)` and `kill(-pgid, SIGKILL)` answer `EPERM` while the zombie is there, and
+  `ESRCH` once it is reaped; a group that never was answers `ESRCH`. The zombie's own process ID
+  takes signal 0 without an error. Linux answers such a group with success.
+- Until then `signalGroup` in `core/wrap/proc.ts` took only `ESRCH` as gone and threw `EPERM` from
+  the close handler of a command it had ended, where nothing catches it: `egon run` would end with
+  a stack trace. Seen once, as a failed test of the whole suite under load (load above 60); the
+  window is the time launchd takes to reap what the leader left. Since then `EPERM` is no error
+  there, for a zombie and for what is left of another user's processes alike (the agent's, which
+  `sweep` ends through sudo).
 
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
