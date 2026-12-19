@@ -11,7 +11,7 @@ import { MESSAGES } from '../core/i18n.ts';
 import { overlapNote, overlapsElsewhere, queueView } from '../core/queue.ts';
 import { reservationMessage } from '../core/reservation.ts';
 import { loadBaseProfile, remoteFrBranches } from '../core/repo.ts';
-import { readElsewhere, withLock } from '../core/runstate.ts';
+import { readElsewhere, setElsewhere, withLock } from '../core/runstate.ts';
 import { readFrState } from '../core/state.ts';
 import { startConversation } from '../core/steps/implement.ts';
 import { doneAt } from '../core/steps/release.ts';
@@ -200,7 +200,7 @@ test('R4.1: a reservation elsewhere older than 24 hours without a pull request i
   assert.ok(await w.fake.refSha('refs/heads/fr/0015'));
   assert.equal(readFrState(w.r, '0015'), undefined);
   // What egon status shows of it.
-  assert.deepEqual(readElsewhere(w.r)?.frs, [{ id: '0015', instance: 'mona', since, left: true }]);
+  assert.deepEqual(readElsewhere(w.r)?.frs, [{ id: '0015', instance: 'mona', since, left: true, told: true }]);
   const status = testCtx({ cwd: w.repo.work, env: w.repo.env });
   assert.equal(await main(['status'], status), EXIT.ok);
   assert.match(status.captured.stdout.join('\n'), /FR 0015 \(mona, since [0-9T:.Z-]+, left behind: older than 24 hours and no open pull request\)$/m);
@@ -285,4 +285,58 @@ test('R1: an entry with a control character or a line break is written out where
   assert.equal(/[\u0000-\u001f\u007f-\u009f]/.test(JSON.parse(JSON.stringify(overlapsElsewhere(set, new Set(['0015']), ['src/']))).flatMap((o: { entries: string[] }) => o.entries).join('')), false);
   const view = queueView(set, await remoteFrBranches(w.ctx, w.r), new Set(['0015']));
   assert.equal(JSON.stringify(view.overlapping).includes('\\n'), false);
+});
+
+// FR 0029: the notice carries the reservations for a channel that leaves the machine, and each
+// reservation is named once, across starts of the run.
+const leftNotices = (w: World) => w.channel.notices.filter((n) => n.left !== undefined);
+
+test('FR 0029 R1.1: the notice of a reservation left behind carries the FR, the instance and the date', async (t) => {
+  const w = await makeWorld(t, { frs: { [READY('0015')]: PRICE[READY('0015')] ?? '' } });
+  const since = await reserveAs(w, '0015', 'mona', 30);
+  assert.equal((await w.run()).end, 'idle');
+  assert.deepEqual(leftNotices(w).map((n) => n.left), [[{ id: '0015', instance: 'mona', since, left: true }]]);
+  // No other notice of the run has the field.
+  assert.equal(w.channel.notices.filter((n) => /built elsewhere|nothing to take/.test(n.line)).every((n) => n.left === undefined), true);
+});
+
+test('FR 0029 R3.1, R3.2: a run that starts again does not name the reservation again; egon status still shows it', async (t) => {
+  const w = await makeWorld(t, { frs: { [READY('0015')]: PRICE[READY('0015')] ?? '' } });
+  await reserveAs(w, '0015', 'mona', 30);
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(leftNotices(w).length, 1);
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(leftNotices(w).length, 1, 'once, over three runs');
+  assert.equal(w.channel.notices.filter((n) => /no open pull request/.test(n.line)).length, 1);
+  const status = testCtx({ cwd: w.repo.work, env: w.repo.env });
+  assert.equal(await main(['status'], status), EXIT.ok);
+  assert.match(status.captured.stdout.join('\n'), /FR 0015 \(mona, since [0-9T:.Z-]+, left behind: older than 24 hours and no open pull request\)$/m);
+});
+
+test('FR 0029 R3.3: another reservation of the same FR is named; a second one beside a named one is named alone', async (t) => {
+  const w = await makeWorld(t, { frs: { [READY('0015')]: PRICE[READY('0015')] ?? '' } });
+  const first = await reserveAs(w, '0015', 'mona', 30);
+  assert.equal((await w.run()).end, 'idle');
+  // Gone and reserved again, and that one is left behind too: another reservation.
+  await inOrigin(w, ['update-ref', '-d', 'refs/heads/fr/0015']);
+  const again = await reserveAs(w, '0015', 'mona', 26);
+  assert.equal((await w.run()).end, 'idle');
+  assert.notEqual(again, first);
+  assert.deepEqual(leftNotices(w).map((n) => n.left?.map((f) => f.since)), [[first], [again]]);
+  // A second reservation beside it: the notice names the new one alone.
+  const other = await reserveAs(w, '0019', 'ben', 40);
+  assert.equal((await w.run()).end, 'idle');
+  assert.deepEqual(leftNotices(w).at(-1)?.left, [{ id: '0019', instance: 'ben', since: other, left: true }]);
+  assert.equal(leftNotices(w).length, 3);
+});
+
+test('FR 0029 R3: a notice the run could not send before it ended is sent by the next run', async (t) => {
+  const w = await makeWorld(t, { frs: { [READY('0015')]: PRICE[READY('0015')] ?? '' } });
+  const since = await reserveAs(w, '0015', 'mona', 30);
+  // The run state as a run leaves it that saw the reservation and ended before it said so.
+  assert.equal((await w.run()).end, 'idle');
+  setElsewhere(w.r, { lookedAt: w.ctx.now().toISOString(), frs: [{ id: '0015', instance: 'mona', since, left: true }] });
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(leftNotices(w).length, 2);
 });

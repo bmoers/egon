@@ -281,6 +281,51 @@ test('notices: catalog text, FR and PR link only; error and stop details stay on
   assert.deepEqual(s.bot.messages(), ['FR 0003 ist Failed. Details auf test-mac: egon status\nhttps://github.com/o/r/pull/7', 'FR 0003 ist gemergt.']);
 });
 
+test('FR 0029 R2: a reservation left behind goes out as catalog text with the FR, the instance, the date, the ways on and where the details are', async (t) => {
+  const s = await setup(t);
+  const mona = { id: '0015', instance: 'mona', since: '2026-11-30T03:00:00.000Z', left: true as const };
+  const ben = { id: '0016', instance: 'ben', since: '2026-11-29T03:00:00.000Z', left: true as const };
+  const channel = s.channel();
+  // R2.3: German, attended. Nothing of the notice's own line or next step is in it.
+  await channel.notify({ event: 'info', line: 'a line with /Users/x and a token', next: 'a next step', left: [mona] });
+  // R2.5: the other notices of the kind info send nothing.
+  await channel.notify({ event: 'info', line: 'FR 0015 is built elsewhere: mona', next: 'x' });
+  await channel.notify({ event: 'info', line: 'FR 0016 waits for FR 0015, built elsewhere: their touches overlap in src/price.ts', next: 'x' });
+  await channel.notify({ event: 'info', line: 'x', next: 'x', left: [] });
+  assert.deepEqual(s.bot.messages(), [
+    'Vor mehr als 24 Stunden reserviert und ohne offenen Pull Request: FR 0015 (mona, Mo 30.11. 04:00 MEZ). Vielleicht arbeitet niemand mehr daran. Auf dem Rechner, der ihn hält: egon resume 0015 --rebuild oder egon implement cancel 0015. Gibt es den Rechner nicht mehr: den Branch fr/0015 auf GitHub löschen. Details auf test-mac: egon status',
+  ]);
+  // R2.1: English.
+  assert.equal(
+    MESSAGES.en.tg.leftBehind([mona], undefined, 'test-mac'),
+    'Reserved more than 24 hours ago and without an open pull request: FR 0015 (mona, Mon 30 Nov, 04:00 CET). Nobody may be working on it. On the machine that holds it: egon resume 0015 --rebuild, or egon implement cancel 0015. If that machine is gone: delete the branch fr/0015 on GitHub. Details on test-mac: egon status',
+  );
+  // R2.4: two in one message, the commands with a placeholder.
+  assert.equal(
+    MESSAGES.en.tg.leftBehind([mona, ben], 'egon host do status', 'Mac-mini'),
+    'Reserved more than 24 hours ago and without an open pull request: FR 0015 (mona, Mon 30 Nov, 04:00 CET), FR 0016 (ben, Sun 29 Nov, 04:00 CET). Nobody may be working on them. On the machine that holds one: egon resume <id> --rebuild, or egon implement cancel <id>. If that machine is gone: delete the branch fr/<id> on GitHub. Details on Mac-mini: egon host do status',
+  );
+  assert.match(MESSAGES.de.tg.leftBehind([mona, ben], undefined, 'test-mac'), /^Vor mehr als 24 Stunden reserviert und ohne offenen Pull Request: FR 0015 \(mona, Mo 30\.11\. 04:00 MEZ\), FR 0016 \(ben, So 29\.11\. 04:00 MEZ\)\. Vielleicht arbeitet niemand mehr daran\. Auf dem Rechner, der einen hält: egon resume <id> --rebuild oder egon implement cancel <id>\./);
+  // A name that reads as a domain is not sent: Telegram would make a link of it, with a preview
+  // (security review of FR 0029). A login's form is sent as it is, `_` included.
+  const domain = { ...mona, instance: 'gh-reauth.app' };
+  assert.match(MESSAGES.en.tg.leftBehind([domain, { ...ben, instance: 'mona_corp' }], undefined, 'test-mac'), /^Reserved more than 24 hours ago and without an open pull request: FR 0015 \(an instance whose name is not shown here, Mon 30 Nov, 04:00 CET\), FR 0016 \(mona_corp, Sun 29 Nov, 04:00 CET\)\. /);
+  assert.doesNotMatch(MESSAGES.de.tg.leftBehind([domain], undefined, 'test-mac'), /reauth/);
+  assert.match(MESSAGES.de.tg.leftBehind([domain], undefined, 'test-mac'), /FR 0015 \(eine Instanz, deren Name hier nicht steht, Mo 30\.11\. 04:00 MEZ\)/);
+  // At most ten reservations are listed, so a long list stays within Telegram's limit.
+  const many = Array.from({ length: 60 }, (_, i) => ({ ...mona, id: String(1000 + i) }));
+  const long = MESSAGES.en.tg.leftBehind(many, 'egon host do status', 'Mac-mini');
+  assert.match(long, /FR 1009 \(mona, Mon 30 Nov, 04:00 CET\), and 50 more\. Nobody may be working on them\./);
+  assert.doesNotMatch(long, /FR 1010/);
+  assert.ok(long.length < 1000, `${long.length} characters`);
+  assert.match(MESSAGES.de.tg.leftBehind(many, undefined, 'test-mac'), /FR 1009 \(mona, Mo 30\.11\. 04:00 MEZ\) und 50 weitere\. /);
+  // R2.2: autonomous, the details are reached with egon host do status.
+  mkdirSync(join(s.r.main, '.claude'), { recursive: true });
+  writeFileSync(join(s.r.main, '.claude', 'egon.local.md'), '---\noperation: autonomous\n---\n');
+  await s.channel().notify({ event: 'info', line: 'x', next: 'x', left: [mona] });
+  assert.match(s.bot.messages().at(-1) ?? '', /Details auf test-mac: egon host do status$/);
+});
+
 test('the start of an FR: its title, this Mac\'s name and the FR\'s file on GitHub; the name where the details lie, in both languages', async (t) => {
   const s = await setup(t);
   const link = 'https://github.com/o/r/blob/abc/docs/features/ready/0013-specs.md';
