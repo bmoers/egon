@@ -188,10 +188,14 @@ and an autonomous Mac\
   blocking pull request of the FR (`fr/<id>-block`) counts as one: a block that waits for a
   check or a person keeps its reservation (below) and is not left behind.
   - Built with FR 0028. The age is the date of the reservation commit: a branch without one (an
-    earlier release, or made by hand) has no age and is never named. GitHub is asked for the
-    pull requests of an old reservation only, and a run keeps the answer for 15 minutes. A
-    branch under this instance's own name without run state is named as that (2.5), not as left
-    behind. `egon status` lists it with "left behind"; nothing is freed or deleted by it.
+    earlier release, or made by hand) has no age and is never named. An FR that lies in `done/`
+    on the base is merged, not left behind: a person merged its pull request, and the branch
+    goes when its instance looks again (found by the code review of FR 0028). GitHub is asked
+    for the pull requests of an old reservation only, and a run keeps the answer for 15
+    minutes; where GitHub does not answer, the run goes on and `egon doctor` warns that it could
+    not ask. A branch under this instance's own name without run state is named as that (2.5),
+    not as left behind. `egon status` lists it with "left behind"; nothing is freed or deleted
+    by it.
 - The way out is the owner's: `egon resume <id> --rebuild` or `--block` (ADR-005), or
   `egon implement cancel <id>` (ADR-012 §2.8), on their machine. Where that machine is gone, a
   person deletes `fr/<id>` on origin; then the FR is free. The instance that held it fails at

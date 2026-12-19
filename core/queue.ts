@@ -3,7 +3,7 @@
 // another instance reserved is neither in progress here nor to be taken (ADR-013 §2.5).
 import { sameLogin } from './fr.ts';
 import type { FrSet } from './store.ts';
-import { overlap } from './touches.ts';
+import { overlap, visiblePath } from './touches.ts';
 
 /** An FR reserved elsewhere whose `touches` overlap another FR's, with the entries (ADR-013 §2.6). */
 export interface Overlap {
@@ -34,6 +34,15 @@ export interface QueueView {
 }
 
 /**
+ * An entry for people to read, in a terminal and in notices: it is another person's text, and an
+ * FR elsewhere is compared with its problems too. Every control character (C0, DEL, C1) and line
+ * separator is written out as `\uXXXX`.
+ */
+function shown(entry: string): string {
+  return visiblePath(entry).replace(/[\u0080-\u009f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
+/**
  * The FRs reserved elsewhere that lie in ready/ on the base and whose `touches` overlap `touches`,
  * in ID order. One that is not in ready/ there (built from draft/ elsewhere) cannot be compared
  * and holds nothing (ADR-013 §2.6).
@@ -42,7 +51,7 @@ export function overlapsElsewhere(set: FrSet, elsewhere: ReadonlySet<string>, to
   const found: Overlap[] = [];
   for (const fr of set.frs) {
     if (fr.status !== 'ready' || !elsewhere.has(fr.id)) continue;
-    const entries = overlap(touches, fr.meta.touches);
+    const entries = overlap(touches, fr.meta.touches).map(shown);
     if (entries.length > 0) found.push({ id: fr.id, entries });
   }
   return found.sort((a, b) => a.id.localeCompare(b.id));

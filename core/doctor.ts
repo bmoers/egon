@@ -21,6 +21,7 @@ import { defaultSystem, loaded as daemonLoaded, markedAccounts, project, stopped
 import { frStates } from './run.ts';
 import type { Ctx } from './context.ts';
 import { branchesElsewhere, leftBehind, oldReservation } from './elsewhere.ts';
+import { doneAt } from './steps/release.ts';
 import { EgonError, stepsText } from './errors.ts';
 import { envFileNames, gitIdentity, reservation } from './env.ts';
 import { readLocalEnv } from './local-env.ts';
@@ -731,10 +732,13 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
       // and no open pull request. GitHub is asked only where there is an old one. A warning for
       // the people who can free it; egon never does.
       const old = elsewhere.filter((f) => !f.mine && oldReservation(f, ctx.now()));
-      if (old.length > 0) {
-        const gh = await (options.connect ?? ((x: Profile) => connect(ctx, r, x)))(read);
-        for (const f of old) {
-          if (!(await leftBehind(gh, f, ctx.now()))) continue;
+      try {
+        // Asked of the base first, which is here: one that is merged needs no question to GitHub.
+        const open: typeof old = [];
+        for (const f of old) if (!(await doneAt(ctx, r, `origin/${base}`, read.paths.features, f.id))) open.push(f);
+        const gh = open.length > 0 ? await (options.connect ?? ((x: Profile) => connect(ctx, r, x)))(read) : undefined;
+        for (const f of gh ? open : []) {
+          if (!gh || !(await leftBehind(gh, f, ctx.now(), async () => false))) continue;
           add({
             area: 'instance',
             level: 'warn',
@@ -742,6 +746,11 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
             fix: `on the machine that holds it: egon resume ${f.id} --rebuild, or egon implement cancel ${f.id}; if that machine is gone: git push origin --delete fr/${f.id}, and the FR is free`,
           });
         }
+      } catch (error) {
+        // Nothing of this checkout's instance is wrong when GitHub does not say: a warning that
+        // names what could not be asked, as the run goes on without the answer.
+        if (!(error instanceof EgonError)) throw error;
+        add({ area: 'instance', level: 'warn', detail: `GitHub could not be asked whether ${old.map((f) => `fr/${f.id}`).join(', ')}, reserved elsewhere more than 24 hours ago, ${old.length === 1 ? 'has' : 'have'} an open pull request: ${error.message.split('\n')[0] ?? ''}`, fix: 'run egon doctor again once GitHub answers' });
       }
     });
   }

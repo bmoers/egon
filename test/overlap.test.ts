@@ -8,12 +8,13 @@ import { leftBehind } from '../core/elsewhere.ts';
 import { EXIT } from '../core/errors.ts';
 import { GitHub } from '../core/github/client.ts';
 import { MESSAGES } from '../core/i18n.ts';
-import { overlapNote, queueView } from '../core/queue.ts';
+import { overlapNote, overlapsElsewhere, queueView } from '../core/queue.ts';
 import { reservationMessage } from '../core/reservation.ts';
 import { loadBaseProfile, remoteFrBranches } from '../core/repo.ts';
 import { readElsewhere, withLock } from '../core/runstate.ts';
 import { readFrState } from '../core/state.ts';
 import { startConversation } from '../core/steps/implement.ts';
+import { doneAt } from '../core/steps/release.ts';
 import { loadFrSet } from '../core/store.ts';
 import { overlap } from '../core/touches.ts';
 import { testCtx } from './helpers/ctx.ts';
@@ -38,6 +39,8 @@ async function reserveAs(w: World, id: string, instance: string, hoursAgo = 0): 
 
 /** An open pull request from `head`, as another instance's core opens it. */
 const openPr = (w: World, head: string) => gh(w).call('POST', gh(w).path('pulls'), { head, base: 'main', title: 'feat: theirs', body: '' }, [201]);
+/** Not merged: no FR of these tests lies in done/, unless a test puts it there. */
+const open = async () => false;
 const askedForPulls = (w: World) => w.fake.restCalls().filter((c) => /pulls\?state=open&head=/.test(c));
 
 /** 0015 is held elsewhere; 0016 names the same file; the build of the test world writes src/a.ts. */
@@ -101,11 +104,17 @@ test('R2.3: once the branch elsewhere is gone, the FR is taken', async (t) => {
   const w = await makeWorld(t, { frs: PRICE });
   await reserveAs(w, '0015', 'mona');
   assert.equal((await w.run()).message, WAITS);
-  // The other instance let it go, and its FR left ready/ with the merge.
+  const next = async () => {
+    const ctx = testCtx({ cwd: w.repo.work, env: w.repo.env, gh: w.fake.runner });
+    assert.equal(await main(['next'], ctx), EXIT.ok);
+    return ctx.captured.stdout.join('\n');
+  };
+  assert.match(await next(), /^eligible: none\nwaiting: 0016 on 0015 elsewhere \(src\/price\.ts\)$/m);
+  // The other instance let it go: egon next reads origin's branches anew, and nothing waits.
   await inOrigin(w, ['update-ref', '-d', 'refs/heads/fr/0015']);
-  await w.repo.git.out(['fetch', '--quiet', '--prune', 'origin'], { cwd: w.repo.work });
-  const view = queueView(await loadFrSet(w.ctx, w.r, 'origin/main', (await loadBaseProfile(w.ctx, w.r)).profile), await remoteFrBranches(w.ctx, w.r));
-  assert.deepEqual([view.eligible, view.overlapping], [['0015', '0016'], []]);
+  const after = await next();
+  assert.match(after, /^eligible: 0015, 0016$/m);
+  assert.doesNotMatch(after, /waiting|elsewhere/);
 });
 
 test('R2.4: an FR built from a draft elsewhere is not on the base and holds nothing', async (t) => {
@@ -202,7 +211,7 @@ test('R4.2, R4.3: with an open pull request of the FR, or an open blocking one, 
     const w = await makeWorld(t, { frs: { [READY('0015')]: PRICE[READY('0015')] ?? '' } });
     const since = await reserveAs(w, '0015', 'mona', 30);
     await openPr(w, head);
-    assert.equal(await leftBehind(gh(w), { id: '0015', instance: 'mona', since }, w.ctx.now()), false, head);
+    assert.equal(await leftBehind(gh(w), { id: '0015', instance: 'mona', since }, w.ctx.now(), open), false, head);
     assert.equal((await w.run()).end, 'idle');
     assert.equal(w.channel.notices.some((n) => /no open pull request/.test(n.line)), false, head);
     assert.deepEqual(readElsewhere(w.r)?.frs, [{ id: '0015', instance: 'mona', since }], head);
@@ -212,19 +221,19 @@ test('R4.2, R4.3: with an open pull request of the FR, or an open blocking one, 
 test('R4.4: a reservation younger than 24 hours is not left behind, and GitHub is not asked for its pull requests', async (t) => {
   const w = await makeWorld(t, { frs: { [READY('0015')]: PRICE[READY('0015')] ?? '' } });
   const since = await reserveAs(w, '0015', 'mona', 23);
-  assert.equal(await leftBehind(gh(w), { id: '0015', instance: 'mona', since }, w.ctx.now()), false);
+  assert.equal(await leftBehind(gh(w), { id: '0015', instance: 'mona', since }, w.ctx.now(), open), false);
   assert.equal((await w.run()).end, 'idle');
   assert.deepEqual(askedForPulls(w), []);
   assert.equal(w.channel.notices.some((n) => /no open pull request/.test(n.line)), false);
   // An hour and a bit later it is old enough, and asked about.
-  assert.equal(await leftBehind(gh(w), { id: '0015', instance: 'mona', since }, new Date(w.ctx.now().getTime() + 2 * HOUR)), true);
+  assert.equal(await leftBehind(gh(w), { id: '0015', instance: 'mona', since }, new Date(w.ctx.now().getTime() + 2 * HOUR), open), true);
   assert.equal(askedForPulls(w).length, 2, 'the FR\'s branch and its blocking branch');
 });
 
 test('R4.5: a branch without a reservation commit has no age and is never left behind', async (t) => {
   const w = await makeWorld(t, { frs: { [READY('0015')]: PRICE[READY('0015')] ?? '' } });
   await inOrigin(w, ['update-ref', 'refs/heads/fr/0015', (await w.fake.refSha('refs/heads/main')) ?? '']);
-  assert.equal(await leftBehind(gh(w), { id: '0015' }, w.ctx.now()), false);
+  assert.equal(await leftBehind(gh(w), { id: '0015' }, w.ctx.now(), open), false);
   assert.equal((await w.run()).end, 'idle');
   assert.deepEqual(askedForPulls(w), []);
   assert.equal(w.channel.notices.some((n) => /no open pull request/.test(n.line)), false);
@@ -252,4 +261,28 @@ test('R4: where GitHub does not say whether an old reservation has a pull reques
   assert.equal(unknown.length, 1);
   assert.equal(unknown[0]?.fr, '0015');
   assert.match(unknown[0]?.detail ?? '', /HTTP 502/);
+});
+
+test('R4.6: a reservation whose FR is merged is not left behind, and GitHub is not asked', async (t) => {
+  // FR 0015 lies in done/ on the base: a person merged its pull request, and the branch waits for its instance.
+  const w = await makeWorld(t, { frs: { 'docs/features/done/0015-a-small-feature.md': PRICE[READY('0015')] ?? '', ...FREE } });
+  const since = await reserveAs(w, '0015', 'mona', 30);
+  await w.repo.git.out(['fetch', '--quiet', 'origin'], { cwd: w.repo.work });
+  assert.equal(await doneAt(w.ctx, w.r, 'origin/main', 'docs/features', '0015'), true);
+  assert.equal(await doneAt(w.ctx, w.r, 'origin/main', 'docs/features', '0017'), false);
+  assert.equal(await leftBehind(gh(w), { id: '0015', instance: 'mona', since }, w.ctx.now(), () => doneAt(w.ctx, w.r, 'origin/main', 'docs/features', '0015')), false);
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(readFrState(w.r, '0017')?.status, 'complete');
+  assert.deepEqual(askedForPulls(w), []);
+  assert.equal(w.channel.notices.some((n) => /no open pull request/.test(n.line)), false);
+  assert.deepEqual(readElsewhere(w.r)?.frs, [{ id: '0015', instance: 'mona', since }]);
+});
+
+test('R1: an entry with a control character or a line break is written out where people read it', async (t) => {
+  const w = await makeWorld(t, { frs: { [READY('0015')]: frText({ id: '0015', touches: '["src/a\\nreserved elsewhere: none", "src/b\\u001b]0;x", "src/c\\u009b2J"]' }), [READY('0016')]: frText({ id: '0016', touches: '[src/]' }) } });
+  const set = await loadFrSet(w.ctx, w.r, 'origin/main', (await loadBaseProfile(w.ctx, w.r)).profile);
+  assert.deepEqual(overlapsElsewhere(set, new Set(['0015']), ['src/']), [{ id: '0015', entries: ['src/a\\u000areserved elsewhere: none', 'src/b\\u001b]0;x', 'src/c\\u009b2J'] }]);
+  assert.equal(/[\u0000-\u001f\u007f-\u009f]/.test(JSON.parse(JSON.stringify(overlapsElsewhere(set, new Set(['0015']), ['src/']))).flatMap((o: { entries: string[] }) => o.entries).join('')), false);
+  const view = queueView(set, await remoteFrBranches(w.ctx, w.r), new Set(['0015']));
+  assert.equal(JSON.stringify(view.overlapping).includes('\\n'), false);
 });

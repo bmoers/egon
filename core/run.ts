@@ -452,13 +452,13 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
   // What GitHub said of an old reservation's pull requests, kept for a while: the run looks at
   // the queue far more often than that answer changes.
   const judged = new Map<string, { readonly since: string | undefined; readonly left: boolean; readonly at: number }>();
-  const isLeft = async (f: ElsewhereFr): Promise<boolean> => {
+  const isLeft = async (f: ElsewhereFr, ref: string, features: string): Promise<boolean> => {
     if (f.mine || !oldReservation(f, ctx.now())) return false;
     const at = ctx.now().getTime();
     const known = judged.get(f.id);
     if (known && known.since === f.since && at - known.at < LEFT_RECHECK_MS) return known.left;
     try {
-      const left = await leftBehind(run.gh, f, ctx.now());
+      const left = await leftBehind(run.gh, f, ctx.now(), () => doneAt(ctx, repo, ref, features, f.id));
       judged.set(f.id, { since: f.since, left, at });
       return left;
     } catch (error) {
@@ -542,10 +542,10 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     // the queue goes on without it; what the run saw is kept for egon status and the page.
     const found = await branchesElsewhere(ctx, repo, remote, forPin.base, instance);
     for (const f of found) open.delete(f.id);
-    // One of another instance that is older than 24 hours and has no open pull request is named
-    // as left behind, once; nothing else follows from it (ADR-013 §2.7).
+    // One of another instance that is older than 24 hours, not merged and without an open pull
+    // request is named as left behind, once; nothing else follows from it (ADR-013 §2.7).
     const seen: ElsewhereFr[] = [];
-    for (const f of found) seen.push((await isLeft(f)) ? { ...f, left: true } : f);
+    for (const f of found) seen.push((await isLeft(f, ref, base.paths.features)) ? { ...f, left: true } : f);
     setElsewhere(repo, { lookedAt: ctx.now().toISOString(), frs: seen });
     const elsewhere = seen.filter((f) => !f.mine);
     const lost = seen.filter((f) => f.mine);

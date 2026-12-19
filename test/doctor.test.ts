@@ -981,6 +981,13 @@ test('instance: doctor names this checkout, and warns about a reservation under 
   assert.match(withOld[3]?.detail ?? '', /^fr\/0017 on origin was reserved by mona on [0-9T:.Z-]+, more than 24 hours ago, and FR 0017 has no open pull request: nobody may be working on it$/);
   assert.equal(withOld[3]?.fix, 'on the machine that holds it: egon resume 0017 --rebuild, or egon implement cancel 0017; if that machine is gone: git push origin --delete fr/0017, and the FR is free');
   assert.equal(pulls().length, 2, 'the FR\'s branch and its blocking branch, for the old one alone');
+  // GitHub does not answer: a warning that says so, not an error of this checkout's instance.
+  s.fake.forcePullsStatus = 502;
+  const unasked = await run();
+  assert.equal(unasked.length, 4);
+  assert.equal(unasked[3]?.level, 'warn');
+  assert.match(unasked[3]?.detail ?? '', /^GitHub could not be asked whether fr\/0017, reserved elsewhere more than 24 hours ago, has an open pull request: GitHub GET .*HTTP 502/);
+  s.fake.forcePullsStatus = undefined;
   // With an open blocking pull request it is not left behind.
   const gh = await s.connect();
   await gh.call('POST', gh.path('pulls'), { head: 'fr/0017-block', base: 'main', title: 'docs: block 0017', body: '' }, [201]);

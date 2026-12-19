@@ -52,11 +52,14 @@ export function oldReservation(f: Pick<ElsewhereFr, 'since'>, now: Date): boolea
 /**
  * Whether a reservation elsewhere is left behind (ADR-013 §2.7): older than 24 hours, and no open
  * pull request of the FR, neither from fr/<id> nor the blocking one from fr/<id>-block, which
- * keeps its reservation while it waits for a check or a person. GitHub is asked only for an old
- * one. It only ever leads to a notice: nothing is taken over, freed or deleted by it.
+ * keeps its reservation while it waits for a check or a person. An FR that is merged (`merged`:
+ * it lies in done/ on the base) is not: a person merged its pull request, and the branch goes
+ * when its instance looks again. GitHub is asked only for an old one that is not merged. It only
+ * ever leads to a notice: nothing is taken over, freed or deleted by it.
  */
-export async function leftBehind(gh: GitHub, f: ElsewhereFr, now: Date): Promise<boolean> {
+export async function leftBehind(gh: GitHub, f: ElsewhereFr, now: Date, merged: () => Promise<boolean>): Promise<boolean> {
   if (!oldReservation(f, now)) return false;
+  if (await merged()) return false;
   for (const branch of [`fr/${f.id}`, `fr/${f.id}-block`]) {
     const open = await gh.call<unknown[]>('GET', gh.path(`pulls?state=open&head=${encodeURIComponent(`${gh.repo.owner}:${branch}`)}`));
     if (open.length > 0) return false;

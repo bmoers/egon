@@ -80,7 +80,9 @@ reservation nobody works on any more is noticed by the people who could free it.
 
 An entry of `touches` covers another when they are equal, or when it ends in `/` and the other
 starts with it. Two FRs overlap when an entry of one covers an entry of the other. The result
-names the covered entries, each once, sorted.
+names the covered entries, each once, sorted. Where people read them (`egon next`, a notice, the
+line for a person who names an FR), a control character or a line break in an entry is written
+out as `\uXXXX`.
 
 #### R1.1: The same file
 
@@ -156,8 +158,9 @@ elsewhere overlaps it in which entries.
 
 ### R4: A reservation left behind
 
-A reservation elsewhere whose reservation commit is older than 24 hours, and whose FR has no
-open pull request (from `fr/<id>` or from `fr/<id>-block`), is left behind. The run names it
+A reservation elsewhere whose reservation commit is older than 24 hours, whose FR is not in
+`done/` on the base, and whose FR has no open pull request (from `fr/<id>` or from
+`fr/<id>-block`), is left behind. The run names it
 once, with its instance, its date and the two ways on: on the machine that holds it, `egon
 resume <id> --rebuild` or `egon implement cancel <id>`; where that machine is gone, deleting
 `fr/<id>` on origin. `egon doctor` warns the same. Nothing is deleted, and the FR stays not
@@ -188,6 +191,12 @@ eligible.
 
 - **WHEN** the branch has no reservation commit
 - **THEN** it is never named as left behind
+
+#### R4.6: Merged
+
+- **WHEN** it was reserved 30 hours ago, a person merged its pull request, and FR 0015 lies in
+  `done/` on the base while `fr/0015` is still on origin
+- **THEN** it is not named as left behind, and GitHub is not asked for its pull requests
 
 ### R5: The documents
 
