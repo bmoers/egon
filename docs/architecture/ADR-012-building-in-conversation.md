@@ -300,3 +300,36 @@ the same `.egon/`; Claude Code goes by the path, and that is not checked live:
   of instructions belongs below the home folder.
 
 Nothing found in the check changes a decision above.
+
+### The first live run, 2026-12-19
+
+v0.45.2 pinned and installed in `bmoers/egon-sandbox-open` (`merge: auto-unprotected`,
+`required_checks: [ci]`, `test_env: none`, Bun), FR 0007 from `blocked/`, where `egon run` had
+stopped it with stop 6: its script line in `package.json` was outside `touches`. Over Remote Control
+no new session could be started, so a Claude Code conversation in egon's own repository (Opus,
+`auto`) read `skills/implement/SKILL.md` of the cache and followed it, with `cd` into the sandbox.
+Not checked therefore: the slash command in a session of the project, its `allowed-tools`, and the
+project's `CLAUDE.md` loading there.
+
+- `egon implement start 0007` reserved it (`fr/0007`, the reservation commit naming the instance)
+  and made the clone `.egon/work/0007`. The copy in the checkout was unchanged, so the FR's text
+  was the base's.
+- The person's decision, taken by the conversation on Boris's word: `package.json` into
+  `touches`, and the FR's goal and context brought in line, in the file of the checkout.
+- In the clone: the test of R1.1 committed alone and red, then the code; `egon implement exec 0007
+  verify` 19 green.
+- `finish --summary …`: "handed over: round 0 at 75218f9, with the FR text as it is in the
+  checkout"; finalize moved the FR from `blocked/` to `done/` with the new `touches`, without
+  `## Blocked`, and `build: conversation` in its notes; the review (Sonnet, medium) gave no
+  finding in 24 s for 0.20 USD; the app opened #19 with "Built in conversation" and the summary
+  under "How it was built". Then it waited for `ci` and ended.
+- The second `finish`, 1.5 minutes later, merged #19 as the app; the third did the checks after
+  the merge and finished it. 46 s from start to hand-over, about three minutes to the merge.
+- **The edited copy stayed in the checkout:** `conversation.local` is set at `start` only, where
+  the copy differs from the base. Changed after that, it was handed over but never remembered,
+  so it stayed after the merge, and `git pull` and `egon sync` refused. Since then the hand-over
+  records it.
+- **The notice of the merge said "the run continues with the queue"**, which `finish` never does.
+  Since then it says "nothing to do".
+- A `finish` after the first prints "handed over: round 0 at <sha>" with the finalize commit
+  again, while nothing new was handed over. It changes nothing; left as it is.
