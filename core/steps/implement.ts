@@ -156,7 +156,9 @@ export async function handIn(ctx: Ctx, repo: Repo, id: string, summary?: string)
       // What the round was for stays, for a follow-up review (ADR-004 §2.7).
       ...(next ? { lastRound: next } : {}),
       ...(built ? { built } : {}),
-      conversation: { ...s.conversation, handedIn },
+      // A copy of the checkout the person changed only after start is theirs too: after the merge
+      // it leaves the checkout as one changed before (rememberHandedFile), or `git pull` refuses.
+      conversation: { ...s.conversation, ...(handed.local ? { local: handed.local } : {}), handedIn },
     };
   });
   appendEvent(repo, ctx.now(), { event: 'conversation-handed-in', fr: id, detail: `round ${after.fixRound} at ${sha.slice(0, 7)}${textChanged ? ', new FR text' : ''}` });
