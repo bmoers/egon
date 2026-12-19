@@ -4,6 +4,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
 import { main } from '../core/cli.ts';
 import { runCycle } from '../core/cycle.ts';
@@ -11,6 +12,7 @@ import { prepareShots } from '../core/shots.ts';
 import { EXIT } from '../core/errors.ts';
 import { killAll, Stopping, stopStarting } from '../core/wrap/proc.ts';
 import type { FrContext } from '../core/frctx.ts';
+import type { Fetch } from '../core/wrap/http.ts';
 import { testCtx } from './helpers/ctx.ts';
 import { DESIGN_BODY, designFiles } from './helpers/design.ts';
 import { frText, profileText } from './helpers/fr.ts';
@@ -23,7 +25,11 @@ const DOWN = 'echo "$EGON_INSTANCE" >> .down';
 
 const yamlQuote = (s: string) => JSON.stringify(s);
 
-async function world(t: TestContext, commands: { up: string; uat?: string; down?: string }) {
+/**
+ * `probeAfter`: a file of the clone the probe waits for before it asks (60 s at most), for a test
+ * whose `up` must have come to a point before the cycle gives up, however slow the machine is.
+ */
+async function world(t: TestContext, commands: { up: string; uat?: string; down?: string }, probeAfter?: string) {
   const profile = profileText(
     [
       'test_env: [local]',
@@ -38,8 +44,12 @@ async function world(t: TestContext, commands: { up: string; uat?: string; down?
   const frc: FrContext = await w.open();
   // The instance's name comes from origin's owner/name (ADR-004 §2.2); a GitHub URL for it.
   await w.repo.git.out(['remote', 'set-url', 'origin', 'https://github.com/Acme/Shop.git'], { cwd: frc.repo.main });
-  const ctx = testCtx({ cwd: frc.worktree, env: w.repo.env, http: (url, init) => fetch(url, init) });
   const file = (name: string) => join(frc.work, name);
+  const http: Fetch = async (url, init) => {
+    for (let waited = 0; probeAfter !== undefined && !existsSync(file(probeAfter)) && waited < 60_000; waited += 20) await sleep(20);
+    return fetch(url, init);
+  };
+  const ctx = testCtx({ cwd: frc.worktree, env: w.repo.env, http });
   const read = (name: string) => (existsSync(file(name)) ? readFileSync(file(name), 'utf8').trim() : undefined);
   const alive = (name: string) => {
     const pid = Number(read(name));
@@ -68,7 +78,11 @@ test('cycle: up answers, uat green, down ran, nothing of up left', async (t) => 
 
 // FR 0014 R2.2
 test('cycle: nothing answers in time: red with the end of up, no uat, down ran', async (t) => {
-  const { frc, ctx, read } = await world(t, { up: 'echo starting slowly; exec sleep 30' });
+  // The cycle's first probe waits until `up` has printed its line: on a busy Mac the shell had
+  // not come to its echo within the wait, with 800 ms and with 5 s alike, and the output was
+  // empty (2026-12-19, load above 60). What the test is about is the end of the wait, not how
+  // fast this machine starts a shell.
+  const { frc, ctx, read } = await world(t, { up: 'echo starting slowly; touch .up-printed; exec sleep 30' }, '.up-printed');
   const r = await runCycle(ctx, frc, {}, { pollMs: 50, waitMs: 800 });
   assert.equal(r.ok, false);
   assert.equal(r.failed, 'wait');
