@@ -309,3 +309,23 @@ test('start as the app: the conversation is the person\'s, named by their own gh
   // FR 0025, R3: asked once who the person is, for the conversation's record and the reservation alike.
   assert.equal(w.fake.restCalls().filter((c) => c === 'GET user').length, 1);
 });
+
+test('a copy of the checkout changed only after start is the person\'s: after the merge it goes back to the commit, so git pull follows', async (t) => {
+  // Live, 2026-12-19 (sandbox-open #19): unchanged at start, edited before the hand-over, and
+  // left behind after the merge, where `git pull` and `egon sync` refused.
+  const w = await makeWorld(t);
+  const READY = 'docs/features/ready/0001-a-small-feature.md';
+  const { frc } = await start(w, '0001');
+  assert.equal(readFrState(w.r, '0001')?.conversation?.local, undefined);
+  w.repo.write({ [READY]: frText({ body: VALID_BODY.replace('Do the thing.', 'Do the thing, as the person decided.') }) });
+  await w.build(frc.work);
+  await finish(w, '0001');
+  const state = readFrState(w.r, '0001');
+  assert.equal(state?.status, 'complete');
+  assert.equal(state?.conversation?.local, READY);
+  assert.match(await w.fake.git.out(['show', 'main:docs/features/done/0001-a-small-feature.md'], { cwd: w.repo.origin }), /as the person decided/);
+  // finish drives one FR: no queue goes on after its merge.
+  assert.equal(w.channel.notices.find((n) => n.event === 'merged')?.next, MESSAGES.en.nothingToDo);
+  await w.run();
+  assert.equal(await w.repo.git.out(['status', '--porcelain', '--', READY], { cwd: w.repo.work }), '');
+});

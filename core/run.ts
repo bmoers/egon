@@ -217,6 +217,8 @@ interface Run {
   readonly watching: boolean;
   /** FRs whose instance this run has cleaned up at their first step (ADR-004 §2.2). */
   readonly downed: Set<string>;
+  /** Driven by `egon implement finish` for one FR (ADR-012 §2.4): no queue goes on after it. */
+  readonly conversation?: boolean;
 }
 
 /** The FRs with run state, by status; ignores the archived states of blocked FRs. */
@@ -919,7 +921,7 @@ export async function driveConversation(ctx: Ctx, repo: Repo, deps: RunDeps, id:
     if (ms >= deps.pollSeconds * 1000) throw new WouldWait();
     await deps.sleep(ms, signal);
   };
-  const run: Run = { notify: (n) => notifyAll(ctx, repo, deps.channels, n), ctx, repo, deps: { ...deps, sleep: wouldWait }, start, gh, watching: false, downed: new Set() };
+  const run: Run = { notify: (n) => notifyAll(ctx, repo, deps.channels, n), ctx, repo, deps: { ...deps, sleep: wouldWait }, start, gh, watching: false, downed: new Set(), conversation: true };
   try {
     const driven = await drive(run, id);
     return driven.next ? { end: 'idle', message: '', waits: false } : { end: driven.end, message: driven.message, waits: false };
@@ -1791,8 +1793,9 @@ async function afterMerge(run: Run, frc: FrContext, mergeSha: string, unprotecte
     fr: id,
     line: unprotected ? run.deps.m.mergedUnprotected(id, mergeSha.slice(0, 7), frc.profile.base, unprotected.rules) : run.deps.m.merged(id, mergeSha.slice(0, 7)),
     // After a merge the run continues with the queue, watching or not; "nothing to do" was wrong
-    // while it took the next FR (egon.works, 2026-12-02).
-    next: done.afterMerge ? run.deps.m.afterMergeBelow : run.deps.m.queueGoesOn,
+    // while it took the next FR (egon.works, 2026-12-02). `egon implement finish` drives one FR
+    // and takes none after it.
+    next: done.afterMerge ? run.deps.m.afterMergeBelow : run.conversation ? run.deps.m.nothingToDo : run.deps.m.queueGoesOn,
     ...(done.afterMerge ? { detail: done.afterMerge } : {}),
   });
   return NEXT;

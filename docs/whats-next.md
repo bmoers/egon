@@ -1,7 +1,7 @@
 # What's next
 
 As of 2026-12-06. egon is at the end of phase 1 (attended, serial); v0.1.1 is the first public
-release, v0.45.1 the current one. The concept, its review and the decisions up to 2026-12-01 were
+release, v0.45.3 the current one. The concept, its review and the decisions up to 2026-12-01 were
 worked out in an earlier private history; the decisions themselves are in the [ADRs](architecture/README.md), the
 facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 
@@ -9,7 +9,7 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 
 ## 1. Where things stand
 
-### What v0.45.1 does
+### What v0.45.3 does
 
 - **The core** (`bin/egon`, TypeScript on Node ≥ 22.18, no build step, one vendored dependency):
   `run` (the loop without a model), `status`, `watch`, `resume`, `doctor`, `cleanup`, and the
@@ -286,8 +286,10 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   That a re-run comes as a new check run, with a new ID under the same name, is not checked
   live: the core keeps waiting while the list (GitHub's default `filter=latest`, "the most
   recent check runs") still shows the old one, either way.
-- `/egon:implement` (ADR-012) has not run live: its steps are covered by tests, and the clone
-  below `.egon/work/` was not part of the live check of ADR-012 §5.
+- `/egon:implement` (ADR-012) ran live once (sandbox-open #19, 2026-12-19, ADR-012 §5), from a
+  conversation in egon's own repository that read the skill and followed it. Not run live: the
+  slash command in a session of the project itself, with its `allowed-tools` and the project's
+  `CLAUDE.md`; a fix round; a question of the review; the stage `local`.
 - The reservation commit (FR 0024) ran live once, as the app (sandbox-open #12, 2026-12-18), and
   its calls were checked with a person's token too. Not run live: a full run with
   `identity: user`, two instances side by side (with the rest of ADR-013), and a branch that is
