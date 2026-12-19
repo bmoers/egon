@@ -157,7 +157,8 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   that is free; `egon next` names what it waits for, and a person who names such an FR takes it
   all the same. A reservation elsewhere older than 24 hours without an open pull request is
   named once by a run, warned about by `egon doctor` and marked in `egon status`; nothing is
-  freed by it (FR 0028). Left of ADR-013 after that: the run of two instances side by side.
+  freed by it (FR 0028). Two instances ran side by side in the open sandbox as two checkouts
+  on one Mac (2026-12-19); two people on two machines have not.
 - **A fix round continues the build session** (ADR-004 §2.7, FR 0027): the round's build is a
   fork of the FR's last build session, under an ID of its own and with every flag passed again,
   so it starts from what the builder knows; a new session where none can be continued. A
@@ -291,9 +292,10 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   slash command in a session of the project itself, with its `allowed-tools` and the project's
   `CLAUDE.md`; a fix round; a question of the review; the stage `local`.
 - The reservation commit (FR 0024) ran live once, as the app (sandbox-open #12, 2026-12-18), and
-  its calls were checked with a person's token too. Not run live: a full run with
-  `identity: user`, two instances side by side (with the rest of ADR-013), and a branch that is
-  gone or reserved again while an FR is in work.
+  its calls were checked with a person's token too. Two instances ran side by side as two
+  checkouts on one Mac (FR 0028, 2026-12-19). Not run live: a full run with `identity: user`,
+  two people on two machines, and a branch that is gone or reserved again while an FR is in
+  work.
 - No FRs written by egon itself (ADR-009 is not written), no parallel builds, no adapter for the
   `command` channel.
 - `telegram` in a group (ADR-008 §2.2) ran live with one person (sandbox #73, 2026-12-09): a

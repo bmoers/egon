@@ -223,3 +223,48 @@ to R4.
 - After the release: nothing to set. A project whose FRs often name the same file or folder
   will see its instances wait for each other; that is the rule, `egon next` says what waits
   for what, and finer `touches` let more be built at the same time.
+
+## Review record
+
+- Built in conversation with Boris on 2026-12-19. The draft counted files only; measured on
+  the 26 finished FRs, files alone already overlap in 296 of 325 pairs and folders add none, so
+  the one rule with folders was decided ("Weg 1").
+- No review session ran: egon's own repository has no profile.
+- `/code-review high` on the branch, 2026-12-19, in the conversation that built it: one
+  important finding and three small ones, all fixed. A merged FR whose branch is still on
+  origin was called left behind (now R4.6: an FR in `done/` on the base is not); control
+  characters in a `touches` entry reached the terminal and the notices (now written out);
+  `egon doctor` showed an error of the area `instance` where GitHub did not answer (now a
+  warning); the test of R2.3 did not read origin's branches (now through `egon next`).
+- `/security-review` on the branch before those fixes, by a subagent that had not seen the
+  build, reading only: no finding. From below its bar: C1 control characters are written out
+  too. It noted that one branch of an FR with broad `touches` now holds every overlapping FR
+  of the other instances; that is the rule, and the notice after 24 hours is what answers it.
+- Known and left: Telegram does not send notices of the kind `info`, so on an autonomous Mac
+  the notice of a reservation left behind reaches nobody but through `egon doctor` and
+  `egon status`. The page does not show "left behind" either.
+
+## Implementation notes
+
+- **Overlap** (R1): `overlap` in `core/touches.ts`, on `covers`, which says the same for an
+  entry as for a path.
+- **Queue** (R2): `queueView` has `overlapping` beside `eligible`; `overlapsElsewhere` in
+  `core/queue.ts` reads the FRs reserved elsewhere from the FR set of the base, which had them
+  all along. The run names the set once (`waitsForElsewhere`) and in the line of its end.
+- **A person** (R3): `egon next` prints the line; `egon reserve` takes an FR that is
+  `overlapping`; `startConversation` works the overlap out before it reserves, and both print
+  `overlapNote`.
+- **Left behind** (R4): `oldReservation` and `leftBehind` in `core/elsewhere.ts`; merged is
+  `doneAt` of `core/steps/release.ts`. The run keeps GitHub's answer for 15 minutes (`judged`
+  in `core/run.ts`) and writes `left-behind-unknown` where GitHub does not answer;
+  `ElsewhereFr` has `left`, which `egon status` shows.
+- **Tests:** `test/overlap.test.ts`, and the instance test in `test/doctor.test.ts`. Three
+  tests of FR 0024 gave two FRs the same `touches`; the one reserved elsewhere has its own now.
+- **Beside the FR:** the test `cycle: nothing answers in time` failed under load with a wait of
+  800 ms and of 5 s; its first probe now waits until `up` has printed. And a bug of the core the
+  whole suite showed once under load (Boris: in this branch): `signalGroup` in
+  `core/wrap/proc.ts` threw `EPERM` from the close handler of a command it had ended, which
+  macOS answers for a process group that holds only a zombie. It is no error there now, and
+  `test/proc.test.ts` has a command that leaves exactly that.
+- **The owner checklist** ran on 2026-12-19 in the open sandbox, with two checkouts on one Mac;
+  `CLAUDE.md` has what it showed. Not run: two people on two machines.

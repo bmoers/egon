@@ -4,8 +4,8 @@
 passed (section 5). Built: the instance's name (2.1), the reservation commit (2.4), a branch
 without run state here (2.5), FR 0024; a block that keeps the reservation until it is merged
 (2.7), FR 0025; `ready_by` and `take` (2.2, 2.3), FR 0026; the overlap of `touches` (2.6) and
-the notice of a reservation left behind (2.7), FR 0028. Left: the run of two instances side by
-side\
+the notice of a reservation left behind (2.7), FR 0028. Two instances ran side by side as two
+checkouts on one Mac (2026-12-19); left: two people on two machines\
 **Date:** 2026-12-18\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -322,7 +322,9 @@ on branches below `probe/`, never `fr/<id>`, all removed after.
 - **The person's login beside the app:** with the app's token `GET /user` answered 403
   "Resource not accessible by integration"; the same `gh` without the token, attended, answered
   with the person's login.
-- **Not run:** two instances on the sandbox, one `mine` and one `all`, with FRs of two logins and
-  a pair that overlaps. The build is there since FR 0028; the run is on its owner checklist.
+- **Two instances, run on 2026-12-19** in the open sandbox, as two checkouts on one Mac with
+  two names: one held an FR, the other named it as built elsewhere, waited with the FR that
+  overlaps it, built a third that was free, and took the waiting one once the first was let go.
+  `CLAUDE.md` has what it showed. Not run: two people on two machines, one `mine` and one `all`.
 
 Nothing found in the check changes a decision above.
