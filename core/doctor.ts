@@ -20,7 +20,7 @@ import { markedProject, prerequisites } from './host/install.ts';
 import { defaultSystem, loaded as daemonLoaded, markedAccounts, project, stopped as daemonStopped, EGON_HOST, type HostSystem } from './host/system.ts';
 import { frStates } from './run.ts';
 import type { Ctx } from './context.ts';
-import { branchesElsewhere } from './elsewhere.ts';
+import { branchesElsewhere, leftBehind, oldReservation } from './elsewhere.ts';
 import { EgonError, stepsText } from './errors.ts';
 import { envFileNames, gitIdentity, reservation } from './env.ts';
 import { readLocalEnv } from './local-env.ts';
@@ -708,6 +708,7 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
   if (profile && local) {
     const base = profile.base;
     const settings = local;
+    const read = profile;
     await guard('instance', async () => {
       const here = await whoIsHere(ctx, r, settings);
       const instance = here.instance;
@@ -717,14 +718,30 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
       const remote = await remoteFrBranches(ctx, r);
       // A reservation is read from the branch and the base as origin has them now.
       if (remote.size > 0) await fetchOrigin(ctx, r);
-      const lost = (await branchesElsewhere(ctx, r, remote, base, instance)).filter((f) => f.mine);
-      for (const f of lost) {
+      const elsewhere = await branchesElsewhere(ctx, r, remote, base, instance);
+      for (const f of elsewhere.filter((x) => x.mine)) {
         add({
           area: 'instance',
           level: 'warn',
           detail: `fr/${f.id} on origin is reserved under this instance's name${f.since ? ` since ${f.since}` : ''}, but FR ${f.id} has no run state here`,
           fix: `restore the run state, or delete the branch (git push origin --delete fr/${f.id}); if another checkout has the same name, give this one its own: instance in ${LOCAL_PATH}`,
         });
+      }
+      // Another instance's reservation that looks left behind (ADR-013 §2.7): older than 24 hours
+      // and no open pull request. GitHub is asked only where there is an old one. A warning for
+      // the people who can free it; egon never does.
+      const old = elsewhere.filter((f) => !f.mine && oldReservation(f, ctx.now()));
+      if (old.length > 0) {
+        const gh = await (options.connect ?? ((x: Profile) => connect(ctx, r, x)))(read);
+        for (const f of old) {
+          if (!(await leftBehind(gh, f, ctx.now()))) continue;
+          add({
+            area: 'instance',
+            level: 'warn',
+            detail: `fr/${f.id} on origin was reserved by ${f.instance ?? 'someone unknown'} on ${f.since ?? 'an unknown day'}, more than 24 hours ago, and FR ${f.id} has no open pull request: nobody may be working on it`,
+            fix: `on the machine that holds it: egon resume ${f.id} --rebuild, or egon implement cancel ${f.id}; if that machine is gone: git push origin --delete fr/${f.id}, and the FR is free`,
+          });
+        }
       }
     });
   }

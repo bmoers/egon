@@ -3,6 +3,13 @@
 // another instance reserved is neither in progress here nor to be taken (ADR-013 §2.5).
 import { sameLogin } from './fr.ts';
 import type { FrSet } from './store.ts';
+import { overlap } from './touches.ts';
+
+/** An FR reserved elsewhere whose `touches` overlap another FR's, with the entries (ADR-013 §2.6). */
+export interface Overlap {
+  readonly id: string;
+  readonly entries: readonly string[];
+}
 
 export interface QueueView {
   /** FRs in ready/ with fr/<id> on origin, open here: started. While there is one, nothing else is taken. */
@@ -17,8 +24,34 @@ export interface QueueView {
   readonly eligible: readonly string[];
   /** Valid, but waiting for FRs in depends_on to reach done/. */
   readonly waiting: readonly { readonly id: string; readonly on: readonly string[] }[];
+  /**
+   * Valid and free, but waiting for FRs reserved elsewhere whose `touches` overlap its own
+   * (ADR-013 §2.6). Not taken by a run; a person who names one takes it all the same.
+   */
+  readonly overlapping: readonly { readonly id: string; readonly with: readonly Overlap[] }[];
   /** In ready/, but not taken because of problems; reported, not blocked (ADR-003 §2.3). */
   readonly refused: readonly { readonly id: string; readonly path: string; readonly problems: readonly string[] }[];
+}
+
+/**
+ * The FRs reserved elsewhere that lie in ready/ on the base and whose `touches` overlap `touches`,
+ * in ID order. One that is not in ready/ there (built from draft/ elsewhere) cannot be compared
+ * and holds nothing (ADR-013 §2.6).
+ */
+export function overlapsElsewhere(set: FrSet, elsewhere: ReadonlySet<string>, touches: readonly string[]): Overlap[] {
+  const found: Overlap[] = [];
+  for (const fr of set.frs) {
+    if (fr.status !== 'ready' || !elsewhere.has(fr.id)) continue;
+    const entries = overlap(touches, fr.meta.touches);
+    if (entries.length > 0) found.push({ id: fr.id, entries });
+  }
+  return found.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/** What a person hears who names an FR that overlaps one built elsewhere: it is taken all the same. */
+export function overlapNote(id: string, overlaps: readonly Overlap[]): string {
+  const theirs = overlaps.map((o) => `FR ${o.id}, built elsewhere, in ${o.entries.join(', ')}`).join(' and ');
+  return `FR ${id} overlaps ${theirs}: you named it, so it is taken here all the same; the one merged second catches up with the base.`;
 }
 
 /**
@@ -36,6 +69,7 @@ export function queueView(set: FrSet, reserved: ReadonlySet<string>, elsewhere: 
   const waiting: { id: string; on: string[] }[] = [];
   const refused: { id: string; path: string; problems: readonly string[] }[] = [];
   const others: { id: string; by: string }[] = [];
+  const overlapping: { id: string; with: Overlap[] }[] = [];
 
   for (const fr of ready) {
     if (elsewhere.has(fr.id)) continue;
@@ -55,9 +89,16 @@ export function queueView(set: FrSet, reserved: ReadonlySet<string>, elsewhere: 
       continue;
     }
     const missing = fr.meta.dependsOn.filter((dep) => !done.has(dep));
-    if (missing.length > 0) waiting.push({ id: fr.id, on: missing });
+    if (missing.length > 0) {
+      waiting.push({ id: fr.id, on: missing });
+      continue;
+    }
+    // Free, but an FR built elsewhere may change the same files: it waits for that one, and the
+    // run takes another (ADR-013 §2.6).
+    const theirs = overlapsElsewhere(set, elsewhere, fr.meta.touches);
+    if (theirs.length > 0) overlapping.push({ id: fr.id, with: theirs });
     else eligible.push(fr.id);
   }
   const leftovers = [...reserved].filter((id) => !readyIds.has(id) && !elsewhere.has(id)).sort();
-  return { inProgress, leftovers, elsewhere: [...elsewhere].sort(), others, eligible, waiting, refused };
+  return { inProgress, leftovers, elsewhere: [...elsewhere].sort(), others, eligible, waiting, overlapping, refused };
 }

@@ -190,6 +190,8 @@ export interface ElsewhereFr {
   readonly since?: string;
   /** It names this instance: its run state was lost here, or another checkout has the same name. */
   readonly mine?: true;
+  /** Left behind, as the last run saw it: older than 24 hours and no open pull request (ADR-013 §2.7). */
+  readonly left?: true;
 }
 
 /** What `egon status` and the page show of origin without asking it: the run's last look. */
@@ -205,13 +207,14 @@ export function readElsewhere(repo: Repo): Elsewhere | undefined {
     const raw = JSON.parse(readFileSync(join(repo.stateDir, 'elsewhere.json'), 'utf8')) as { lookedAt?: unknown; frs?: unknown };
     if (typeof raw.lookedAt !== 'string' || !ISO_TIME.test(raw.lookedAt) || !Array.isArray(raw.frs)) return undefined;
     const frs: ElsewhereFr[] = [];
-    for (const f of raw.frs as { id?: unknown; instance?: unknown; since?: unknown; mine?: unknown }[]) {
+    for (const f of raw.frs as { id?: unknown; instance?: unknown; since?: unknown; mine?: unknown; left?: unknown }[]) {
       if (typeof f !== 'object' || f === null || typeof f.id !== 'string' || !/^[0-9]{4}$/.test(f.id)) continue;
       frs.push({
         id: f.id,
         ...(typeof f.instance === 'string' && INSTANCE_NAME.test(f.instance) ? { instance: f.instance } : {}),
         ...(typeof f.since === 'string' && ISO_TIME.test(f.since) ? { since: f.since } : {}),
         ...(f.mine === true ? { mine: true as const } : {}),
+        ...(f.left === true ? { left: true as const } : {}),
       });
     }
     return { lookedAt: raw.lookedAt, frs };

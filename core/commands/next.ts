@@ -48,6 +48,8 @@ export const next: Command = {
     }
     lines.push(`eligible: ${view.eligible.length > 0 ? view.eligible.join(', ') : 'none'}`);
     for (const w of view.waiting) lines.push(`waiting: ${w.id} on ${w.on.join(', ')}`);
+    // Free, but its touches overlap those of an FR built elsewhere (ADR-013 §2.6).
+    for (const o of view.overlapping) lines.push(`waiting: ${o.id} on ${o.with.map((x) => `${x.id} elsewhere (${x.entries.join(', ')})`).join(', ')}`);
     // By whose they are: their egon builds them, or one set to take: all.
     for (const by of [...new Set(view.others.map((o) => o.by))]) lines.push(`left to ${by}: ${view.others.filter((o) => o.by === by).map((o) => o.id).join(', ')}`);
     for (const r of view.refused) {
