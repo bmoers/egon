@@ -726,6 +726,39 @@ CLI reference):
   `plugin update egon@egon --scope project` ran once per project. Two projects on one machine
   that pin different tags fight over that one registration.
 
+A raised pin on a machine that installed the old one, with the marketplace's auto-update on,
+checked live on 2026-12-20 (Claude Code 2.1.350, during the probe 2.1.353; an own
+`CLAUDE_CONFIG_DIR` as the other person's machine, the token, Haiku; a throwaway repository
+whose `.claude/settings.json` declared `bmoers/egon` at `v0.45.2` with `"autoUpdate": true`,
+installed with `marketplace add` and `install --scope project`, then raised to `v0.45.3` in the
+file, as `git pull` would):
+
+- The docs (code.claude.com, plugins: install, loading, host-marketplace; read the same day):
+  auto-update is per marketplace, on by default for the official ones and off for third-party
+  ones, set by `autoUpdate` in an `extraKnownMarketplaces` entry or the `/plugin` toggle; it runs
+  in interactive sessions only, up to ten minutes after the first message, and installs when the
+  plugin's version changes. A declared marketplace whose source changed in settings is fetched
+  again from the new source. No ref follows the default branch.
+- `known_marketplaces.json` does not keep `autoUpdate` from `marketplace add`; it comes from the
+  settings file.
+- `claude -p` after the raise loaded `0.45.2` and changed nothing. `claude plugin update
+  egon@egon --scope project` said "already at the latest version (0.45.2)", and so it did after
+  `claude plugin marketplace update egon`; the registration stayed at `v0.45.2`.
+- **An interactive session re-points the registration at its start**, before the first message:
+  `known_marketplaces.json` went to `v0.45.3` with `autoUpdate: true`, its clone to the new tag.
+  **The installed plugin did not follow:** after the first message, 12 minutes in one session and
+  16 in a second one, `installed_plugins.json` still named `0.45.2`, and a new session loaded it.
+  `/reload-plugins` laid a copy `0.45.3` into the cache, but the record stayed on `0.45.2`; which
+  version the reloaded session ran is not known (the command names none).
+- So a person who only uses the skills keeps the old egon until `egon update`, without a word;
+  only `egon run` compares the release with the pin. Since the registration is per machine, an
+  interactive session in another project that pins another tag re-points it for both (inferred,
+  not run: a second trusted folder was needed).
+- The trust dialog of a folder that configures plugins defaults to "No, exit". A fresh config dir
+  of a native install got `autoUpdates: false` in its `.claude.json`, as the person's own has;
+  whether that key also turns off the plugins' auto-update is not documented. The session in the
+  fresh config dir updated Claude Code itself (the binary is shared by every config dir).
+
 The first real project, egon.works, from the 0.1.2 cache (2026-12-02, Opus for build and
 review, `merge: manual`):
 
