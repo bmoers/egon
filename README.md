@@ -185,8 +185,10 @@ step, and names what is left in its block "Your turn":
    `.claude/settings.json` and changes nothing else. `.claude/` belongs to a code owner: you
    merge it, egon never does.
 2. After the merge, `egon update` again, in each clone: it installs the pinned version. Until
-   then `egon run` refuses there and says so. The daemon of an autonomous project needs nothing:
-   it sees the new pin at its next look, installs exactly that release and starts again with it.
+   then `egon run`, `egon sync` and with it every skill refuse there and say so; after
+   `egon update`, start a new Claude Code session, since a running one keeps its release. The
+   daemon of an autonomous project needs nothing: it sees the new pin at its next look, installs
+   exactly that release and starts again with it.
 
 After installing, the checkout follows `main` where that is safe, and an open pin PR for an older
 release is closed as superseded. Where the release brings a newer shortcut `egon`, `egon update`
@@ -295,7 +297,10 @@ project needs Playwright and its browser for `uat`: its `setup` installs the bro
 After you merged a pull request egon opened from your checkout (an FR to `ready/`, specs, the
 design), you need not tidy up: every skill starts with `egon sync`, which puts back the files that
 pull request took, and fast-forwards your checkout to `main`. It never merges, rebases or
-overwrites a change of yours, and says why when it leaves the checkout where it is.
+overwrites a change of yours, and says why when it leaves the checkout where it is. While `main`
+pins another release of egon than the one installed in your clone, `egon sync` refuses and
+changes nothing, and the skill stops there: run `egon update`, then start a new Claude Code
+session.
 
 ### Test against a running instance
 

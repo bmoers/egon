@@ -750,10 +750,11 @@ file, as `git pull` would):
   16 in a second one, `installed_plugins.json` still named `0.45.2`, and a new session loaded it.
   `/reload-plugins` laid a copy `0.45.3` into the cache, but the record stayed on `0.45.2`; which
   version the reloaded session ran is not known (the command names none).
-- So a person who only uses the skills keeps the old egon until `egon update`, without a word;
-  only `egon run` compares the release with the pin. Since the registration is per machine, an
-  interactive session in another project that pins another tag re-points it for both (inferred,
-  not run: a second trusted folder was needed).
+- So a person who only uses the skills kept the old egon until `egon update`, without a word;
+  only `egon run` compared the release with the pin. Since FR 0030 `egon sync` compares it too,
+  before it changes anything, and refuses another pin; the skills run it first and stop there.
+  Since the registration is per machine, an interactive session in another project that pins
+  another tag re-points it for both (inferred, not run: a second trusted folder was needed).
 - The trust dialog of a folder that configures plugins defaults to "No, exit". A fresh config dir
   of a native install got `autoUpdates: false` in its `.claude.json`, as the person's own has;
   whether that key also turns off the plugins' auto-update is not documented. The session in the
@@ -870,7 +871,8 @@ review, `merge: manual`):
 - The same day `egon update` (the installed v0.2.0) opened egon.works #20 with one line that
   asked for a second `egon update` after the merge, without saying why. Since v0.7.0 (FR 0013)
   it shows where the clone stands, what it did and every step left as `Next:`, and `egon run`
-  as an installed release refuses when the base pins another release tag.
+  as an installed release refuses when the base pins another release tag (since FR 0030
+  `egon sync` and with it the skills as well).
 - Merges to egon's `main` in quick succession (#6, #8, #9): the job `release` has the
   concurrency group `release` without cancelling a running job, and GitHub keeps one running and
   one pending job per group; #8's job waited behind #6's and was cancelled when #9's came. The
