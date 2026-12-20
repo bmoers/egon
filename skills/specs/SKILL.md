@@ -27,7 +27,9 @@ If `$ARGUMENTS` names a capability or an area, start with it.
   `origin/<base>`; the person never runs `git pull` or `egon doctor --fix` for it. When it says
   the checkout stays where it is, tell the person why in a sentence, and go on unless that keeps
   this work from the base (then ask). `egon specs` refuses a spec whose version in the
-  checkout's commit is not the base's, so this matters here.
+  checkout's commit is not the base's, so this matters here. When it refuses because the base
+  pins another release of egon, tell the person so in a sentence, give `egon update` and then a
+  new Claude Code session as the way on, and stop: write, commit and open nothing.
 - Read `.claude/egon.md`: `paths.specs`, `paths.features`, `areas`, `language`. With
   `paths.specs: off`, say that this project keeps no specs and stop; `/egon:setup` turns them
   on.

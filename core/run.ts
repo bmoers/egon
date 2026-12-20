@@ -31,7 +31,7 @@ import { downInstance, guardInstance, runCycle, uatTimeoutMs } from './cycle.ts'
 import { queueView } from './queue.ts';
 import { fetchOrigin, loadBaseProfile, remoteFrBranches, type Repo } from './repo.ts';
 import { settleMovedDrafts } from './drafts.ts';
-import { basePin, claudeConfigDir, installPinned, runningRelease } from './steps/update.ts';
+import { claudeConfigDir, installPinned, otherPin, runningRelease } from './steps/update.ts';
 import { changedLines, reviewLevel, reviewMode, securityReview, type ReviewMode } from './review-level.ts';
 import { prBody, readReview, reviewComment, saveReview } from './review-result.ts';
 import { catchUpMessage, dropRound, resolutionProblem, resolved, startMerge } from './steps/conflict.ts';
@@ -127,12 +127,8 @@ const release = (version: string | undefined): { installedRelease?: string } => 
  * PR changes what the base expects; this process is still the old code until egon update.
  */
 async function pinRefusal(ctx: Ctx, repo: Repo, base: string, deps: RunDeps): Promise<{ message: string; pinned: string; running: string } | undefined> {
-  const running = deps.installedRelease;
-  if (running === undefined) return undefined;
-  const pin = await basePin(ctx, repo, base);
-  // A pin that is no release tag is egon update's to refuse; the run does not judge it.
-  if (!pin || !/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(pin.ref) || pin.ref === `v${running}`) return undefined;
-  return { message: deps.m.pinMismatch(base, pin.ref, `v${running}`), pinned: pin.ref, running: `v${running}` };
+  const other = await otherPin(ctx, repo, base, deps.installedRelease);
+  return other && { message: deps.m.pinMismatch(base, other.pinned, other.running), ...other };
 }
 
 export function defaultDeps(ctx: Ctx, repo: Repo, channels: readonly Channel[], connect: RunDeps['connect'], m: Messages = MESSAGES.en): RunDeps {

@@ -16,7 +16,10 @@ the language the person uses with you; code, tests and commits stay as the proje
 
 ## Start
 
-1. Run `${CLAUDE_PLUGIN_ROOT}/bin/egon sync` (the checkout follows the base), then
+1. Run `${CLAUDE_PLUGIN_ROOT}/bin/egon sync` (the checkout follows the base). When it refuses
+   because the base pins another release of egon, tell the person so in a sentence, give
+   `egon update` and then a new Claude Code session as the way on, and stop: start, write,
+   commit and open nothing. Then run
    `${CLAUDE_PLUGIN_ROOT}/bin/egon implement start $ARGUMENTS`. It refuses where the profile says
    `implement: off`, where the FR would not pass in ready/, and where egon run works on it: tell
    the person why, in a sentence, and stop. It prints the FR file, **the clone** you work in, the
