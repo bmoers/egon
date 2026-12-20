@@ -156,6 +156,19 @@ export async function basePin(ctx: Ctx, repo: Repo, base: string): Promise<Pin |
   }
 }
 
+/**
+ * The release tag the base pins when it is not `running`, the installed release this process
+ * runs (FR 0013, FR 0030): a merged pin PR changes what the base expects, and this process is
+ * still the old code until egon update. Undefined from a working tree (`running` undefined) and
+ * for a pin that is no release tag, which is egon update's to refuse.
+ */
+export async function otherPin(ctx: Ctx, repo: Repo, base: string, running: string | undefined): Promise<{ readonly pinned: string; readonly running: string } | undefined> {
+  if (running === undefined) return undefined;
+  const pin = await basePin(ctx, repo, base);
+  if (!pin || !TAG.test(pin.ref) || pin.ref === `v${running}`) return undefined;
+  return { pinned: pin.ref, running: `v${running}` };
+}
+
 /** Other clones on this machine with egon installed in another version, whose folder still exists. */
 function otherClones(configDir: string, top: string, version: string): { readonly path: string; readonly version: string }[] {
   const file = join(configDir, 'plugins', 'installed_plugins.json');

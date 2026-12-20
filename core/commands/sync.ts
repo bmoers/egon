@@ -4,12 +4,14 @@
 // edited where it lies, specs, files of the design; drafts.ts), and then follows the base with a
 // fast-forward where that is safe (repo.ts, followBase). It never merges, rebases or overwrites a
 // change of the person's: where it cannot follow, it says why and leaves the checkout. The skills
-// run it first. For a person; refused in a session, like every writing command.
+// run it first, and stop where it refuses another pinned release (FR 0030). For a person; refused
+// in a session, like every writing command.
 import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';
 import { movedDraftState, settleMovedDrafts } from '../drafts.ts';
-import { EXIT } from '../errors.ts';
+import { EXIT, Refused, step } from '../errors.ts';
 import { fetchOrigin, followBase, loadBaseProfile, locateRepo } from '../repo.ts';
+import { claudeConfigDir, otherPin, runningRelease } from '../steps/update.ts';
 
 export const sync: Command = {
   name: 'sync',
@@ -20,6 +22,19 @@ export const sync: Command = {
     parse('sync', args, {}, { min: 0, max: 0 });
     const repo = await locateRepo(ctx);
     await fetchOrigin(ctx, repo);
+    // The pin first, as far as the profile serves it (FR 0030): the skills run egon sync first, so
+    // another pinned release stops them here, before anything in the checkout changes. A newer
+    // profile this release cannot read is refused for the pin, not for its keys.
+    const { profile: forPin } = await loadBaseProfile(ctx, repo, { forPin: true });
+    const other = await otherPin(ctx, repo, forPin.base, runningRelease(ctx.config.pluginRoot, claudeConfigDir(ctx)));
+    if (other) {
+      throw new Refused(`${forPin.base} pins egon ${other.pinned}, and this clone runs egon ${other.running}: egon sync and the skills stop until it runs the pinned release`, {
+        steps: [
+          step('Install the pinned release in this clone:', 'egon update'),
+          step('Then start a new Claude Code session: the one running now keeps the release it started with.'),
+        ],
+      });
+    }
     const { profile } = await loadBaseProfile(ctx, repo);
     const base = profile.base;
     for (const line of await settleMovedDrafts(ctx, repo, profile)) ctx.out.print(line);

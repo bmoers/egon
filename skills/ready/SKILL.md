@@ -14,7 +14,9 @@ one or several there; a person merges it. Speak in the language the person uses 
 fetches, puts back what egon's merged pull requests proposed from here, and fast-forwards to
 `origin/<base>`; the person never runs `git pull` or `egon doctor --fix` for it. When it says
 the checkout stays where it is, tell the person why in a sentence, and go on unless that keeps
-this work from the base (then ask).
+this work from the base (then ask). When it refuses because the base pins another release of
+egon, tell the person so in a sentence, give `egon update` and then a new Claude Code session as
+the way on, and stop: write, commit and open nothing.
 
 1. `$ARGUMENTS` is one FR ID (four digits) or several. Without one, or with `all`, take every
    draft: the files in `<paths.features>/draft/` of `.claude/egon.md` (with `areas` one folder

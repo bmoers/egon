@@ -25,7 +25,9 @@ undoes or duplicates the work around it.
   fetches, puts back what egon's merged pull requests proposed from here, and fast-forwards to
   `origin/<base>`; the person never runs `git pull` or `egon doctor --fix` for it. When it says
   the checkout stays where it is, tell the person why in a sentence, and go on unless that keeps
-  this work from the base (then ask).
+  this work from the base (then ask). When it refuses because the base pins another release of
+  egon, tell the person so in a sentence, give `egon update` and then a new Claude Code session as
+  the way on, and stop: write, commit and open nothing.
 - Read `.claude/egon.md` (the profile: `paths.features`, `paths.specs`, `areas`, `commands`,
   `sessions.build_allowed`, `language`) and `${CLAUDE_PLUGIN_ROOT}/templates/fr.md`, the shape
   of an FR.
