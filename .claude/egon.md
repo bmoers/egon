@@ -12,7 +12,8 @@ commands:
   verify: node --test 'test/*.test.ts' && dev/node_modules/.bin/tsc -p . --noEmit && claude plugin validate .
 lockfiles: [dev/package-lock.json]
 weakening_patterns: ["@ts-expect-error", "@ts-ignore", "test.skip", "test.only", "{ skip:", "{ only:", "{ todo:"]
-merge: manual
+merge: auto-unprotected
+required_checks: ["check (node 22.18.0)", "check (node 24)", "commit headers"]
 identity: user
 language: en
 permission_mode: auto
