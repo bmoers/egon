@@ -52,14 +52,21 @@ round: a session that sees one reports it, and the core carries it out.
 
 A review ends clean when no finding has the level `fix` and every weakened test is justified;
 the review session says so in its result, and a clean review sends nothing back, whatever
-`polish` and `note` findings it has. When a fix round comes, its brief carries the `polish`
-findings too, and the build session fixes them along. They are not part of the evidence when
-the rounds are used up.
+`polish` and `note` findings it has. egon checks that statement against the findings and the
+weakened tests of the same result: a result that calls itself clean with a `fix` finding or an
+unjustified weakened test, or not clean without either, is not valid, and the review session is
+`Failed`. When a fix round comes, its brief carries the `polish` findings too, and the build
+session fixes them along. They are not part of the evidence when the rounds are used up.
 
 #### Scenario: Only polish
 
 - **WHEN** a review has one finding, of the level `polish`
 - **THEN** no fix round starts, and the finding goes to the pull request
+
+#### Scenario: Not clean with only polish
+
+- **WHEN** a review's result says it is not clean, and its only finding has the level `polish`
+- **THEN** the result is not valid, the review session is `Failed`, and no fix round starts
 
 #### Scenario: Polish beside a fix
 
