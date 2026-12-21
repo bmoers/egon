@@ -393,6 +393,9 @@ of the built-ins to one of three levels of its own:
 What cannot be fixed within the FR is not a level but a stop with its number (ADR-005). After
 `limits.fix_rounds` rounds with `fix` findings, the core determines stop condition 7. The
 schema allows no other level; if one comes anyway, the status is invalid and the run `Failed`.
+The core also checks the review's word `clean` against the same status: clean with a `fix`
+finding or an unjustified weakening, or not clean without either, is an invalid status as well,
+and no fix round starts from it.
 Why `polish` exists: a review of a client project found a missing space in a table, and that
 alone cost a fix round and a whole review (2026-12-02).
 
