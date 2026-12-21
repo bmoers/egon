@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { agentEnv, agentFileNames, agentOf, asAgent, emptyAgentFolder, hostLayout, hostProject, prepareAgent, removeAgentFolder, sweep, type Agent } from '../core/agent.ts';
+import { agentEnv, agentExecGap, agentFileNames, agentOf, asAgent, keptBy, emptyAgentFolder, hostLayout, hostProject, prepareAgent, removeAgentFolder, sweep, type Agent } from '../core/agent.ts';
 import { Failure, UsageError } from '../core/errors.ts';
 import { parseLocal } from '../core/local.ts';
 import { locateRepo } from '../core/repo.ts';
@@ -192,4 +192,21 @@ test('emptyAgentFolder and agentFileNames: a link above the folder is refused or
   for (const agent of agents) {
     assert.deepEqual([...(await agentFileNames(ctx, agent, join(shots, '0', '0001')))], [], agent.user ?? 'attended');
   }
+});
+
+// ADR-010 §2.13, review of the fixes
+test('the wrapper\'s list keeps a name itself or by a wildcard before it, as its case does; a gap says whether install or the profile is the fix', (t) => {
+  const keep = ['EGON_*', 'LC_*', 'PATH'];
+  assert.ok(keptBy(keep, 'PATH') && keptBy(keep, 'LC_PAPER') && keptBy(keep, 'EGON_FR') && keptBy(keep, 'EGON_*'));
+  assert.ok(!keptBy(keep, 'HOME') && !keptBy(['PATH'], 'EGON_*') && !keptBy(['LC_*'], 'LC'));
+  const dir = tempDir(t);
+  const exec = join(dir, 'agent-exec');
+  writeFileSync(exec, "keep='EGON_* LC_* PATH'\n");
+  const agent: Agent = { user: 'a', workDir: dir, claudeConfigDir: '', sudo: 's', exec };
+  assert.equal(agentExecGap({ ...agent, exec: undefined }, ['TZ'], []), undefined, 'no wrapper, nothing to compare');
+  assert.equal(agentExecGap(agent, ['TZ'], [])?.kind, 'name');
+  const gap = agentExecGap(agent, [], []);
+  assert.equal(gap?.kind, 'keep');
+  assert.match(gap?.line ?? '', /keeps no .*HOME/);
+  assert.doesNotMatch(gap?.line ?? '', /EGON_\*|LC_\*/, 'a wildcard the list has is no gap');
 });

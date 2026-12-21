@@ -214,27 +214,48 @@ export function agentExecKeep(text: string): string[] | undefined {
   return m ? (m[1] ?? '').split(' ').filter((n) => n !== '') : undefined;
 }
 
+/** Whether an entry of the wrapper's list keeps `name`: itself, or a wildcard `X_*` before it, as its `case` matches. */
+export function keptBy(keep: readonly string[], name: string): boolean {
+  return keep.some((k) => k === name || (k.endsWith('*') && !name.endsWith('*') && name.startsWith(k.slice(0, -1))));
+}
+
 /**
  * Why the agent's wrapper cannot take this release's and this profile's commands (ADR-010
- * §2.13), or undefined when it can or there is none: a profile name root must not see, or a name
- * the wrapper does not keep, which it would refuse with every command. The wrapper's `keep` is
- * what install wrote into sudo's `env_keep` too.
+ * §2.13), or undefined when it can or there is none: a profile name root must not see (`name`:
+ * the profile is the fix), or a name the wrapper does not keep (`keep`: install is), which it
+ * would refuse with every command. The wrapper's `keep` is what install wrote into sudo's
+ * `env_keep` too; with it, `keep` is the list read.
  */
-export function agentExecGap(agent: Agent, envPass: readonly string[], uatSecrets: readonly string[]): string | undefined {
+export function agentExecGap(
+  agent: Agent,
+  envPass: readonly string[],
+  uatSecrets: readonly string[],
+): { readonly kind: 'name' | 'keep'; readonly line: string; readonly keep?: readonly string[] } | undefined {
   if (!agent.exec) return undefined;
   const bad = [...envPass, ...uatSecrets].flatMap((n) => {
     const why = agentKeepProblem(n);
     return why ? [`${n} ${why}`] : [];
   });
-  if (bad.length > 0) return bad.join('; ');
+  if (bad.length > 0) return { kind: 'name', line: bad.join('; ') };
   let keep: string[];
   try {
     keep = agentExecKeep(readFileSync(agent.exec, 'utf8')) ?? [];
   } catch (error) {
-    return `${agent.exec} cannot be read: ${(error as Error).message}`;
+    return { kind: 'keep', line: `${agent.exec} cannot be read: ${(error as Error).message}` };
   }
-  const missing = agentKeepNames(envPass, uatSecrets).filter((n) => !keep.includes(n));
-  return missing.length > 0 ? `the agent's wrapper ${agent.exec} keeps no ${missing.join(', ')}, which this egon and the profile pass to ${agent.user ?? 'the agent'}` : undefined;
+  const missing = agentKeepNames(envPass, uatSecrets).filter((n) => !keptBy(keep, n));
+  return missing.length > 0
+    ? { kind: 'keep', line: `the agent's wrapper ${agent.exec} keeps no ${missing.join(', ')}, which this egon and the profile pass to ${agent.user ?? 'the agent'}`, keep }
+    : undefined;
+}
+
+/** The wrapper's list, for doctor's line; empty when it cannot be read. */
+export function agentExecKeepOf(agent: Agent): readonly string[] {
+  try {
+    return agent.exec ? (agentExecKeep(readFileSync(agent.exec, 'utf8')) ?? []) : [];
+  } catch {
+    return [];
+  }
 }
 
 /** `test <flag> <path>` as the agent: exit 0 when it can; how doctor proves what the agent may. */

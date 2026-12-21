@@ -11,7 +11,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
-import { agentDomain, agentExecGap, agentExecKeep, agentOf, agentProbe, asAgent, hostLayout, hostProject, type Agent } from './agent.ts';
+import { agentDomain, agentExecGap, agentExecKeepOf, agentOf, agentProbe, asAgent, hostLayout, hostProject, type Agent } from './agent.ts';
 import { readVmStatus, VM_LABEL, vmLayout, vmLow } from './vm.ts';
 import { SCREENS, SYSTEM } from './design.ts';
 import { readUatSecret, storeStep, UAT_SECRET_SERVICE, uatSecretsDir, uatStoreOf, type UatStore } from './uat-secrets.ts';
@@ -23,7 +23,7 @@ import type { Ctx } from './context.ts';
 import { branchesElsewhere, leftBehind, oldReservation } from './elsewhere.ts';
 import { doneAt } from './steps/release.ts';
 import { EgonError, stepsText } from './errors.ts';
-import { agentKeepProblem, envFileNames, gitIdentity, reservation } from './env.ts';
+import { envFileNames, gitIdentity, reservation } from './env.ts';
 import { readLocalEnv } from './local-env.ts';
 import { baseProtection, probeJobLog, isProtectedForMerge, requiredChecksOf } from './github/ci.ts';
 import { readWorkflows } from './ci-token.ts';
@@ -365,18 +365,13 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
         add({ area: 'agent domain', level: 'warn', detail: `${agent.user} runs in launchd's system domain, where no browser starts: this Mac has no wrapper for it yet`, fix: install });
         return;
       }
-      const keep = agentExecKeep(readFileSync(agent.exec, 'utf8')) ?? [];
-      const names = profile ? [...profile.envPass, ...profile.uatSecrets] : [];
-      if (names.some((n) => agentKeepProblem(n) !== undefined)) {
-        add({ area: 'agent domain', level: 'error', detail: agentExecGap(agent, profile?.envPass ?? [], profile?.uatSecrets ?? []) ?? '', fix: `rename it in ${PROFILE_PATH} (a person's pull request), or leave it out` });
-        return;
-      }
       // Every name this release and the profile pass, not only the profile's.
       const gap = agentExecGap(agent, profile?.envPass ?? [], profile?.uatSecrets ?? []);
       if (gap) {
-        add({ area: 'agent domain', level: 'error', detail: gap, fix: install });
+        add({ area: 'agent domain', level: 'error', detail: gap.line, fix: gap.kind === 'name' ? `rename it in ${PROFILE_PATH} (a person's pull request), or leave it out` : install });
         return;
       }
+      const keep = agentExecKeepOf(agent);
       const domain = await agentDomain(ctx, agent);
       add(
         domain === 'Background'

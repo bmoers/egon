@@ -662,8 +662,11 @@ the bare `--dump-dom` of the table is no measure of the new mode.
 - **`env_pass` and `uat_secrets` are now in a root file:** a name the profile adds needs `egon
   host install --yes` once more, and so does a release that passes a new name of its own (the
   level then goes up anyway: the fingerprint holds the list). The run compares the wrapper's
-  list with what this release and the profile pass at every look at the queue, and while one is
-  missing it takes no FR and says so once (waiting `agent_exec`); the wrapper itself refuses a
+  list with what this release and the profile pass at every look at the queue, with the
+  wrapper's wildcards, and while one is missing it goes on with no FR, the open one included
+  (its steps run through the wrapper too, as with a local env file), and says so once (waiting
+  `agent_exec`, with install as the way, or the profile where a name may not be kept at all);
+  the wrapper itself refuses a
   command with a name it does not keep (exit 65) instead of sudo dropping it unseen; doctor names
   it (area `agent domain`, which also asks the agent's commands for their domain). Before, the
   rule `ALL` with its implied `SETENV` took any name (2.5).
