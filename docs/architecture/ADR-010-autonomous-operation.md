@@ -546,8 +546,8 @@ under launchd checked by a probe (`test/live/docker-probe.sh`; both in CLAUDE.md
 
 ### 2.13 The agent's own launchd domain
 
-**Proposed** (2026-12-20), for Boris to decide. Checked live on the Mac Studio by seven probes
-(LD1 to LD7 below); not built.
+**Proposed** (2026-12-20), for Boris to decide. Checked live on the Mac Studio by eight probes
+(LD1 to LD8 below); not built.
 
 **Context.**
 
@@ -653,7 +653,7 @@ the bare `--dump-dom` of the table is no measure of the new mode.
   `SETENV` took any name (2.5).
 - The first rule (`ALL=(<agent>) NOPASSWD: ALL`) stays, for what needs no domain: `sweep`'s `kill
   -KILL -1`, `install`'s writes as the agent. `kill` ends a user's processes whatever their
-  domain (not checked live).
+  domain (LD8, with `pkill` as the agent).
 - What `install` writes as root changes: the level goes up (2.11).
 - **Persistence:** in its domain the agent registers no launchd job: `launchctl bootstrap
   user/<uid>` with a plist in `/tmp` or in its home ended with "Input/output error", `load -w` and
@@ -665,18 +665,18 @@ the bare `--dump-dom` of the table is no measure of the new mode.
   talks to over a socket. No root at run time, but its own protocol for stdin, stdout, signals,
   time limits and process groups. Taken only if the wrapper fails one of the points below.
 
-**Open before it is built** (a probe with the core's own calls, `core/wrap/proc.ts`):
+**What the core relies on, checked** (LD8, `core/wrap/proc.ts`'s way: a command in its own
+process group, TERM to the group at a time limit, KILL after the grace): through the wrapper,
+stdin and its end, stdout as it arrives, exit codes (7; 143 for a command that ends by TERM) and
+TERM to the group behave as through today's rule. TERM reaches the agent's command through
+`launchctl asuser` and the inner sudo; the core cannot signal those two, root's, and needs not.
+A command that ignores TERM outlives the KILL to the group either way, and `sweep` ends it, from
+`System` into the agent's domain too.
 
-- **Signals.** The core cannot signal root's processes. Today it sends TERM to sudo's process
-  group and sudo passes it on (2.5); now sudo's child is `launchctl`, root's, and whether
-  `launchctl asuser` passes TERM on to the inner sudo, and whether a time limit still ends a
-  session, is not checked.
-- stdin (the stopper `read <&3` of every command, `input`), stdout as it arrives, the exit code
-  and the signal in `RunResult`.
-- `PATH` reaches the agent unchanged (the wrapper does not set it; LD5 passed with `PATH` set by
-  the caller).
-- The check of the names in its subshell under `LC_ALL=C` (LD6 ran it without).
-- `kill -KILL -1` as the agent ends what runs in its domain.
+**Left for the build** (its tests and the first run in the sandbox): `PATH` reaching the agent
+unchanged (the wrapper does not set it; LD5 passed with `PATH` set by the caller), and the
+check of the names refusing under `LC_ALL=C` in its subshell (LD8 ran valid names through it,
+LD6 the refusals without it).
 
 **Checked live** on the Mac Studio, 2026-12-20 and 2026-12-21 (macOS 15.7.4, sudo 1.9.13p2,
 `/bin/bash` 3.2.57), as root, with the project's pair of users; every probe removed what it made:
@@ -704,6 +704,8 @@ the bare `--dump-dom` of the table is no measure of the new mode.
   `channel: 'chromium'` in 827 ms, each with the page's script run. The base's `verify` of that
   project, red in the daemon with 13 browser tests since the FR was merged attended, needs no
   more than this.
+- LD8 (2026-12-21): the wrapper beside today's rule, as the core starts a command: the same in
+  every point (above).
 
 ## 3. Consequences
 

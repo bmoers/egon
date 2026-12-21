@@ -290,9 +290,8 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
 - **No browser in an autonomous run** (2026-12-20): the agent's processes lie in launchd's system
   domain, where Chromium cannot start, so Playwright (ADR-004 §2.8) and the screenshots of `uat`
   (ADR-007 §2.4) work attended only; a client project's FR blocked on it. ADR-010 §2.13 proposes a
-  wrapper of root's that moves agent commands into the agent's own domain, checked by seven probes
-  on the Mac Studio. Open before it is built: whether signals, stdin and the time limit reach the
-  agent through `launchctl asuser`.
+  wrapper of root's that moves agent commands into the agent's own domain, checked by eight probes
+  on the Mac Studio, signals, stdin and the time limit included. Not built yet.
 - The question about red CI (ADR-004 §2.7) has not run live; its answers are covered by tests.
   That a re-run comes as a new check run, with a new ID under the same name, is not checked
   live: the core keeps waiting while the list (GitHub's default `filter=latest`, "the most

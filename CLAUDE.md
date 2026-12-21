@@ -1446,7 +1446,7 @@ a group whose only member is a zombie, its parent alive in another group and not
   `sweep` ends through sudo).
 
 The agent's launchd domain (ADR-010 §2.13, proposed), checked live on 2026-12-20 and 2026-12-21 on
-the Mac Studio (macOS 15.7.4, sudo 1.9.13p2, `/bin/bash` 3.2.57; seven one-off probes as root with
+the Mac Studio (macOS 15.7.4, sudo 1.9.13p2, `/bin/bash` 3.2.57; eight one-off probes as root with
 a client project's pair of users, each removing what it made):
 
 - **A browser does not start for the agent of an autonomous run.** The daemon is a LaunchDaemon,
@@ -1478,6 +1478,10 @@ a client project's pair of users, each removing what it made):
 - In its own domain the agent registers no launchd job: `launchctl bootstrap user/<uid>` with a
   plist in `/tmp` or its home ends with "Input/output error"; `load -w` and `submit` fail. A
   process it leaves in the background lives on, as in `System`.
+- Through `sudo <wrapper>` → `launchctl asuser` → `sudo -u <agent>`, stdin and its end, stdout
+  line by line, exit codes and TERM to the core's process group behave as through `sudo -u
+  <agent>`: `launchctl asuser` passes TERM on. A command that ignores TERM outlives the KILL to
+  the group in both ways; `pkill` as the agent, from `System`, ends it in the agent's domain.
 - Moving a process into a user domain starts Apple's per-user helpers there (`secd`, `trustd`,
   `containermanagerd`, …); a session of the agent had already made `user/<agent uid>` (`creator =
   node`).
