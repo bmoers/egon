@@ -446,6 +446,36 @@ test('autonomous needs a channel besides the terminal, and the repository where 
   assert.match(find(checks, 'channels').find((c) => c.level === 'error')?.detail ?? '', /needs at least one channel besides the terminal/);
 });
 
+// FR 0037 R1.2
+test('channels.command counts as no channel: autonomous with it alone is an error, and a warning says egon does not send over it', async (t) => {
+  const head = '---\noperation: autonomous\nclaude_token: keychain\nclaude_token_created: 2026-12-01\n';
+  const channels = async (local: string) => {
+    const s = await setup(t, { local });
+    return find(await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect }), 'channels');
+  };
+  const none = (await channels(`${head}---\n`)).filter((c) => c.level === 'error');
+  const alone = await channels(`${head}channels:\n  command: /usr/local/bin/notify\n---\n`);
+  assert.equal(none.length, 1);
+  assert.deepEqual(alone.filter((c) => c.level === 'error'), none);
+  assert.ok(alone.some((c) => c.level === 'warn' && /egon does not send over channels\.command yet/.test(c.detail)));
+});
+
+// FR 0037 R1.3, R1.4
+test('channels.command beside one that works: a warning that names what works, and no error; without it, no word of it', async (t) => {
+  const withCommand = await setup(t, { local: LOCAL_OK.replace('channels:\n', 'channels:\n  command: /usr/local/bin/notify\n') });
+  const checks = await doctor(withCommand.ctx, { keychain: withCommand.keychain, userSettings: withCommand.userSettings, connect: withCommand.connect });
+  assert.deepEqual(find(checks, 'local settings').filter((c) => c.level === 'error'), []);
+  const channels = find(checks, 'channels');
+  assert.deepEqual(channels.map((c) => c.level), ['warn']);
+  assert.match(channels[0]?.detail ?? '', /egon does not send over channels\.command yet/);
+  assert.match(channels[0]?.fix ?? '', /channels\.local/);
+  assert.match(channels[0]?.fix ?? '', /channels\.telegram/);
+
+  const without = await setup(t);
+  const plain = await doctor(without.ctx, { keychain: without.keychain, userSettings: without.userSettings, connect: without.connect });
+  assert.ok(!find(plain, 'channels').some((c) => `${c.detail} ${c.fix ?? ''}`.includes('channels.command')));
+});
+
 test('autonomous: no gh login of its own and no shortcut, since the core acts as the app and the daemon starts egon by its path', async (t) => {
   const s = await setup(t, { local: '---\noperation: autonomous\nclaude_token: keychain\nclaude_token_created: 2026-12-01\n---\n', ghLogin: false });
   // A commit on origin the core's repository has not fetched yet: autonomous, nothing else

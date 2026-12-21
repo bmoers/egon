@@ -352,7 +352,7 @@ approve or reject on the page: egon never approves.
 | 005 | Stop conditions, status and cleanup            | twelve general stops; status instead of a stop; `finish`, `resume`                                                             | Accepted               |
 | 006 | Merge, release and permissions                 | merge gate with three kinds of PR, `merge: auto` only with a protected base, `auto-unprotected*` by the gate alone; GitHub App | Accepted               |
 | 007 | Design in egon                                 | `/egon:design` with a person; the system and the screens as HTML, CSS, rendered images; `build` builds them                    | Accepted, from phase 4 |
-| 008 | Questions and channels                         | the core as the messenger, `--resume` with the answer; adapters `local`, `telegram`, `command`                                 | Accepted               |
+| 008 | Questions and channels                         | the core as the messenger, `--resume` with the answer; adapters `local`, `telegram`, `command` (not built)                     | Accepted               |
 | 010 | Autonomous operation                           | two hidden users per project, the agent in clones of its own, secrets as files, one LaunchDaemon per project                   | Accepted               |
 | 011 | Specs: what the system does today              | `docs/specs/` per capability; FR requirements with scenarios; the core updates the spec in `finalize`                          | Accepted               |
 

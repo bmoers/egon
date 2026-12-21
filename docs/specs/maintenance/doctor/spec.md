@@ -269,17 +269,40 @@ it would for a red check; a log it cannot read is a warning, never an error.
 ### Requirement: The channels to the person are checked
 
 Doctor checks how a question or a stop reaches the person. Only the terminal is a warning
-attended, and an error in autonomous operation, which needs a channel besides it. For Telegram it
-checks that the token belongs to a bot, that someone's answers count, that the bot has no
-webhook, and in a group that the bot is a plain member with privacy mode on and the group is not
-public; each of these is an error. It warns where an autonomous project of the same repository on
-the same Mac polls the same bot. For notifications on the Mac it reads what macOS allows the
-notifier and warns where nothing would show, with the steps that make macOS ask.
+attended, and an error in autonomous operation, which needs a channel besides it. A channel
+`command` in the local settings counts as none: egon has no adapter for it yet, and doctor warns
+wherever the settings name it that egon does not send over it, with the channels that work as the
+way on. For Telegram it checks that the token belongs to a bot, that someone's answers count,
+that the bot has no webhook, and in a group that the bot is a plain member with privacy mode on
+and the group is not public; each of these is an error. It warns where an autonomous project of
+the same repository on the same Mac polls the same bot. For notifications on the Mac it reads
+what macOS allows the notifier and warns where nothing would show, with the steps that make macOS
+ask.
 
 #### Scenario: Autonomous without a channel
 
 - **WHEN** the operation is autonomous and the local settings name no channel
 - **THEN** doctor reports an error
+
+#### Scenario: Autonomous with the command channel alone
+
+- **WHEN** the operation is autonomous and the local settings name `channels.command` and neither
+  the local page nor Telegram
+- **THEN** doctor reports the same error in `channels` as without any channel
+- **AND** a warning in `channels` says that egon does not send over `channels.command` yet
+
+#### Scenario: The command channel beside one that works
+
+- **WHEN** the local settings name `channels.local` and `channels.command`
+- **THEN** the local settings load without an error, and doctor reports a warning in `channels`
+  that egon does not send over `channels.command` yet, whose fix names `channels.local` and
+  `channels.telegram`
+- **AND** no error in `channels`
+
+#### Scenario: No command channel
+
+- **WHEN** the local settings name `channels.local` and no `channels.command`
+- **THEN** no check in `channels` mentions `channels.command`
 
 #### Scenario: A webhook
 

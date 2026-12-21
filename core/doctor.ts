@@ -585,8 +585,12 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
 
   // --- channels and notifications -------------------------------------------------------
   await guard('channels', async () => {
-    if (local?.operation === 'autonomous' && !local.localChannel && !local.channels['telegram'] && !local.channels['command']) {
+    if (local?.operation === 'autonomous' && !local.localChannel && !local.channels['telegram']) {
       add({ area: 'channels', level: 'error', detail: 'autonomous operation needs at least one channel besides the terminal (ADR-008)', fix: `channels in ${LOCAL_PATH}` });
+    }
+    // The settings accept the key, but there is no adapter behind it (ADR-008 §2.2).
+    if (local?.channels['command'] !== undefined) {
+      add({ area: 'channels', level: 'warn', detail: 'egon does not send over channels.command yet: it counts as no channel (ADR-008)', fix: `use channels.local or channels.telegram in ${LOCAL_PATH}` });
     }
     if (!local?.localChannel && !local?.telegram) {
       add({ area: 'channels', level: 'warn', detail: 'only the terminal: questions show there, but cannot be answered', fix: `channels:\\n  local: {} in ${LOCAL_PATH}` });

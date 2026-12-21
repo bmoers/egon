@@ -90,6 +90,9 @@ all, and so does a question; the first valid answer counts.
 | `telegram` | bot with a token; question as a message, answer by long polling, without a public URL                                                                                                                                                                                                                    | registered Telegram user ID                                                |
 | `command`  | own script: event or question as JSON on stdin; for `ask`, the answer as JSON on stdout; exit code 0 answer, 2 deadline passed, otherwise error                                                                                                                                                          | what the script reports as sender, checked against the list in the profile |
 
+`command` is not built: the local settings accept the key, egon sends nothing over it, and
+`egon doctor` counts it as no channel and warns wherever it is set.
+
 Slack, Google Chat, Signal or others come in as a `command` adapter, without touching the
 core.
 
@@ -321,8 +324,8 @@ where to look. The name is the host name without `.local`.
 
 ### 2.4 Order
 
-Phase 1: first `local`, then `telegram` (Boris, 2026-12-01). `command` with the first
-project that needs another messenger.
+Phase 1: first `local`, then `telegram` (Boris, 2026-12-01). `command` is not built; it comes
+with the first project that needs another messenger.
 
 ## 3. Alternatives
 
