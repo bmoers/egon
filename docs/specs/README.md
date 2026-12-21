@@ -41,3 +41,8 @@ changes a spec; change the specs, never this list.
 ## review
 
 - [fix-rounds](review/fix-rounds/spec.md): An FR that does not pass goes back to its build session with what was found, instead of stopping at once: a finding of the review, a red check, a conflict with the base. A fix round is one such way back. This is for the people who hand FRs over: what egon can put right itself, it does, within a limit; where it cannot say why a check is red, a person decides with the pull request open.
+
+## testing
+
+- [local-stage](testing/local-stage/spec.md): A project with `local` in `test_env` gets every FR tested against a running instance of its working copy before anything is pushed. egon starts the instance with the project's command `up`, runs the acceptance tests `uat` against it, and cleans up with `down`, whatever happens. A build session tests the same way while it builds.
+- [remote-stage](testing/remote-stage/spec.md): A project with `remote` in `test_env` gets every FR tested on the test system its CI/CD deployed the pull request to, after the push. egon finds the test system's URL in GitHub's deployment of the pull request's head commit, checks it against the profile, waits until it answers, runs the acceptance tests `uat` against it with accounts only egon reads, and writes the result into the pull request. egon's own merge waits for a green result.
