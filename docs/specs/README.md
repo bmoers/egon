@@ -3,6 +3,31 @@
 What the system does today, one spec per capability. egon writes this list whenever it
 changes a spec; change the specs, never this list.
 
+## agent
+
+- [docker-vm](agent/docker-vm/spec.md): An autonomous project whose local tests use Docker runs them on its Mac as an attended project does, while its agent reaches no file of the Mac, no Docker of a person and no Docker of another project. This is for whoever sets up and runs an autonomous Mac: they say in the profile what one instance of the project needs, and `egon host install` sets up the rest.
+
+## channels
+
+- [local-page](channels/local-page/spec.md): The local page is the channel `local`: a small page egon serves on the person's own machine while `egon run` runs. It shows the person at the computer how the run stands, FR by FR, what it said, and what it waits for, and it takes the answer to an open question.
+- [notices](channels/notices/spec.md): A notice is what a run tells the person who owns the work: an FR was started, stopped, merged, waits for an approval, is `Failed`, the queue is halted, the run waits for something. Notices make sure that no stop stays unseen, at the computer and away from it, and that each one says how to go on.
+
+## design
+
+- [build-and-review](design/build-and-review/spec.md): An FR with `design: true` has screens in the repository that a person confirmed. egon builds such an FR from the design system and those screens, and its review sees, side by side, how each screen should look and how the build made it. This is for the person who merged the screens: what they checked as images is what the review holds the build to.
+- [system-and-screens](design/system-and-screens/spec.md): How a screen looks is in no sentence of an FR. A project with a UI keeps that measure in its repository: a design system and, for each FR with a UI, its screens, as HTML and CSS with images rendered from them. A person makes both with Claude in `/egon:design`, checks the images, and a person merges them; the builds and reviews that follow read nothing but the repository.
+
+## instances
+
+- [reservation](instances/reservation/spec.md): Several instances of egon work on one repository: two people, or a person and an autonomous Mac. The reservation makes sure that each FR is built by one instance only, says who holds it and since when, and keeps every instance away from an FR that is not its own.
+- [take](instances/take/spec.md): Where several people run egon on one repository, each gets the FRs they handed over built by their own egon, with its questions on their own channels, and an autonomous Mac builds what anyone hands over. An FR says who moved it to `ready/`, and each instance is set to take its own person's FRs or all of them.
+
+## maintenance
+
+- [cleanup](maintenance/cleanup/spec.md): egon removes an FR's working copies and its local branch itself when the FR is finished or blocked. Older releases, crashes and Finder leave some behind. `egon cleanup` shows a person what is left in the checkout, and with `--yes` removes exactly what holds no work and belongs to a finished FR.
+- [doctor](maintenance/doctor/spec.md): `egon doctor` checks this machine and this repository for what a run of egon needs, and says for every finding how to go on. It is for the person who sets egon up or wonders why a run does not start, for `/egon:setup`, which goes through the findings with the person, and for an autonomous Mac, whose daemon is only loaded once doctor passes.
+- [pin-and-sync](maintenance/pin-and-sync/spec.md): A project pins one release of egon: a release tag in `.claude/settings.json` on its base branch. Every clone of the project is meant to run exactly that release. This capability keeps the clones there: `egon update` installs the pinned release in a clone and proposes a newer one as a pull request, `egon run`, `egon sync` and the skills refuse to work as a release the base does not pin, and the daemon of an autonomous Mac installs a raised pin itself.
+
 ## merge
 
 - [unprotected-base](merge/unprotected-base/spec.md): Some projects cannot protect their base branch: a private repository on a GitHub plan without branch protection. With `merge: auto-unprotected` or `merge: auto-unprotected-codeowners` in the profile, a person lets egon merge there all the same. egon's own gate then holds what the rules of the base would: the checks the profile names are green, and changes to the agent configuration, to the CI and, with `auto-unprotected`, to paths with a code owner are left to a person. Everyone can see that egon merged by its own gate alone.
