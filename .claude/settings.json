@@ -1,0 +1,14 @@
+{
+  "enabledPlugins": {
+    "egon@egon": true
+  },
+  "extraKnownMarketplaces": {
+    "egon": {
+      "source": {
+        "source": "github",
+        "repo": "bmoers/egon",
+        "ref": "v0.49.0"
+      }
+    }
+  }
+}

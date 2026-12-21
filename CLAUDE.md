@@ -26,6 +26,22 @@ person or Claude: the rules, conventions and pitfalls the code does not show.
   current documentation, and say what was verified.
 - Markdown tables column-aligned; re-align after editing.
 
+## egon's own sessions in this repository
+
+egon builds egon (Boris, 2026-12-21): the profile `.claude/egon.md` and the pin in
+`.claude/settings.json` make this repository a project of egon, run attended. "Working with
+Boris" above is for a conversation with him. A session that egon starts here (pick, build,
+review) follows its skill instead: the commits its skill asks for in its worktree are asked
+for, it writes English, and it does not discuss before it builds. Everything else in this file
+holds for it as for anyone. An FR never changes this file: `CLAUDE.md` is the agent's
+configuration, and a branch that changes it is stop condition 6 (ADR-004 §2.3). What a session
+found that belongs here goes into the summary of its status, which the pull request's
+description carries, and a person moves it.
+
+The pin here moves the machine's registration of the marketplace: an interactive session in
+this checkout points it at this pin when it starts (see the facts below). So raise this pin with
+`egon update` after every release, before another project on the same Mac raises its own.
+
 ## Principles
 
 - **The core drives, the model judges (ADR-002).** `egon run` is a loop in TypeScript
