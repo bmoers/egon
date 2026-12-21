@@ -11,7 +11,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
-import { agentOf, agentProbe, asAgent, hostLayout, hostProject, type Agent } from './agent.ts';
+import { agentDomain, agentExecGap, agentExecKeepOf, agentOf, agentProbe, asAgent, hostLayout, hostProject, type Agent } from './agent.ts';
 import { readVmStatus, VM_LABEL, vmLayout, vmLow } from './vm.ts';
 import { SCREENS, SYSTEM } from './design.ts';
 import { readUatSecret, storeStep, UAT_SECRET_SERVICE, uatSecretsDir, uatStoreOf, type UatStore } from './uat-secrets.ts';
@@ -335,7 +335,11 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
       const agent = agentOf(ctx, r, l);
       const work = await agentProbe(ctx, agent, '-w', agent.workDir);
       if (work.code !== 0) {
-        add({ area: 'agent', level: 'error', detail: `${agent.user} cannot write to ${agent.workDir} through sudo -n (${work.stderr.trim() || `exit ${work.code}`})`, fix: 'set up the agent user, its sudo rule and its folders as ADR-010 §2.2 and §2.5 describe them' });
+        add(
+          agent.exec
+            ? { area: 'agent', level: 'error', detail: `${agent.user} cannot write to ${agent.workDir} through its wrapper ${agent.exec} (${work.stderr.trim() || `exit ${work.code}`})`, fix: `egon host install --yes, in your own terminal in the project's checkout: it writes the wrapper's sudo rule again (ADR-010 §2.13)` }
+            : { area: 'agent', level: 'error', detail: `${agent.user} cannot write to ${agent.workDir} through sudo -n (${work.stderr.trim() || `exit ${work.code}`})`, fix: 'set up the agent user, its sudo rule and its folders as ADR-010 §2.2 and §2.5 describe them' },
+        );
         return;
       }
       const files = [l.claudeToken?.source, l.app?.key, l.telegram?.token].flatMap((source) => (source?.kind === 'file' ? [source.path] : []));
@@ -350,6 +354,29 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
         readable.length === 0
           ? { area: 'agent', level: 'ok', detail: `${agent.user} works in ${agent.workDir}; it can read none of the ${files.length} secret file(s)` }
           : { area: 'agent', level: 'error', detail: `${agent.user} can read ${readable.join(', ')}`, fix: 'chmod 600 the file and chmod 700 its folder, owned by the core user (ADR-010 §2.3)' },
+      );
+    });
+    // Its own launchd domain (ADR-010 §2.13): a browser starts only there, and sudo keeps only
+    // the names the wrapper lists.
+    await guard('agent domain', async () => {
+      const agent = agentOf(ctx, r, l);
+      const install = `egon host install --yes, in your own terminal in the project's checkout`;
+      if (!agent.exec) {
+        add({ area: 'agent domain', level: 'warn', detail: `${agent.user} runs in launchd's system domain, where no browser starts: this Mac has no wrapper for it yet`, fix: install });
+        return;
+      }
+      // Every name this release and the profile pass, not only the profile's.
+      const gap = agentExecGap(agent, profile?.envPass ?? [], profile?.uatSecrets ?? []);
+      if (gap) {
+        add({ area: 'agent domain', level: 'error', detail: gap.line, fix: gap.kind === 'name' ? `rename it in ${PROFILE_PATH} (a person's pull request), or leave it out` : install });
+        return;
+      }
+      const keep = agentExecKeepOf(agent);
+      const domain = await agentDomain(ctx, agent);
+      add(
+        domain === 'Background'
+          ? { area: 'agent domain', level: 'ok', detail: `${agent.user} runs in its own launchd domain (Background) through ${agent.exec}; sudo keeps ${keep.length} names` }
+          : { area: 'agent domain', level: 'error', detail: `${agent.user} runs in ${domain || 'an unknown domain'} through ${agent.exec}, not in its own (Background)`, fix: install },
       );
     });
   }

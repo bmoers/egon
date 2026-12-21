@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { agentOf, hostProject, prepareAgent } from './agent.ts';
+import { agentExecGap, agentOf, hostProject, prepareAgent } from './agent.ts';
 import { localEnvProblem } from './local-env.ts';
 import { nextTryAt, triesOf, verifyBase } from './base-verify.ts';
 import { writeBrief, type ReviewBriefMode } from './brief.ts';
@@ -530,6 +530,16 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
     if (envProblem) {
       await notify({ event: 'waiting', line: envProblem, next: autonomous ? m.localEnvNextHost : m.localEnvNext, waiting: { for: 'local_env' } });
       const ended = await settle('refused', envProblem);
+      if (ended) return ended;
+      continue;
+    }
+    // The agent's wrapper (ADR-010 §2.13) refuses every command with a name it does not keep: a
+    // name the profile or this release added since install says so here, before an FR is taken.
+    // Like a local env file, it holds the whole queue, the open FR too: its steps run through it.
+    const execGap = autonomous ? agentExecGap(agentOf(ctx, repo), base.envPass, base.uatSecrets) : undefined;
+    if (execGap) {
+      await notify({ event: 'waiting', line: execGap.line, next: execGap.kind === 'name' ? m.agentNameNext : m.agentExecNext, waiting: { for: 'agent_exec' } });
+      const ended = await settle('refused', execGap.line);
       if (ended) return ended;
       continue;
     }

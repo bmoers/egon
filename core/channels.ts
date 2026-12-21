@@ -38,6 +38,8 @@ export type Waiting =
   | { readonly for: 'local_env' }
   /** A local env file git does not ignore in a clone of the base. */
   | { readonly for: 'ignore' }
+  /** The agent's wrapper keeps fewer names than this release and the profile need (ADR-010 §2.13). */
+  | { readonly for: 'agent_exec' }
   /** FRs that are Failed and wait for `egon resume`. */
   | { readonly for: 'failed_frs'; readonly frs: readonly string[] };
 

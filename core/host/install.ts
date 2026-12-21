@@ -6,7 +6,8 @@
 // loads the daemon only once the core's doctor passes.
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, type Stats } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { hostProject } from '../agent.ts';
+import { agentExecPath, hostProject } from '../agent.ts';
+import { agentKeepNames, agentKeepProblem } from '../env.ts';
 import type { Ctx } from '../context.ts';
 import { Failure, step } from '../errors.ts';
 import { originRepoName } from '../github/client.ts';
@@ -113,9 +114,24 @@ export function coreLocal(p: Project, mine: LocalSettings): string {
   return lines.join('\n');
 }
 
-/** One rule: the core may run anything as its agent, nothing else (§2.5). */
-export function sudoersText(p: Project): string {
-  return [`# ${`egon:${p.repoName}`} (egon host install; egon host absent removes it)`, `${p.coreUser} ALL=(${p.agentUser}) NOPASSWD: ALL`, ''].join('\n');
+/**
+ * Two rules (§2.5, §2.13): the core may run anything as its agent, and, as root, only the agent's
+ * wrapper, without SETENV: sudo keeps exactly the names `keep` lists for it.
+ */
+export function sudoersText(p: Project, keep: readonly string[]): string {
+  const exec = agentExecPath(dirname(p.root), p.project);
+  return [
+    `# ${`egon:${p.repoName}`} (egon host install; egon host absent removes it)`,
+    `${p.coreUser} ALL=(${p.agentUser}) NOPASSWD: ALL`,
+    `Defaults!${exec} env_keep = "${keep.join(' ')}"`,
+    `${p.coreUser} ALL=(root) NOPASSWD: ${exec}`,
+    '',
+  ].join('\n');
+}
+
+/** The agent's wrapper (§2.13), from its template, with the agent and the names sudo keeps written in. */
+export function agentExecText(pluginRoot: string, p: Project, keep: readonly string[]): string {
+  return readFileSync(join(pluginRoot, 'templates', 'agent-exec'), 'utf8').replace('@AGENT@', () => p.agentUser).replace('@KEEP@', () => keep.join(' '));
 }
 
 function xml(text: string): string {
@@ -162,15 +178,24 @@ function secretHow(name: SecretName, mine: LocalSettings, account: { user: strin
   return `security find-generic-password -s egon-telegram-token -a "${account.repo}" -w | ${put}`;
 }
 
-/** The base branch as this checkout knows it (origin's HEAD, then the profile there), and the profile's instance. */
-async function baseOf(ctx: Ctx, repo: Repo): Promise<{ base: string; instance?: Instance }> {
+/** What install takes from the profile on origin/<base>. */
+interface BaseProfile {
+  readonly base: string;
+  readonly instance?: Instance;
+  /** `env_pass` and `uat_secrets`: the names the agent's wrapper keeps (§2.13). */
+  readonly envPass: readonly string[];
+  readonly uatSecrets: readonly string[];
+}
+
+/** The base branch as this checkout knows it (origin's HEAD, then the profile there), and what install needs of the profile there. */
+async function baseOf(ctx: Ctx, repo: Repo): Promise<BaseProfile> {
   const head = (await ctx.git.run(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], { cwd: repo.main })).stdout.trim().replace(/^origin\//, '') || 'main';
   const bytes = await readAtRef(ctx, repo, `origin/${head}`, PROFILE_PATH);
-  if (!bytes) return { base: head };
+  if (!bytes) return { base: head, envPass: [], uatSecrets: [] };
   const profile = parseProfile(bytes.toString('utf8'), `origin/${head}:${PROFILE_PATH}`);
   // The core reads the profile from origin/<base>: the instance too, where base is another branch.
   const there = profile.base === head ? profile : await readAtRef(ctx, repo, `origin/${profile.base}`, PROFILE_PATH).then((b) => (b ? parseProfile(b.toString('utf8'), `origin/${profile.base}:${PROFILE_PATH}`) : undefined));
-  return { base: profile.base, ...(there?.instance ? { instance: there.instance } : {}) };
+  return { base: profile.base, ...(there?.instance ? { instance: there.instance } : {}), envPass: there?.envPass ?? [], uatSecrets: there?.uatSecrets ?? [] };
 }
 
 function folder(path: string, owner: string, mode: number, sys: HostSystem): InstallItem {
@@ -208,6 +233,9 @@ export interface Prerequisites {
   readonly pin?: Pin;
   /** The profile's `instance` on origin/<base>: up runs in Docker, in egon's VM (§2.12). */
   readonly instance?: Instance;
+  /** The profile's `env_pass` and `uat_secrets` on origin/<base> (§2.13). */
+  readonly envPass: readonly string[];
+  readonly uatSecrets: readonly string[];
 }
 
 /**
@@ -259,7 +287,14 @@ export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Prom
   // The tools from outside every home (§2.7): Homebrew refuses root, as-brew-user is its way
   // from an administrative script; it runs as the owner of the prefix, with a clean environment.
   const brew = onPath(sys, 'brew');
-  const { base, instance } = await baseOf(ctx, repo);
+  const { base, instance, envPass, uatSecrets } = await baseOf(ctx, repo);
+  // The names root sees through the agent's wrapper (§2.13): refused here, before anything is made.
+  for (const [key, names] of [['env_pass', envPass], ['uat_secrets', uatSecrets]] as const) {
+    for (const name of names) {
+      const why = agentKeepProblem(name);
+      if (why) missing.push({ what: `${name} in ${key}`, why, fix: `rename it in ${PROFILE_PATH} on origin/${base} (a person's pull request), or leave it out` });
+    }
+  }
   const bun = await isBunProject(ctx, repo, `origin/${base}`);
   for (const [tool, formula, homebrewOnly] of [...TOOLS, ...(bun ? BUN_TOOLS : []), ...(instance ? DOCKER_TOOLS : [])]) {
     const present = () => (homebrewOnly ? brew !== undefined && existsSync(join(dirname(brew), tool)) : onPath(sys, tool) !== undefined);
@@ -336,7 +371,7 @@ export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Prom
   if (pin && running !== undefined && pin.ref !== `v${running}`) {
     need(`egon v${running}`, `origin/${base} pins ${pin.ref}, and install sets up the Mac for the egon release that runs it`, 'egon update installs the pinned release here; then run install again');
   }
-  return { missing, fixes, repoName, base, mine, ...(pin ? { pin } : {}), ...(instance ? { instance } : {}) };
+  return { missing, fixes, repoName, base, mine, ...(pin ? { pin } : {}), ...(instance ? { instance } : {}), envPass, uatSecrets };
 }
 
 /** The files sudo reads from its folder: includedir skips names with a dot or ending in ~. */
@@ -496,6 +531,7 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
   const shimSame = existsSync(shim) && readFileSync(shim, 'utf8') === shimText;
   items.push({ what: `${shim}, the shortcut the daemon starts`, state: shimSame ? 'keep' : 'make', apply: async () => writeSafely(sys, shim, shimText, 0o755, 'root:wheel') });
 
+
   // The plugin at the pin, installed by the core user (P1, P2): its own registration.
   const configDir = join(p.coreHome, '.claude');
   const installed = existsSync(p.repo) ? installedVersion(configDir, p.repo) : undefined;
@@ -532,12 +568,17 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
     });
   }
 
+  // The agent's wrapper and the names sudo keeps for it (§2.13).
+  const keep = agentKeepNames(pre.envPass, pre.uatSecrets);
+  const exec = agentExecPath(ctx.config.hostRoot, p.project);
+
   // sudo (§2.5): checked with visudo before it is in place, and all of sudo's files after.
-  const rule = sudoersText(p);
-  if (existsSync(p.sudoers) && readFileSync(p.sudoers, 'utf8') === rule) items.push({ what: `${p.sudoers}: ${p.coreUser} may run anything as ${p.agentUser}, nothing else`, state: 'keep' });
+  const rule = sudoersText(p, keep);
+  const ruleWhat = `${p.sudoers}: ${p.coreUser} may run anything as ${p.agentUser}, and as root only ${exec}, keeping ${keep.length} names`;
+  if (existsSync(p.sudoers) && readFileSync(p.sudoers, 'utf8') === rule) items.push({ what: ruleWhat, state: 'keep' });
   else {
     items.push({
-      what: `${p.sudoers}: ${p.coreUser} may run anything as ${p.agentUser}, nothing else`,
+      what: ruleWhat,
       state: 'make',
       apply: async () => {
         // sudo's own files first: what fails without egon's rule gets none added to it.
@@ -559,11 +600,23 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
         const all = await sys.runner('visudo', ['-c'], { env: { PATH: sys.path } });
         if (all.code !== 0) {
           rmSync(p.sudoers, { force: true });
+          // Without its rule the wrapper only fails: the core goes back to sudo -u (§2.13).
+          rmSync(exec, { force: true });
           throw new Failure(`visudo -c failed after egon's rule was added (the rule passed alone, and the other files before it); egon removed the rule again: ${(all.stderr || all.stdout).trim()}`);
         }
       },
     });
   }
+
+  // The agent's wrapper (§2.13): root's, so neither user can change what runs as root; written
+  // after the rule that lets the core run it, since the core uses it as soon as it is there.
+  const execText = agentExecText(ctx.config.pluginRoot, p, keep);
+  const execSame = existsSync(exec) && readFileSync(exec, 'utf8') === execText;
+  items.push({
+    what: `${exec}, which runs the agent's commands in its own launchd domain (ADR-010 §2.13)`,
+    state: execSame ? 'keep' : 'make',
+    apply: async () => writeSafely(sys, exec, execText, 0o755, 'root:wheel'),
+  });
 
   // The LaunchDaemon (§2.6), written now and loaded only after the core's doctor passed.
   const daemon = plistText(p, sys.path, releaseHostLevel(ctx.config.pluginRoot));

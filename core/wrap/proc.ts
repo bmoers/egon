@@ -9,6 +9,12 @@ export interface AsUser {
   readonly user: string;
   /** The sudo executable: /usr/bin/sudo, a stand-in in tests. */
   readonly sudo: string;
+  /**
+   * The agent's wrapper (ADR-010 §2.13), root's: sudo runs it as root, and it runs the command
+   * as `user` in that user's own launchd domain. sudo keeps the names its `env_keep` lists;
+   * without it, the command runs in the core's domain, through `sudo -u`.
+   */
+  readonly exec?: string;
 }
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -18,7 +24,9 @@ const USER = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
  * The command line through sudo: `-n` never asks for a password, `--preserve-env` names the
  * variables to keep. The names are on the command line and `ps` shows them; the values stay
  * in the environment, which nobody but root reads (ADR-010 §2.5). `env` keeps only names a
- * shell variable can have, so the list holds no comma and no `=`.
+ * shell variable can have, so the list holds no comma and no `=`. Through the agent's wrapper
+ * (`exec`), sudo keeps the names of its `env_keep`, and the wrapper gets them as its first
+ * argument (`-` for none) to keep them for the agent (ADR-010 §2.13).
  */
 export function sudoCommand(
   asUser: AsUser,
@@ -29,6 +37,7 @@ export function sudoCommand(
   if (!USER.test(asUser.user)) throw new Failure(`not a user name: ${JSON.stringify(asUser.user)}`);
   const kept = Object.fromEntries(Object.entries(env).filter(([name]) => NAME.test(name)));
   const names = Object.keys(kept).sort();
+  if (asUser.exec !== undefined) return { command: asUser.sudo, args: ['-n', asUser.exec, names.length > 0 ? names.join(',') : '-', '--', command, ...args], env: kept };
   return {
     command: asUser.sudo,
     args: ['-n', '-u', asUser.user, ...(names.length > 0 ? [`--preserve-env=${names.join(',')}`] : []), '--', command, ...args],

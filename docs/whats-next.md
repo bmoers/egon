@@ -287,11 +287,11 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   and checked as the agent on the Mac mini, not yet in an autonomous run with Docker (that needs
   the release pinned).
   The paths `builds` and `reviews` are `off` only.
-- **No browser in an autonomous run** (2026-12-20): the agent's processes lie in launchd's system
-  domain, where Chromium cannot start, so Playwright (ADR-004 §2.8) and the screenshots of `uat`
-  (ADR-007 §2.4) work attended only; a client project's FR blocked on it. ADR-010 §2.13 proposes a
-  wrapper of root's that moves agent commands into the agent's own domain, checked by eight probes
-  on the Mac Studio, signals, stdin and the time limit included. Not built yet.
+- **A browser in an autonomous run** (ADR-010 §2.13, built 2026-12-21): the agent's commands go
+  through a wrapper of root's into the agent's own launchd domain, where Chromium starts; until
+  2026-12-20 they ran in the system domain, where it cannot, and a client project's FR blocked
+  on it. Not yet run in an autonomous FR: it needs the release pinned and `egon host install
+  --yes` (level 8) on the Mac.
 - The question about red CI (ADR-004 §2.7) has not run live; its answers are covered by tests.
   That a re-run comes as a new check run, with a new ID under the same name, is not checked
   live: the core keeps waiting while the list (GitHub's default `filter=latest`, "the most

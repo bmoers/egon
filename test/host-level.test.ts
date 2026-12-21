@@ -8,7 +8,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadConfig } from '../core/config.ts';
 import type { Ctx } from '../core/context.ts';
-import { plistText, sudoersText } from '../core/host/install.ts';
+import { agentExecText, plistText, sudoersText } from '../core/host/install.ts';
+import { agentKeepNames } from '../core/env.ts';
 import { behindOn, macBehindLine, macLevels, plistLevel, projectLevel, releaseHostLevel } from '../core/host/level.ts';
 import { HOMEBREW_PATH, project, type HostSystem } from '../core/host/system.ts';
 import { toolsPlistText } from '../core/host/tools.ts';
@@ -23,13 +24,15 @@ const ROOT = loadConfig({}).pluginRoot;
  * What install writes as root at this level. Whatever of it changes, a Mac set up before needs
  * `egon host install --yes` once: raise templates/host-level by one and put the new sha256 here.
  */
-const FINGERPRINT = { level: 7, sha256: '2120331a7892466acbe71c12762a5d71dbedf7c3e49c5e0b871df1fb63d3068d' };
+const FINGERPRINT = { level: 8, sha256: '6f533b6bbfd2f229798e8295659787e8b05d89f84ad40ac0614b00f49ac2c14e' };
 
 test('the level of egon host install: what install writes as root changed, so the level goes up (ADR-010 §2.11)', () => {
   const sys = { launchDaemons: '/Library/LaunchDaemons', sudoersDir: '/etc/sudoers.d' } as HostSystem;
   const p = project({ config: { hostRoot: '/var/egon' } } as Ctx, sys, 'owner-repo', 'owner/repo');
+  const keep = agentKeepNames(['XDG_CONFIG_HOME'], ['TEST_PASSWORD']);
   const texts = [
-    sudoersText(p),
+    sudoersText(p, keep),
+    agentExecText(ROOT, p, keep),
     plistText(p, HOMEBREW_PATH, 0),
     toolsPlistText(toolsLayout('/var/egon'), 'owner', '/opt/homebrew/bin/node', HOMEBREW_PATH, 0),
     readFileSync(join(ROOT, 'templates', 'egon-shim'), 'utf8'),

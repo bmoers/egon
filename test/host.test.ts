@@ -67,6 +67,9 @@ class FakeMac {
   brewOwner = 'bo';
   /** What visudo -c says of all of sudo's files; fine when unset. */
   visudoAll: RunResult | undefined;
+  /** What visudo -c says from its second call on, after egon's rule is in place; fine when unset. */
+  visudoAfterRule: RunResult | undefined;
+  visudoChecks = 0;
   /** Folders with an ACL from chmod +a, and what it says. */
   readonly acls = new Map<string, string>();
   /** The users egon-vm.sh set up in the VM. */
@@ -151,7 +154,11 @@ class FakeMac {
     }
     // A secret written as the core user (writeSecretAs): its script runs, as the test's own user.
     if (command === '/bin/sh' && options.asUser) return run(command, args, { ...(options.input === undefined ? {} : { input: options.input }), env: { PATH: '/usr/bin:/bin' } });
-    if (command === 'visudo' && args[0] === '-c' && this.visudoAll) return this.visudoAll;
+    if (command === 'visudo' && args[0] === '-c') {
+      this.visudoChecks += 1;
+      if (this.visudoAfterRule && this.visudoChecks > 1) return this.visudoAfterRule;
+      if (this.visudoAll) return this.visudoAll;
+    }
     // Homebrew's prefix belongs to the person, as on a Mac Homebrew was installed on (§2.10).
     if (command === 'stat' && args[0] === '-f' && args[1] === '%Su') return result(`${this.brewOwner}\n`);
     if (command === 'sysctl') return result(`${this.macCpus}\n${16 * 1024 ** 3}\n`);
@@ -542,10 +549,21 @@ test('install --yes: the users with the marker, the folders, the core\'s reposit
   assert.deepEqual(claude.map((c) => c.args.join(' ')), ['plugin marketplace add bmoers/egon@v0.9.0 --scope project', 'plugin install egon@egon --scope project']);
   assert.ok(claude.every((c) => c.options.asUser?.user === '_egon_o-r' && c.options.env?.['HOME'] === join(w.p, 'home', 'core')));
 
-  // sudo: one rule, checked before it is in place; the daemon written and linted, not loaded.
+  // sudo: the agent's rule and the wrapper's (ADR-010 §2.13), checked before they are in place;
+  // the daemon written and linted, not loaded.
   const sudoers = join(w.system.sudoersDir, 'egon-o-r');
-  assert.equal(readFileSync(sudoers, 'utf8'), '# egon:o/r (egon host install; egon host absent removes it)\n_egon_o-r ALL=(_egon_o-r_agent) NOPASSWD: ALL\n');
+  const exec = join(w.p, 'bin', 'agent-exec');
+  const rules = readFileSync(sudoers, 'utf8').split('\n');
+  assert.deepEqual(rules.slice(0, 2), ['# egon:o/r (egon host install; egon host absent removes it)', '_egon_o-r ALL=(_egon_o-r_agent) NOPASSWD: ALL']);
+  assert.match(rules[2] ?? '', new RegExp(`^Defaults!${exec.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} env_keep = "[A-Z0-9_* ]+"$`));
+  assert.ok((rules[2] ?? '').includes(' CLAUDE_CODE_OAUTH_TOKEN ') && (rules[2] ?? '').includes(' EGON_* '), rules[2]);
+  assert.equal(rules[3], `_egon_o-r ALL=(root) NOPASSWD: ${exec}`, 'as root only the wrapper, without SETENV');
   assert.equal(mode(sudoers), '440');
+  const execText = readFileSync(exec, 'utf8');
+  assert.equal(mode(exec), '755');
+  assert.match(execText, /^#!\/bin\/bash -p\n/);
+  assert.match(execText, /^agent='_egon_o-r_agent'$/m);
+  assert.ok(execText.includes(`keep='${(/env_keep = "([^"]*)"/.exec(rules[2] ?? '') ?? [])[1]}'`), 'the wrapper keeps the names sudo keeps');
   // All of sudo's files before egon's rule, the rule alone, all of them with it.
   assert.deepEqual(w.mac.ran('visudo').map((c) => c.args[0]), ['-c', '-cf', '-c']);
   const plist = readFileSync(join(w.system.launchDaemons, 'works.egon.o-r.plist'), 'utf8');
@@ -987,13 +1005,13 @@ test('the level (ADR-010 §2.11): install writes it into both LaunchDaemons; a M
   w.setUid(0);
   await w.host('install', '--yes');
   const project = join(w.system.launchDaemons, 'works.egon.o-r.plist');
-  for (const plist of [project, join(w.system.launchDaemons, 'works.egon.tools.plist')]) assert.match(readFileSync(plist, 'utf8'), /^<!-- egon:\S+ \(egon host install, level 7; /m, plist);
+  for (const plist of [project, join(w.system.launchDaemons, 'works.egon.tools.plist')]) assert.match(readFileSync(plist, 'utf8'), /^<!-- egon:\S+ \(egon host install, level 8; /m, plist);
   assert.doesNotMatch((await w.host('list')).out, /^attention:/m);
 
   // As a release before levels left it.
-  writeFileSync(project, readFileSync(project, 'utf8').replace('egon host install, level 7;', 'egon host install;'));
+  writeFileSync(project, readFileSync(project, 'utf8').replace('egon host install, level 8;', 'egon host install;'));
   w.setUid(501);
-  assert.match((await w.host('list')).out, /^attention: this Mac is set up at level 1, and this egon needs level 7: egon host install --yes, in your own terminal in the checkout of o-r \(if it pins an older egon, run egon update there first\); it keeps everything else\n/);
+  assert.match((await w.host('list')).out, /^attention: this Mac is set up at level 1, and this egon needs level 8: egon host install --yes, in your own terminal in the checkout of o-r \(if it pins an older egon, run egon update there first\); it keeps everything else\n/);
   w.setUid(0);
   const plan = await w.host('install');
   assert.doesNotMatch(plan.out, /^attention:/m, 'install is the way');
@@ -1154,4 +1172,39 @@ test("a failed limactl edit starts the VM again; a newer release's plist of the 
   const plist = join(w.system.launchDaemons, 'works.egon.vm.plist');
   writeFileSync(plist, readFileSync(plist, 'utf8').replace(/level [0-9]+;/, 'level 99;'));
   assert.match((await w.host('install')).out, /^keep: .*works\.egon\.vm\.plist: .* \(a newer release's, level 99\)$/m);
+});
+
+// ADR-010 §2.13
+test('install refuses env_pass and uat_secrets names an autonomous agent cannot get: not capital letters, or read by a shell', async (t) => {
+  const w = await world(t, MINE, 'base: main\nenv_pass: [XDG_CONFIG_HOME, MallocLogFile]');
+  w.setUid(0);
+  const r = await w.host('install', '--yes');
+  assert.equal(r.code, EXIT.refused);
+  assert.match(r.out, /refused: MallocLogFile in env_pass \(is not a name of capital letters, digits and single _/);
+  assert.doesNotMatch(r.out, /XDG_CONFIG_HOME in env_pass/);
+  assert.equal(existsSync(join(w.system.sudoersDir, 'egon-o-r')), false, 'nothing made');
+});
+
+// ADR-010 §2.13, code review of the build
+test('install writes the agent\'s wrapper only after its sudo rule, and removes it when it removes the rule', async (t) => {
+  const w = await world(t);
+  w.setUid(0);
+  const exec = join(w.p, 'bin', 'agent-exec');
+  const sudoers = join(w.system.sudoersDir, 'egon-o-r');
+  // The rule fails the check of all of sudo's files: no rule, and no wrapper the core would use.
+  w.mac.visudoAfterRule = result('', 1, '/private/etc/sudoers.d/egon-o-r: syntax error');
+  const failed = await w.host('install', '--yes');
+  assert.notEqual(failed.code, EXIT.ok);
+  assert.match(failed.out, /visudo -c failed after egon's rule was added/);
+  assert.ok(!existsSync(sudoers), 'the rule is removed again');
+  assert.ok(!existsSync(exec), 'the wrapper was never written');
+  // Installed once, then a rule written anew fails: both go, and the core goes back to sudo -u.
+  w.mac.visudoAfterRule = undefined;
+  await w.host('install', '--yes');
+  assert.ok(existsSync(exec) && existsSync(sudoers), 'installed: rule and wrapper');
+  rmSync(sudoers);
+  w.mac.visudoChecks = 0;
+  w.mac.visudoAfterRule = result('', 1, 'syntax error');
+  await w.host('install', '--yes');
+  assert.ok(!existsSync(sudoers) && !existsSync(exec), 'no wrapper without its rule');
 });

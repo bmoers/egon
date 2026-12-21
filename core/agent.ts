@@ -2,10 +2,11 @@
 // agent. In attended operation that is the core's own user; in autonomous operation the
 // project's agent user, through sudo, with clones of its own under /var/egon/<project>/work.
 // Inside a session the process already is the agent, so nothing goes through sudo there.
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Ctx } from './context.ts';
 import { Failure, step, UsageError } from './errors.ts';
+import { agentKeepNames, agentKeepProblem } from './env.ts';
 import { loadLocal, LOCAL_PATH, type LocalSettings } from './local.ts';
 import type { Repo } from './repo.ts';
 import { sessionConfigDir } from './sessions.ts';
@@ -21,6 +22,12 @@ export interface Agent {
   /** CLAUDE_CONFIG_DIR of the sessions (ADR-002 §2.5); empty inside a session. */
   readonly claudeConfigDir: string;
   readonly sudo: string;
+  /**
+   * The wrapper that runs the agent's commands in its own launchd domain (autonomous, ADR-010
+   * §2.13), where `egon host install` made it; without it they run in the core's domain, where
+   * no browser starts.
+   */
+  readonly exec?: string;
   /** The project's Docker daemon in egon's VM (autonomous, ADR-010 §2.12), as DOCKER_HOST. */
   readonly dockerHost?: string;
 }
@@ -103,12 +110,26 @@ export function agentOf(ctx: Ctx, repo: Repo, local: LocalSettings = loadLocal(r
     });
   }
   const host = hostLayout(ctx.config.hostRoot, project);
-  return { user: host.agentUser, workDir: host.work, home: host.agentHome, claudeConfigDir: join(host.agentHome, 'claude'), sudo, dockerHost: `unix://${host.dockerSocket}` };
+  const exec = agentExecPath(ctx.config.hostRoot, project);
+  return {
+    user: host.agentUser,
+    workDir: host.work,
+    home: host.agentHome,
+    claudeConfigDir: join(host.agentHome, 'claude'),
+    sudo,
+    ...(existsSync(exec) ? { exec } : {}),
+    dockerHost: `unix://${host.dockerSocket}`,
+  };
+}
+
+/** The agent's wrapper of a project (ADR-010 §2.13): root's, beside the shortcut the daemon starts. */
+export function agentExecPath(hostRoot: string, project: string): string {
+  return join(hostRoot, project, 'bin', 'agent-exec');
 }
 
 /** RunOptions for a process of the agent's: through sudo when it has a user of its own. */
 export function asAgent(agent: Agent): { asUser?: AsUser } {
-  return agent.user ? { asUser: { user: agent.user, sudo: agent.sudo } } : {};
+  return agent.user ? { asUser: { user: agent.user, sudo: agent.sudo, ...(agent.exec ? { exec: agent.exec } : {}) } } : {};
 }
 
 /**
@@ -136,9 +157,14 @@ export async function agentGitOut(ctx: Ctx, agent: Agent, cwd: string, args: rea
   return r.stdout.endsWith('\n') ? r.stdout.slice(0, -1) : r.stdout;
 }
 
-/** A fixed command of the core's as the agent; values go in the environment, never in the script. */
-function asAgentShell(ctx: Ctx, agent: Agent, script: string, env: Readonly<Record<string, string>> = {}): Promise<RunResult> {
-  return ctx.runShell(script, { cwd: '/', env: { PATH: '/usr/bin:/bin', ...env }, timeoutMs: 60_000, ...asAgent(agent) });
+/**
+ * A fixed command of the core's as the agent; values go in the environment, never in the script.
+ * `sudoOnly`: through the first rule (`sudo -u`), never the wrapper, for what needs no domain
+ * (ADR-010 §2.13): the sweep keeps working where the wrapper does not.
+ */
+function asAgentShell(ctx: Ctx, agent: Agent, script: string, env: Readonly<Record<string, string>> = {}, sudoOnly = false): Promise<RunResult> {
+  const as = sudoOnly ? asAgent({ ...agent, exec: undefined }) : asAgent(agent);
+  return ctx.runShell(script, { cwd: '/', env: { PATH: '/usr/bin:/bin', ...env }, timeoutMs: 60_000, ...as });
 }
 
 /**
@@ -175,6 +201,63 @@ export async function copyToAgent(ctx: Ctx, agent: Agent, from: string, clone: s
   if (r.code !== 0) throw new Failure(`copying ${from} into ${to}: ${describeEnd(r)}: ${r.stderr.trim()}`);
 }
 
+/** The launchd domain the agent's commands run in (ADR-010 §2.13): `Background` through its wrapper, `System` without. */
+export async function agentDomain(ctx: Ctx, agent: Agent): Promise<string> {
+  const r = await asAgentShell(ctx, agent, 'exec /bin/launchctl managername');
+  if (r.code !== 0) throw new Failure(`launchctl managername as ${agent.user ?? 'the agent'}: ${describeEnd(r)}: ${r.stderr.trim()}`);
+  return r.stdout.trim();
+}
+
+/** The names the agent's wrapper keeps, from its line `keep='…'`; undefined without one. */
+export function agentExecKeep(text: string): string[] | undefined {
+  const m = /^keep='([A-Z0-9_* ]*)'$/m.exec(text);
+  return m ? (m[1] ?? '').split(' ').filter((n) => n !== '') : undefined;
+}
+
+/** Whether an entry of the wrapper's list keeps `name`: itself, or a wildcard `X_*` before it, as its `case` matches. */
+export function keptBy(keep: readonly string[], name: string): boolean {
+  return keep.some((k) => k === name || (k.endsWith('*') && !name.endsWith('*') && name.startsWith(k.slice(0, -1))));
+}
+
+/**
+ * Why the agent's wrapper cannot take this release's and this profile's commands (ADR-010
+ * §2.13), or undefined when it can or there is none: a profile name root must not see (`name`:
+ * the profile is the fix), or a name the wrapper does not keep (`keep`: install is), which it
+ * would refuse with every command. The wrapper's `keep` is what install wrote into sudo's
+ * `env_keep` too; with it, `keep` is the list read.
+ */
+export function agentExecGap(
+  agent: Agent,
+  envPass: readonly string[],
+  uatSecrets: readonly string[],
+): { readonly kind: 'name' | 'keep'; readonly line: string; readonly keep?: readonly string[] } | undefined {
+  if (!agent.exec) return undefined;
+  const bad = [...envPass, ...uatSecrets].flatMap((n) => {
+    const why = agentKeepProblem(n);
+    return why ? [`${n} ${why}`] : [];
+  });
+  if (bad.length > 0) return { kind: 'name', line: bad.join('; ') };
+  let keep: string[];
+  try {
+    keep = agentExecKeep(readFileSync(agent.exec, 'utf8')) ?? [];
+  } catch (error) {
+    return { kind: 'keep', line: `${agent.exec} cannot be read: ${(error as Error).message}` };
+  }
+  const missing = agentKeepNames(envPass, uatSecrets).filter((n) => !keptBy(keep, n));
+  return missing.length > 0
+    ? { kind: 'keep', line: `the agent's wrapper ${agent.exec} keeps no ${missing.join(', ')}, which this egon and the profile pass to ${agent.user ?? 'the agent'}`, keep }
+    : undefined;
+}
+
+/** The wrapper's list, for doctor's line; empty when it cannot be read. */
+export function agentExecKeepOf(agent: Agent): readonly string[] {
+  try {
+    return agent.exec ? (agentExecKeep(readFileSync(agent.exec, 'utf8')) ?? []) : [];
+  } catch {
+    return [];
+  }
+}
+
 /** `test <flag> <path>` as the agent: exit 0 when it can; how doctor proves what the agent may. */
 export function agentProbe(ctx: Ctx, agent: Agent, flag: '-r' | '-w', path: string): Promise<RunResult> {
   return asAgentShell(ctx, agent, `exec /bin/test ${flag} "$EGON_PATH"`, { EGON_PATH: path });
@@ -188,7 +271,7 @@ export function agentProbe(ctx: Ctx, agent: Agent, flag: '-r' | '-w', path: stri
 export async function sweep(ctx: Ctx, agent: Agent): Promise<void> {
   if (!agent.user) return;
   // kill ends itself too: exit 137 in a shell, or sudo ends by the same signal.
-  const r = await asAgentShell(ctx, agent, 'exec /bin/kill -KILL -1');
+  const r = await asAgentShell(ctx, agent, 'exec /bin/kill -KILL -1', {}, true);
   if (r.signal !== 'SIGKILL' && r.code !== 137 && r.code !== 0) throw new Failure(`ending the processes of ${agent.user}: ${describeEnd(r)}: ${r.stderr.trim()}`);
 }
 

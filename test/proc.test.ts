@@ -123,6 +123,20 @@ test('as another user: sudo -n -u, the names of the environment on the command l
   for (const user of ['-u', 'root;id', '', 'a b']) assert.throws(() => sudoCommand({ user, sudo: 's' }, 'true', [], {}), Failure, user);
 });
 
+// ADR-010 §2.13
+test('sudo through the agent\'s wrapper: the names as its first argument, - for none, the values in the env', () => {
+  const how = sudoCommand({ user: '_egon_o-r_agent', sudo: '/usr/bin/sudo', exec: '/var/egon/o-r/bin/agent-exec' }, 'claude', ['-p', '/egon:build 0001'], {
+    PATH: '/usr/bin',
+    CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-secret',
+    'A,B': 'x',
+  });
+  assert.equal(how.command, '/usr/bin/sudo');
+  assert.deepEqual(how.args, ['-n', '/var/egon/o-r/bin/agent-exec', 'CLAUDE_CODE_OAUTH_TOKEN,PATH', '--', 'claude', '-p', '/egon:build 0001']);
+  assert.ok(!how.args.join(' ').includes('secret'), 'the value stays in the environment');
+  assert.ok(!how.args.some((a) => a.startsWith('--preserve-env')), 'sudo keeps the names of its env_keep; the core asks for no more');
+  assert.deepEqual(sudoCommand({ user: 'u', sudo: 's', exec: '/x/agent-exec' }, 'true', [], {}).args, ['-n', '/x/agent-exec', '-', '--', 'true']);
+});
+
 test('run as another user goes through sudo with exactly that environment', async (t) => {
   const sudo = fakeSudo(t);
   const r = await run('sh', ['-c', 'echo "$USER $SECRET ${OTHER:-none}"'], { env: { ...env, SECRET: 'value' }, asUser: { user: 'agent', sudo: sudo.path } });
