@@ -12,6 +12,7 @@ import { readFrState } from '../core/state.ts';
 import { parseToolsStatus } from '../core/tools.ts';
 import { makeWorld } from './helpers/run-world.ts';
 import { fakeSudo } from './helpers/sudo.ts';
+import { agentKeepNames } from '../core/env.ts';
 
 const AGENT = '_egon_o-r_agent';
 
@@ -82,6 +83,27 @@ test('autonomous: build, review and merge with every session and profile command
   // finish removed the FR's clone; the clone of the base stays for the next base commit.
   assert.ok(!existsSync(join(host, 'work', '0001')));
   assert.ok(existsSync(join(host, 'work', 'base', '.git')));
+});
+
+// ADR-010 §2.13
+test('autonomous with the agent\'s wrapper: every session and command goes through it, with names sudo keeps', async (t) => {
+  const { w, host, sudo } = await autonomousWorld(t);
+  const exec = join(host, 'bin', 'agent-exec');
+  mkdirSync(join(host, 'bin'), { recursive: true });
+  writeFileSync(exec, '#!/bin/bash -p\n');
+
+  const r = await w.run();
+  assert.deepEqual(r, { end: 'idle', message: 'nothing to take' });
+  assert.equal(w.fake.prs[0]?.state, 'MERGED');
+  for (const call of w.calls) assert.deepEqual(call.options.asUser, { user: AGENT, sudo: sudo.path, exec });
+  const calls = sudo.calls();
+  assert.ok(calls.length > 0 && calls.every((c) => c.exec === exec), 'nothing goes around the wrapper');
+  // Every name the core hands over is one sudo keeps for the wrapper: none is dropped unseen.
+  const keep = agentKeepNames([], []);
+  const kept = (n: string) => keep.some((k) => (k.endsWith('*') ? n.startsWith(k.slice(0, -1)) : n === k));
+  const names = new Set(calls.flatMap((c) => c.names));
+  for (const name of names) assert.ok(kept(name), name);
+  assert.ok(sudo.sweeps().length >= 1, 'the sweep goes through it too');
 });
 
 test('autonomous: a halt is said once and waited out; launchd would only start the run again', async (t) => {

@@ -1,0 +1,38 @@
+#!/bin/bash -p
+# egon agent-exec (egon host install; egon host absent removes it): runs a command as the
+# project's agent in its own launchd domain, user/<uid>, where a browser and the other per-user
+# services of macOS work (ADR-010 §2.13). The core runs it through sudo as root:
+#   agent-exec <names to keep, comma-separated, or -> -- <command> [args...]
+# root's and 0755, in a folder only root writes. -p: bash ignores SHELLOPTS, BASHOPTS, BASH_ENV,
+# ENV and functions from the environment. Builtins and absolute paths only: PATH is the core's.
+# sudo keeps only the names of `keep` for it (env_keep in /etc/sudoers.d); the list is here too,
+# so a name sudo would drop is refused loudly instead.
+set -f
+agent='@AGENT@'
+keep='@KEEP@'
+names=${1-}
+[ "${2-}" = -- ] || { echo "agent-exec: -- expected after the names" >&2; exit 64; }
+shift 2
+[ $# -gt 0 ] || { echo "agent-exec: no command" >&2; exit 64; }
+if [ "$names" != - ]; then
+  # The check in a subshell under LC_ALL=C: a kept LC_COLLATE could widen bash's ranges, and
+  # the agent keeps its own locale.
+  ( LC_ALL=C
+    case $names in '' | *[!A-Za-z0-9_,]* | ,* | *, | *,,*) exit 1 ;; esac ) ||
+    { echo "agent-exec: not a list of names: $names" >&2; exit 64; }
+  IFS=,
+  for name in $names; do
+    found=
+    IFS=' '
+    for k in $keep; do
+      case $name in $k) found=1; break ;; esac
+    done
+    [ -n "$found" ] || { echo "agent-exec: sudo keeps no $name for $agent; egon host install --yes in the project's checkout adds it" >&2; exit 65; }
+    IFS=,
+  done
+  unset IFS
+fi
+uid=$(/usr/bin/id -u "$agent") || exit 64
+case $uid in '' | *[!0-9]*) echo "agent-exec: no user id for $agent" >&2; exit 64 ;; esac
+if [ "$names" = - ]; then exec /bin/launchctl asuser "$uid" /usr/bin/sudo -n -u "$agent" -- "$@"; fi
+exec /bin/launchctl asuser "$uid" /usr/bin/sudo -n -u "$agent" "--preserve-env=$names" -- "$@"

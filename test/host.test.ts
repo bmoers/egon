@@ -542,10 +542,21 @@ test('install --yes: the users with the marker, the folders, the core\'s reposit
   assert.deepEqual(claude.map((c) => c.args.join(' ')), ['plugin marketplace add bmoers/egon@v0.9.0 --scope project', 'plugin install egon@egon --scope project']);
   assert.ok(claude.every((c) => c.options.asUser?.user === '_egon_o-r' && c.options.env?.['HOME'] === join(w.p, 'home', 'core')));
 
-  // sudo: one rule, checked before it is in place; the daemon written and linted, not loaded.
+  // sudo: the agent's rule and the wrapper's (ADR-010 §2.13), checked before they are in place;
+  // the daemon written and linted, not loaded.
   const sudoers = join(w.system.sudoersDir, 'egon-o-r');
-  assert.equal(readFileSync(sudoers, 'utf8'), '# egon:o/r (egon host install; egon host absent removes it)\n_egon_o-r ALL=(_egon_o-r_agent) NOPASSWD: ALL\n');
+  const exec = join(w.p, 'bin', 'agent-exec');
+  const rules = readFileSync(sudoers, 'utf8').split('\n');
+  assert.deepEqual(rules.slice(0, 2), ['# egon:o/r (egon host install; egon host absent removes it)', '_egon_o-r ALL=(_egon_o-r_agent) NOPASSWD: ALL']);
+  assert.match(rules[2] ?? '', new RegExp(`^Defaults!${exec.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} env_keep = "[A-Z0-9_* ]+"$`));
+  assert.ok((rules[2] ?? '').includes(' CLAUDE_CODE_OAUTH_TOKEN ') && (rules[2] ?? '').includes(' EGON_* '), rules[2]);
+  assert.equal(rules[3], `_egon_o-r ALL=(root) NOPASSWD: ${exec}`, 'as root only the wrapper, without SETENV');
   assert.equal(mode(sudoers), '440');
+  const execText = readFileSync(exec, 'utf8');
+  assert.equal(mode(exec), '755');
+  assert.match(execText, /^#!\/bin\/bash -p\n/);
+  assert.match(execText, /^agent='_egon_o-r_agent'$/m);
+  assert.ok(execText.includes(`keep='${(/env_keep = "([^"]*)"/.exec(rules[2] ?? '') ?? [])[1]}'`), 'the wrapper keeps the names sudo keeps');
   // All of sudo's files before egon's rule, the rule alone, all of them with it.
   assert.deepEqual(w.mac.ran('visudo').map((c) => c.args[0]), ['-c', '-cf', '-c']);
   const plist = readFileSync(join(w.system.launchDaemons, 'works.egon.o-r.plist'), 'utf8');
@@ -987,13 +998,13 @@ test('the level (ADR-010 §2.11): install writes it into both LaunchDaemons; a M
   w.setUid(0);
   await w.host('install', '--yes');
   const project = join(w.system.launchDaemons, 'works.egon.o-r.plist');
-  for (const plist of [project, join(w.system.launchDaemons, 'works.egon.tools.plist')]) assert.match(readFileSync(plist, 'utf8'), /^<!-- egon:\S+ \(egon host install, level 7; /m, plist);
+  for (const plist of [project, join(w.system.launchDaemons, 'works.egon.tools.plist')]) assert.match(readFileSync(plist, 'utf8'), /^<!-- egon:\S+ \(egon host install, level 8; /m, plist);
   assert.doesNotMatch((await w.host('list')).out, /^attention:/m);
 
   // As a release before levels left it.
-  writeFileSync(project, readFileSync(project, 'utf8').replace('egon host install, level 7;', 'egon host install;'));
+  writeFileSync(project, readFileSync(project, 'utf8').replace('egon host install, level 8;', 'egon host install;'));
   w.setUid(501);
-  assert.match((await w.host('list')).out, /^attention: this Mac is set up at level 1, and this egon needs level 7: egon host install --yes, in your own terminal in the checkout of o-r \(if it pins an older egon, run egon update there first\); it keeps everything else\n/);
+  assert.match((await w.host('list')).out, /^attention: this Mac is set up at level 1, and this egon needs level 8: egon host install --yes, in your own terminal in the checkout of o-r \(if it pins an older egon, run egon update there first\); it keeps everything else\n/);
   w.setUid(0);
   const plan = await w.host('install');
   assert.doesNotMatch(plan.out, /^attention:/m, 'install is the way');
@@ -1154,4 +1165,15 @@ test("a failed limactl edit starts the VM again; a newer release's plist of the 
   const plist = join(w.system.launchDaemons, 'works.egon.vm.plist');
   writeFileSync(plist, readFileSync(plist, 'utf8').replace(/level [0-9]+;/, 'level 99;'));
   assert.match((await w.host('install')).out, /^keep: .*works\.egon\.vm\.plist: .* \(a newer release's, level 99\)$/m);
+});
+
+// ADR-010 §2.13
+test('install refuses env_pass and uat_secrets names an autonomous agent cannot get: not capital letters, or read by a shell', async (t) => {
+  const w = await world(t, MINE, 'base: main\nenv_pass: [XDG_CONFIG_HOME, MallocLogFile]');
+  w.setUid(0);
+  const r = await w.host('install', '--yes');
+  assert.equal(r.code, EXIT.refused);
+  assert.match(r.out, /refused: MallocLogFile in env_pass \(is not a name of capital letters, digits and single _/);
+  assert.doesNotMatch(r.out, /XDG_CONFIG_HOME in env_pass/);
+  assert.equal(existsSync(join(w.system.sudoersDir, 'egon-o-r')), false, 'nothing made');
 });

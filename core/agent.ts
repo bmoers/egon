@@ -21,6 +21,12 @@ export interface Agent {
   /** CLAUDE_CONFIG_DIR of the sessions (ADR-002 §2.5); empty inside a session. */
   readonly claudeConfigDir: string;
   readonly sudo: string;
+  /**
+   * The wrapper that runs the agent's commands in its own launchd domain (autonomous, ADR-010
+   * §2.13), where `egon host install` made it; without it they run in the core's domain, where
+   * no browser starts.
+   */
+  readonly exec?: string;
   /** The project's Docker daemon in egon's VM (autonomous, ADR-010 §2.12), as DOCKER_HOST. */
   readonly dockerHost?: string;
 }
@@ -103,12 +109,26 @@ export function agentOf(ctx: Ctx, repo: Repo, local: LocalSettings = loadLocal(r
     });
   }
   const host = hostLayout(ctx.config.hostRoot, project);
-  return { user: host.agentUser, workDir: host.work, home: host.agentHome, claudeConfigDir: join(host.agentHome, 'claude'), sudo, dockerHost: `unix://${host.dockerSocket}` };
+  const exec = agentExecPath(ctx.config.hostRoot, project);
+  return {
+    user: host.agentUser,
+    workDir: host.work,
+    home: host.agentHome,
+    claudeConfigDir: join(host.agentHome, 'claude'),
+    sudo,
+    ...(existsSync(exec) ? { exec } : {}),
+    dockerHost: `unix://${host.dockerSocket}`,
+  };
+}
+
+/** The agent's wrapper of a project (ADR-010 §2.13): root's, beside the shortcut the daemon starts. */
+export function agentExecPath(hostRoot: string, project: string): string {
+  return join(hostRoot, project, 'bin', 'agent-exec');
 }
 
 /** RunOptions for a process of the agent's: through sudo when it has a user of its own. */
 export function asAgent(agent: Agent): { asUser?: AsUser } {
-  return agent.user ? { asUser: { user: agent.user, sudo: agent.sudo } } : {};
+  return agent.user ? { asUser: { user: agent.user, sudo: agent.sudo, ...(agent.exec ? { exec: agent.exec } : {}) } } : {};
 }
 
 /**
@@ -173,6 +193,19 @@ export async function copyToAgent(ctx: Ctx, agent: Agent, from: string, clone: s
   ].join('\n');
   const r = await asAgentShell(ctx, agent, script, { EGON_FROM: from, EGON_CLONE: clone, EGON_REL: rel });
   if (r.code !== 0) throw new Failure(`copying ${from} into ${to}: ${describeEnd(r)}: ${r.stderr.trim()}`);
+}
+
+/** The launchd domain the agent's commands run in (ADR-010 §2.13): `Background` through its wrapper, `System` without. */
+export async function agentDomain(ctx: Ctx, agent: Agent): Promise<string> {
+  const r = await asAgentShell(ctx, agent, 'exec /bin/launchctl managername');
+  if (r.code !== 0) throw new Failure(`launchctl managername as ${agent.user ?? 'the agent'}: ${describeEnd(r)}: ${r.stderr.trim()}`);
+  return r.stdout.trim();
+}
+
+/** The names the agent's wrapper keeps, from its line `keep='…'`; undefined without one. */
+export function agentExecKeep(text: string): string[] | undefined {
+  const m = /^keep='([A-Z0-9_* ]*)'$/m.exec(text);
+  return m ? (m[1] ?? '').split(' ').filter((n) => n !== '') : undefined;
 }
 
 /** `test <flag> <path>` as the agent: exit 0 when it can; how doctor proves what the agent may. */

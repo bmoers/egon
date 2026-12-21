@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { agentEnv, agentFileNames, agentOf, emptyAgentFolder, hostLayout, hostProject, prepareAgent, removeAgentFolder, sweep, type Agent } from '../core/agent.ts';
+import { agentEnv, agentFileNames, agentOf, asAgent, emptyAgentFolder, hostLayout, hostProject, prepareAgent, removeAgentFolder, sweep, type Agent } from '../core/agent.ts';
 import { Failure, UsageError } from '../core/errors.ts';
 import { parseLocal } from '../core/local.ts';
 import { locateRepo } from '../core/repo.ts';
@@ -59,6 +59,22 @@ test('autonomous: the agent user of the project, its home for HOME and TMPDIR; s
     // buildx's state: never the core's DOCKER_CONFIG, which the agent only reads (Mac mini, 2026-12-12).
     BUILDX_CONFIG: join(repo.root, 'host', 'o-r', 'home', 'agent', 'buildx'),
   });
+});
+
+// ADR-010 §2.13
+test('autonomous: the agent\'s commands go through its wrapper where install made it, else through sudo -u as before', async (t) => {
+  const repo = await makeRepo(t, { at: 'host/o-r/repo' });
+  const ctx = testCtx({ cwd: repo.work, env: repo.env });
+  Object.assign(ctx.config, { hostRoot: join(repo.root, 'host') });
+  const before = agentOf(ctx, await locateRepo(ctx), AUTONOMOUS);
+  assert.equal(before.exec, undefined, 'a Mac below level 8: the old way, no browser');
+  assert.deepEqual(asAgent(before), { asUser: { user: '_egon_o-r_agent', sudo: ctx.config.bins.sudo } });
+  const exec = join(repo.root, 'host', 'o-r', 'bin', 'agent-exec');
+  mkdirSync(join(exec, '..'), { recursive: true });
+  writeFileSync(exec, '#!/bin/bash -p\n');
+  const agent = agentOf(ctx, await locateRepo(ctx), AUTONOMOUS);
+  assert.equal(agent.exec, exec);
+  assert.deepEqual(asAgent(agent), { asUser: { user: '_egon_o-r_agent', sudo: ctx.config.bins.sudo, exec } });
 });
 
 test('inside a session: the process is the agent already, in the clone EGON_WORK names', async (t) => {

@@ -4,7 +4,8 @@
 2026-12-08); §2.12 and the secrets of `uat` in §2.3 added (Boris, 2026-12-11) and changed the
 same day after an independent review; §2.12's way decided after a proof of concept and its
 operation checked by a probe, and the VM sized from the projects' `instance` (Boris, 2026-12-11);
-Bun in §2.10 (Boris, 2026-12-13, FR 0022); §2.13 proposed (2026-12-20)\
+Bun in §2.10 (Boris, 2026-12-13, FR 0022); §2.13 proposed (2026-12-20), accepted (Boris,
+2026-12-21, #110) and built the same day\
 **Date:** 2026-12-02\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -239,13 +240,14 @@ own directory under `.git/worktrees/`. Hence:
   breaks sudo for everyone), one rule: `_egon_<project> ALL=(_egon_<project>_agent) NOPASSWD:
   ALL`. No `env_keep`: the rule `ALL` implies `SETENV`, so the core passes exactly the names of
   a session's env with `--preserve-env=<names>`, also names no list knows (E2, E3), and a
-  profile's `env_pass` needs no change to the sudoers file. Should 2.13 be accepted, this holds only for what still
-  goes through this rule (`sweep`, `install`); agent commands then need an `env_keep` list. The names are on the command line,
-  the values in the env: `ps` shows the names only.
+  profile's `env_pass` needs no change to the sudoers file. Since 2.13 this holds only where a
+  Mac has no wrapper yet (below level 8); with one, the agent's commands go through it and need
+  its `env_keep` list. The names are on the command line, the values in the env: `ps` shows the
+  names only.
 - macOS's sudo keeps the caller's `HOME` (E1): the core sets `HOME` and `TMPDIR` to the agent's
   own and passes them; sudo sets `USER`, `LOGNAME` and `SHELL`.
-- Proposed (2.13): agent commands go through a wrapper of root's, which moves them into the
-  agent's own launchd domain, with a second rule and an `env_keep` list instead of `SETENV`.
+- Since 2.13: agent commands go through a wrapper of root's, which moves them into the agent's
+  own launchd domain, with a second rule and an `env_keep` list instead of `SETENV`.
 - The core may run anything as the agent and nothing as root, the owner or any other user; the
   agent may run nothing through sudo (S3 to S6).
 - Nobody but root reads the environment of a process the core starts through sudo, not the core,
@@ -546,8 +548,8 @@ under launchd checked by a probe (`test/live/docker-probe.sh`; both in CLAUDE.md
 
 ### 2.13 The agent's own launchd domain
 
-**Proposed** (2026-12-20), for Boris to decide. Checked live on the Mac Studio by eight probes
-(LD1 to LD8 below); not built.
+**Accepted** (Boris, 2026-12-21, #110), proposed the day before; checked live on the Mac Studio
+by eight probes (LD1 to LD8 below), built on 2026-12-21. Not yet run in an autonomous FR.
 
 **Context.**
 
@@ -598,27 +600,31 @@ the bare `--dump-dom` of the table is no measure of the new mode.
   environment with `--preserve-env` or on sudo's command line, the wrapper's shell ran the
   payload **as root** before its first line (LD5). `SETENV` passes what sudo otherwise removes.
 
-**Decision (proposed).**
+**Decision.**
 
 - Every command the core starts as the agent (sessions, profile commands, `egon exec`) runs in
   `user/<agent uid>`, through a wrapper `/var/egon/<project>/bin/agent-exec`: root's, 0755, in
-  root's folder (2.6), the uid and the agent's name written in. It takes the names to pass, `--`,
-  and the command; it uses only bash's builtins and absolute paths:
+  root's folder (2.6), the agent's name and the names sudo keeps written in
+  (`templates/agent-exec`). It takes the names to pass (`-` for none), `--`, and the command;
+  it uses only bash's builtins and absolute paths. In short:
 
   ```sh
   #!/bin/bash -p
   # -p: bash ignores SHELLOPTS, BASHOPTS, BASH_ENV, ENV and functions from the environment.
-  names=$1
-  # The check in a subshell under LC_ALL=C: a kept LC_COLLATE could widen bash's ranges, and the
-  # agent keeps its own locale.
+  set -f
+  agent='<agent>'; keep='<the names of env_keep>'
+  # -- and a command, else exit 64; then the names, unless -:
   ( LC_ALL=C
-    case $names in '' | *[!A-Za-z0-9_,]* | ,* | *, | *,,*) exit 1 ;; esac ) ||
-    { echo "agent-exec: not a list of names" >&2; exit 64; }
-  [ "${2-}" = -- ] || { echo "agent-exec: -- expected after the names" >&2; exit 64; }
-  shift 2
-  [ $# -gt 0 ] || { echo "agent-exec: no command" >&2; exit 64; }
-  exec /bin/launchctl asuser <uid> /usr/bin/sudo -n -u <agent> "--preserve-env=$names" -- "$@"
+    case $names in '' | *[!A-Za-z0-9_,]* | ,* | *, | *,,*) exit 1 ;; esac ) || exit 64
+  # each name must match an entry of keep (EGON_* as a pattern), else exit 65 with
+  # "egon host install --yes"
+  uid=$(/usr/bin/id -u "$agent")
+  exec /bin/launchctl asuser "$uid" /usr/bin/sudo -n -u "$agent" "--preserve-env=$names" -- "$@"
   ```
+
+  The check runs in a subshell under `LC_ALL=C`: under `de_CH.UTF-8` and `en_US.UTF-8`, bash
+  3.2's `[!A-Za-z…]` lets `É` through (checked on the Mac Studio), and the agent keeps its own
+  locale. `set -f`: `EGON_*` stays a pattern, whatever files lie in the folder.
 
 - A second rule in `/etc/sudoers.d/egon-<project>`, **without `SETENV`**, and an exact list of
   the names sudo keeps for the wrapper alone:
@@ -641,16 +647,21 @@ the bare `--dump-dom` of the table is no measure of the new mode.
   which leaves out the mixed-case names Apple's libraries read (`Malloc*` of libmalloc, such as
   `MallocLogFile`, which writes to a path; `NS*`, `CF*`); and never one a shell or the loader
   reads: `SHELLOPTS`, `BASHOPTS`, `PS4`, `BASH_ENV`, `ENV`, `BASH_FUNC_*`, `IFS`, `CDPATH`,
-  `GLOBIGNORE`, `POSIXLY_CORRECT`, `DYLD_*`, `LD_*`, `TZ`. The profile's check refuses the
-  rest, and `bash -p` ignores the first ones should one get through all the same (LD6, checked
-  as root with a control). The core's own names reach root too: `PATH` (the wrapper uses
-  builtins and absolute paths only), and `HOME` and `TMPDIR` in the agent's home, where root's
-  `launchctl` or `sudo` would write nothing (not checked). This part is a list, and a list can
+  `GLOBIGNORE`, `POSIXLY_CORRECT`, `DYLD_*`, `LD_*`, `TZ`. `install` refuses such a name before
+  it makes anything, and doctor names it (`agentKeepProblem`); an attended project's profile
+  keeps the rules it had. `bash -p` ignores the first ones should one get through all the same
+  (LD6, checked as root with a control). The core's own names reach root too: `PATH` (the
+  wrapper uses builtins and absolute paths only), and `HOME` and `TMPDIR` in the agent's home,
+  where root's `launchctl` or `sudo` would write nothing (not checked). This part is a list, and a list can
   miss a name a root program reads; the broker below has no such part.
 - **`env_pass` and `uat_secrets` are now in a root file:** a name the profile adds needs `egon
-  host install --yes` once more; until then the core refuses to start an agent command with a
-  name sudo would drop, and says so (doctor, the daemon). Before, the rule `ALL` with its implied
-  `SETENV` took any name (2.5).
+  host install --yes` once more. Until then the wrapper refuses a command with a name it does
+  not keep (exit 65, with that command), instead of sudo dropping it unseen, and doctor names it
+  (area `agent domain`, which also asks the agent's commands for their domain). Before, the rule
+  `ALL` with its implied `SETENV` took any name (2.5).
+- **A Mac below level 8** has no wrapper: the core finds none and runs the agent's commands
+  through `sudo -u` as before, in `System`, without a browser; doctor warns, and the level's
+  notice (2.11) names `install --yes`.
 - The first rule (`ALL=(<agent>) NOPASSWD: ALL`) stays, for what needs no domain: `sweep`'s `kill
   -KILL -1`, `install`'s writes as the agent. `kill` ends a user's processes whatever their
   domain (LD8, with `pkill` as the agent).
@@ -673,10 +684,9 @@ TERM to the group behave as through today's rule. TERM reaches the agent's comma
 A command that ignores TERM outlives the KILL to the group either way, and `sweep` ends it, from
 `System` into the agent's domain too.
 
-**Left for the build** (its tests and the first run in the sandbox): `PATH` reaching the agent
-unchanged (the wrapper does not set it; LD5 passed with `PATH` set by the caller), and the
-check of the names refusing under `LC_ALL=C` in its subshell (LD8 ran valid names through it,
-LD6 the refusals without it).
+**Left for the first autonomous run:** `PATH` reaching the agent unchanged through sudo's
+`env_keep` (the wrapper does not set it; LD5 passed with `PATH` set by the caller). The check of
+the names under `LC_ALL=C` and every refusal of the wrapper are tests (`test/agent-exec.test.ts`).
 
 **Checked live** on the Mac Studio, 2026-12-20 and 2026-12-21 (macOS 15.7.4, sudo 1.9.13p2,
 `/bin/bash` 3.2.57), as root, with the project's pair of users; every probe removed what it made:
@@ -729,6 +739,6 @@ LD6 the refusals without it).
 - ADR-002 §2.5 keeps its table; this ADR is how its line "autonomous" is built.
 - Local tests with Docker need the Mac's one VM for egon (2.12); the person's own Docker stays
   theirs.
-- Proposed (2.13): an autonomous session can start a headless browser and other per-user
-  services of macOS; in exchange the core gets one narrow way to root, the wrapper, and a changed
-  `env_pass` needs `egon host install --yes`.
+- Since 2.13: an autonomous session can start a headless browser and other per-user services of
+  macOS; in exchange the core gets one narrow way to root, the wrapper, and a changed `env_pass`
+  needs `egon host install --yes`.

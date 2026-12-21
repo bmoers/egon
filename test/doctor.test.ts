@@ -24,11 +24,16 @@ import { reservationMessage } from '../core/reservation.ts';
 import { frText, profileText } from './helpers/fr.ts';
 import { makeRepo } from './helpers/repo.ts';
 import { secretFile, secretsDir } from './helpers/secret.ts';
+import { fakeSudo } from './helpers/sudo.ts';
+import { agentExecText } from '../core/host/install.ts';
+import { agentKeepNames } from '../core/env.ts';
+import { project, type HostSystem } from '../core/host/system.ts';
+import type { Ctx } from '../core/context.ts';
 
 const LOCAL_OK = '---\nclaude_token: keychain\nclaude_token_created: 2026-12-01\nchannels:\n  local:\n    notify: "off"\n---\n';
 
-async function setup(t: TestContext, options: { local?: string; profile?: string; files?: Record<string, string>; exclude?: boolean; token?: string; http?: Fetch; env?: Record<string, string>; ghLogin?: boolean; ghVersion?: string } = {}) {
-  const repo = await makeRepo(t);
+async function setup(t: TestContext, options: { local?: string; profile?: string; files?: Record<string, string>; exclude?: boolean; token?: string; http?: Fetch; env?: Record<string, string>; ghLogin?: boolean; ghVersion?: string; at?: string } = {}) {
+  const repo = await makeRepo(t, options.at ? { at: options.at } : {});
   repo.write({
     '.claude/egon.md': options.profile ?? profileText('commands:\n  verify: "true"'),
     '.github/CODEOWNERS': '.claude/ @bo\nCLAUDE.md @bo\nAGENTS.md @bo\n.mcp.json @bo\n',
@@ -1013,4 +1018,38 @@ test('instance: doctor names this checkout, and warns about a reservation under 
   all.fake.user = () => 401;
   const [noName] = find(await doctor(all.ctx, { keychain: all.keychain, userSettings: all.userSettings, connect: all.connect }), 'instance');
   assert.match(noName?.detail ?? '', /no name among the instances/);
+});
+
+// ADR-010 §2.13
+test('agent domain: no wrapper yet is a warning; a profile name the wrapper does not keep an error; through it, Background', async (t) => {
+  const s = await setup(t, {
+    at: 'host/o-r/repo',
+    local: '---\noperation: autonomous\nclaude_token: keychain\nclaude_token_created: 2026-12-01\n---\n',
+    profile: profileText('commands:\n  verify: "true"\nenv_pass: [XDG_CONFIG_HOME]'),
+  });
+  const host = join(s.repo.root, 'host');
+  mkdirSync(join(host, 'o-r', 'work'), { recursive: true });
+  const sudo = fakeSudo(t);
+  Object.assign(s.ctx.config, { hostRoot: host, bins: { ...s.ctx.config.bins, sudo: sudo.path } });
+  const domain = async () => find(await doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect }), 'agent domain');
+
+  const none = await domain();
+  assert.deepEqual(none.map((c) => c.level), ['warn']);
+  assert.match(none[0]?.detail ?? '', /runs in launchd's system domain, where no browser starts/);
+  assert.match(none[0]?.fix ?? '', /egon host install --yes/);
+
+  const sys = { launchDaemons: '/Library/LaunchDaemons', sudoersDir: '/etc/sudoers.d' } as HostSystem;
+  const p = project({ config: { hostRoot: host } } as Ctx, sys, 'o-r', 'o/r');
+  const exec = join(host, 'o-r', 'bin', 'agent-exec');
+  mkdirSync(join(exec, '..'), { recursive: true });
+  writeFileSync(exec, agentExecText(s.ctx.config.pluginRoot, p, agentKeepNames([], [])));
+  const missing = await domain();
+  assert.deepEqual(missing.map((c) => c.level), ['error']);
+  assert.match(missing[0]?.detail ?? '', /sudo keeps no XDG_CONFIG_HOME for _egon_o-r_agent/);
+
+  writeFileSync(exec, agentExecText(s.ctx.config.pluginRoot, p, agentKeepNames(['XDG_CONFIG_HOME'], [])));
+  const ok = await domain();
+  assert.deepEqual(ok.map((c) => c.level), ['ok']);
+  assert.match(ok[0]?.detail ?? '', /runs in its own launchd domain \(Background\) through .*agent-exec/);
+  assert.ok(sudo.calls().some((c) => c.exec === exec && /launchctl managername/.test(c.args.join(' '))));
 });
