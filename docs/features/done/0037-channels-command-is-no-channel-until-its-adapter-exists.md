@@ -132,3 +132,14 @@ against R1.
 ## Owner checklist
 
 None.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 10
+fix_rounds: 0
+tokens: 1063189
+cost_usd: 0.68
+session_seconds: 418
+stopped: 0
+```
