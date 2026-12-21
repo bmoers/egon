@@ -35,6 +35,14 @@ interface RawStatus {
   readonly description?: string;
 }
 
+const logUrlOf = (s: RawStatus): string => s.log_url || s.target_url || '';
+
+/** The log URL of the newest status that has one: an `inactive` status may have none. */
+async function newestLogUrl(gh: GitHub, id: number): Promise<string> {
+  const statuses = await gh.call<RawStatus[]>('GET', gh.path(`deployments/${id}/statuses?per_page=100`));
+  return statuses.map(logUrlOf).find((url) => url !== '') ?? '';
+}
+
 async function withStatus(gh: GitHub, d: RawDeployment): Promise<Deployment> {
   // Newest first, as GitHub lists them.
   const statuses = await gh.call<RawStatus[]>('GET', gh.path(`deployments/${d.id}/statuses?per_page=1`));
@@ -44,7 +52,7 @@ async function withStatus(gh: GitHub, d: RawDeployment): Promise<Deployment> {
     sha: d.sha,
     ref: d.ref,
     createdAt: d.created_at,
-    ...(s ? { status: { state: s.state, environmentUrl: s.environment_url ?? '', logUrl: s.log_url ?? s.target_url ?? '', description: s.description ?? '' } } : {}),
+    ...(s ? { status: { state: s.state, environmentUrl: s.environment_url ?? '', logUrl: logUrlOf(s), description: s.description ?? '' } } : {}),
   };
 }
 
@@ -62,6 +70,8 @@ export async function deploymentsOf(gh: GitHub, environment: string, sha?: strin
 export type DeploymentLook =
   | { readonly kind: 'ready'; readonly deployment: Deployment; readonly url: string }
   | { readonly kind: 'failed'; readonly deployment: Deployment }
+  /** The instance is not this commit's any more; `logUrl` is empty where no status has one. */
+  | { readonly kind: 'inactive'; readonly deployment: Deployment; readonly logUrl: string }
   | { readonly kind: 'waiting'; readonly why: string };
 
 export async function lookAtDeployment(gh: GitHub, environment: string, sha: string): Promise<DeploymentLook> {
@@ -73,6 +83,8 @@ export async function lookAtDeployment(gh: GitHub, environment: string, sha: str
     return newest.status?.environmentUrl ? { kind: 'ready', deployment: newest, url: newest.status.environmentUrl } : { kind: 'waiting', why: `the deployment ${newest.id} of ${sha.slice(0, 7)} succeeded without a URL` };
   }
   if (state === 'failure' || state === 'error') return { kind: 'failed', deployment: newest };
+  // It does not come back by itself: a deploy job run again records a newer deployment.
+  if (state === 'inactive') return { kind: 'inactive', deployment: newest, logUrl: await newestLogUrl(gh, newest.id) };
   return { kind: 'waiting', why: `the deployment ${newest.id} of ${sha.slice(0, 7)} is ${state ?? 'without a status'}` };
 }
 
