@@ -1,6 +1,7 @@
 # ADR-007: Design in egon
 
-**Status:** Accepted (Boris, 2026-12-10); not built yet, from phase 4. It replaces the proposal of
+**Status:** Accepted (Boris, 2026-12-10); built by FR 0017 (§2.1 to §2.3) and FR 0018 (§2.4,
+§2.5). It replaces the proposal of
 2026-11-30, which had Figma as the source of drafts and a session `design` instead of `build`.
 Changed 2026-12-11 (Boris): the build's images come from `uat` (§2.4), with the test stages of
 ADR-004 §2.2; after an independent review the same day: `egon render` without a network, a
@@ -9,8 +10,9 @@ the build's images lie (§2.4); §2.1 and §2.3 built by FR 0017, and after its 
 loads from `system/` and its own folder only, and the manifest names every file it loaded
 (Boris, 2026-12-12); for FR 0018 the same day, the build's images under the FR's ID, a verdict
 of the review for every pair that the core checks, and the browser of `uat` from `setup`
-(§2.4, §2.5, §4; Boris)\
-**Date:** 2026-11-30, changed 2026-12-10, 2026-12-11 and 2026-12-12\
+(§2.4, §2.5, §4; Boris); the level of a deviation is the review's to give, as for any other
+finding (§2.5; Boris, 2026-12-21)\
+**Date:** 2026-11-30, changed 2026-12-10, 2026-12-11, 2026-12-12 and 2026-12-21\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project with a UI\
@@ -38,8 +40,9 @@ provenance (since 2026-12-02)
     pull request a person merges (ADR-011 §2.6). A project without a design system needs the
     same: it gets one with a person, not from the loop.
 - Rendering a UI in build and review needs the app running: the stage `local` of `test_env`
-  (ADR-004 §2.2), which is not built; the core refuses every `test_env` but `none`, and every FR
-  with `design`.
+  (ADR-004 §2.2). When this was decided, that stage was not built, and the core refused every
+  `test_env` but `none` and every FR with `design`; FR 0014 built the stage, and since FR 0018
+  an FR with `design` is taken.
 
 ## 2. Decision
 
@@ -166,11 +169,17 @@ No session of its own: an FR with `design` is built by `build`, as every FR (cha
 The review session also gets the images of `screens/<id>/` and the images the build's `uat`
 saved, side by side, and looks at them.
 
-| Check                | Against                                | On deviation      |
-| -------------------- | -------------------------------------- | ----------------- |
-| Screens              | the images in `screens/<id>/`          | finding `fix`     |
-| The design system    | the tokens and components of `system/` | finding `fix`     |
-| Part missing from it | —                                      | stop condition 10 |
+| Check                | Against                                | On deviation                       |
+| -------------------- | -------------------------------------- | ---------------------------------- |
+| Screens              | the images in `screens/<id>/`          | a finding, levelled like any other |
+| The design system    | the tokens and components of `system/` | a finding, levelled like any other |
+| Part missing from it | —                                      | stop condition 10                  |
+
+- **A deviation is a finding with the source `design`,** triaged against the FR and given its
+  level as any other finding is (ADR-004 §2.6): `fix` where the build must change, `polish` or
+  `note` where it need not (Boris, 2026-12-21; until then this table said `fix` for every
+  deviation, and the review skill and the core levelled it already). A pair the review calls
+  `deviates` has a finding or a triaged finding that names its image, and the core checks that.
 
 - **No pixel diff as the measure:** fonts and anti-aliasing differ between machines. The model
   judges what a person would see: layout, hierarchy, spacing, colour, the states. A project may
