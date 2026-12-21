@@ -1,6 +1,6 @@
 ---
 id: "0032"
-title: A project's agent runs its sessions and commands in a container from devcontainer.json
+title: A project's agent runs its sessions and commands in a container from a devcontainer.json of its own
 origin: owner
 depends_on: []
 touches:
@@ -16,10 +16,12 @@ new_dependencies: []
 
 ## Goal
 
-A project can say in its profile that its agent works in a container built from the project's
-own `.devcontainer/devcontainer.json`, in which the person sets the tools the project needs.
-Its build and review sessions and its profile commands then run in that container, in the
-project's own Docker daemon. egon's core stays on the Mac.
+A project can say in its profile that its agent works in a container built from a
+`devcontainer.json` of the agent's own, `.devcontainer/egon/devcontainer.json`, in which the
+person sets the tools the project needs. Its build and review sessions and its profile commands
+then run in that container, in the project's own Docker daemon. egon's core stays on the Mac. A
+`.devcontainer/devcontainer.json` the project has for its people stays as it is, and egon does
+not read it.
 
 ## Context
 
@@ -33,6 +35,21 @@ Why a container on top of §2.13:
 - **Linux like CI.** A project's tools are those of its CI, not those of the Mac and Homebrew.
 - **What the person adds is declared.** `devcontainer.json` (containers.dev) is a standard that
   editors and Codespaces read too. The project's tools live in the repository, not on the Mac.
+- **A file of the agent's own, in the standard's place for a second configuration.** The
+  specification (containers.dev, "devcontainer.json", read 2026-12-21) names three places a
+  tool looks in: `.devcontainer/devcontainer.json`, `.devcontainer.json` and
+  `.devcontainer/<folder>/devcontainer.json`, one level deep, and says a tool lets the user
+  choose where several exist. egon's is `.devcontainer/egon/devcontainer.json`: it never
+  collides with the file a project has for its people, and a person can open the agent's
+  container in an editor to see what a session sees.
+- **Two configurations share nothing by themselves.** The specification has no way for one
+  `devcontainer.json` to extend another; each carries its own `containerEnv` and `remoteEnv`.
+  What both can share is a Dockerfile both name (`.devcontainer/Dockerfile`): the project's
+  tools once, the people's editor settings and env on top in their file, nothing of that in the
+  agent's.
+- **The env stays the core's.** `containerEnv` and `remoteEnv` may take values of the host's
+  environment (`${localEnv:NAME}`). For a person that is the point; for egon the host is the
+  core. The project's env has its ways already: `local_env` and `env_allow` (FR 0021).
 - **The known gap closes.** ADR-002 §2.5, H1: `git -C <dir> push` and `bash -c '…'` get past
   the deny rules. Today only the env the core builds stops them. In a container, no credential
   of the Mac exists at all.
@@ -80,7 +97,10 @@ Must not undo:
 
 - ADR-014 is accepted before this FR goes to `ready/` (see the approach). The build keeps
   ADR-014 and the ADR index in step with what it builds.
-- A profile key that names the container, with its check in `validate`.
+- A profile key that names the container's `devcontainer.json`, by default
+  `.devcontainer/egon/devcontainer.json`, with its check in `validate`.
+- The definition is read from the base only, and a pull request that changes anything below
+  `.devcontainer/` waits for a person.
 - The image built from the project's `devcontainer.json` in the project's daemon, kept per
   content, and egon's own part added to it: Claude Code, git, node for the hooks, and egon's
   plugin at the pinned release, read only.
@@ -103,6 +123,8 @@ Must not undo:
 - A person's attended run with a container. First autonomous, on the Mac's VM; attended in a
   later FR.
 - Images that need a registry login (ADR-004 §2.2).
+- Env shared with the people's `.devcontainer/devcontainer.json`, or taken from the host's
+  environment. The project's env comes through `local_env` and `env_allow`, as today.
 
 ## Approach
 
@@ -149,8 +171,8 @@ The requirements are what the core does, checked by `node --test` with stubs for
 
 ### agent/container
 
-The agent of a project working in a container built from the project's own
-`devcontainer.json`, for a project whose tools are those of its CI and not those of the Mac.
+The agent of a project working in a container built from a `devcontainer.json` the project
+keeps for it, for a project whose tools are those of its CI and not those of the Mac.
 
 ## Requirements
 
@@ -158,12 +180,14 @@ The agent of a project working in a container built from the project's own
 
 Spec: agent/container, new
 
-A key of the profile names the project's `devcontainer.json`. Without it, nothing changes.
-`egon validate` refuses:
+A key of the profile names the `devcontainer.json` the agent's container is built from; the
+setup proposes `.devcontainer/egon/devcontainer.json`. Without the key, nothing changes. egon
+reads no other `devcontainer.json` of the repository. `egon validate` refuses:
 
 - a path outside the repository;
 - a file that is not there on the base;
-- a field ADR-014 does not allow.
+- a field ADR-014 does not allow;
+- a value taken from the host's environment (`${localEnv:…}`), in any field.
 
 #### R1.1: A project without the key
 
@@ -175,6 +199,18 @@ A key of the profile names the project's `devcontainer.json`. Without it, nothin
 
 - **WHEN** the project's `devcontainer.json` has a field ADR-014 does not allow
 - **THEN** `egon validate` and `egon doctor` name the field and the file, and the run takes no FR
+
+#### R1.3: A value from the host's environment
+
+- **WHEN** the file has `"containerEnv": { "TOKEN": "${localEnv:TOKEN}" }`
+- **THEN** `egon validate` refuses it and names the field and the file
+
+#### R1.4: A devcontainer.json for the project's people
+
+- **WHEN** the repository also has `.devcontainer/devcontainer.json`, with fields ADR-014 does
+  not allow, and the key names `.devcontainer/egon/devcontainer.json`
+- **THEN** `egon validate` has no problem with it, and the image is built from the named file
+  alone
 
 ### R2: The image and the container
 
@@ -278,6 +314,25 @@ removes the project's images and containers. The night's prune removes images no
 - **WHEN** a container of an FR that is done is still in the project's daemon
 - **THEN** `egon doctor` names it, and `egon doctor --fix` removes it
 
+### R8: The container's definition is a person's
+
+Spec: agent/container, new
+
+The core reads the named `devcontainer.json`, and every file below `.devcontainer/` that its
+build uses, from the base, never from an FR's branch. A pull request that changes a file below
+`.devcontainer/` is not merged by egon, whatever `merge` says: it waits for a person, and the
+pull request and the notice say why.
+
+#### R8.1: A branch changes the definition
+
+- **WHEN** an FR's branch changes `.devcontainer/egon/devcontainer.json`
+- **THEN** the FR's own sessions still run in a container built from the base's file
+
+#### R8.2: Waiting for a person
+
+- **WHEN** an FR's pull request changes `.devcontainer/Dockerfile` and `merge` is `auto`
+- **THEN** the merge gate does not let egon merge it, and its reason names the path
+
 ## Stop conditions
 
 - The build finds that ADR-014's way for the clone does not hold, so the container or the core
@@ -301,3 +356,15 @@ removes the project's images and containers. The night's prune removes images no
   - after the FR, no container of it is left.
 - After the merge and its release, before another project's pin goes up: one FR of a client
   project with a browser in `uat`, in the container.
+
+## Review record
+
+- 2026-12-21, the place and the name of the file. Weighed: `.egon/egoncontainer.json` (the
+  folder is excluded from git in every checkout and holds the machine's state, so a committed
+  file there needs the exclusion rebuilt); `.claude/egoncontainer.json` (agent configuration,
+  but no editor reads it); `.devcontainer/egon/devcontainer.json`, the standard's own place for
+  a second configuration. Decided: the last, with the three rules of R1 and R8.
+- Sharing the env of the people's `.devcontainer/devcontainer.json` was the reason asked for
+  that place. The specification has no inheritance between configurations, and env from the
+  host is what the core keeps out of sessions; a shared Dockerfile is the way to share tools.
+- Whether the agent's file may name a Dockerfile outside `.devcontainer/` is ADR-014's to say.
