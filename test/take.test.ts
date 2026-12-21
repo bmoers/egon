@@ -197,7 +197,8 @@ test('R4: someone else\'s FR with a problem is theirs to hear of: left to them, 
 async function egon(w: World, ...args: string[]): Promise<{ code: number; out: string; err: string }> {
   const ctx = testCtx({ cwd: w.repo.work, env: w.repo.env, gh: w.fake.runner });
   const code = await main(args, ctx);
-  return { code, out: ctx.captured.stdout.join('\n'), err: ctx.captured.stderr.join('\n') };
+  // The block "Your turn" wraps its lines: compared with every run of whitespace as one blank.
+  return { code, out: ctx.captured.stdout.join('\n'), err: ctx.captured.stderr.join('\n').replace(/\s+/g, ' ') };
 }
 
 /** Nothing of the FR was made: no reservation, no worktree, no run state. */
