@@ -4,7 +4,7 @@
 2026-12-08); §2.12 and the secrets of `uat` in §2.3 added (Boris, 2026-12-11) and changed the
 same day after an independent review; §2.12's way decided after a proof of concept and its
 operation checked by a probe, and the VM sized from the projects' `instance` (Boris, 2026-12-11);
-Bun in §2.10 (Boris, 2026-12-13, FR 0022)\
+Bun in §2.10 (Boris, 2026-12-13, FR 0022); §2.13 proposed (2026-12-20)\
 **Date:** 2026-12-02\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -243,6 +243,8 @@ own directory under `.git/worktrees/`. Hence:
   the values in the env: `ps` shows the names only.
 - macOS's sudo keeps the caller's `HOME` (E1): the core sets `HOME` and `TMPDIR` to the agent's
   own and passes them; sudo sets `USER`, `LOGNAME` and `SHELL`.
+- Proposed (2.13): agent commands go through a wrapper of root's, which moves them into the
+  agent's own launchd domain, with a second rule and an `env_keep` list instead of `SETENV`.
 - The core may run anything as the agent and nothing as root, the owner or any other user; the
   agent may run nothing through sudo (S3 to S6).
 - Nobody but root reads the environment of a process the core starts through sudo, not the core,
@@ -541,6 +543,149 @@ under launchd checked by a probe (`test/live/docker-probe.sh`; both in CLAUDE.md
 - Then `egon host install` sets it up and `egon doctor` checks it. Until then an autonomous
   project uses `local` without Docker (a dev server as a plain process) or `remote` only.
 
+### 2.13 The agent's own launchd domain
+
+**Proposed** (2026-12-20), for Boris to decide. Checked live on the Mac Studio by seven probes
+(D1 to D7 below); not built.
+
+**Context.**
+
+- An FR of a client project blocked with stop 4 (2026-12-20, autonomous on the Mac Studio): the
+  headless shell of Playwright's Chromium (revision 1260) ended with SIGTRAP (exit 133) for the
+  agent, also started by hand without Playwright, with `bootstrap_look_up
+  org.chromium.Chromium.MachPortRendezvousServer.<pid>: Unknown service name (1102)`. The daemon
+  is a LaunchDaemon (2.6); whatever it starts, through sudo too, lies in launchd's system domain
+  (`launchctl managername`: `System`), where a user without root registers no Mach service. sudo
+  changes the user, never the bootstrap namespace.
+- So a browser never ran in an autonomous run: Playwright against the instance (ADR-004 §2.8)
+  and the screenshots of `uat` (ADR-007 §2.4) ran attended only, in a person's login. It is not
+  only browsers: whatever registers or looks up a per-user Mach service fails the same way.
+- launchd has three kinds of domain: `System`; `Background` (`user/<uid>`), a user's services
+  without a login; `Aqua` (`gui/<uid>`), only with a login and the WindowServer.
+
+**What each domain gives the agent** (D1, root moving the agent there with `launchctl asuser`):
+
+| Service                                    | `System` (today) | `user/<agent uid>` | `user/<core uid>`    |
+| ------------------------------------------ | ---------------- | ------------------ | -------------------- |
+| Playwright's headless shell, `--dump-dom`  | exit 133         | the DOM            | the DOM              |
+| Chrome for Testing, `--headless=new`       | not checked      | exit 0, no DOM     | the rendezvous error |
+| Google Chrome, `--headless=new`            | crashed (the FR) | exit 138 (display) | exit 138 (display)   |
+| `defaults` (cfprefsd), `xcrun simctl list` | not checked      | yes                | yes                  |
+| `security list-keychains`                  | not checked      | yes (empty)        | yes (empty)          |
+| `pbcopy`/`pbpaste`                         | not checked      | no (Aqua only)     | no                   |
+
+Playwright's `chromium.launch()` headless takes the headless shell; that is what the FR used.
+Through Playwright 1.66.1 under Bun, in `user/<agent uid>`, both the headless shell and `channel:
+'chromium'` (Chrome for Testing in the new headless mode) loaded a page and ran its script (D7):
+the bare `--dump-dom` of the table is no measure of the new mode.
+
+**What does not work, and why** (D2 to D5):
+
+- **The agent or the core moving itself:** from the daemon's context, the agent's own `launchctl
+  asuser <its uid>` fails with "Could not switch to audit session … Operation not permitted", the
+  core's with "Failed to get user context". Moving into a user domain takes root, every time.
+- **The core's domain for the agent:** half works (table) and would let the agent register Mach
+  services the core looks up.
+- **`launchctl asuser` itself in the sudo rule** (`^asuser <uid> /usr/bin/sudo -n -u <agent>(
+  --preserve-env=…)? -- .+$`): sudo matches the arguments joined by spaces, and `launchctl` reads
+  the uid leniently. `launchctl asuser "<uid> /usr/bin/sudo -n -u <agent> --" /usr/bin/id` passed
+  the rule and ran `id` **as root** (D4). A rule without a regular expression matches the joined
+  arguments the same way.
+- **A shell wrapper with `SETENV`:** with `SHELLOPTS=xtrace` and `PS4='$(…)'`, in the
+  environment with `--preserve-env` or on sudo's command line, the wrapper's shell ran the
+  payload **as root** before its first line (D5). `SETENV` passes what sudo otherwise removes.
+
+**Decision (proposed).**
+
+- Every command the core starts as the agent (sessions, profile commands, `egon exec`) runs in
+  `user/<agent uid>`, through a wrapper `/var/egon/<project>/bin/agent-exec`: root's, 0755, in
+  root's folder (2.6), the uid and the agent's name written in. It takes the names to pass, `--`,
+  and the command; it uses only bash's builtins and absolute paths:
+
+  ```sh
+  #!/bin/bash -p
+  # -p: bash ignores SHELLOPTS, BASHOPTS, BASH_ENV, ENV and functions from the environment.
+  names=$1
+  case $names in
+    '' | *[!A-Za-z0-9_,]* | ,* | *, | *,,*) echo "agent-exec: not a list of names" >&2; exit 64 ;;
+  esac
+  [ "${2-}" = -- ] || { echo "agent-exec: -- expected after the names" >&2; exit 64; }
+  shift 2
+  [ $# -gt 0 ] || { echo "agent-exec: no command" >&2; exit 64; }
+  exec /bin/launchctl asuser <uid> /usr/bin/sudo -n -u <agent> "--preserve-env=$names" -- "$@"
+  ```
+
+- A second rule in `/etc/sudoers.d/egon-<project>`, **without `SETENV`**, and an exact list of
+  the names sudo keeps for the wrapper alone:
+
+  ```text
+  Defaults!/var/egon/<project>/bin/agent-exec env_keep = "<names>"
+  _egon_<project> ALL=(root) NOPASSWD: /var/egon/<project>/bin/agent-exec
+  ```
+
+  The names are every name the core puts into an agent's env, as one list in the code
+  (`core/env.ts`: the base, the core's fixed values, the Claude values), `EGON_*` and `LC_*` as
+  sudo's wildcards, and the profile's `env_pass` and `uat_secrets`. The values stay in the env;
+  `ps` shows the names only, as before (2.5). A value is data: `$(…)` in a kept name stayed
+  text (D6).
+- **A name a shell or the loader reads at its start is never kept:** `SHELLOPTS`, `BASHOPTS`,
+  `PS4`, `BASH_ENV`, `ENV`, `BASH_FUNC_*`, `IFS`, `CDPATH`, `GLOBIGNORE`, `DYLD_*`, `LD_*`.
+  `env_pass` and `uat_secrets` may not name them (the profile's check), and `bash -p` ignores the
+  first ones should one get through all the same (D6, checked as root with a control).
+- **`env_pass` and `uat_secrets` are now in a root file:** a name the profile adds needs `egon
+  host install --yes` once more; until then the core refuses to start an agent command with a
+  name sudo would drop, and says so (doctor, the daemon). Before, the rule `ALL` with its implied
+  `SETENV` took any name (2.5).
+- The first rule (`ALL=(<agent>) NOPASSWD: ALL`) stays, for what needs no domain: `sweep`'s `kill
+  -KILL -1`, `install`'s writes as the agent. `kill` ends a user's processes whatever their
+  domain (not checked live).
+- What `install` writes as root changes: the level goes up (2.11).
+- **Persistence:** in its domain the agent registers no launchd job: `launchctl bootstrap
+  user/<uid>` with a plist in `/tmp` or in its home ended with "Input/output error", `load -w` and
+  `submit` failed, and nothing of its own was left in the domain (D5). A process it leaves in the
+  background lives on, as in `System`; `sweep` ends it (2.5).
+- **The limit:** what needs Aqua (the pasteboard, windows, a browser with a display) stays out;
+  only a login gives it, which autonomous operation does not have (2.6).
+- **Kept as the fallback:** a broker in the agent's domain, which root bootstraps once and the core
+  talks to over a socket. No root at run time, but its own protocol for stdin, stdout, signals,
+  time limits and process groups. Taken only if the wrapper fails one of the points below.
+
+**Open before it is built** (a probe with the core's own calls, `core/wrap/proc.ts`):
+
+- **Signals.** The core cannot signal root's processes. Today it sends TERM to sudo's process
+  group and sudo passes it on (2.5); now sudo's child is `launchctl`, root's, and whether
+  `launchctl asuser` passes TERM on to the inner sudo, and whether a time limit still ends a
+  session, is not checked.
+- stdin (the stopper `read <&3` of every command, `input`), stdout as it arrives, the exit code
+  and the signal in `RunResult`.
+- `PATH` reaches the agent unchanged (the wrapper does not set it; D5 passed with `PATH` set by
+  the caller).
+- `kill -KILL -1` as the agent ends what runs in its domain.
+
+**Checked live** on the Mac Studio, 2026-12-20 (macOS 15.7.4, sudo 1.9.13p2, `/bin/bash`
+3.2.57), as root, with the project's pair of users; every probe removed what it made:
+
+- D1: root's `launchctl asuser` into `user/<agent uid>` and `user/<core uid>`: the table above.
+  A `launchctl bsexec <pid>` into the daemon's context broke sudo there ("unknown user"); D3 to D6
+  therefore ran as a LaunchDaemon of their own, `UserName` the core user, as the daemon does.
+- D3: in the daemon's context: `System`, the headless shell exit 133; the agent's and the core's
+  `asuser` refused; the agent registers no job from `System`.
+- D4: the rule on `launchctl` itself: works, but root through one argument with spaces.
+- D5: the wrapper with `SETENV`: works, arguments hold, root through `SHELLOPTS` and `PS4`;
+  `BASH_ENV`, `ENV`, an exported function, `IFS`, `PATH` and `DYLD_INSERT_LIBRARIES` without
+  effect (a library of its own loaded into a binary of its own as the control); persistence as
+  above.
+- D6: the wrapper as above, the rule without `SETENV` with `env_keep`: the agent in
+  `Background`, the headless shell gives the DOM, a secret passes, a name the core names but the
+  list lacks does not; every argument and environment attack of D5 refused or without effect
+  (`--preserve-env` and `-E` of a name outside the list: "not allowed"); `bash -p` ignored
+  `SHELLOPTS` and `BASH_ENV`, the control without `-p` ran the payload as root.
+- D7 (2026-12-21): the client project's own Playwright (1.66.1, from the agent's clone of the
+  base) under Bun 1.4, as the agent in `user/<agent uid>`: the headless shell in 309 ms and
+  `channel: 'chromium'` in 827 ms, each with the page's script run. The base's `verify` of that
+  project, red in the daemon with 13 browser tests since the FR was merged attended, needs no
+  more than this.
+
 ## 3. Consequences
 
 - The residual gap H1 closes for these projects: a session runs as a user without the owner's
@@ -563,3 +708,6 @@ under launchd checked by a probe (`test/live/docker-probe.sh`; both in CLAUDE.md
 - ADR-002 §2.5 keeps its table; this ADR is how its line "autonomous" is built.
 - Local tests with Docker need the Mac's one VM for egon (2.12); the person's own Docker stays
   theirs.
+- Proposed (2.13): an autonomous session can start a headless browser and other per-user
+  services of macOS; in exchange the core gets one narrow way to root, the wrapper, and a changed
+  `env_pass` needs `egon host install --yes`.
