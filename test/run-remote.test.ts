@@ -1,5 +1,6 @@
 // The stage remote in a run (FR 0015 R2.1, R3 to R6): the deployment of the head, its URL against
-// deploy_url, uat with the secrets of uat, a deployment that came between, the comment, the gate.
+// deploy_url, uat with the secrets of uat, a deployment that came between, the comment, the gate,
+// and a deployment that is inactive before uat (FR 0035).
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -50,8 +51,14 @@ async function remoteWorld(t: TestContext, options: { uat?: string; answer?: () 
       return { status: options.answer?.() ?? 200, text: async () => '' };
     }),
   });
-  const run = () => w.run(undefined, { keychain: keychainWith({ TEST_PASSWORD: PASSWORD }) });
-  return { w, run, probed };
+  // What the CI/CD does while egon waits: called after each pause.
+  const meanwhile: { onSleep?: () => void } = {};
+  const sleep = async (ms: number) => {
+    w.clock.t += ms;
+    meanwhile.onSleep?.();
+  };
+  const run = () => w.run(undefined, { keychain: keychainWith({ TEST_PASSWORD: PASSWORD }), sleep });
+  return { w, run, probed, meanwhile };
 }
 
 // FR 0015 R3.1, R5.1, R5.2, R2.1, R6
@@ -90,13 +97,15 @@ test('remote: a URL outside deploy_url is Failed, and uat does not run', async (
   assert.ok(!w.fake.prs[0]?.comments.some((c) => c.startsWith('## uat')), 'no uat, no comment');
 });
 
-// FR 0015 R3.3
+// FR 0015 R3.3, FR 0035 R1.2
 test('remote: no deployment in time is Failed, naming the environment, the commit and the limit', async (t) => {
   const { w, run } = await remoteWorld(t);
   w.fake.deployFor = () => undefined;
   const r = await run();
   assert.equal(r.end, 'failed');
   assert.match(r.message, /no deployment of [0-9a-f]{7} with a URL in the environment test within limits\.deploy_minutes \(30 min\)/);
+  assert.equal(readFrState(w.r, '0001')?.uatRemote, undefined);
+  assert.ok(!w.fake.prs[0]?.comments.some((c) => c.startsWith('## uat')), 'no uat, no comment');
 });
 
 // FR 0015 R3.4
@@ -149,7 +158,7 @@ test('remote: a red uat is a fix round with the end of its output, and the comme
   assert.match(brief, /> expected 2 items/);
 });
 
-// FR 0015 R4.1, R4.3
+// FR 0015 R4.1, R4.3, FR 0035 R2.1, R2.4
 test('remote: another PR took the instance during uat: Failed with the way on; after resume, the newer deployment', async (t) => {
   const { w, run } = await remoteWorld(t);
   let took = false;
@@ -172,7 +181,7 @@ test('remote: another PR took the instance during uat: Failed with the way on; a
   assert.equal(readFrState(w.r, '0001')?.uatRemote?.url, 'https://pr-1b.test.example.com');
 });
 
-// FR 0015 R4.2
+// FR 0015 R4.2, FR 0035 R2.2
 test('remote: another PR deployed another instance meanwhile: the result counts', async (t) => {
   const { w, run } = await remoteWorld(t);
   w.fake.onDeploymentsListed = () => {
@@ -192,6 +201,7 @@ test('remote: a long output of uat is cut for the comment; the log keeps it', as
 });
 
 // Review: the deploy job of the same commit run again deploys the same code; it takes nothing.
+// FR 0035 R2.3
 test('remote: a new deployment of the same commit at the same URL during uat changes nothing', async (t) => {
   const { w, run } = await remoteWorld(t);
   w.fake.onDeploymentsListed = () => {
@@ -212,4 +222,128 @@ test('remote: a locked Keychain is Failed with uat not run', async (t) => {
   const r = await w.run(undefined, { keychain: new Keychain({}, runner) });
   assert.equal(r.end, 'failed');
   assert.match(r.message, /uat did not run/);
+});
+
+const URL7 = 'https://pr-7.test.example.com';
+
+// FR 0035 R1.1
+test('remote: a deployment in progress that succeeds later goes on with its URL', async (t) => {
+  const { w, run, meanwhile } = await remoteWorld(t);
+  w.fake.deployFor = () => [{ state: 'in_progress', log_url: LOG }];
+  meanwhile.onSleep = () => {
+    const d = w.fake.deployments[0];
+    if (d && d.statuses.length === 1) d.statuses.push({ state: 'success', environment_url: URL7, log_url: LOG });
+  };
+  const r = await run();
+  assert.equal(r.end, 'idle', r.message);
+  assert.equal(readFrState(w.r, '0001')?.uatRemote?.url, URL7);
+});
+
+// FR 0035 R1.3
+test('remote: of two deployments of the commit egon takes the newer one', async (t) => {
+  const { w, run } = await remoteWorld(t);
+  w.fake.deployFor = (sha, environment) => {
+    w.fake.deploy(sha, environment, [{ state: 'success', environment_url: URL1, log_url: LOG }]);
+    return [{ state: 'success', environment_url: URL7, log_url: LOG }];
+  };
+  const r = await run();
+  assert.equal(r.end, 'idle', r.message);
+  assert.equal(readFrState(w.r, '0001')?.uatRemote?.url, URL7);
+  assert.equal(readFrState(w.r, '0001')?.uatRemote?.deployment, 9001);
+});
+
+// FR 0035 R1.4
+test('remote: an inactive deployment with a newer one on its way waits for the newer one', async (t) => {
+  const { w, run } = await remoteWorld(t);
+  w.fake.deployFor = (sha, environment) => {
+    w.fake.deploy(sha, environment, [{ state: 'success', environment_url: URL1, log_url: LOG }, { state: 'inactive', log_url: LOG }]);
+    return [{ state: 'in_progress', log_url: LOG }];
+  };
+  const r = await run();
+  assert.equal(r.end, 'failed');
+  assert.match(r.message, /no deployment of [0-9a-f]{7} with a URL in the environment test within limits\.deploy_minutes \(30 min\): the deployment 9001 of [0-9a-f]{7} is in_progress/);
+});
+
+// FR 0035 R1.5
+test('remote: an inactive deployment with a newer successful one: uat runs against the newer URL', async (t) => {
+  const { w, run } = await remoteWorld(t);
+  w.fake.deployFor = (sha, environment) => {
+    w.fake.deploy(sha, environment, [{ state: 'success', environment_url: URL1, log_url: LOG }, { state: 'inactive', log_url: LOG }]);
+    return [{ state: 'success', environment_url: URL7, log_url: LOG }];
+  };
+  const r = await run();
+  assert.equal(r.end, 'idle', r.message);
+  assert.equal(readFrState(w.r, '0001')?.uatRemote?.url, URL7);
+  const comment = w.fake.prs[0]?.comments.find((c) => c.startsWith('## uat on the test system')) ?? '';
+  assert.match(comment, /> against https:\/\/pr-7\.test\.example\.com with/);
+});
+
+/** The one deployment of the head is inactive: what the run does, and how long it took. */
+async function inactiveBeforeUat(t: TestContext, statuses: { state: string; environment_url?: string; log_url?: string }[]) {
+  const world = await remoteWorld(t);
+  world.w.fake.deployFor = () => statuses;
+  const before = world.w.clock.t;
+  const r = await world.run();
+  return { ...world, r, waited: world.w.clock.t - before };
+}
+
+function assertInactive(x: Awaited<ReturnType<typeof inactiveBeforeUat>>): void {
+  assert.equal(x.r.end, 'failed', x.r.message);
+  assert.match(x.r.message, /the deployment 9000 of [0-9a-f]{7} in test is inactive/);
+  assert.match(x.r.message, /uat did not run/);
+  assert.match(x.r.message, /egon resume 0001/);
+  assert.ok(x.waited < 30 * 60_000, `waited ${x.waited} ms`);
+  assert.deepEqual(x.probed, []);
+  assert.equal(readFrState(x.w.r, '0001')?.uatRemote, undefined);
+  assert.equal(readFrState(x.w.r, '0001')?.fixRound, 0);
+  assert.ok(!x.w.fake.prs[0]?.comments.some((c) => c.startsWith('## uat')), 'no comment of the stage');
+}
+
+// FR 0035 R2.5
+test('remote: inactive before uat is Failed at once, with gh run rerun and egon resume', async (t) => {
+  const x = await inactiveBeforeUat(t, [{ state: 'success', environment_url: URL1, log_url: LOG }, { state: 'inactive', log_url: LOG }]);
+  assertInactive(x);
+  assert.match(x.r.message, /gh run rerun 77 --failed -R o\/r/);
+});
+
+// FR 0035 R2.5: at a later look too.
+test('remote: a deployment that goes inactive while egon waits for it is Failed at once', async (t) => {
+  const { w, run, probed, meanwhile } = await remoteWorld(t);
+  w.fake.deployFor = () => [{ state: 'in_progress', log_url: LOG }];
+  meanwhile.onSleep = () => {
+    const d = w.fake.deployments[0];
+    if (d && d.statuses.length === 1) d.statuses.push({ state: 'inactive', log_url: LOG });
+  };
+  const before = w.clock.t;
+  const r = await run();
+  assert.equal(r.end, 'failed');
+  assert.match(r.message, /the deployment 9000 of [0-9a-f]{7} in test is inactive/);
+  assert.ok(w.clock.t - before < 30 * 60_000);
+  assert.deepEqual(probed, []);
+});
+
+// FR 0035 R2.6
+test('remote: an inactive status without a log URL takes the run of an older status', async (t) => {
+  const x = await inactiveBeforeUat(t, [{ state: 'success', environment_url: URL1, log_url: LOG }, { state: 'inactive' }]);
+  assertInactive(x);
+  assert.match(x.r.message, /gh run rerun 77 --failed -R o\/r/);
+});
+
+// FR 0035 R2.7
+test('remote: inactive without any log URL names egon resume and no gh run rerun', async (t) => {
+  const x = await inactiveBeforeUat(t, [{ state: 'success', environment_url: URL1 }, { state: 'inactive' }]);
+  assertInactive(x);
+  assert.doesNotMatch(x.r.message, /gh run rerun/);
+});
+
+// FR 0035 R2.8
+test('remote: after inactive before uat and a new deployment, egon resume runs uat against it', async (t) => {
+  const x = await inactiveBeforeUat(t, [{ state: 'success', environment_url: URL1, log_url: LOG }, { state: 'inactive', log_url: LOG }]);
+  assertInactive(x);
+  const head = x.w.fake.deployments[0]?.sha ?? '';
+  x.w.fake.deploy(head, 'test', [{ state: 'success', environment_url: URL7, log_url: LOG }]);
+  assert.equal(await main(['resume', '0001'], x.w.ctx), EXIT.ok);
+  const r = await x.run();
+  assert.equal(r.end, 'idle', r.message);
+  assert.equal(readFrState(x.w.r, '0001')?.uatRemote?.url, URL7);
 });

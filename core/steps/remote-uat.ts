@@ -22,7 +22,7 @@ export type RemoteUatOutcome =
   | { readonly kind: 'ran'; readonly ok: boolean; readonly url: string; readonly deployment: Deployment; readonly quoted?: QuotedText }
   /** A deployment outside Actions failed: a fix round with its status. */
   | { readonly kind: 'deploy-red'; readonly quoted: QuotedText }
-  /** Nothing the FR can fix: no deployment, a URL outside deploy_url, no answer, a deployment between. */
+  /** Nothing the FR can fix: no or an inactive deployment, a URL outside deploy_url, no answer, one between. */
   | { readonly kind: 'failed'; readonly message: string };
 
 export interface RemoteUatOptions {
@@ -43,6 +43,11 @@ export async function remoteUat(ctx: Ctx, frc: FrContext, gh: GitHub, o: RemoteU
   const env = p.deployEnvironment;
   const short = o.sha.slice(0, 7);
   const minutes = (n: number) => `${n} min`;
+  // How a person gets the commit onto the test system again; egon never re-runs a job.
+  const wayOn = (logUrl: string) => {
+    const run = runOfLogUrl(logUrl);
+    return `Deploy ${short} again${run ? ` (gh run rerun ${run} --failed -R ${gh.repo.owner}/${gh.repo.name}, or its deploy job from the run's page)` : ''}, then egon resume ${frc.id}`;
+  };
 
   // 1. The deployment of the head commit (live, 2026-12-11: a job on pull_request records the head).
   const deployBy = ctx.now().getTime() + p.limits.deployMinutes * 60_000;
@@ -60,6 +65,9 @@ export async function remoteUat(ctx: Ctx, frc: FrContext, gh: GitHub, o: RemoteU
       kind: 'deploy-red',
       quoted: { title: `the deployment ${look.deployment.id} of ${short} to ${env}: ${s?.state ?? 'failed'}`, ...(s?.logUrl ? { link: s.logUrl } : {}), text: s?.description || '(no description)' },
     };
+  }
+  if (look.kind === 'inactive') {
+    return { kind: 'failed', message: `the deployment ${look.deployment.id} of ${short} in ${env} is inactive: the instance is not this FR's any more, and uat did not run. ${wayOn(look.logUrl)}` };
   }
   const { deployment, url } = look;
 
@@ -94,11 +102,10 @@ export async function remoteUat(ctx: Ctx, frc: FrContext, gh: GitHub, o: RemoteU
   // 5. Another deployment took the instance meanwhile: the result does not count.
   const between = await cameBetween(gh, env, deployment, url);
   if (between) {
-    const run = runOfLogUrl(deployment.status?.logUrl ?? '');
     const how = between.inactive ? `the deployment ${deployment.id} of ${short} went inactive` : `the deployment ${between.deployment.id} of ${between.deployment.sha.slice(0, 7)} took ${url}`;
     return {
       kind: 'failed',
-      message: `${how} while uat ran; its result does not count. Deploy ${short} again${run ? ` (gh run rerun ${run} --failed -R ${gh.repo.owner}/${gh.repo.name}, or its deploy job from the run's page)` : ''}, then egon resume ${frc.id}`,
+      message: `${how} while uat ran; its result does not count. ${wayOn(deployment.status?.logUrl ?? '')}`,
     };
   }
 

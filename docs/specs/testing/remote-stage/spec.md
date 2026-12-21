@@ -124,11 +124,14 @@ deployment of the new head.
 
 egon looks in the environment `deploy_environment` for the newest deployment of the pull
 request's head commit and reads its newest status. A status `success` with an
-`environment_url` goes on. Any other state but `failure` and `error`, a `success` without a
+`environment_url` goes on. A status `inactive` does not wait: it counts like a deployment that
+came between. Any other state but `failure`, `error` and `inactive`, a `success` without a
 URL, a deployment without a status and no deployment at all mean waiting: egon looks again
 until `limits.deploy_minutes` are over. Then the FR is `Failed`, and the message names the
 commit, the environment, the limit and what was last seen, and says that this is a matter for
-the CI/CD, not for the FR. egon never triggers or re-runs a deployment.
+the CI/CD, not for the FR. Only the newest deployment of the commit counts: while a newer one
+is on its way, an older one that is `inactive` changes nothing. egon never triggers or re-runs
+a deployment.
 
 #### Scenario: The deployment comes
 
@@ -147,6 +150,20 @@ the CI/CD, not for the FR. egon never triggers or re-runs a deployment.
 
 - **WHEN** the commit has two deployments, because its deploy job ran again
 - **THEN** egon takes the newer one
+
+#### Scenario: The commit is being deployed again
+
+- **WHEN** the head has an earlier deployment whose newest status is `inactive` and a newer one
+  that is `in_progress`
+- **THEN** egon waits for the newer one as for any deployment on its way, and the FR is not
+  `Failed` for the `inactive` one: at the limit the message is that of no deployment in time
+  and names `in_progress`
+
+#### Scenario: The commit was deployed again
+
+- **WHEN** the head has an earlier deployment whose newest status is `inactive` and a newer one
+  with `success` and `environment_url: https://pr-7.test.example.com`
+- **THEN** `uat` runs with `EGON_ENV_URL=https://pr-7.test.example.com`
 
 ### Requirement: A failed deployment is a fix round
 
@@ -220,6 +237,15 @@ resume egon takes the newest deployment of the commit. A newer deployment with a
 another instance and changes nothing, and neither does a new deployment of the same commit at
 the same URL.
 
+Before `uat` the same holds without a result: where the newest status of the head's newest
+deployment is `inactive`, at the first look or at a later one, the instance is not the FR's
+any more. The FR is `Failed` at once, without waiting for `limits.deploy_minutes`: `uat` does
+not run, no request goes to a URL, no fix round starts and no comment is written. The message
+names the deployment, the commit and the environment, says that the deployment is `inactive`
+and that `uat` did not run, and names the same way on. The run for `gh run rerun` is that of
+the newest status of the deployment that has a log URL, since the `inactive` status may have
+none; where no status has one, the message names the way on without that command.
+
 #### Scenario: Another pull request took the instance
 
 - **WHEN** after `uat` a newer deployment of another commit has the same `environment_url`
@@ -242,6 +268,35 @@ the same URL.
 
 - **WHEN** the FR was `Failed` because its instance was taken, the commit got a newer
   deployment, and a person ran `egon resume <id>`
+- **THEN** the next run runs `uat` against the newer deployment's URL
+
+#### Scenario: Inactive before uat
+
+- **WHEN** the head's only deployment has the statuses `success` with a log URL
+  `…/actions/runs/77/job/88` and then `inactive` with the same log URL, and the stage starts
+- **THEN** the FR is `Failed` at the first look, without a pause for `limits.deploy_minutes`;
+  `uat` did not run, no request went to the URL, the pull request has no comment of the stage,
+  and the message names the deployment, `inactive`, `gh run rerun 77 --failed -R <owner>/<repo>`
+  and `egon resume <id>`
+
+#### Scenario: The inactive status has no log URL
+
+- **WHEN** the head's only deployment has the statuses `success` with a log URL
+  `…/actions/runs/77/job/88` and then `inactive` without a log URL
+- **THEN** the FR is `Failed` at once, and the message names
+  `gh run rerun 77 --failed -R <owner>/<repo>` and `egon resume <id>`
+
+#### Scenario: No status has a log URL
+
+- **WHEN** the head's only deployment has the statuses `success` and then `inactive`, neither
+  with a log URL
+- **THEN** the FR is `Failed` at once, and the message names `egon resume <id>` and no
+  `gh run rerun`
+
+#### Scenario: Inactive before uat, then deployed again
+
+- **WHEN** the FR was `Failed` because its deployment was `inactive` before `uat`, the commit
+  got a newer deployment with `success` and a URL, and a person ran `egon resume <id>`
 - **THEN** the next run runs `uat` against the newer deployment's URL
 
 ### Requirement: The result is a comment on the pull request
