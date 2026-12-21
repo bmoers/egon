@@ -14,7 +14,7 @@ project's repository.
 | [ADR-006](ADR-006-merge-release-permissions.md)     | Merge, release and permissions                 | Accepted                                      |
 | [ADR-007](ADR-007-design.md)                        | Design in egon                                 | Accepted, from phase 4                        |
 | [ADR-008](ADR-008-questions-and-channels.md)        | Questions and channels                         | Accepted                                      |
-| [ADR-010](ADR-010-autonomous-operation.md)          | Autonomous operation                           | Accepted; §2.12 open until a proof of concept |
+| [ADR-010](ADR-010-autonomous-operation.md)          | Autonomous operation                           | Accepted; §2.13 proposed                      |
 | [ADR-011](ADR-011-specs.md)                         | Specs: what the system does today              | Accepted                                      |
 | [ADR-012](ADR-012-building-in-conversation.md)      | Building an FR in conversation                 | Accepted                                      |
 | [ADR-013](ADR-013-several-instances.md)             | Several instances of egon on one repository    | Accepted                                      |

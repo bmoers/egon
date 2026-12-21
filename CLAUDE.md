@@ -1445,6 +1445,47 @@ a group whose only member is a zombie, its parent alive in another group and not
   there, for a zombie and for what is left of another user's processes alike (the agent's, which
   `sweep` ends through sudo).
 
+The agent's launchd domain (ADR-010 §2.13, proposed), checked live on 2026-12-20 and 2026-12-21 on
+the Mac Studio (macOS 15.7.4, sudo 1.9.13p2, `/bin/bash` 3.2.57; eight one-off probes as root with
+a client project's pair of users, each removing what it made):
+
+- **A browser does not start for the agent of an autonomous run.** The daemon is a LaunchDaemon,
+  and what it starts, through sudo too, lies in launchd's system domain (`launchctl managername`:
+  `System`). Playwright's headless shell (Chromium revision 1260) ends there with SIGTRAP, exit
+  133, and `bootstrap_look_up org.chromium.Chromium.MachPortRendezvousServer.<pid>: Unknown
+  service name (1102)`. In the agent's own domain, `user/<uid>` (`Background`, no login), it
+  gives the DOM; so do `defaults`, `xcrun simctl list` and `security list-keychains`. Through
+  Playwright 1.66.1 under Bun there, `channel: 'chromium'` (Chrome for Testing, new headless) ran
+  a page's script too (2026-12-21); its bare `--dump-dom` had printed nothing. The
+  pasteboard and Google Chrome with `--headless=new` (exit 138, `CVDisplayLinkCreateWithCGDisplay
+  failed`) need `Aqua`, a login.
+- **Only root moves a process into a user domain:** the agent's `launchctl asuser <own uid>` and
+  the core's both answer "Operation not permitted" (audit session, user context).
+  `launchctl bsexec <pid>` into the daemon's context broke `sudo` there ("unknown user"); a
+  LaunchDaemon of the probe's own with `UserName` gives the daemon's context faithfully.
+- **`launchctl asuser` reads its uid leniently, and sudo matches arguments joined by spaces:** a
+  rule allowing `^asuser 451 /usr/bin/sudo -n -u <agent>( --preserve-env=…)? -- .+$` let
+  `launchctl asuser "451 /usr/bin/sudo -n -u <agent> --" /usr/bin/id` through, which ran `id` as
+  root. A rule that names arguments is only as strict as the program that reads them.
+- **`SETENV` on a rule for a shell script is root:** `SHELLOPTS=xtrace` with `PS4='$(…)'`, kept
+  with `--preserve-env` or set on sudo's command line, ran the payload as root before the
+  script's first line. Without `SETENV` and with `Defaults!<script> env_keep = "<names>"`, sudo
+  drops every other name, refuses `--preserve-env` and `-E` of one ("not allowed"), and a kept
+  value is only text. `#!/bin/bash -p` ignores `SHELLOPTS` and `BASH_ENV` (the control without
+  `-p` ran the payload). sudoers' `env_keep` takes `*` as a wildcard (`man sudoers`).
+- `DYLD_INSERT_LIBRARIES` through sudo had no effect on the root shell, `launchctl` or the agent's
+  command (a library of the probe's own loaded into a binary of its own as the control).
+- In its own domain the agent registers no launchd job: `launchctl bootstrap user/<uid>` with a
+  plist in `/tmp` or its home ends with "Input/output error"; `load -w` and `submit` fail. A
+  process it leaves in the background lives on, as in `System`.
+- Through `sudo <wrapper>` → `launchctl asuser` → `sudo -u <agent>`, stdin and its end, stdout
+  line by line, exit codes and TERM to the core's process group behave as through `sudo -u
+  <agent>`: `launchctl asuser` passes TERM on. A command that ignores TERM outlives the KILL to
+  the group in both ways; `pkill` as the agent, from `System`, ends it in the agent's domain.
+- Moving a process into a user domain starts Apple's per-user helpers there (`secd`, `trustd`,
+  `containermanagerd`, …); a session of the agent had already made `user/<agent uid>` (`creator =
+  node`).
+
 ## Lessons from claude-fr-workflow (verified there, re-verify when it matters)
 
 - **Headless runs** (`claude -p`) do not load plugins from project settings: use
