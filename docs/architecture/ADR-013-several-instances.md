@@ -90,11 +90,12 @@ and an autonomous Mac\
   named once, as a refused FR is ("0015 is <login>'s"), and `egon next` names it too.
 - Eligible stays what ADR-002 §2.3 no. 3 says. An FR of mine that depends on someone else's
   waits until that one is in `done/`.
-- `take` is about what `egon run` chooses by itself. A person who names an FR in
-  `egon implement start <id>` (ADR-012 §2.2) takes it, whoever moved it to `ready/` (Boris,
-  2026-12-18): the person is there and says which one. Where its `ready_by` is not the
-  instance's login, `start` says whose it is in one line and goes on; the reservation settles
-  the rest.
+- `take` is about what `egon run` chooses by itself, and `egon reserve <id>`, a step of the
+  core and not a person in a conversation, keeps to it (FR 0033): with `mine` it refuses
+  someone else's FR before it reserves anything. Only `egon implement start <id>` (ADR-012
+  §2.2) takes a named FR whoever's it is, whoever moved it to `ready/` (Boris, 2026-12-18): the
+  person is there and says which one. Where its `ready_by` is not the instance's login, `start`
+  says whose it is in one line and goes on; the reservation settles the rest.
 
 ### 2.4 The reservation names its instance
 
@@ -288,8 +289,9 @@ and an autonomous Mac\
 - Built with FR 0026: `ready_by` in the front matter, written by `egon ready` as the last line
   of it; `take` in the local settings; the run asks gh once for the name and the login; an FR
   left to someone else is in the queue's view as `others`, named once, and in `egon next` as
-  "left to <login>". `egon reserve <id>` takes a named FR whoever's it is, as `egon implement
-  start` does (2.3): both are a person naming the FR.
+  "left to <login>". `egon reserve <id>` then took a named FR whoever's it is, as `egon
+  implement start` does; since FR 0033 it keeps to `take`, and only `egon implement start`
+  takes a named FR whoever's it is (2.3).
 
 ## 5. Decisions and what is left
 

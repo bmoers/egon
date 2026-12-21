@@ -227,10 +227,11 @@ queue is shown all the same.
 
 ### Requirement: A person who names an FR takes it
 
-`egon implement start <id>` and `egon reserve <id>` take the FR they are given, whoever moved it
-to `ready/` and whatever `take` says. Where its `ready_by` is another login than the person's,
-they say whose it is in one line and go on. For the person's own FR, for one without
-`ready_by`, and where the person's login is not known, nothing is said.
+`egon implement start <id>` takes the FR it is given, whoever moved it to `ready/` and whatever
+`take` says: the person is in the conversation and says which one. Where its `ready_by` is
+another login than the person's, it says whose it is in one line and goes on. For the person's
+own FR, for one without `ready_by`, and where the person's login is not known, nothing is said.
+No other command takes someone else's FR against `take`.
 
 #### Scenario: Someone else's, in a conversation
 
@@ -238,11 +239,10 @@ they say whose it is in one line and go on. For the person's own FR, for one wit
 - **THEN** it is reserved for the conversation, and the output says "FR 0015 is mona's
   (ready_by): you named it, so it is built here all the same."
 
-#### Scenario: Someone else's, reserved
+#### Scenario: The person's own
 
-- **WHEN** `ben` runs `egon reserve 0015` and 0015 has `ready_by: mona`
-- **THEN** it is reserved, and the output says that 0015 is mona's and is reserved here all the
-  same
+- **WHEN** `ben` runs `egon implement start 0016` and 0016 has `ready_by: ben`
+- **THEN** it is reserved for the conversation, and nothing is said about whose it is
 
 ### Requirement: egon doctor says what the instance takes
 
@@ -262,3 +262,49 @@ ready_by"); with `all`, that it takes every eligible FR, whoever moved it to `re
 - **WHEN** attended, `take: mine`, and `gh` has no login
 - **THEN** `egon doctor` has an error for the instance that names `gh auth login` and
   `take: all`
+
+### Requirement: egon reserve leaves someone else's FR to them
+
+`egon reserve <id>` keeps to `take`, as a run does. With `take: mine`, it refuses an FR whose
+`ready_by` is another login than the person's: it ends as refused, names the FR and whose it is,
+and gives the ways on: `take: all` in `.claude/egon.local.md`, a pull request that changes the
+FR's `ready_by`, or `egon implement start <id>`. It refuses before it reserves anything: no
+`fr/<id>` on origin, no worktree and no run state of the FR. Whose the FR is comes before its
+problems, as in a run. With `take: all`, for an FR without `ready_by` and for the person's own
+(compared without regard to case), it reserves, and says nothing about whose the FR is. With
+`take: mine` and no login of the person, it refuses as a run does, with `gh auth login` and
+`take: all` as the ways out.
+
+#### Scenario: Someone else's, with take mine
+
+- **WHEN** `ben` runs `egon reserve 0015`, 0015 has `ready_by: mona`, and the local settings have
+  no `take`
+- **THEN** the command ends as refused, its message names 0015, `mona`, `ready_by`, `take: all`,
+  a pull request that changes `ready_by`, and `egon implement start 0015`, and origin has no
+  `fr/0015`, and there is no worktree and no run state of 0015
+
+#### Scenario: Someone else's, with take all
+
+- **WHEN** `ben` runs `egon reserve 0015`, 0015 has `ready_by: mona`, and the local settings say
+  `take: all`
+- **THEN** the command does not refuse 0015 for whose it is and goes on to reserve it, and its
+  output has no line about whose it is
+
+#### Scenario: The person's own, and nobody's
+
+- **WHEN** `ben` runs `egon reserve` for an FR with `ready_by: Ben`, and for one without
+  `ready_by`, with `take: mine`
+- **THEN** neither is refused for whose it is, and nothing is said about whose it is
+
+#### Scenario: Take mine without a login
+
+- **WHEN** the local settings say `instance: studio` and no `take`, `gh` has no login, and a
+  person runs `egon reserve 0015`
+- **THEN** the command ends as refused and names `gh auth login` and `take: all`, and nothing is
+  reserved
+
+#### Scenario: Someone else's, with a problem
+
+- **WHEN** 0015 has `ready_by: mona` and would not pass `egon validate`, and `ben` runs
+  `egon reserve 0015` with `take: mine`
+- **THEN** the command refuses it as mona's, with the message of R2.1, not for its problems

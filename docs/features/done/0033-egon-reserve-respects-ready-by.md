@@ -159,3 +159,14 @@ is. The review decides this by reading them against R1 and R2.
 ## Owner checklist
 
 None.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 9
+fix_rounds: 0
+tokens: 2429782
+cost_usd: 1.37
+session_seconds: 332
+stopped: 0
+```

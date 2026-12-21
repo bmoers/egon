@@ -152,14 +152,16 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   (FR 0025). `egon ready` writes `ready_by`, the login of who moved the FR to `ready/`, and with
   `take: mine`, the default attended, a run builds its person's FRs and those without one;
   `take: all`, the default autonomous, builds everyone's; someone else's is named once and in
-  `egon next`; a person who names an FR takes it (FR 0026). A run waits with an FR whose
-  `touches` overlap those of an FR built elsewhere, files and folders alike, and takes another
-  that is free; `egon next` names what it waits for, and a person who names such an FR takes it
-  all the same. A reservation elsewhere older than 24 hours without an open pull request is
-  named once by a run, warned about by `egon doctor` and marked in `egon status`; nothing is
-  freed by it (FR 0028). It is named once per reservation, across starts of the run, and over
-  Telegram too, from its catalog with the instance's name and the date (FR 0029). Two instances ran side by side in the open sandbox as two checkouts
-  on one Mac (2026-12-19); two people on two machines have not.
+  `egon next`; only `egon implement start <id>` takes a named FR whoever's it is, and `egon
+  reserve <id>` keeps to `take` (FR 0026, FR 0033). A run waits with an FR whose `touches`
+  overlap those of an FR built elsewhere, files and folders alike, and takes another that is
+  free; `egon next` names what it waits for, and a person who names such an FR takes it all the
+  same. A reservation elsewhere older than 24 hours without an open pull request is named once
+  by a run, warned about by `egon doctor` and marked in `egon status`; nothing is freed by it
+  (FR 0028). It is named once per reservation, across starts of the run, and over Telegram too,
+  from its catalog with the instance's name and the date (FR 0029). Two instances ran side by
+  side in the open sandbox as two checkouts on one Mac (2026-12-19); two people on two machines
+  have not.
 - **A fix round continues the build session** (ADR-004 §2.7, FR 0027): the round's build is a
   fork of the FR's last build session, under an ID of its own and with every flag passed again,
   so it starts from what the builder knows; a new session where none can be continued. A
