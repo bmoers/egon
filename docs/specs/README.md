@@ -16,3 +16,8 @@ changes a spec; change the specs, never this list.
 
 - [build-and-review](design/build-and-review/spec.md): An FR with `design: true` has screens in the repository that a person confirmed. egon builds such an FR from the design system and those screens, and its review sees, side by side, how each screen should look and how the build made it. This is for the person who merged the screens: what they checked as images is what the review holds the build to.
 - [system-and-screens](design/system-and-screens/spec.md): How a screen looks is in no sentence of an FR. A project with a UI keeps that measure in its repository: a design system and, for each FR with a UI, its screens, as HTML and CSS with images rendered from them. A person makes both with Claude in `/egon:design`, checks the images, and a person merges them; the builds and reviews that follow read nothing but the repository.
+
+## instances
+
+- [reservation](instances/reservation/spec.md): Several instances of egon work on one repository: two people, or a person and an autonomous Mac. The reservation makes sure that each FR is built by one instance only, says who holds it and since when, and keeps every instance away from an FR that is not its own.
+- [take](instances/take/spec.md): Where several people run egon on one repository, each gets the FRs they handed over built by their own egon, with its questions on their own channels, and an autonomous Mac builds what anyone hands over. An FR says who moved it to `ready/`, and each instance is set to take its own person's FRs or all of them.
