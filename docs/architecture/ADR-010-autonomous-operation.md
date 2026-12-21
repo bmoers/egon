@@ -635,8 +635,9 @@ the bare `--dump-dom` of the table is no measure of the new mode.
   ```
 
   The names are every name the core puts into an agent's env, as one list in the code
-  (`core/env.ts`: the base, the core's fixed values, the Claude values), `EGON_*` and `LC_*` as
-  sudo's wildcards, and the profile's `env_pass` and `uat_secrets`. sudo's default `env_check`
+  (`agentKeepNames` in `core/env.ts`: the base, the core's fixed values, git's, the Claude
+  values, the stage's Docker and `BASH_MAX_TIMEOUT_MS`), `EGON_*`, `LC_*` and git's config by
+  index as sudo's wildcards, and the profile's `env_pass` and `uat_secrets`. sudo's default `env_check`
   still drops an `LC_*` value with `/` or `%` (`man sudoers`). The values stay in the env;
   `ps` shows the names only, as before (2.5). A value is data: `$(…)` in a kept name stayed
   text (LD6).
@@ -646,8 +647,12 @@ the bare `--dump-dom` of the table is no measure of the new mode.
   or `uat_secrets` gives must have the shape `^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$`, upper case only,
   which leaves out the mixed-case names Apple's libraries read (`Malloc*` of libmalloc, such as
   `MallocLogFile`, which writes to a path; `NS*`, `CF*`); and never one a shell or the loader
-  reads: `SHELLOPTS`, `BASHOPTS`, `PS4`, `BASH_ENV`, `ENV`, `BASH_FUNC_*`, `IFS`, `CDPATH`,
-  `GLOBIGNORE`, `POSIXLY_CORRECT`, `DYLD_*`, `LD_*`, `TZ`. `install` refuses such a name before
+  reads, nor one libc, CoreFoundation, the Objective-C runtime or sudo reads in root's
+  processes: `SHELLOPTS`, `BASHOPTS`, `PS4`, `BASH_ENV`, `ENV`, `BASH_FUNC_*`, `IFS`, `CDPATH`,
+  `GLOBIGNORE`, `POSIXLY_CORRECT`, `DYLD_*`, `LD_*`, `TZ`, `PATH_LOCALE`, `NLSPATH`,
+  `CFFIXED_USER_HOME`, `OBJC_*`, `SUDO_*` (the last five from the reviews of the build). `TZ`
+  is out of the profile's list; sudo's own `env_check` still passes a `TZ` it judges safe (no
+  `..`, a path below zoneinfo). `install` refuses such a name before
   it makes anything, and doctor names it (`agentKeepProblem`); an attended project's profile
   keeps the rules it had. `bash -p` ignores the first ones should one get through all the same
   (LD6, checked as root with a control). The core's own names reach root too: `PATH` (the
@@ -655,10 +660,16 @@ the bare `--dump-dom` of the table is no measure of the new mode.
   where root's `launchctl` or `sudo` would write nothing (not checked). This part is a list, and a list can
   miss a name a root program reads; the broker below has no such part.
 - **`env_pass` and `uat_secrets` are now in a root file:** a name the profile adds needs `egon
-  host install --yes` once more. Until then the wrapper refuses a command with a name it does
-  not keep (exit 65, with that command), instead of sudo dropping it unseen, and doctor names it
-  (area `agent domain`, which also asks the agent's commands for their domain). Before, the rule
-  `ALL` with its implied `SETENV` took any name (2.5).
+  host install --yes` once more, and so does a release that passes a new name of its own (the
+  level then goes up anyway: the fingerprint holds the list). The run compares the wrapper's
+  list with what this release and the profile pass at every look at the queue, and while one is
+  missing it takes no FR and says so once (waiting `agent_exec`); the wrapper itself refuses a
+  command with a name it does not keep (exit 65) instead of sudo dropping it unseen; doctor names
+  it (area `agent domain`, which also asks the agent's commands for their domain). Before, the
+  rule `ALL` with its implied `SETENV` took any name (2.5).
+- **Order in `install`:** the wrapper is written after the rule that lets the core run it, and
+  removed again when `install` removes a rule that failed `visudo -c`: the core uses the wrapper as
+  soon as it exists, and without its rule every command would fail.
 - **A Mac below level 8** has no wrapper: the core finds none and runs the agent's commands
   through `sudo -u` as before, in `System`, without a browser; doctor warns, and the level's
   notice (2.11) names `install --yes`.

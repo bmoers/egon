@@ -2,10 +2,11 @@
 // agent. In attended operation that is the core's own user; in autonomous operation the
 // project's agent user, through sudo, with clones of its own under /var/egon/<project>/work.
 // Inside a session the process already is the agent, so nothing goes through sudo there.
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Ctx } from './context.ts';
 import { Failure, step, UsageError } from './errors.ts';
+import { agentKeepNames, agentKeepProblem } from './env.ts';
 import { loadLocal, LOCAL_PATH, type LocalSettings } from './local.ts';
 import type { Repo } from './repo.ts';
 import { sessionConfigDir } from './sessions.ts';
@@ -156,9 +157,14 @@ export async function agentGitOut(ctx: Ctx, agent: Agent, cwd: string, args: rea
   return r.stdout.endsWith('\n') ? r.stdout.slice(0, -1) : r.stdout;
 }
 
-/** A fixed command of the core's as the agent; values go in the environment, never in the script. */
-function asAgentShell(ctx: Ctx, agent: Agent, script: string, env: Readonly<Record<string, string>> = {}): Promise<RunResult> {
-  return ctx.runShell(script, { cwd: '/', env: { PATH: '/usr/bin:/bin', ...env }, timeoutMs: 60_000, ...asAgent(agent) });
+/**
+ * A fixed command of the core's as the agent; values go in the environment, never in the script.
+ * `sudoOnly`: through the first rule (`sudo -u`), never the wrapper, for what needs no domain
+ * (ADR-010 §2.13): the sweep keeps working where the wrapper does not.
+ */
+function asAgentShell(ctx: Ctx, agent: Agent, script: string, env: Readonly<Record<string, string>> = {}, sudoOnly = false): Promise<RunResult> {
+  const as = sudoOnly ? asAgent({ ...agent, exec: undefined }) : asAgent(agent);
+  return ctx.runShell(script, { cwd: '/', env: { PATH: '/usr/bin:/bin', ...env }, timeoutMs: 60_000, ...as });
 }
 
 /**
@@ -208,6 +214,29 @@ export function agentExecKeep(text: string): string[] | undefined {
   return m ? (m[1] ?? '').split(' ').filter((n) => n !== '') : undefined;
 }
 
+/**
+ * Why the agent's wrapper cannot take this release's and this profile's commands (ADR-010
+ * §2.13), or undefined when it can or there is none: a profile name root must not see, or a name
+ * the wrapper does not keep, which it would refuse with every command. The wrapper's `keep` is
+ * what install wrote into sudo's `env_keep` too.
+ */
+export function agentExecGap(agent: Agent, envPass: readonly string[], uatSecrets: readonly string[]): string | undefined {
+  if (!agent.exec) return undefined;
+  const bad = [...envPass, ...uatSecrets].flatMap((n) => {
+    const why = agentKeepProblem(n);
+    return why ? [`${n} ${why}`] : [];
+  });
+  if (bad.length > 0) return bad.join('; ');
+  let keep: string[];
+  try {
+    keep = agentExecKeep(readFileSync(agent.exec, 'utf8')) ?? [];
+  } catch (error) {
+    return `${agent.exec} cannot be read: ${(error as Error).message}`;
+  }
+  const missing = agentKeepNames(envPass, uatSecrets).filter((n) => !keep.includes(n));
+  return missing.length > 0 ? `the agent's wrapper ${agent.exec} keeps no ${missing.join(', ')}, which this egon and the profile pass to ${agent.user ?? 'the agent'}` : undefined;
+}
+
 /** `test <flag> <path>` as the agent: exit 0 when it can; how doctor proves what the agent may. */
 export function agentProbe(ctx: Ctx, agent: Agent, flag: '-r' | '-w', path: string): Promise<RunResult> {
   return asAgentShell(ctx, agent, `exec /bin/test ${flag} "$EGON_PATH"`, { EGON_PATH: path });
@@ -221,7 +250,7 @@ export function agentProbe(ctx: Ctx, agent: Agent, flag: '-r' | '-w', path: stri
 export async function sweep(ctx: Ctx, agent: Agent): Promise<void> {
   if (!agent.user) return;
   // kill ends itself too: exit 137 in a shell, or sudo ends by the same signal.
-  const r = await asAgentShell(ctx, agent, 'exec /bin/kill -KILL -1');
+  const r = await asAgentShell(ctx, agent, 'exec /bin/kill -KILL -1', {}, true);
   if (r.signal !== 'SIGKILL' && r.code !== 137 && r.code !== 0) throw new Failure(`ending the processes of ${agent.user}: ${describeEnd(r)}: ${r.stderr.trim()}`);
 }
 

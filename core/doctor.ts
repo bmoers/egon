@@ -11,7 +11,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
-import { agentDomain, agentExecKeep, agentOf, agentProbe, asAgent, hostLayout, hostProject, type Agent } from './agent.ts';
+import { agentDomain, agentExecGap, agentExecKeep, agentOf, agentProbe, asAgent, hostLayout, hostProject, type Agent } from './agent.ts';
 import { readVmStatus, VM_LABEL, vmLayout, vmLow } from './vm.ts';
 import { SCREENS, SYSTEM } from './design.ts';
 import { readUatSecret, storeStep, UAT_SECRET_SERVICE, uatSecretsDir, uatStoreOf, type UatStore } from './uat-secrets.ts';
@@ -335,7 +335,11 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
       const agent = agentOf(ctx, r, l);
       const work = await agentProbe(ctx, agent, '-w', agent.workDir);
       if (work.code !== 0) {
-        add({ area: 'agent', level: 'error', detail: `${agent.user} cannot write to ${agent.workDir} through sudo -n (${work.stderr.trim() || `exit ${work.code}`})`, fix: 'set up the agent user, its sudo rule and its folders as ADR-010 §2.2 and §2.5 describe them' });
+        add(
+          agent.exec
+            ? { area: 'agent', level: 'error', detail: `${agent.user} cannot write to ${agent.workDir} through its wrapper ${agent.exec} (${work.stderr.trim() || `exit ${work.code}`})`, fix: `egon host install --yes, in your own terminal in the project's checkout: it writes the wrapper's sudo rule again (ADR-010 §2.13)` }
+            : { area: 'agent', level: 'error', detail: `${agent.user} cannot write to ${agent.workDir} through sudo -n (${work.stderr.trim() || `exit ${work.code}`})`, fix: 'set up the agent user, its sudo rule and its folders as ADR-010 §2.2 and §2.5 describe them' },
+        );
         return;
       }
       const files = [l.claudeToken?.source, l.app?.key, l.telegram?.token].flatMap((source) => (source?.kind === 'file' ? [source.path] : []));
@@ -362,19 +366,15 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
         return;
       }
       const keep = agentExecKeep(readFileSync(agent.exec, 'utf8')) ?? [];
-      const kept = (n: string) => keep.some((k) => (k.endsWith('*') ? n.startsWith(k.slice(0, -1)) : n === k));
       const names = profile ? [...profile.envPass, ...profile.uatSecrets] : [];
-      const bad = names.flatMap((n) => {
-        const why = agentKeepProblem(n);
-        return why ? [`${n} ${why}`] : [];
-      });
-      if (bad.length > 0) {
-        add({ area: 'agent domain', level: 'error', detail: bad.join('; '), fix: `rename it in ${PROFILE_PATH} (a person's pull request), or leave it out` });
+      if (names.some((n) => agentKeepProblem(n) !== undefined)) {
+        add({ area: 'agent domain', level: 'error', detail: agentExecGap(agent, profile?.envPass ?? [], profile?.uatSecrets ?? []) ?? '', fix: `rename it in ${PROFILE_PATH} (a person's pull request), or leave it out` });
         return;
       }
-      const missing = names.filter((n) => !kept(n));
-      if (missing.length > 0) {
-        add({ area: 'agent domain', level: 'error', detail: `sudo keeps no ${missing.join(', ')} for ${agent.user}: the profile names it, the wrapper ${agent.exec} does not`, fix: install });
+      // Every name this release and the profile pass, not only the profile's.
+      const gap = agentExecGap(agent, profile?.envPass ?? [], profile?.uatSecrets ?? []);
+      if (gap) {
+        add({ area: 'agent domain', level: 'error', detail: gap, fix: install });
         return;
       }
       const domain = await agentDomain(ctx, agent);

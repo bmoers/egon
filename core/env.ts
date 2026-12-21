@@ -122,11 +122,13 @@ export function reservation(name: string): Reservation | undefined {
 }
 
 /**
- * Names a shell or the loader reads at its start. Through the agent's wrapper (ADR-010 §2.13)
- * the kept values reach root's bash, launchctl and sudo before the drop to the agent, so none of
- * these is ever kept for it.
+ * Names a shell, the loader or a library of the system reads in root's processes. Through the
+ * agent's wrapper (ADR-010 §2.13) the kept values reach root's bash, launchctl and sudo before
+ * the drop to the agent, and those are not restricted like a set-user-ID program, so none of
+ * these is ever kept for it: the shell's, the loader's, libc's locale and catalog paths,
+ * CoreFoundation's home, the Objective-C runtime's, and sudo's own.
  */
-const STARTUP_READERS = /^(SHELLOPTS|BASHOPTS|PS4|BASH_ENV|ENV|BASH_FUNC_.*|IFS|CDPATH|GLOBIGNORE|POSIXLY_CORRECT|TZ|DYLD_.*|LD_.*)$/;
+const STARTUP_READERS = /^(SHELLOPTS|BASHOPTS|PS4|BASH_ENV|ENV|BASH_FUNC_.*|IFS|CDPATH|GLOBIGNORE|POSIXLY_CORRECT|TZ|DYLD_.*|LD_.*|PATH_LOCALE|NLSPATH|CFFIXED_USER_HOME|OBJC_.*|SUDO_.*)$/;
 
 /**
  * Why a profile's name (`env_pass`, `uat_secrets`) cannot be kept for the agent's wrapper, or
@@ -136,7 +138,7 @@ const STARTUP_READERS = /^(SHELLOPTS|BASHOPTS|PS4|BASH_ENV|ENV|BASH_FUNC_.*|IFS|
  */
 export function agentKeepProblem(name: string): string | undefined {
   if (!/^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$/.test(name)) return 'is not a name of capital letters, digits and single _, which an autonomous agent needs (ADR-010 §2.13)';
-  if (STARTUP_READERS.test(name)) return 'is read by a shell or the loader at its start, and never reaches an autonomous agent (ADR-010 §2.13)';
+  if (STARTUP_READERS.test(name)) return 'is read by a shell, the loader or a library of the system in root\'s processes, and never reaches an autonomous agent (ADR-010 §2.13)';
   return undefined;
 }
 
@@ -144,8 +146,9 @@ export function agentKeepProblem(name: string): string | undefined {
  * Every name the core puts into an agent's environment, as sudo's `env_keep` for the wrapper
  * (ADR-010 §2.13): the base but the names sudo sets, the core's fixed values, git's own (runAs:
  * LC_ALL, its config by index), the Claude values, the stage's Docker, `EGON_*` and `LC_*` as
- * sudo's wildcards, and the profile's `env_pass` and `uat_secrets` that `agentKeepProblem` lets
- * through. Sorted and without doubles, so install writes the same text for the same profile.
+ * sudo's wildcards, `BASH_MAX_TIMEOUT_MS` of the stage local (cycle.ts), and the profile's
+ * `env_pass` and `uat_secrets` that `agentKeepProblem` lets through. Sorted and without doubles,
+ * so install writes the same text for the same profile.
  */
 export function agentKeepNames(envPass: readonly string[], uatSecrets: readonly string[]): string[] {
   const fixed = Object.keys(
@@ -160,6 +163,7 @@ export function agentKeepNames(envPass: readonly string[], uatSecrets: readonly 
     ...CLAUDE_VALUES,
     'DOCKER_HOST',
     'BUILDX_CONFIG',
+    'BASH_MAX_TIMEOUT_MS',
     'EGON_*',
     'LC_*',
   ];

@@ -136,6 +136,8 @@ export interface Messages {
   readonly localEnvNext: string;
   readonly localEnvNextHost: string;
   readonly localEnvIgnoreNext: string;
+  /** The agent's wrapper keeps fewer names than needed (ADR-010 §2.13): install once more. */
+  readonly agentExecNext: string;
   /** After the merge: the owner checklist's steps that are left. */
   readonly afterMergeBelow: string;
   /** While a PR waits for a person, before the merge. */
@@ -702,6 +704,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     localEnvNext: 'fix the file in your checkout, then start egon run again; egon doctor shows every problem',
     localEnvNextHost: 'fix the file in your checkout, then run sudo egon host env; egon checks again on its own',
     localEnvIgnoreNext: 'add the file to .gitignore through a pull request; once it is merged, egon takes FRs again',
+    agentExecNext: "run egon host install --yes in your own terminal, in the project's checkout; egon checks again on its own",
     afterMergeBelow: 'the steps below from the owner checklist are for a person, after the merge',
     checklistBeforeMerge: 'the owner checklist below is for a person; anything it lists for before the merge comes first',
     stillOpen: (t) => `still open: ${t}`,
@@ -737,6 +740,8 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
             return `A local env file is missing, cannot be read or has a name the profile does not allow. egon starts no FR until it is fixed. ${details}`;
           case 'ignore':
             return `A local env file is not in .gitignore. egon starts no FR until a pull request adds it there. ${details}`;
+          case 'agent_exec':
+            return `The agent's wrapper on this Mac does not keep every name egon passes. egon starts no FR until egon host install --yes has run. ${details}`;
           case 'failed_frs':
             return w.frs.length === 1
               ? `FR ${w.frs[0]} is Failed. egon starts no FR until it is resumed. ${details}`
@@ -914,6 +919,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     localEnvNext: 'die Datei in deinem Checkout korrigieren, dann wieder egon run; egon doctor zeigt jedes Problem',
     localEnvNextHost: 'die Datei in deinem Checkout korrigieren, dann sudo egon host env; egon schaut von selbst wieder nach',
     localEnvIgnoreNext: 'die Datei über einen Pull Request in .gitignore aufnehmen; sobald er gemergt ist, nimmt egon wieder FRs',
+    agentExecNext: 'egon host install --yes in deinem eigenen Terminal ausführen, im Checkout des Projekts; egon schaut von selbst wieder nach',
     afterMergeBelow: 'die Schritte unten aus der Owner-Checkliste sind für nach dem Merge, für einen Menschen',
     checklistBeforeMerge: 'die Owner-Checkliste unten ist für einen Menschen: was sie vor dem Merge nennt, kommt zuerst',
     stillOpen: (t) => `noch offen: ${t}`,
@@ -949,6 +955,8 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
             return `Eine lokale Env-Datei fehlt, ist nicht lesbar oder enthält einen Namen, den das Profil nicht zulässt. egon startet keinen FR, bis sie korrigiert ist. ${details}`;
           case 'ignore':
             return `Eine lokale Env-Datei steht nicht in .gitignore. egon startet keinen FR, bis ein Pull Request sie dort aufnimmt. ${details}`;
+          case 'agent_exec':
+            return `Der Wrapper des Agents auf diesem Mac behält nicht jeden Namen, den egon weitergibt. egon startet keinen FR, bis egon host install --yes gelaufen ist. ${details}`;
           case 'failed_frs':
             return w.frs.length === 1
               ? `FR ${w.frs[0]} ist Failed. egon startet keinen FR, bis er mit resume wieder freigegeben ist. ${details}`

@@ -13,6 +13,9 @@ import { parseToolsStatus } from '../core/tools.ts';
 import { makeWorld } from './helpers/run-world.ts';
 import { fakeSudo } from './helpers/sudo.ts';
 import { agentKeepNames } from '../core/env.ts';
+import { agentExecText } from '../core/host/install.ts';
+import { project, type HostSystem } from '../core/host/system.ts';
+import type { Ctx } from '../core/context.ts';
 
 const AGENT = '_egon_o-r_agent';
 
@@ -90,20 +93,30 @@ test('autonomous with the agent\'s wrapper: every session and command goes throu
   const { w, host, sudo } = await autonomousWorld(t);
   const exec = join(host, 'bin', 'agent-exec');
   mkdirSync(join(host, 'bin'), { recursive: true });
-  writeFileSync(exec, '#!/bin/bash -p\n');
+  const sys = { launchDaemons: '/Library/LaunchDaemons', sudoersDir: '/etc/sudoers.d' } as HostSystem;
+  const p = project({ config: { hostRoot: join(w.repo.root, 'host') } } as Ctx, sys, 'o-r', 'o/r');
+  // As install wrote it, but before a name this release passes: the run takes nothing and says so.
+  writeFileSync(exec, agentExecText(w.ctx.config.pluginRoot, p, agentKeepNames([], []).filter((n) => n !== 'BASH_MAX_TIMEOUT_MS')));
+  const waiting = await w.run();
+  assert.equal(waiting.end, 'refused');
+  assert.match(waiting.message ?? '', /the agent's wrapper .*agent-exec keeps no BASH_MAX_TIMEOUT_MS/);
+  assert.equal(w.fake.prs.length, 0, 'no FR taken');
+  assert.ok(!sudo.calls().some((c) => c.exec === exec && c.names.includes('BASH_MAX_TIMEOUT_MS')), 'nothing went through the wrapper with a name it would refuse');
+  writeFileSync(exec, agentExecText(w.ctx.config.pluginRoot, p, agentKeepNames([], [])));
 
   const r = await w.run();
   assert.deepEqual(r, { end: 'idle', message: 'nothing to take' });
   assert.equal(w.fake.prs[0]?.state, 'MERGED');
   for (const call of w.calls) assert.deepEqual(call.options.asUser, { user: AGENT, sudo: sudo.path, exec });
-  const calls = sudo.calls();
-  assert.ok(calls.length > 0 && calls.every((c) => c.exec === exec), 'nothing goes around the wrapper');
+  const calls = sudo.calls().filter((c) => !(c.command === '/bin/sh' && /kill -KILL -1/.test(c.args.join(' '))));
+  assert.ok(calls.length > 0 && calls.every((c) => c.exec === exec), 'nothing but the sweep goes around the wrapper');
   // Every name the core hands over is one sudo keeps for the wrapper: none is dropped unseen.
   const keep = agentKeepNames([], []);
   const kept = (n: string) => keep.some((k) => (k.endsWith('*') ? n.startsWith(k.slice(0, -1)) : n === k));
   const names = new Set(calls.flatMap((c) => c.names));
   for (const name of names) assert.ok(kept(name), name);
-  assert.ok(sudo.sweeps().length >= 1, 'the sweep goes through it too');
+  // The sweep needs no domain: through the first rule, so it works where the wrapper does not.
+  assert.ok(sudo.sweeps().length >= 1 && sudo.sweeps().every((c) => c.exec === undefined), 'the sweep goes through sudo -u');
 });
 
 test('autonomous: a halt is said once and waited out; launchd would only start the run again', async (t) => {

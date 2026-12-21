@@ -531,16 +531,6 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
   const shimSame = existsSync(shim) && readFileSync(shim, 'utf8') === shimText;
   items.push({ what: `${shim}, the shortcut the daemon starts`, state: shimSame ? 'keep' : 'make', apply: async () => writeSafely(sys, shim, shimText, 0o755, 'root:wheel') });
 
-  // The agent's wrapper (§2.13): root's, so neither user can change what runs as root.
-  const keep = agentKeepNames(pre.envPass, pre.uatSecrets);
-  const exec = agentExecPath(ctx.config.hostRoot, p.project);
-  const execText = agentExecText(ctx.config.pluginRoot, p, keep);
-  const execSame = existsSync(exec) && readFileSync(exec, 'utf8') === execText;
-  items.push({
-    what: `${exec}, which runs the agent's commands in its own launchd domain (ADR-010 §2.13)`,
-    state: execSame ? 'keep' : 'make',
-    apply: async () => writeSafely(sys, exec, execText, 0o755, 'root:wheel'),
-  });
 
   // The plugin at the pin, installed by the core user (P1, P2): its own registration.
   const configDir = join(p.coreHome, '.claude');
@@ -578,6 +568,10 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
     });
   }
 
+  // The agent's wrapper and the names sudo keeps for it (§2.13).
+  const keep = agentKeepNames(pre.envPass, pre.uatSecrets);
+  const exec = agentExecPath(ctx.config.hostRoot, p.project);
+
   // sudo (§2.5): checked with visudo before it is in place, and all of sudo's files after.
   const rule = sudoersText(p, keep);
   const ruleWhat = `${p.sudoers}: ${p.coreUser} may run anything as ${p.agentUser}, and as root only ${exec}, keeping ${keep.length} names`;
@@ -606,11 +600,23 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
         const all = await sys.runner('visudo', ['-c'], { env: { PATH: sys.path } });
         if (all.code !== 0) {
           rmSync(p.sudoers, { force: true });
+          // Without its rule the wrapper only fails: the core goes back to sudo -u (§2.13).
+          rmSync(exec, { force: true });
           throw new Failure(`visudo -c failed after egon's rule was added (the rule passed alone, and the other files before it); egon removed the rule again: ${(all.stderr || all.stdout).trim()}`);
         }
       },
     });
   }
+
+  // The agent's wrapper (§2.13): root's, so neither user can change what runs as root; written
+  // after the rule that lets the core run it, since the core uses it as soon as it is there.
+  const execText = agentExecText(ctx.config.pluginRoot, p, keep);
+  const execSame = existsSync(exec) && readFileSync(exec, 'utf8') === execText;
+  items.push({
+    what: `${exec}, which runs the agent's commands in its own launchd domain (ADR-010 §2.13)`,
+    state: execSame ? 'keep' : 'make',
+    apply: async () => writeSafely(sys, exec, execText, 0o755, 'root:wheel'),
+  });
 
   // The LaunchDaemon (§2.6), written now and loaded only after the core's doctor passed.
   const daemon = plistText(p, sys.path, releaseHostLevel(ctx.config.pluginRoot));

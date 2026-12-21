@@ -6,11 +6,12 @@ import { loadConfig } from '../core/config.ts';
 import { agentKeepNames, agentKeepProblem, claudeEnv, commandEnv, DOCKER_HELPER, GIT_SSH_COMMAND, gitIdentity, prepareIsolatedPlaces, reservedName } from '../core/env.ts';
 import { run } from '../core/wrap/proc.ts';
 import { UsageError } from '../core/errors.ts';
-import { parseProfile } from '../core/profile.ts';
+import { parseProfile, type Profile } from '../core/profile.ts';
 import { locateRepo } from '../core/repo.ts';
 import { testCtx } from './helpers/ctx.ts';
 import { profileText } from './helpers/fr.ts';
 import { makeRepo } from './helpers/repo.ts';
+import { localSessionEnv } from '../core/cycle.ts';
 
 const iso = {
   places: {
@@ -182,8 +183,8 @@ test('places: empty at every start; author from the env of a session, else the m
 test('names for the agent\'s wrapper: capital letters, digits and single _, none a shell or the loader reads', () => {
   for (const name of ['XDG_CONFIG_HOME', 'TEST_PASSWORD', 'AWS_PROFILE', 'A1']) assert.equal(agentKeepProblem(name), undefined, name);
   for (const name of ['MallocLogFile', 'npm_config_x', 'NSZombieEnabled', 'A__B', '_A', 'A_', '1A']) assert.match(agentKeepProblem(name) ?? '', /capital letters/, name);
-  for (const name of ['SHELLOPTS', 'BASHOPTS', 'PS4', 'BASH_ENV', 'ENV', 'IFS', 'CDPATH', 'GLOBIGNORE', 'POSIXLY_CORRECT', 'TZ', 'DYLD_INSERT_LIBRARIES', 'LD_PRELOAD']) {
-    assert.match(agentKeepProblem(name) ?? '', /shell or the loader/, name);
+  for (const name of ['SHELLOPTS', 'BASHOPTS', 'PS4', 'BASH_ENV', 'ENV', 'IFS', 'CDPATH', 'GLOBIGNORE', 'POSIXLY_CORRECT', 'TZ', 'DYLD_INSERT_LIBRARIES', 'LD_PRELOAD', 'PATH_LOCALE', 'NLSPATH', 'CFFIXED_USER_HOME', 'OBJC_DISABLE_INITIALIZE_FORK_SAFETY', 'SUDO_ASKPASS']) {
+    assert.match(agentKeepProblem(name) ?? '', /a shell, the loader or a library of the system/, name);
   }
 });
 
@@ -199,7 +200,10 @@ test('the names sudo keeps for the agent: every name the core gives a session or
   const ctx = testCtx({ cwd: repo.work, env: { ...repo.env, LC_ALL: 'C', XDG_CONFIG_HOME: '/x' } });
   const r = await locateRepo(ctx);
   const iso = { places: prepareIsolatedPlaces(r), author: { name: 'a', email: 'a@b' }, excludesFile: '/x' };
-  const env = claudeEnv(ctx.config, ['XDG_CONFIG_HOME'], iso, { token: 't', configDir: '/c', compactWindow: 1_000_000 }, { EGON_FR: '0001', DOCKER_HOST: 'unix:///s', TEST_PASSWORD: 'p' });
+  // A session of the stage local as well (cycle.ts): BASH_MAX_TIMEOUT_MS (code review of the build).
+  const local = await localSessionEnv(ctx, undefined, { limits: { commandMinutes: 5 } } as Profile);
+  const env = claudeEnv(ctx.config, ['XDG_CONFIG_HOME'], iso, { token: 't', configDir: '/c', compactWindow: 1_000_000 }, { ...local, EGON_FR: '0001', DOCKER_HOST: 'unix:///s', TEST_PASSWORD: 'p' });
+  assert.ok('BASH_MAX_TIMEOUT_MS' in env);
   const kept = (n: string) => keep.some((k) => (k.endsWith('*') ? n.startsWith(k.slice(0, -1)) : n === k));
   for (const name of Object.keys(env)) if (!['USER', 'LOGNAME', 'SHELL'].includes(name)) assert.ok(kept(name), name);
 });

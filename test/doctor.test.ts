@@ -1045,7 +1045,7 @@ test('agent domain: no wrapper yet is a warning; a profile name the wrapper does
   writeFileSync(exec, agentExecText(s.ctx.config.pluginRoot, p, agentKeepNames([], [])));
   const missing = await domain();
   assert.deepEqual(missing.map((c) => c.level), ['error']);
-  assert.match(missing[0]?.detail ?? '', /sudo keeps no XDG_CONFIG_HOME for _egon_o-r_agent/);
+  assert.match(missing[0]?.detail ?? '', /the agent's wrapper .*agent-exec keeps no XDG_CONFIG_HOME, which this egon and the profile pass to _egon_o-r_agent/);
 
   writeFileSync(exec, agentExecText(s.ctx.config.pluginRoot, p, agentKeepNames(['XDG_CONFIG_HOME'], [])));
   const ok = await domain();

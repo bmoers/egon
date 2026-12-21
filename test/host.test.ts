@@ -67,6 +67,9 @@ class FakeMac {
   brewOwner = 'bo';
   /** What visudo -c says of all of sudo's files; fine when unset. */
   visudoAll: RunResult | undefined;
+  /** What visudo -c says from its second call on, after egon's rule is in place; fine when unset. */
+  visudoAfterRule: RunResult | undefined;
+  visudoChecks = 0;
   /** Folders with an ACL from chmod +a, and what it says. */
   readonly acls = new Map<string, string>();
   /** The users egon-vm.sh set up in the VM. */
@@ -151,7 +154,11 @@ class FakeMac {
     }
     // A secret written as the core user (writeSecretAs): its script runs, as the test's own user.
     if (command === '/bin/sh' && options.asUser) return run(command, args, { ...(options.input === undefined ? {} : { input: options.input }), env: { PATH: '/usr/bin:/bin' } });
-    if (command === 'visudo' && args[0] === '-c' && this.visudoAll) return this.visudoAll;
+    if (command === 'visudo' && args[0] === '-c') {
+      this.visudoChecks += 1;
+      if (this.visudoAfterRule && this.visudoChecks > 1) return this.visudoAfterRule;
+      if (this.visudoAll) return this.visudoAll;
+    }
     // Homebrew's prefix belongs to the person, as on a Mac Homebrew was installed on (§2.10).
     if (command === 'stat' && args[0] === '-f' && args[1] === '%Su') return result(`${this.brewOwner}\n`);
     if (command === 'sysctl') return result(`${this.macCpus}\n${16 * 1024 ** 3}\n`);
@@ -1176,4 +1183,28 @@ test('install refuses env_pass and uat_secrets names an autonomous agent cannot 
   assert.match(r.out, /refused: MallocLogFile in env_pass \(is not a name of capital letters, digits and single _/);
   assert.doesNotMatch(r.out, /XDG_CONFIG_HOME in env_pass/);
   assert.equal(existsSync(join(w.system.sudoersDir, 'egon-o-r')), false, 'nothing made');
+});
+
+// ADR-010 §2.13, code review of the build
+test('install writes the agent\'s wrapper only after its sudo rule, and removes it when it removes the rule', async (t) => {
+  const w = await world(t);
+  w.setUid(0);
+  const exec = join(w.p, 'bin', 'agent-exec');
+  const sudoers = join(w.system.sudoersDir, 'egon-o-r');
+  // The rule fails the check of all of sudo's files: no rule, and no wrapper the core would use.
+  w.mac.visudoAfterRule = result('', 1, '/private/etc/sudoers.d/egon-o-r: syntax error');
+  const failed = await w.host('install', '--yes');
+  assert.notEqual(failed.code, EXIT.ok);
+  assert.match(failed.out, /visudo -c failed after egon's rule was added/);
+  assert.ok(!existsSync(sudoers), 'the rule is removed again');
+  assert.ok(!existsSync(exec), 'the wrapper was never written');
+  // Installed once, then a rule written anew fails: both go, and the core goes back to sudo -u.
+  w.mac.visudoAfterRule = undefined;
+  await w.host('install', '--yes');
+  assert.ok(existsSync(exec) && existsSync(sudoers), 'installed: rule and wrapper');
+  rmSync(sudoers);
+  w.mac.visudoChecks = 0;
+  w.mac.visudoAfterRule = result('', 1, 'syntax error');
+  await w.host('install', '--yes');
+  assert.ok(!existsSync(sudoers) && !existsSync(exec), 'no wrapper without its rule');
 });
