@@ -42,6 +42,10 @@ changes a spec; change the specs, never this list.
 
 - [fix-rounds](review/fix-rounds/spec.md): An FR that does not pass goes back to its build session with what was found, instead of stopping at once: a finding of the review, a red check, a conflict with the base. A fix round is one such way back. This is for the people who hand FRs over: what egon can put right itself, it does, within a limit; where it cannot say why a check is red, a person decides with the pull request open.
 
+## terminal
+
+- [form](terminal/form/spec.md): What egon prints for a person at a terminal has one form, whichever command prints it: the same marks, headings and blocks, steps that show as they run, text wrapped to the terminal's width, and colour and movement only where a terminal shows them. A person who has read one of egon's reports can read every other, and a report written to a file or read by a test holds the same lines as the terminal showed.
+
 ## testing
 
 - [local-stage](testing/local-stage/spec.md): A project with `local` in `test_env` gets every FR tested against a running instance of its working copy before anything is pushed. egon starts the instance with the project's command `up`, runs the acceptance tests `uat` against it, and cleans up with `down`, whatever happens. A build session tests the same way while it builds.

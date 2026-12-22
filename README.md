@@ -398,9 +398,11 @@ egon host install
 
 It lists what it would make: two hidden users for the project, `/var/egon/<project>/`, a sudo
 rule and a LaunchDaemon, and, where needed, `chmod o-rx` on your home and `node`, `git` and
-`claude` from Homebrew, and `bun` for a project with Bun's lockfile. `--yes` makes it, then names the commands for your terminal: one per
-secret, which puts it into its file through stdin (`egon host secret <name>`), and a second
-`install --yes`, which loads the daemon once `egon doctor` passes as the project's user. The
+`claude` from Homebrew, and `bun` for a project with Bun's lockfile. `--yes` makes it and shows
+each step as it ends, with `✓` or `✗`; a step that runs long says so every 30 seconds. Then it
+names the commands for your terminal: one per secret, which puts it into its file through stdin
+(`egon host secret <name>`), and a second `install --yes`, which loads the daemon once
+`egon doctor` passes as the project's user. The
 shortcut `egon` runs every `egon host` command through sudo itself, with Homebrew's `node`
 first, the one the daemon runs; sudo asks for your password.
 
@@ -412,7 +414,8 @@ first, the one the daemon runs; sudo asks for your password.
 - `egon host stop` stops a project's daemon and keeps it stopped, also after a restart of the
   Mac; `egon host start` starts it again once `egon doctor` passes as its core user. Both act
   on one project, so several can run on one Mac.
-- `egon host absent` takes a project away again.
+- `egon host absent` takes a project away again: it lists what it would remove, and first the work
+  that may exist nowhere else; `--yes` removes it, step by step as `install` does.
 
 **The tools stay current.** With the first project, `install` also sets up one job for the whole
 Mac: every night at 03:30, as the owner of Homebrew (never as root), it updates Claude Code (the

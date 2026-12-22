@@ -27,33 +27,33 @@ export async function absentPlan(ctx: Ctx, sys: HostSystem, p: Project): Promise
   const accounts = all.filter((m) => m.repoName === p.repoName);
   const has = (name: string) => accounts.some((m) => m.name === name);
 
-  if (await loaded(sys, p)) items.push({ what: `the daemon ${p.label}`, state: 'make', apply: async () => void (await sh(sys, 'launchctl', ['bootout', `system/${p.label}`])) });
+  if (await loaded(sys, p)) items.push({ title: `the daemon ${p.label}`, state: 'make', apply: async () => void (await sh(sys, 'launchctl', ['bootout', `system/${p.label}`])) });
   // launchd keeps a stop (egon host stop) by its label, beyond the plist: a project of the same
   // name later would start stopped.
-  if (await stopped(sys, p)) items.push({ what: `the stop of ${p.label} in launchd`, state: 'make', apply: async () => void (await sh(sys, 'launchctl', ['enable', `system/${p.label}`])) });
-  for (const file of [p.plist, p.sudoers]) {
-    if (marked(file, p.repoName)) items.push({ what: file, state: 'make', apply: async () => rmSync(file, { force: true }) });
-    else if (existsSync(file)) items.push({ what: file, state: 'refuse', why: `it carries no marker of ${p.repoName}; egon leaves it` });
+  if (await stopped(sys, p)) items.push({ title: "the daemon's stop in launchd", about: `launchd would keep ${p.label} stopped for a later project of the same name`, state: 'make', apply: async () => void (await sh(sys, 'launchctl', ['enable', `system/${p.label}`])) });
+  for (const [title, file] of [["the project's LaunchDaemon", p.plist], ['the sudo rule', p.sudoers]] as const) {
+    if (marked(file, p.repoName)) items.push({ title, path: file, state: 'make', apply: async () => rmSync(file, { force: true }) });
+    else if (existsSync(file)) items.push({ title, path: file, state: 'refuse', about: `it carries no marker of ${p.repoName}; egon leaves it` });
   }
   // The project's daemon in egon's VM, and the VM itself with the last project in it (§2.12).
   items.push(...(await vmAbsentItems(ctx, sys, p)));
   for (const user of [p.agentUser, p.coreUser]) {
     if (!has(user)) continue;
     // pkill ends with 1 when there is nothing to end.
-    items.push({ what: `the processes of ${user}`, state: 'make', apply: async () => void (await shRun(sys, 'pkill', ['-KILL', '-u', user])) });
+    items.push({ title: `processes of ${user}`, state: 'make', apply: async () => void (await shRun(sys, 'pkill', ['-KILL', '-u', user])) });
   }
   for (const user of [p.agentUser, p.coreUser]) {
-    if (has(user)) items.push({ what: `user ${user}`, state: 'make', apply: async () => void (await sh(sys, 'dscl', ['.', '-delete', `/Users/${user}`])) });
+    if (has(user)) items.push({ title: `user ${user}`, state: 'make', apply: async () => void (await sh(sys, 'dscl', ['.', '-delete', `/Users/${user}`])) });
   }
-  if (has(p.group)) items.push({ what: `group ${p.group}`, state: 'make', apply: async () => void (await sh(sys, 'dscl', ['.', '-delete', `/Groups/${p.group}`])) });
+  if (has(p.group)) items.push({ title: `group ${p.group}`, state: 'make', apply: async () => void (await sh(sys, 'dscl', ['.', '-delete', `/Groups/${p.group}`])) });
   if (existsSync(p.root)) {
     const inside = relative(resolve(ctx.config.hostRoot), resolve(p.root));
     if (inside !== p.project) throw new Failure(`${p.root} is not a project folder of ${ctx.config.hostRoot}`);
-    items.push({ what: `${p.root} with the core's repository, the clones, the secrets and the logs`, state: 'make', apply: async () => rmSync(p.root, { recursive: true, force: true }) });
+    items.push({ title: "the project's folder", path: p.root, about: "with the core's repository, the clones, the secrets and the logs", state: 'make', apply: async () => rmSync(p.root, { recursive: true, force: true }) });
   }
   // The last project of the Mac takes the nightly job of the tools with it (ADR-010 §2.10).
   if (!all.some((m) => m.role === 'core' && m.repoName !== p.repoName)) items.push(...(await toolsAbsentItems(ctx, sys)));
-  if (items.length > 0) items.push({ what: 'the directory cache', state: 'make', why: 'flushed after the accounts', apply: async () => void (await sh(sys, 'dscacheutil', ['-flushcache'])) });
+  if (items.length > 0) items.push({ title: 'the directory cache', about: 'flushed after the accounts', state: 'make', apply: async () => void (await sh(sys, 'dscacheutil', ['-flushcache'])) });
 
   const work: string[] = [];
   // The fr/ branches read as files: root runs no git in the core user's repository.

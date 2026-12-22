@@ -169,15 +169,16 @@ VM that needs no change is kept and not restarted.
 Before install changes anything, its plan names every part it would make or keep for Docker: the
 owner with its IDs, the VM with its template, "no mounts" and its size, the folders, the
 project's record with its instance, the service that keeps the VM running, the project's daemon
-with its socket, and the nightly prune with its time. Install records per project its instance;
-the VM's size and sockets come from all records. A record that cannot be read makes install and
-absent refuse and name the file, because a VM sized without it would lose that project.
+with its socket, and the nightly prune with its time. What it would make is a step of the plan,
+what it keeps a line under `Kept`. Install records per project its instance; the VM's size and
+sockets come from all records. A record that cannot be read makes install and absent refuse and
+name the file, because a VM sized without it would lose that project.
 
 #### Scenario: The first plan
 
 - **WHEN** `egon host install` runs for the Mac's first project with `instance: { cpus: 1 }`
-- **THEN** the plan has "would make" lines for the owner `_egon_vm`, hidden and without login, and
-  for the VM with "no mounts, 1 CPU, 2GiB memory, 20GiB disk"
+- **THEN** the plan has a step for the owner `_egon_vm`, whose details say hidden and without
+  login, and a step for the VM, whose details say "no mounts, 1 CPU, 2GiB memory, 20GiB disk"
 
 #### Scenario: A record that is none
 

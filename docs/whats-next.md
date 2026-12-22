@@ -101,6 +101,10 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   person to run `egon host install --yes` once; a test keeps the level honest. `install` runs
   only as the release the base pins, and never sets the core back to an older pin than it runs
   (2026-12-11: from a checkout behind GitHub, an older egon set a daemon back to v0.20.0).
+  `install` and `absent` show each step as it ends, with its duration, and the plan before it in
+  the same form (`core/form.ts`, FR 0041): a title of at most 48 characters, the path alone below
+  it, `✓`, `!` and `✗`, and on a terminal colour and an indicator at the running step. Homebrew's
+  own output is no longer passed on. Not run live yet: the owner checklist of FR 0041.
 - **Watching** (ADR-002 §2.3, v0.1.3): where nothing is left to do, or an FR waits for an
   approval or a merge, `run` waits and looks at GitHub every two minutes instead of ending; it
   ends on a halt, on `Failed` and with Ctrl-C. `watch: false` or `egon run --once` end it. An

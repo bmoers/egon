@@ -10,6 +10,7 @@ import { agentExecPath, hostProject } from '../agent.ts';
 import { agentKeepNames, agentKeepProblem } from '../env.ts';
 import type { Ctx } from '../context.ts';
 import { Failure, step } from '../errors.ts';
+import { heading, marked, runSteps, type Look, type Step, type Thing } from '../form.ts';
 import { originRepoName } from '../github/client.ts';
 import { loadLocal, LOCAL_PATH, type LocalSettings } from '../local.ts';
 import { parseProfile, PROFILE_PATH, type Instance } from '../profile.ts';
@@ -41,14 +42,12 @@ import {
   type Project,
 } from './system.ts';
 
-export type ItemState = 'keep' | 'make' | 'refuse';
-
-export interface InstallItem {
-  readonly what: string;
-  readonly state: ItemState;
+/** One thing install or absent makes, removes, keeps or refuses, as a report shows it (core/form.ts). */
+export interface InstallItem extends Step {
   /** Why it is refused, or what keeping means. */
   readonly why?: string;
-  readonly apply?: () => Promise<void>;
+  /** Among what absent removes, a thing that stays, changed: the VM another project uses. */
+  readonly stays?: true;
 }
 
 /** A secret the core needs as a file (ADR-010 §2.3), and the command that puts it there. */
@@ -198,14 +197,14 @@ async function baseOf(ctx: Ctx, repo: Repo): Promise<BaseProfile> {
   return { base: profile.base, ...(there?.instance ? { instance: there.instance } : {}), envPass: there?.envPass ?? [], uatSecrets: there?.uatSecrets ?? [] };
 }
 
-function folder(path: string, owner: string, mode: number, sys: HostSystem): InstallItem {
+function folder(title: string, path: string, owner: string, mode: number, sys: HostSystem): InstallItem {
   const ensure = async () => {
     if (!existsSync(path)) mkdirSync(path);
     chmodSync(path, mode);
     await chown(sys, owner, path);
   };
-  const what = `${path} (${owner}, ${mode.toString(8).padStart(4, '0')})`;
-  return existsSync(path) ? { what, state: 'keep', why: 'already there; owner and mode are set again', apply: ensure } : { what, state: 'make', apply: ensure };
+  const thing = { title, path, about: `owner ${owner}, mode ${mode.toString(8).padStart(4, '0')}` };
+  return existsSync(path) ? { ...thing, state: 'keep', why: 'already there; owner and mode are set again', apply: ensure } : { ...thing, state: 'make', apply: ensure };
 }
 
 /** Something `install` needs before it makes anything, with what fixes it. */
@@ -213,12 +212,14 @@ export interface Prerequisite {
   readonly what: string;
   readonly why: string;
   readonly fix: string;
+  /** How install shows it: the title `what` is not, its path, and what in `why` and `fix` is a command. */
+  readonly shown?: Partial<Thing>;
 }
 
 /** What `install --yes` does itself, first, as `does` says; `fix` is the person's own way to do it. */
 export interface OwnFix extends Prerequisite {
-  /** The line install lists it with. */
-  readonly does: string;
+  /** The step install shows it as. */
+  readonly does: Thing;
   /** What doctor --autonomous says install will do about it. */
   readonly byInstall: string;
   readonly apply: () => Promise<void>;
@@ -271,17 +272,17 @@ const DOCKER_TOOLS = [
 export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Promise<Prerequisites> {
   const missing: Prerequisite[] = [];
   const fixes: OwnFix[] = [];
-  const need = (what: string, why: string, fix: string) => missing.push({ what, why, fix });
+  const need = (what: string, why: string, fix: string, shown: Partial<Thing> = {}) => missing.push({ what, why, fix, shown });
   const name = await originRepoName(ctx, repo);
   const repoName = `${name.owner}/${name.name}`;
-  if (hostProject(repo.main, ctx.config.hostRoot)) need(repo.main, 'this is already the core\'s repository', 'run install in your own checkout');
+  if (hostProject(repo.main, ctx.config.hostRoot)) need(repo.main, 'this is already the core\'s repository', 'run install in your own checkout', { title: 'this checkout', path: repo.main });
 
   // The homes closed (§2.7): the person's own one install closes, another's is its owner's.
   const person = ctx.config.env['SUDO_USER'] ?? ctx.config.env['USER'] ?? '';
   for (const home of openHomes(sys)) {
     const why = 'others can read or enter it, and so could the agent';
-    if (!isHomeOf(sys, home, person)) need(home, why, `chmod o-rx ${home}`);
-    else fixes.push({ what: home, why, fix: `chmod o-rx ${home}`, does: `chmod o-rx ${home}, ${person}'s own home`, byInstall: `install --yes closes it, as ${person}'s own home`, apply: async () => chmodSync(home, statSync(home).mode & 0o7777 & ~0o005) });
+    if (!isHomeOf(sys, home, person)) need(home, why, `chmod o-rx ${home}`, { title: 'an open home folder', path: home, verbatim: [`chmod o-rx ${home}`] });
+    else fixes.push({ what: home, why, fix: `chmod o-rx ${home}`, does: { title: 'your own home, closed to others', path: home, about: `chmod o-rx: ${why}`, verbatim: ['chmod o-rx'] }, byInstall: `install --yes closes it, as ${person}'s own home`, apply: async () => chmodSync(home, statSync(home).mode & 0o7777 & ~0o005) });
   }
 
   // The tools from outside every home (§2.7): Homebrew refuses root, as-brew-user is its way
@@ -292,7 +293,7 @@ export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Prom
   for (const [key, names] of [['env_pass', envPass], ['uat_secrets', uatSecrets]] as const) {
     for (const name of names) {
       const why = agentKeepProblem(name);
-      if (why) missing.push({ what: `${name} in ${key}`, why, fix: `rename it in ${PROFILE_PATH} on origin/${base} (a person's pull request), or leave it out` });
+      if (why) missing.push({ what: `${name} in ${key}`, why, fix: `rename it in ${PROFILE_PATH} on origin/${base} (a person's pull request), or leave it out`, shown: { title: `a name in ${key}`, about: name } });
     }
   }
   const bun = await isBunProject(ctx, repo, `origin/${base}`);
@@ -303,7 +304,7 @@ export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Prom
     const why = tool === 'git' ? `only Apple's ${tool} is on ${sys.path}, and it refuses the agent's clone of the core's repository (dubious ownership); Homebrew's does not` : homebrewOnly ? `not Homebrew's, which the profile's instance needs (ADR-010 §2.12)` : `not on ${sys.path}`;
     if (!brew) {
       // The daemon's PATH is Apple silicon's Homebrew; one in /usr/local (Intel) is not looked at.
-      need(tool, `${why}, and neither is Homebrew there (egon uses Apple silicon's Homebrew, in /opt/homebrew)`, `install Homebrew (https://brew.sh), then ${fix}`);
+      need(tool, `${why}, and neither is Homebrew there (egon uses Apple silicon's Homebrew, in /opt/homebrew)`, `install Homebrew (https://brew.sh), then ${fix}`, { verbatim: [fix] });
       continue;
     }
     const args = ['as-brew-user', 'install', '--yes', ...formula];
@@ -311,11 +312,10 @@ export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Prom
       what: tool,
       why,
       fix,
-      does: `${tool} from Homebrew, as the owner of Homebrew: brew ${args.join(' ')}`,
+      does: { title: `${tool} from Homebrew`, about: `brew ${args.join(' ')}, as the owner of Homebrew: ${why}`, verbatim: [`brew ${args.join(' ')}`] },
       byInstall: 'install --yes gets it from Homebrew',
       apply: async () => {
-        // A cask of a few hundred MB: Homebrew's own progress, as it comes.
-        const r = await sys.runner(brew, args, { env: { PATH: sys.path, HOME: '/var/root' }, timeoutMs: 1_800_000, onStdout: (chunk) => ctx.out.raw(chunk.toString()) });
+        const r = await sys.runner(brew, args, { env: { PATH: sys.path, HOME: '/var/root' }, timeoutMs: 1_800_000 });
         if (r.code !== 0) {
           throw new Failure(`brew ${args.join(' ')} failed (exit ${r.code}): ${(r.stderr || r.stdout).trim().split('\n').slice(-2).join(' ')}`, {
             steps: [step("A Homebrew without as-brew-user can't do it. Update Homebrew, and install gets the tool itself:", 'brew update'), step(`Or install ${tool} yourself:`, fix)],
@@ -336,13 +336,13 @@ export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Prom
     const mode = (st.mode & 0o7777).toString(8).padStart(4, '0');
     if (unsafeSudoers(sys, st)) {
       const why = !st.isFile() ? 'not a plain file' : st.uid !== sys.rootUid ? 'not owned by root' : `mode ${mode}: others can write it`;
-      need(path, `${why}, so whoever can change it could give themselves sudo; egon does not touch it`, `look at it (sudo cat ${path}); if it is right: sudo chown root:wheel ${path} && sudo chmod 0440 ${path}`);
+      need(path, `${why}, so whoever can change it could give themselves sudo; egon does not touch it`, `look at it (sudo cat ${path}); if it is right: sudo chown root:wheel ${path} && sudo chmod 0440 ${path}`, { title: "a file of sudo's that egon does not trust", path, verbatim: [`sudo cat ${path}`, `sudo chown root:wheel ${path} && sudo chmod 0440 ${path}`] });
     } else if ((st.mode & 0o777) !== 0o440) {
       fixes.push({
         what: path,
         why: `visudo -c refuses its mode ${mode}; sudo wants 0440`,
         fix: `sudo chmod 0440 ${path}`,
-        does: `chmod 0440 ${path}, a file of root's that no one else may write`,
+        does: { title: "a file of sudo's, set to mode 0440", path, about: `visudo -c refuses its mode ${mode}; sudo wants 0440. It is root's, and no one else may write it`, verbatim: ['visudo -c'] },
         byInstall: 'install --yes sets it to 0440 itself',
         apply: async () => {
           // Looked at again as root, right before: never a file that changed meanwhile.
@@ -358,18 +358,18 @@ export async function prerequisites(ctx: Ctx, repo: Repo, sys: HostSystem): Prom
   // What the core's settings are made from: the person's, set up attended first.
   const mine = loadLocal(repo).settings;
   if (!mine.app) need('app_id and app_key', 'autonomous operation acts as the GitHub App (ADR-006)', 'set it up attended first; /egon:setup guides you through it');
-  if (!mine.telegram?.userId && !mine.telegram?.chatId) need('channels.telegram', 'autonomous operation needs Telegram (ADR-010 §2.6)', 'egon telegram link, then user_id in .claude/egon.local.md');
-  if (!mine.claudeToken) need('claude_token', 'no long-lived token in .claude/egon.local.md', 'claude setup-token, then egon secret claude-token, in your own terminal; it notes the token in .claude/egon.local.md');
+  if (!mine.telegram?.userId && !mine.telegram?.chatId) need('channels.telegram', 'autonomous operation needs Telegram (ADR-010 §2.6)', 'egon telegram link, then user_id in .claude/egon.local.md', { verbatim: ['egon telegram link'] });
+  if (!mine.claudeToken) need('claude_token', 'no long-lived token in .claude/egon.local.md', 'claude setup-token, then egon secret claude-token, in your own terminal; it notes the token in .claude/egon.local.md', { verbatim: ['claude setup-token', 'egon secret claude-token'] });
   const settings = await readAtRef(ctx, repo, `origin/${base}`, SETTINGS);
   const pin: Pin | undefined = settings ? readPin(settings.toString('utf8')) : undefined;
-  if (!pin) need(SETTINGS, `origin/${base} pins no release of egon`, 'pin one first (README, Installation)');
+  if (!pin) need(SETTINGS, `origin/${base} pins no release of egon`, 'pin one first (README, Installation)', { title: `the pin in ${SETTINGS}` });
   // install sets up what the release it runs writes, at that release's level (§2.11): the
   // person's own egon, which only egon update raises, while the daemon follows the pin itself.
   // An older one would set the Mac back (live, 2026-12-11). From a working tree, a person
   // develops egon: not judged, as egon run does not judge it either.
   const running = runningRelease(ctx.config.pluginRoot, claudeConfigDir(ctx));
   if (pin && running !== undefined && pin.ref !== `v${running}`) {
-    need(`egon v${running}`, `origin/${base} pins ${pin.ref}, and install sets up the Mac for the egon release that runs it`, 'egon update installs the pinned release here; then run install again');
+    need(`egon v${running}`, `origin/${base} pins ${pin.ref}, and install sets up the Mac for the egon release that runs it`, 'egon update installs the pinned release here; then run install again', { verbatim: ['egon update'] });
   }
   return { missing, fixes, repoName, base, mine, ...(pin ? { pin } : {}), ...(instance ? { instance } : {}), envPass, uatSecrets };
 }
@@ -421,23 +421,26 @@ function isHomeOf(sys: HostSystem, home: string, person: string): boolean {
 
 export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options: { name?: string } = {}): Promise<InstallPlan> {
   const items: InstallItem[] = [];
-  const refuse = (what: string, why: string) => items.push({ what, state: 'refuse', why });
+  const refuse = (title: string, about: string, shown: Partial<Thing> = {}) => items.push({ title, about, ...shown, state: 'refuse' });
 
   // Before anything is made: the same list egon doctor --autonomous names. What install does
   // itself comes first: the plugin's install needs claude.
   const pre = await prerequisites(ctx, repo, sys);
-  for (const m of pre.missing) refuse(m.what, `${m.why}: ${m.fix}`);
-  for (const f of pre.fixes) items.push({ what: f.does, state: 'make', why: f.why, apply: f.apply });
+  for (const { what, why, fix, shown = {} } of pre.missing) {
+    const { about, ...thing } = shown;
+    refuse(what, `${about === undefined ? '' : `${about} `}${why}: ${fix}`, thing);
+  }
+  for (const f of pre.fixes) items.push({ ...f.does, state: 'make', apply: f.apply });
   const { repoName, base, mine, pin } = pre;
 
   // The project: the one the markers name, or a new name nobody has.
   const marked = await markedAccounts(sys);
   const known = markedProject(marked, repoName);
   const wanted = options.name ?? known ?? projectName(repoName);
-  if (known && options.name && options.name !== known) refuse(`--name ${options.name}`, `${repoName} is already project ${known} on this Mac`);
-  if (RESERVED_LABELS.includes(wanted)) refuse(`project ${wanted}`, `${wanted} names a LaunchDaemon of egon's own: pick another with --name`);
+  if (known && options.name && options.name !== known) refuse('the name given with --name', `${options.name}: ${repoName} is already project ${known} on this Mac`);
+  if (RESERVED_LABELS.includes(wanted)) refuse("the project's name", `${wanted} names a LaunchDaemon of egon's own: pick another with --name`);
   if (!PROJECT.test(wanted)) {
-    refuse(`project ${wanted}`, 'a project name is lower case letters, digits and -, at most 20 characters: pick one with --name');
+    refuse("the project's name", `${wanted} is none: a project name is lower case letters, digits and -, at most 20 characters: pick one with --name`);
     return { checkout: repo.main, items, secrets: [] };
   }
   const p = project(ctx, sys, wanted, repoName);
@@ -450,7 +453,7 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
   ] as const) {
     if (there && !ours(n, role)) refuse(n, `the name exists without egon's marker for ${repoName}; egon never touches it: pick another project with --name`);
   }
-  if (!known && existsSync(p.root)) refuse(p.root, 'it exists, but is not a project of this repository; pick another project with --name');
+  if (!known && existsSync(p.root)) refuse("the project's folder", 'it exists, but is not a project of this repository; pick another project with --name', { path: p.root });
   if (items.some((i) => i.state === 'refuse') || !pin || !mine.app || !mine.telegram) return { checkout: repo.main, project: p, items, secrets: [] };
 
   // The pin comes from this checkout's origin/<base>, which only a fetch moves. Older than what
@@ -458,7 +461,7 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
   // (live, 2026-12-11: from v0.28.0 to v0.20.0). A pin lowered on GitHub the daemon follows itself.
   const coreRuns = existsSync(p.repo) ? installedVersion(join(p.coreHome, '.claude'), p.repo) : undefined;
   if (coreRuns !== undefined && /^v[0-9]+\.[0-9]+\.[0-9]+$/.test(pin.ref) && compareTags(`v${coreRuns}`, pin.ref) > 0) {
-    refuse(`egon ${pin.ref} for ${p.coreUser}`, `origin/${base} of this checkout pins ${pin.ref}, and ${p.coreUser} already runs v${coreRuns}: the checkout is behind GitHub. egon update fetches it and installs the pinned release here; then run install again`);
+    refuse('the pinned egon for the core', `origin/${base} of this checkout pins ${pin.ref}, and ${p.coreUser} already runs v${coreRuns}: the checkout is behind GitHub. egon update fetches it and installs the pinned release here; then run install again`, { verbatim: ['egon update'] });
     return { checkout: repo.main, project: p, items, secrets: [] };
   }
 
@@ -468,32 +471,35 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
   if (!used.groups.has(p.group) || !used.users.has(p.coreUser) || !used.users.has(p.agentUser)) {
     if (!ids) refuse('user IDs', 'fewer than two free IDs from 450 to 499');
   }
-  if (!used.groups.has(p.group)) items.push({ what: `group ${p.group} (ID ${ids?.[0] ?? '?'})`, state: 'make', apply: async () => createGroup(sys, p, ids?.[0] ?? 0) });
-  else items.push({ what: `group ${p.group}`, state: 'keep' });
-  if (!used.users.has(p.coreUser)) items.push({ what: `user ${p.coreUser}, hidden, no login (ID ${ids?.[0] ?? '?'})`, state: 'make', apply: async () => createUser(sys, p, 'core', ids?.[0] ?? 0, await gidOf()) });
-  else items.push({ what: `user ${p.coreUser}`, state: 'keep' });
-  if (!used.users.has(p.agentUser)) items.push({ what: `user ${p.agentUser}, hidden, no login (ID ${ids?.[1] ?? '?'})`, state: 'make', apply: async () => createUser(sys, p, 'agent', ids?.[1] ?? 0, await gidOf()) });
-  else items.push({ what: `user ${p.agentUser}`, state: 'keep' });
-  if (items.some((i) => i.state === 'make')) items.push({ what: 'the directory cache', state: 'make', why: 'flushed after the accounts', apply: async () => void (await sh(sys, 'dscacheutil', ['-flushcache'])) });
+  if (!used.groups.has(p.group)) items.push({ title: `group ${p.group}`, about: `the project's group, ID ${ids?.[0] ?? '?'}`, state: 'make', apply: async () => createGroup(sys, p, ids?.[0] ?? 0) });
+  else items.push({ title: `group ${p.group}`, state: 'keep' });
+  if (!used.users.has(p.coreUser)) items.push({ title: `user ${p.coreUser}`, about: `the core, which runs egon: hidden, no login, ID ${ids?.[0] ?? '?'}`, state: 'make', apply: async () => createUser(sys, p, 'core', ids?.[0] ?? 0, await gidOf()) });
+  else items.push({ title: `user ${p.coreUser}`, state: 'keep' });
+  if (!used.users.has(p.agentUser)) items.push({ title: `user ${p.agentUser}`, about: `the agent, which runs the sessions and the project's commands: hidden, no login, ID ${ids?.[1] ?? '?'}`, state: 'make', apply: async () => createUser(sys, p, 'agent', ids?.[1] ?? 0, await gidOf()) });
+  else items.push({ title: `user ${p.agentUser}`, state: 'keep' });
+  if (items.some((i) => i.state === 'make')) items.push({ title: 'the directory cache', about: 'flushed after the accounts', state: 'make', apply: async () => void (await sh(sys, 'dscacheutil', ['-flushcache'])) });
 
   // The folders (§2.2): nobody else enters the project; the agent writes only work/ and its home.
   const core = `${p.coreUser}:${p.group}`;
   const agent = `${p.agentUser}:${p.group}`;
-  items.push(folder(ctx.config.hostRoot, 'root:wheel', 0o755, sys));
-  items.push(folder(p.root, `root:${p.group}`, 0o750, sys));
-  items.push(folder(join(p.root, 'bin'), 'root:wheel', 0o755, sys));
-  items.push(folder(join(p.root, 'home'), `root:${p.group}`, 0o750, sys));
-  items.push(folder(p.coreHome, core, 0o750, sys));
-  items.push(folder(p.agentHome, agent, 0o700, sys));
-  items.push(folder(p.secrets, core, 0o700, sys));
-  items.push(folder(p.logs, core, 0o750, sys));
-  items.push(folder(p.work, agent, 0o750, sys));
+  items.push(folder("egon's folder on this Mac", ctx.config.hostRoot, 'root:wheel', 0o755, sys));
+  items.push(folder("the project's folder", p.root, `root:${p.group}`, 0o750, sys));
+  items.push(folder("the folder of the project's programs", join(p.root, 'bin'), 'root:wheel', 0o755, sys));
+  items.push(folder("the folder of the two homes", join(p.root, 'home'), `root:${p.group}`, 0o750, sys));
+  items.push(folder("the core's home", p.coreHome, core, 0o750, sys));
+  items.push(folder("the agent's home", p.agentHome, agent, 0o700, sys));
+  items.push(folder("the folder of the secrets", p.secrets, core, 0o700, sys));
+  items.push(folder("the folder of the logs", p.logs, core, 0o750, sys));
+  items.push(folder("the folder the agent works in", p.work, agent, 0o750, sys));
 
   // The core's repository: a clone of this checkout at origin/<base>, then origin on GitHub.
-  if (existsSync(join(p.repo, '.git'))) items.push({ what: `${p.repo}, the core's repository`, state: 'keep', why: 'already there; install never changes it' });
+  if (existsSync(join(p.repo, '.git'))) items.push({ title: "the core's repository", path: p.repo, state: 'keep', why: 'already there; install never changes it' });
   else {
     items.push({
-      what: `${p.repo}, the core's repository: a clone of ${repo.main} at origin/${base}, origin https://github.com/${repoName}.git`,
+      title: "the core's repository",
+      path: p.repo,
+      about: `a clone of ${repo.main} at origin/${base}, origin https://github.com/${repoName}.git`,
+      verbatim: [repo.main],
       state: 'make',
       apply: async () => {
         await ctx.git.out(['clone', '--quiet', '--no-local', '--no-checkout', '--no-tags', repo.main, p.repo], { cwd: p.root });
@@ -513,10 +519,12 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
     });
   }
   const local = join(p.repo, '.claude', 'egon.local.md');
-  if (existsSync(local)) items.push({ what: `${local}`, state: 'keep', why: 'already there; install never changes it' });
+  if (existsSync(local)) items.push({ title: "the core's settings", path: local, state: 'keep', why: 'already there; install never changes it' });
   else {
     items.push({
-      what: `${local}: operation autonomous, the secrets as files, Telegram as the channel`,
+      title: "the core's settings",
+      path: local,
+      about: 'operation autonomous, the secrets as files, Telegram as the channel',
       state: 'make',
       apply: async () => {
         mkdirSync(join(local, '..'), { recursive: true });
@@ -529,16 +537,18 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
   const shim = join(p.root, 'bin', 'egon');
   const shimText = readFileSync(join(ctx.config.pluginRoot, 'templates', 'egon-shim'), 'utf8');
   const shimSame = existsSync(shim) && readFileSync(shim, 'utf8') === shimText;
-  items.push({ what: `${shim}, the shortcut the daemon starts`, state: shimSame ? 'keep' : 'make', apply: async () => writeSafely(sys, shim, shimText, 0o755, 'root:wheel') });
+  items.push({ title: 'the shortcut the daemon starts', path: shim, about: "root's, so neither user can change what runs", state: shimSame ? 'keep' : 'make', apply: async () => writeSafely(sys, shim, shimText, 0o755, 'root:wheel') });
 
 
   // The plugin at the pin, installed by the core user (P1, P2): its own registration.
   const configDir = join(p.coreHome, '.claude');
   const installed = existsSync(p.repo) ? installedVersion(configDir, p.repo) : undefined;
-  if (installed === pin.ref.slice(1)) items.push({ what: `egon ${pin.ref} for ${p.coreUser}`, state: 'keep' });
+  if (installed === pin.ref.slice(1)) items.push({ title: 'the pinned egon for the core', state: 'keep', why: pin.ref });
   else {
     items.push({
-      what: `egon ${pin.ref} for ${p.coreUser} (claude plugin marketplace add, ${installed === undefined ? 'install' : 'update'})`,
+      title: 'the pinned egon for the core',
+      about: `egon ${pin.ref} for ${p.coreUser}: claude plugin marketplace add, then ${installed === undefined ? 'install' : 'update'}`,
+      verbatim: ['claude plugin marketplace add'],
       state: 'make',
       apply: async () => {
         const path = join(p.repo, SETTINGS);
@@ -574,11 +584,11 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
 
   // sudo (§2.5): checked with visudo before it is in place, and all of sudo's files after.
   const rule = sudoersText(p, keep);
-  const ruleWhat = `${p.sudoers}: ${p.coreUser} may run anything as ${p.agentUser}, and as root only ${exec}, keeping ${keep.length} names`;
-  if (existsSync(p.sudoers) && readFileSync(p.sudoers, 'utf8') === rule) items.push({ what: ruleWhat, state: 'keep' });
+  const ruleThing = { title: 'the sudo rule', path: p.sudoers, about: `${p.coreUser} may run anything as ${p.agentUser}, and as root only ${exec}, keeping ${keep.length} names` };
+  if (existsSync(p.sudoers) && readFileSync(p.sudoers, 'utf8') === rule) items.push({ ...ruleThing, state: 'keep' });
   else {
     items.push({
-      what: ruleWhat,
+      ...ruleThing,
       state: 'make',
       apply: async () => {
         // sudo's own files first: what fails without egon's rule gets none added to it.
@@ -613,17 +623,21 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
   const execText = agentExecText(ctx.config.pluginRoot, p, keep);
   const execSame = existsSync(exec) && readFileSync(exec, 'utf8') === execText;
   items.push({
-    what: `${exec}, which runs the agent's commands in its own launchd domain (ADR-010 §2.13)`,
+    title: "the agent's wrapper",
+    path: exec,
+    about: "runs the agent's commands in its own launchd domain (ADR-010 §2.13)",
     state: execSame ? 'keep' : 'make',
     apply: async () => writeSafely(sys, exec, execText, 0o755, 'root:wheel'),
   });
 
   // The LaunchDaemon (§2.6), written now and loaded only after the core's doctor passed.
   const daemon = plistText(p, sys.path, releaseHostLevel(ctx.config.pluginRoot));
-  if (existsSync(p.plist) && readFileSync(p.plist, 'utf8') === daemon) items.push({ what: `${p.plist}`, state: 'keep' });
+  if (existsSync(p.plist) && readFileSync(p.plist, 'utf8') === daemon) items.push({ title: "the project's LaunchDaemon", path: p.plist, state: 'keep' });
   else {
     items.push({
-      what: `${p.plist}: egon run as ${p.coreUser}, kept alive, logs in ${p.logs}`,
+      title: "the project's LaunchDaemon",
+      path: p.plist,
+      about: `egon run as ${p.coreUser}, kept alive, logs in ${p.logs}`,
       state: 'make',
       apply: async () => {
         if (await loaded(sys, p)) await sh(sys, 'launchctl', ['bootout', `system/${p.label}`]);
@@ -634,7 +648,7 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
   }
 
   // The nightly job of the Mac's tools (§2.10), one for all projects: the same items each time.
-  items.push(...(await toolsInstallItems(ctx, sys, (path, owner, mode) => folder(path, owner, mode, sys))));
+  items.push(...(await toolsInstallItems(ctx, sys, (title, path, owner, mode) => folder(title, path, owner, mode, sys))));
 
   // egon's Docker VM (§2.12), for a project whose up runs in Docker; one that no longer does
   // leaves it, as absent would take it out.
@@ -654,10 +668,14 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
         ...(plannedGid === undefined ? {} : { plannedGid }),
         ...(ownerIds === undefined ? {} : { ownerIds }),
         owner,
-        folder: (path, o, mode) => folder(path, o, mode, sys),
+        folder: (title, path, o, mode) => folder(title, path, o, mode, sys),
       })),
     );
-  } else items.push(...(await vmAbsentItems(ctx, sys, p)));
+  } else {
+    // Among what install makes, a removal is said as one.
+    const gone = 'removed, since the profile has no instance any more';
+    items.push(...(await vmAbsentItems(ctx, sys, p)).map((i) => (i.state === 'make' && !i.stays ? { ...i, about: `${gone}${i.about === undefined ? '' : `: ${i.about}`}` } : i)));
+  }
 
   const user = ctx.config.env['SUDO_USER'] ?? ctx.config.env['USER'] ?? '';
   const secrets = SECRET_NAMES.map((n) => {
@@ -677,30 +695,20 @@ export function installAgain(plan: InstallPlan, yes = true): string {
   return `${EGON_HOST} install${yes ? ' --yes' : ''}${plan.name === undefined ? '' : ` --name ${plan.name}`}`;
 }
 
-export interface InstallResult {
-  readonly lines: string[];
-  readonly ok: boolean;
-}
-
-/** Makes what the plan says, in its order; then the secrets, the core's doctor and the daemon. */
-export async function applyInstall(ctx: Ctx, sys: HostSystem, plan: InstallPlan): Promise<InstallResult> {
+/**
+ * Makes what the plan says, in its order, each step shown as it ends; then says how things stand:
+ * the secrets, or the core's doctor and the daemon. False when that doctor found errors.
+ */
+export async function applyInstall(ctx: Ctx, sys: HostSystem, plan: InstallPlan, l: Look): Promise<boolean> {
   const p = plan.project;
-  if (!p || plan.items.some((i) => i.state === 'refuse')) return { lines: [], ok: false };
-  const lines: string[] = [];
-  for (const item of plan.items) {
-    try {
-      await item.apply?.();
-    } catch (error) {
-      // What was made before stays made: say so before the error does.
-      if (lines.length > 0) ctx.out.print(lines.join('\n'));
-      throw error;
-    }
-    if (item.state === 'make') lines.push(`made: ${item.what}`);
-  }
+  if (!p || plan.items.some((i) => i.state === 'refuse')) return false;
+  await runSteps(ctx, plan.items);
+  const say = (...lines: readonly string[]) => ctx.out.print(lines.join('\n'));
   const missing = plan.secrets.filter((s) => !s.present);
   if (missing.length > 0) {
-    lines.push(...missing.map((s) => `missing: ${s.path}`));
-    lines.push(
+    say(
+      heading('Secrets', l),
+      ...missing.flatMap((s) => marked('wait', `missing: ${s.path}`, l, [`missing: ${s.path}`])),
       ...yourTurn({
         where: inCheckout(plan, ', one command at a time'),
         steps: [
@@ -713,26 +721,37 @@ export async function applyInstall(ctx: Ctx, sys: HostSystem, plan: InstallPlan)
         after: `After that, ${EGON_HOST} do status shows the run.`,
       }),
     );
-    return { lines, ok: true };
+    return true;
   }
+  const daemon = heading('Daemon', l);
   // A daemon a person stopped stays stopped: egon host start loads it, after the same doctor.
   if (await stopped(sys, p)) {
-    lines.push(`keep: ${p.label} is stopped (${EGON_HOST} stop); ${EGON_HOST} start ${p.project} starts it`);
-    return { lines, ok: true };
+    say(
+      daemon,
+      ...marked('wait', `${p.label} is stopped (${EGON_HOST} stop)`, l, [`(${EGON_HOST} stop)`]),
+      ...yourTurn({ where: 'In your own terminal, when the project should run again:', steps: [{ say: 'Start it again; it checks the project with egon doctor first:', copy: [`${EGON_HOST} start ${p.project}`] }] }),
+    );
+    return true;
   }
   // The core's doctor, as the core: only a project it passes runs.
   const doctor = await coreDoctor(ctx, sys, p);
   if (doctor.code !== 0) {
     // install loads nothing then, and stops only a daemon whose plist it wrote anew.
     const runsOn = await loaded(sys, p);
-    lines.push(`egon doctor as ${p.coreUser} found errors; ${runsOn ? 'the daemon keeps running as before; install loads nothing' : 'the daemon is not loaded'}:`, ...[doctor.stdout.trim(), doctor.stderr.trim()].filter((l) => l !== ''));
-    lines.push(...yourTurn({ where: inCheckout(plan), steps: [{ say: 'Fix what egon doctor found above, then run install again; it loads the daemon once doctor passes:', copy: [installAgain(plan)] }] }));
-    return { lines, ok: false };
+    say(
+      daemon,
+      ...marked('fail', `egon doctor as ${p.coreUser} found errors; ${runsOn ? 'the daemon keeps running as before; install loads nothing' : 'the daemon is not loaded'}`, l, ['egon doctor']),
+      '',
+      heading(`egon doctor as ${p.coreUser}`, l),
+      ...[doctor.stdout.trim(), doctor.stderr.trim()].filter((text) => text !== ''),
+      ...yourTurn({ where: inCheckout(plan), steps: [{ say: 'Fix what egon doctor found above, then run install again; it loads the daemon once doctor passes:', copy: [installAgain(plan)] }] }),
+    );
+    return false;
   }
-  if (await loaded(sys, p)) lines.push(`keep: ${p.label} is loaded`);
+  if (await loaded(sys, p)) say(daemon, ...marked('ok', `${p.label} is loaded`, l));
   else {
     await sh(sys, 'launchctl', ['bootstrap', 'system', p.plist]);
-    lines.push(`loaded: ${p.label}; it runs egon run as ${p.coreUser} from now on, also after a restart`);
+    say(daemon, ...marked('ok', `${p.label} is loaded; it runs egon run as ${p.coreUser} from now on, also after a restart`, l, ['egon run']));
   }
-  return { lines, ok: true };
+  return true;
 }
