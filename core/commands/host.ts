@@ -11,10 +11,11 @@ import { chmodSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, open
 import { join } from 'node:path';
 import type { Command } from '../cli.ts';
 import { EgonError, EXIT, runIt, step, UsageError, type ExitCode } from '../errors.ts';
+import { done, header, heading, look, marked, parts, plain, planned, refused as refusedBlocks, runSteps } from '../form.ts';
 import { privateKey } from '../github/app.ts';
 import { originRepoName } from '../github/client.ts';
 import { absentPlan } from '../host/absent.ts';
-import { applyInstall, coreDoctor, inCheckout, installAgain, installPlan, markedProject, SECRET_FILES, SECRET_NAMES, type InstallItem, type SecretName } from '../host/install.ts';
+import { applyInstall, coreDoctor, inCheckout, installAgain, installPlan, markedProject, SECRET_FILES, SECRET_NAMES, type SecretName } from '../host/install.ts';
 import { chown, defaultSystem, loaded, markedAccounts, project, sh, stopped, EGON_HOST, pruneSharedAs, writeSecretAs, writeSharedAs, type HostSystem, type Project } from '../host/system.ts';
 import { behindOn, macBehindLine, macLevels, releaseHostLevel } from '../host/level.ts';
 import { toolsListLine } from '../host/tools.ts';
@@ -53,10 +54,6 @@ function asRoot(sys: HostSystem, args: readonly string[]): void {
       ],
     });
   }
-}
-
-function line(item: InstallItem, verb: string): string {
-  return `${verb}: ${item.what}${item.why ? ` (${item.why})` : ''}`;
 }
 
 /**
@@ -144,29 +141,33 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           asRoot(sys, args);
           const repo = await locateRepo(ctx);
           const plan = await installPlan(ctx, repo, sys, name === undefined ? {} : { name });
+          const l = look(ctx);
           const refused = plan.items.filter((i) => i.state === 'refuse');
+          const making = plan.items.filter((i) => i.state === 'make');
+          const kept = plan.items.filter((i) => i.state === 'keep');
+          const top = header(`${EGON_HOST} install`, plan.project?.project, { make: making.length, keep: kept.length });
           if (refused.length > 0) {
             const turn = yourTurn({ where: inCheckout(plan), steps: [{ say: 'Fix what is refused above; each line says how. Then check again:', copy: [installAgain(plan, false)] }] });
-            ctx.out.print([...refused.map((i) => line(i, 'refused')), 'Nothing was changed.', ...turn].join('\n'));
+            ctx.out.print(parts([top], refusedBlocks(refused, l), ['Nothing was changed.', ...turn]));
             return EXIT.refused;
           }
           if (!apply) {
-            const making = plan.items.filter((i) => i.state === 'make');
+            const turn = yourTurn({ where: inCheckout(plan), steps: [{ say: making.length > 0 ? 'Make all of it; sudo may ask for your password:' : 'Nothing to make; check it all and load the daemon; sudo may ask for your password:', copy: [installAgain(plan)] }] });
             ctx.out.print(
-              [
-                ...making.map((i) => line(i, 'would make')),
-                ...plan.items.filter((i) => i.state === 'keep').map((i) => line(i, 'keep')),
+              parts(
+                [top],
+                planned(making, l),
+                [heading('Kept', l), ...(kept.length === 0 ? plain('nothing', l) : kept.flatMap((i) => plain(`${i.title}${i.why ? ` (${i.why})` : ''}`, l)))],
                 // A secret's command only once its folder is there: install --yes names it.
-                ...plan.secrets.map((s) => (s.present ? `keep: ${s.path} (not shown)` : `missing: ${s.path} (install --yes names the command that puts it there)`)),
-                `install --yes makes ${making.length} item(s) for project ${plan.project?.project ?? '?'}; the daemon loads once the secrets are in place and egon doctor passes as the core.`,
-                ...yourTurn({ where: inCheckout(plan), steps: [{ say: making.length > 0 ? 'Make all of it; sudo may ask for your password:' : 'Nothing to make; check it all and load the daemon; sudo may ask for your password:', copy: [installAgain(plan)] }] }),
-              ].join('\n'),
+                [heading('Secrets', l), ...plan.secrets.flatMap((s) => (s.present ? marked('ok', `${s.path} (not shown)`, l, [`${s.path} (not shown)`]) : marked('wait', `missing: ${s.path}`, l, [`missing: ${s.path}`]))), ...turn],
+              ),
             );
             return EXIT.ok;
           }
-          let result;
+          ctx.out.print(top);
+          ctx.out.print('');
           try {
-            result = await applyInstall(ctx, sys, plan);
+            return (await applyInstall(ctx, sys, plan, l)) ? EXIT.ok : EXIT.refused;
           } catch (error) {
             // A stop says what stopped it and how to go on, never visudo's, brew's or the file
             // system's words alone (second Mac, 2026-12-05): what was made stays, install keeps
@@ -182,8 +183,6 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
             ctx.out.print([`install stopped: ${(error as Error).message}`, ...turn].join('\n'));
             return error instanceof EgonError ? error.exitCode : EXIT.failed;
           }
-          ctx.out.print(result.lines.join('\n'));
-          return result.ok ? EXIT.ok : EXIT.refused;
         }
 
         case 'list': {
@@ -286,26 +285,24 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           const p = await findProject(ctx, sys, rest[0]);
           const plan = await absentPlan(ctx, sys, p);
           const refused = plan.items.filter((i) => i.state === 'refuse');
-          const work = plan.work.map((w) => `work that may exist nowhere else: ${w}`);
+          const steps = plan.items.filter((i) => i.state !== 'refuse');
+          const l = look(ctx);
+          const top = header(`${EGON_HOST} absent`, p.project, { remove: steps.length });
           if (!apply || refused.length > 0) {
+            const turn = yourTurn({ where: 'In your own terminal:', steps: [{ say: plan.work.length > 0 ? 'Push or copy the work above first, then remove all of it:' : 'Remove all of it:', copy: [`${EGON_HOST} absent ${p.project} --yes`] }] });
             ctx.out.print(
-              [
-                ...work,
-                ...plan.items.filter((i) => i.state === 'make').map((i) => line(i, 'would remove')),
-                ...refused.map((i) => line(i, 'refused')),
-                ...(refused.length > 0
-                  ? ['Nothing was changed.']
-                  : yourTurn({ where: 'In your own terminal:', steps: [{ say: work.length > 0 ? 'Push or copy the work above first, then remove all of it:' : 'Remove all of it:', copy: [`${EGON_HOST} absent ${p.project} --yes`] }] })),
-              ].join('\n'),
+              parts(
+                [top],
+                plan.work.length > 0 ? [heading('Work that may exist nowhere else', l), ...plan.work.flatMap((w) => marked('wait', w, l, [w]))] : [],
+                ...(refused.length > 0 ? [refusedBlocks(refused, l), ['Nothing was changed.']] : [[...planned(steps, l), ...turn]]),
+              ),
             );
             return refused.length > 0 ? EXIT.refused : EXIT.ok;
           }
-          const lines: string[] = [];
-          for (const item of plan.items) {
-            await item.apply?.();
-            lines.push(line(item, 'removed'));
-          }
-          ctx.out.print([...lines, `Project ${p.project} is gone.`].join('\n'));
+          ctx.out.print(top);
+          ctx.out.print('');
+          await runSteps(ctx, steps);
+          ctx.out.print(done(`Project ${p.project} is gone.`, l));
           return EXIT.ok;
         }
 

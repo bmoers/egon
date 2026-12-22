@@ -816,7 +816,7 @@ test('install with a new pin updates the core\'s plugin, and says made only once
   assert.equal(r.code, EXIT.ok, `${r.out}\n${r.err}`);
   // plugin install does nothing where egon is installed already (live, 2026-12-04).
   assert.deepEqual(w.mac.ran('claude').slice(2).map((c) => c.args.join(' ')), ['plugin marketplace add bmoers/egon@v0.10.0 --scope project', 'plugin update egon@egon --scope project']);
-  assert.match(flat(r.out), /\] ✓ the pinned egon for the core egon v0\.10\.0 for _egon_o-r: claude plugin marketplace add, then update \[/);
+  assert.match(flat(r.out), /\] ✓ the pinned egon for the core egon v0\.10\.0 for _egon_o-r: claude plugin marketplace add, then update Secrets/);
 
   await pin('v0.11.0');
   w.mac.updateStale = true;

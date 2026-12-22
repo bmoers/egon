@@ -27,6 +27,7 @@ import {
   type VmProject,
   type VmSize,
 } from '../vm.ts';
+import type { Thing } from '../form.ts';
 import type { InstallItem } from './install.ts';
 import { levelMarker, plistLevel, releaseHostLevel } from './level.ts';
 import { accounts, onPath, sh, shRun, writeSafely, type HostSystem, type Project } from './system.ts';
@@ -149,7 +150,7 @@ export function vmRecords(l: VmLayout): { projects: VmProject[]; broken: string[
 }
 
 function brokenItems(l: VmLayout): InstallItem[] {
-  return vmRecords(l).broken.map((path) => ({ what: path, state: 'refuse' as const, why: "egon cannot read it as one of its records; the VM's size and forwards come from every record: fix it, or remove it with its project" }));
+  return vmRecords(l).broken.map((path) => ({ title: 'a record of the VM', path, state: 'refuse' as const, about: "egon cannot read it as one of its records; the VM's size and forwards come from every record: fix it, or remove it with its project" }));
 }
 
 /**
@@ -284,12 +285,13 @@ function scriptNumber(text: string, name: string): number {
 }
 
 /** A template copied to root's file; a newer release's copy stays. */
-function scriptItem(ctx: Ctx, sys: HostSystem, template: string, name: string, path: string, mode: number, what: string): InstallItem {
+function scriptItem(ctx: Ctx, sys: HostSystem, template: string, name: string, path: string, mode: number, title: string): InstallItem {
   const text = readFileSync(join(ctx.config.pluginRoot, 'templates', template), 'utf8');
   const there = existsSync(path) ? readFileSync(path, 'utf8') : undefined;
-  if (there === text) return { what, state: 'keep' };
-  if (there !== undefined && scriptNumber(there, name) > scriptNumber(text, name)) return { what, state: 'keep', why: `a newer release's, ${name} ${scriptNumber(there, name)}` };
-  return { what, state: 'make', apply: async () => writeSafely(sys, path, text, mode, 'root:wheel') };
+  const thing = { title, path, about: "root's, from this release of egon" };
+  if (there === text) return { ...thing, state: 'keep' };
+  if (there !== undefined && scriptNumber(there, name) > scriptNumber(text, name)) return { ...thing, state: 'keep', why: `a newer release's, ${name} ${scriptNumber(there, name)}` };
+  return { ...thing, state: 'make', apply: async () => writeSafely(sys, path, text, mode, 'root:wheel') };
 }
 
 /** Whether a folder carries the ACL that gives the project's group the socket Lima makes in it. */
@@ -307,7 +309,7 @@ export interface VmInstallOptions {
   readonly ownerIds?: { readonly uid: number; readonly gid: number };
   /** Whether the owner's user exists, and whether it carries egon's marker. */
   readonly owner: VmOwnerState;
-  readonly folder: (path: string, owner: string, mode: number) => InstallItem;
+  readonly folder: (title: string, path: string, owner: string, mode: number) => InstallItem;
 }
 
 /** What install sets up for a project with `instance`: the VM, the project's daemon, the night (§2.12). */
@@ -319,19 +321,20 @@ export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, inst
   const broken = brokenItems(l);
   if (broken.length > 0) return broken;
   for (const [kind, state] of [['user', o.owner.user], ['group', o.owner.group]] as const) {
-    if (state === 'foreign') items.push({ what: `${kind} ${VM_OWNER}`, state: 'refuse', why: "it exists without egon's marker; egon never touches it" });
+    if (state === 'foreign') items.push({ title: `${kind} ${VM_OWNER}`, state: 'refuse', about: "it exists without egon's marker; egon never touches it" });
   }
   if (items.length > 0) return items;
 
   // The VM's owner: a hidden user and group of their own, without login (as the project's users);
   // each made where it is missing, so a half-made owner is finished, never refused.
   if (o.owner.user === 'missing' || o.owner.group === 'missing') {
-    if (o.ownerIds === undefined) return [{ what: `user ${VM_OWNER}`, state: 'refuse', why: 'no free ID from 450 to 499' }];
+    if (o.ownerIds === undefined) return [{ title: `user ${VM_OWNER}`, state: 'refuse', about: 'no free ID from 450 to 499' }];
     const uid = String(o.ownerIds.uid);
     const gid = String(o.ownerIds.gid);
     const { user, group } = o.owner;
     items.push({
-      what: `${VM_OWNER}, the owner of egon's Docker VM: ${[user === 'missing' ? `user (ID ${uid})` : '', group === 'missing' ? `group (ID ${gid})` : ''].filter((w) => w !== '').join(' and ')}, hidden, no login`,
+      title: `${VM_OWNER}, the owner of egon's Docker VM`,
+      about: `${[user === 'missing' ? `user (ID ${uid})` : '', group === 'missing' ? `group (ID ${gid})` : ''].filter((w) => w !== '').join(' and ')}, hidden and without login`,
       state: 'make',
       apply: async () => {
         if (group === 'missing') {
@@ -356,32 +359,34 @@ export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, inst
         await sh(sys, 'dscacheutil', ['-flushcache']);
       },
     });
-  } else items.push({ what: `user ${VM_OWNER}`, state: 'keep' });
+  } else items.push({ title: `${VM_OWNER}, the owner of egon's Docker VM`, state: 'keep' });
 
   // Its folders: nobody but the owner reads the VM's files; each project's socket in a folder of
   // its group, whose inheritable ACL gives the group the socket Lima makes 0600 (probe).
   const owner = `${VM_OWNER}:${VM_OWNER}`;
   const sockDir = join(l.sock, p.project);
-  items.push(o.folder(l.root, 'root:wheel', 0o755));
-  items.push(o.folder(l.home, owner, 0o700));
+  items.push(o.folder("the Docker VM's folder", l.root, 'root:wheel', 0o755));
+  items.push(o.folder("the home of the VM's owner", l.home, owner, 0o700));
   // LIMA_HOME in the owner's home: made by the owner, so a link there reaches nothing of root's.
   items.push({
-    what: `${l.lima} (${VM_OWNER}'s, made by ${VM_OWNER})`,
+    title: "Lima's folder",
+    path: l.lima,
+    about: `${VM_OWNER}'s, made by ${VM_OWNER}`,
     state: existsSync(l.lima) ? 'keep' : 'make',
     apply: async () => {
       const r = await sys.runner('/bin/mkdir', ['-p', '-m', '700', l.lima], { env: { PATH: '/usr/bin:/bin' }, timeoutMs: 30_000, asUser: { user: VM_OWNER, sudo: ctx.config.bins.sudo } });
       if (r.code !== 0) throw new Failure(`mkdir ${l.lima} as ${VM_OWNER}: ${r.stderr.trim()}`);
     },
   });
-  items.push(o.folder(l.state, owner, 0o755));
-  items.push(o.folder(l.projects, 'root:wheel', 0o755));
-  items.push(o.folder(l.sock, 'root:wheel', 0o755));
-  items.push(o.folder(sockDir, `${VM_OWNER}:${p.group}`, 0o750));
-  const acl = `${sockDir}: the ACL that gives ${p.group} the socket in it`;
-  if (existsSync(sockDir) && (await hasAcl(sys, sockDir, p.group))) items.push({ what: acl, state: 'keep' });
-  else items.push({ what: acl, state: 'make', apply: async () => void (await sh(sys, 'chmod', ['+a', `group:${p.group} allow read,write,append,file_inherit,only_inherit`, sockDir])) });
-  items.push(scriptItem(ctx, sys, 'egon-vm.sh', 'egon-vm', l.script, 0o644, `${l.script}, what runs in the VM (root's)`));
-  items.push(scriptItem(ctx, sys, 'egon-vm-night.mjs', 'egon-vm-night', l.night, 0o755, `${l.night}, the nightly prune (root's)`));
+  items.push(o.folder("the folder of the VM's reports", l.state, owner, 0o755));
+  items.push(o.folder("the folder of the VM's records", l.projects, 'root:wheel', 0o755));
+  items.push(o.folder("the folder of the VM's sockets", l.sock, 'root:wheel', 0o755));
+  items.push(o.folder("the folder of the project's socket", sockDir, `${VM_OWNER}:${p.group}`, 0o750));
+  const acl = { title: "the agent's way to the project's socket", path: sockDir, about: `an ACL that gives ${p.group} the socket in it` };
+  if (existsSync(sockDir) && (await hasAcl(sys, sockDir, p.group))) items.push({ ...acl, state: 'keep' });
+  else items.push({ ...acl, state: 'make', apply: async () => void (await sh(sys, 'chmod', ['+a', `group:${p.group} allow read,write,append,file_inherit,only_inherit`, sockDir])) });
+  items.push(scriptItem(ctx, sys, 'egon-vm.sh', 'egon-vm', l.script, 0o644, 'the script that runs in the VM'));
+  items.push(scriptItem(ctx, sys, 'egon-vm-night.mjs', 'egon-vm-night', l.night, 0o755, "the script of the VM's nightly prune"));
 
   // What install records of the project; the VM's size and forwards come from all records.
   const recordPath = join(l.projects, `${p.project}.json`);
@@ -392,7 +397,9 @@ export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, inst
   const recordText = (r: VmProject) => `${JSON.stringify(r, null, 2)}\n`;
   const sameRecord = mine !== undefined && planned !== undefined && JSON.stringify(mine) === JSON.stringify(planned);
   items.push({
-    what: `${recordPath}: ${p.project} in the VM as ${vmUser(p.project)}, ${sizeLine({ ...instance })}`,
+    title: "the project's record of the VM",
+    path: recordPath,
+    about: `${p.project} in the VM as ${vmUser(p.project)}, ${sizeLine({ ...instance })}`,
     state: sameRecord ? 'keep' : 'make',
     apply: async () => writeSafely(sys, recordPath, recordText(recordOf(await o.gid())), 0o644, 'root:wheel'),
   });
@@ -411,17 +418,18 @@ export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, inst
   const mac = (await shRun(sys, 'sysctl', ['-n', 'hw.ncpu', 'hw.memsize'])).stdout.trim().split('\n').map(Number);
   const [cpus, memBytes] = [mac[0] ?? Number.NaN, mac[1] ?? Number.NaN];
   if (Number.isFinite(cpus) && cpus > 0 && target.size.cpus > cpus) {
-    items.push({ what: `the VM ${VM_NAME} with ${target.size.cpus} CPUs`, state: 'refuse', why: `this Mac has ${cpus}: set a smaller instance.cpus in the profile` });
+    items.push({ title: `the VM ${VM_NAME} with ${target.size.cpus} CPUs`, state: 'refuse', about: `this Mac has ${cpus}: set a smaller instance.cpus in the profile` });
   }
   // macOS keeps 2 GiB for itself.
   const macMiB = Number.isFinite(memBytes) && memBytes > 0 ? Math.floor(memBytes / 1024 / 1024) - 2048 : Number.NaN;
   if (Number.isFinite(macMiB) && target.size.memoryMiB > macMiB) {
-    items.push({ what: `the VM ${VM_NAME} with ${formatSize(target.size.memoryMiB)} memory`, state: 'refuse', why: `this Mac has ${formatSize(macMiB + 2048)}, and macOS keeps 2GiB: set a smaller instance.memory in the profiles of its projects` });
+    items.push({ title: `the VM ${VM_NAME} with ${formatSize(target.size.memoryMiB)} memory`, state: 'refuse', about: `this Mac has ${formatSize(macMiB + 2048)}, and macOS keeps 2GiB: set a smaller instance.memory in the profiles of its projects` });
   }
   const atApply = async () => want([...others, recordOf(await o.gid())], await readVmNow(ctx, sys, l));
   if (!now) {
     items.push({
-      what: `the VM ${VM_NAME}: Lima's rootless docker template, no mounts, ${sizeLine(target.size)} (downloads an image the first time)`,
+      title: `the VM ${VM_NAME}`,
+      about: `Lima's rootless docker template, no mounts, ${sizeLine(target.size)}; downloads an image the first time`,
       state: 'make',
       apply: async () => {
         const t = await atApply();
@@ -430,10 +438,11 @@ export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, inst
     });
   } else {
     const differs = now.cpus !== target.size.cpus || now.memoryMiB !== target.size.memoryMiB || now.diskMiB !== target.size.diskMiB || now.forwards.join('\n') !== target.forwards.join('\n');
-    if (!differs) items.push({ what: `the VM ${VM_NAME}, ${sizeLine(now)}`, state: 'keep' });
+    if (!differs) items.push({ title: `the VM ${VM_NAME}`, state: 'keep', why: sizeLine(now) });
     else {
       items.push({
-        what: `the VM ${VM_NAME} restarted: ${sizeLine(now)} → ${sizeLine(target.size)}${now.forwards.length !== target.forwards.length ? `, ${target.forwards.length} project socket(s)` : ''}; the instances that are up in it stop`,
+        title: `the VM ${VM_NAME}, restarted`,
+        about: `${sizeLine(now)} → ${sizeLine(target.size)}${now.forwards.length !== target.forwards.length ? `, ${target.forwards.length} project socket(s)` : ''}; the instances that are up in it stop`,
         state: 'make',
         apply: async () => {
           const t = await atApply();
@@ -454,14 +463,16 @@ export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, inst
   const vmPlist = vmPlistText(l, limactl, sys.path, level);
   const vmLoaded = await jobLoaded(sys, VM_LABEL);
   const rewrite = vmLoaded && existsSync(plistPath(sys, VM_LABEL)) && readFileSync(plistPath(sys, VM_LABEL), 'utf8') !== vmPlist;
-  items.push(...daemonItems(sys, VM_LABEL, vmPlist, `${plistPath(sys, VM_LABEL)}: limactl start --foreground ${VM_NAME} as ${VM_OWNER}, kept running${rewrite ? '; written anew, so the VM restarts and the instances that are up in it stop' : ''}`, vmLoaded, level, () => stopVm(ctx, sys, l)));
+  items.push(...daemonItems(sys, VM_LABEL, vmPlist, { title: 'the service that keeps the VM running', about: `limactl start --foreground ${VM_NAME} as ${VM_OWNER}, kept running${rewrite ? '; written anew, so the VM restarts and the instances that are up in it stop' : ''}`, verbatim: [`limactl start --foreground ${VM_NAME}`] }, vmLoaded, level, () => stopVm(ctx, sys, l)));
 
   // The project's daemon in the VM: there when the VM says so (its way answers as Lima's user);
   // the socket on the Mac proves nothing, Lima makes it at every start.
   const sock = join(sockDir, 'docker.sock');
   const there = now !== undefined && (await vmReady(ctx, sys, l)) && /^ok /m.test(await inVm(ctx, sys, l, ['check', vmUser(p.project)]));
   items.push({
-    what: `${vmUser(p.project)} in the VM with a rootless Docker daemon, its socket at ${sock}`,
+    title: "the project's Docker daemon",
+    about: `${vmUser(p.project)} in the VM with a rootless daemon, its socket at ${sock}`,
+    verbatim: [sock],
     state: there ? 'keep' : 'make',
     ...(there ? { why: 'it answers; set up again, which changes nothing that is right' } : {}),
     apply: async () => {
@@ -492,24 +503,25 @@ export async function vmInstallItems(ctx: Ctx, sys: HostSystem, p: Project, inst
   // The night's prune, as the owner, on Homebrew's node (§2.12).
   if (brew) {
     const night = vmNightPlistText(l, join(brew, '..', 'node'), sys.path, level);
-    items.push(...daemonItems(sys, VM_NIGHT_LABEL, night, `${plistPath(sys, VM_NIGHT_LABEL)}: every night at ${String(VM_NIGHT_AT.hour).padStart(2, '0')}:${String(VM_NIGHT_AT.minute).padStart(2, '0')} the prune in every project's daemon`, await jobLoaded(sys, VM_NIGHT_LABEL), level));
+    items.push(...daemonItems(sys, VM_NIGHT_LABEL, night, { title: 'the nightly prune of the VM', about: `every night at ${String(VM_NIGHT_AT.hour).padStart(2, '0')}:${String(VM_NIGHT_AT.minute).padStart(2, '0')} the prune in every project's daemon` }, await jobLoaded(sys, VM_NIGHT_LABEL), level));
   }
   return items;
 }
 
 /** A LaunchDaemon of egon's VM: the plist written where it differs, then loaded. */
-function daemonItems(sys: HostSystem, label: string, text: string, what: string, isLoaded: boolean, level: number, stop?: () => Promise<void>): InstallItem[] {
+function daemonItems(sys: HostSystem, label: string, text: string, shown: Thing, isLoaded: boolean, level: number, stop?: () => Promise<void>): InstallItem[] {
   const path = plistPath(sys, label);
+  const thing = { ...shown, path };
   const same = existsSync(path) && readFileSync(path, 'utf8') === text;
-  if (same && isLoaded) return [{ what, state: 'keep' }];
+  if (same && isLoaded) return [{ ...thing, state: 'keep' }];
   // A newer release's plist stays, as a newer script does: an older egon would set the Mac back
   // and restart the VM under the other projects.
   if (existsSync(path) && plistLevel(path) > level) {
-    return [{ what, state: 'keep', why: `a newer release's, level ${plistLevel(path)}`, ...(isLoaded ? {} : { apply: async () => void (await sh(sys, 'launchctl', ['bootstrap', 'system', path])) }) }];
+    return [{ ...thing, state: 'keep', why: `a newer release's, level ${plistLevel(path)}`, ...(isLoaded ? {} : { apply: async () => void (await sh(sys, 'launchctl', ['bootstrap', 'system', path])) }) }];
   }
   return [
     {
-      what,
+      ...thing,
       state: 'make',
       apply: async () => {
         if (!same) {
@@ -539,7 +551,8 @@ export async function vmAbsentItems(ctx: Ctx, sys: HostSystem, p: Project): Prom
   if (others.length > 0) {
     if (now) {
       items.push({
-        what: `${vmUser(p.project)} in the VM, with its daemon, images, volumes and build cache`,
+        title: "the project's Docker daemon",
+        about: `${vmUser(p.project)} in the VM, with its daemon, images, volumes and build cache`,
         state: 'make',
         apply: async () => {
           // Left in a stopped VM, its daemon would start at every boot and hold its ID.
@@ -549,13 +562,14 @@ export async function vmAbsentItems(ctx: Ctx, sys: HostSystem, p: Project): Prom
         },
       });
     }
-    items.push({ what: recordPath, state: 'make', apply: async () => rmSync(recordPath, { force: true }) });
-    items.push({ what: sockDir, state: 'make', apply: async () => rmSync(sockDir, { recursive: true, force: true }) });
+    items.push({ title: "the project's record of the VM", path: recordPath, state: 'make', apply: async () => rmSync(recordPath, { force: true }) });
+    items.push({ title: "the folder of the project's socket", path: sockDir, state: 'make', apply: async () => rmSync(sockDir, { recursive: true, force: true }) });
     if (now) {
       const size = vmSize(others);
       const target = { ...size, diskMiB: Math.max(size.diskMiB, Number.isFinite(now.diskMiB) ? now.diskMiB : 0) };
       items.push({
-        what: `the VM ${VM_NAME} restarted: ${sizeLine(now)} → ${sizeLine(target)} (the disk stays); the instances that are up in it stop`,
+        title: `the VM ${VM_NAME}, restarted`,
+        about: `${sizeLine(now)} → ${sizeLine(target)} (the disk stays); the instances that are up in it stop`,
         state: 'make',
         apply: async () => {
           await stopVm(ctx, sys, l);
@@ -572,11 +586,12 @@ export async function vmAbsentItems(ctx: Ctx, sys: HostSystem, p: Project): Prom
 
   // The last project in the VM: the VM, its daemons, its owner and its folder go.
   for (const label of [VM_NIGHT_LABEL, VM_LABEL]) {
-    if (await jobLoaded(sys, label)) items.push({ what: `the daemon ${label}`, state: 'make', apply: async () => void (await sh(sys, 'launchctl', ['bootout', `system/${label}`])) });
+    if (await jobLoaded(sys, label)) items.push({ title: `the daemon ${label}`, about: 'out of launchd', state: 'make', apply: async () => void (await sh(sys, 'launchctl', ['bootout', `system/${label}`])) });
   }
   if (now) {
     items.push({
-      what: `the VM ${VM_NAME} with everything in it`,
+      title: `the VM ${VM_NAME}`,
+      about: 'with everything in it',
       state: 'make',
       apply: async () => {
         await stopVm(ctx, sys, l);
@@ -586,17 +601,18 @@ export async function vmAbsentItems(ctx: Ctx, sys: HostSystem, p: Project): Prom
   }
   for (const label of [VM_NIGHT_LABEL, VM_LABEL]) {
     const path = plistPath(sys, label);
+    const title = `the LaunchDaemon ${label}`;
     if (!existsSync(path)) continue;
-    if (readFileSync(path, 'utf8').includes(VM_MARKER)) items.push({ what: path, state: 'make', apply: async () => rmSync(path, { force: true }) });
-    else items.push({ what: path, state: 'refuse', why: 'it carries no marker of egon; egon leaves it' });
+    if (readFileSync(path, 'utf8').includes(VM_MARKER)) items.push({ title, path, state: 'make', apply: async () => rmSync(path, { force: true }) });
+    else items.push({ title, path, state: 'refuse', about: 'it carries no marker of egon; egon leaves it' });
   }
   const comment = async (kind: 'Users' | 'Groups') => (await shRun(sys, 'dscl', ['.', '-read', `/${kind}/${VM_OWNER}`, 'Comment'])).stdout.trim();
   if ((await comment('Users')).endsWith(VM_MARKER)) {
-    items.push({ what: `the processes of ${VM_OWNER}`, state: 'make', apply: async () => void (await shRun(sys, 'pkill', ['-KILL', '-u', VM_OWNER])) });
-    items.push({ what: `user ${VM_OWNER}`, state: 'make', apply: async () => void (await sh(sys, 'dscl', ['.', '-delete', `/Users/${VM_OWNER}`])) });
+    items.push({ title: `processes of ${VM_OWNER}`, state: 'make', apply: async () => void (await shRun(sys, 'pkill', ['-KILL', '-u', VM_OWNER])) });
+    items.push({ title: `user ${VM_OWNER}`, state: 'make', apply: async () => void (await sh(sys, 'dscl', ['.', '-delete', `/Users/${VM_OWNER}`])) });
   }
-  if ((await comment('Groups')).endsWith(VM_MARKER)) items.push({ what: `group ${VM_OWNER}`, state: 'make', apply: async () => void (await sh(sys, 'dscl', ['.', '-delete', `/Groups/${VM_OWNER}`])) });
-  if (existsSync(l.root)) items.push({ what: `${l.root} with the VM's disk and its reports`, state: 'make', apply: async () => rmSync(l.root, { recursive: true, force: true }) });
+  if ((await comment('Groups')).endsWith(VM_MARKER)) items.push({ title: `group ${VM_OWNER}`, state: 'make', apply: async () => void (await sh(sys, 'dscl', ['.', '-delete', `/Groups/${VM_OWNER}`])) });
+  if (existsSync(l.root)) items.push({ title: "the Docker VM's folder", path: l.root, about: "with the VM's disk and its reports", state: 'make', apply: async () => rmSync(l.root, { recursive: true, force: true }) });
   return items;
 }
 

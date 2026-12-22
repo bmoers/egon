@@ -12,6 +12,8 @@ import { EGON_HOST, onPath, sh, shRun, writeSafely, type HostSystem } from './sy
 /** The marker in the plist: absent removes only a plist that carries it. */
 const MARK = 'egon:tools';
 const OWNER = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
+const JOB = "the tools' nightly job";
+const JOB_FOLDER = "the folder of the tools' nightly job";
 const AT = `${String(TOOLS_AT.hour).padStart(2, '0')}:${String(TOOLS_AT.minute).padStart(2, '0')}`;
 
 export function toolsPlistPath(sys: HostSystem): string {
@@ -62,36 +64,36 @@ async function jobLoaded(sys: HostSystem): Promise<boolean> {
  * What install sets up for the job, the same for every project of the Mac; [] without Homebrew,
  * which install refuses anyway. `folder` is install's own: a folder with its owner and mode.
  */
-export async function toolsInstallItems(ctx: Ctx, sys: HostSystem, folder: (path: string, owner: string, mode: number) => InstallItem): Promise<InstallItem[]> {
+export async function toolsInstallItems(ctx: Ctx, sys: HostSystem, folder: (title: string, path: string, owner: string, mode: number) => InstallItem): Promise<InstallItem[]> {
   const brew = onPath(sys, 'brew');
   if (!brew) return [];
   const layout = toolsLayout(ctx.config.hostRoot);
   const owner = await homebrewOwner(sys, brew);
   if (!OWNER.test(owner) || owner === 'root') {
-    return [{ what: `the nightly job of the tools, ${TOOLS_LABEL}`, state: 'refuse', why: `Homebrew's prefix ${dirname(dirname(brew))} belongs to ${owner || 'no user'}, and brew runs only as a user of its own` }];
+    return [{ title: JOB, state: 'refuse', about: `Homebrew's prefix ${dirname(dirname(brew))} belongs to ${owner || 'no user'}, and brew runs only as a user of its own` }];
   }
-  const items: InstallItem[] = [folder(layout.dir, 'root:wheel', 0o755)];
+  const items: InstallItem[] = [folder(JOB_FOLDER, layout.dir, 'root:wheel', 0o755)];
 
   // The script: root's, so no user changes what runs as Homebrew's owner; a newer release's stays.
   const template = readFileSync(join(ctx.config.pluginRoot, 'templates', 'egon-tools.mjs'), 'utf8');
   const there = existsSync(layout.script) ? readFileSync(layout.script, 'utf8') : undefined;
-  const script = `${layout.script}, the script of the nightly job (root's)`;
-  if (there === template) items.push({ what: script, state: 'keep' });
-  else if (there !== undefined && toolsScriptNumber(there) > toolsScriptNumber(template)) items.push({ what: script, state: 'keep', why: `a newer release's, egon-tools ${toolsScriptNumber(there)}` });
-  else items.push({ what: script, state: 'make', apply: async () => writeSafely(sys, layout.script, template, 0o755, 'root:wheel') });
+  const script = { title: "the script of the tools' nightly job", path: layout.script, about: "root's, so no user changes what runs as Homebrew's owner" };
+  if (there === template) items.push({ ...script, state: 'keep' });
+  else if (there !== undefined && toolsScriptNumber(there) > toolsScriptNumber(template)) items.push({ ...script, state: 'keep', why: `a newer release's, egon-tools ${toolsScriptNumber(there)}` });
+  else items.push({ ...script, state: 'make', apply: async () => writeSafely(sys, layout.script, template, 0o755, 'root:wheel') });
 
-  items.push(folder(layout.state, owner, 0o755));
+  items.push(folder("the folder of the tools' reports", layout.state, owner, 0o755));
 
   // Homebrew's node lies next to brew; install gets it first where it is missing.
   const plist = toolsPlistPath(sys);
   const text = toolsPlistText(layout, owner, join(dirname(brew), 'node'), sys.path, releaseHostLevel(ctx.config.pluginRoot));
   const same = existsSync(plist) && readFileSync(plist, 'utf8') === text;
   const loaded = await jobLoaded(sys);
-  const job = `${plist}: every night at ${AT}, brew as ${owner} updates claude, git, node within its major, and bun within its major where it is installed`;
-  if (same && loaded) items.push({ what: job, state: 'keep' });
+  const job = { title: JOB, path: plist, about: `every night at ${AT}, brew as ${owner} updates claude, git, node within its major, and bun within its major where it is installed` };
+  if (same && loaded) items.push({ ...job, state: 'keep' });
   else {
     items.push({
-      what: job,
+      ...job,
       state: 'make',
       apply: async () => {
         if (!same) {
@@ -111,12 +113,12 @@ export async function toolsAbsentItems(ctx: Ctx, sys: HostSystem): Promise<Insta
   const items: InstallItem[] = [];
   const layout = toolsLayout(ctx.config.hostRoot);
   const plist = toolsPlistPath(sys);
-  if (await jobLoaded(sys)) items.push({ what: `the nightly job ${TOOLS_LABEL}`, state: 'make', apply: async () => void (await sh(sys, 'launchctl', ['bootout', `system/${TOOLS_LABEL}`])) });
+  if (await jobLoaded(sys)) items.push({ title: JOB, about: `${TOOLS_LABEL}, out of launchd`, state: 'make', apply: async () => void (await sh(sys, 'launchctl', ['bootout', `system/${TOOLS_LABEL}`])) });
   if (existsSync(plist)) {
-    if (readFileSync(plist, 'utf8').includes(MARK)) items.push({ what: plist, state: 'make', apply: async () => rmSync(plist, { force: true }) });
-    else items.push({ what: plist, state: 'refuse', why: 'it carries no marker of egon; egon leaves it' });
+    if (readFileSync(plist, 'utf8').includes(MARK)) items.push({ title: "the LaunchDaemon of the tools' nightly job", path: plist, state: 'make', apply: async () => rmSync(plist, { force: true }) });
+    else items.push({ title: "the LaunchDaemon of the tools' nightly job", path: plist, state: 'refuse', about: 'it carries no marker of egon; egon leaves it' });
   }
-  if (existsSync(layout.dir)) items.push({ what: `${layout.dir} with the job's script and its reports`, state: 'make', apply: async () => rmSync(layout.dir, { recursive: true, force: true }) });
+  if (existsSync(layout.dir)) items.push({ title: JOB_FOLDER, path: layout.dir, about: "with the job's script and its reports", state: 'make', apply: async () => rmSync(layout.dir, { recursive: true, force: true }) });
   return items;
 }
 
