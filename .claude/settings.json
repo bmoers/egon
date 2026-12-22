@@ -7,7 +7,7 @@
       "source": {
         "source": "github",
         "repo": "bmoers/egon",
-        "ref": "v0.49.0"
+        "ref": "v0.49.3"
       }
     }
   }
