@@ -570,6 +570,7 @@ export async function vmAbsentItems(ctx: Ctx, sys: HostSystem, p: Project): Prom
       items.push({
         title: `the VM ${VM_NAME}, restarted`,
         about: `${sizeLine(now)} → ${sizeLine(target)} (the disk stays); the instances that are up in it stop`,
+        stays: true,
         state: 'make',
         apply: async () => {
           await stopVm(ctx, sys, l);

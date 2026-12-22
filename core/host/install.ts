@@ -46,6 +46,8 @@ import {
 export interface InstallItem extends Step {
   /** Why it is refused, or what keeping means. */
   readonly why?: string;
+  /** Among what absent removes, a thing that stays, changed: the VM another project uses. */
+  readonly stays?: true;
 }
 
 /** A secret the core needs as a file (ADR-010 §2.3), and the command that puts it there. */
@@ -670,9 +672,9 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
       })),
     );
   } else {
-    // Among what install makes: said as what it is, a removal.
+    // Among what install makes, a removal is said as one.
     const gone = 'removed, since the profile has no instance any more';
-    items.push(...(await vmAbsentItems(ctx, sys, p)).map((i) => (i.state === 'make' ? { ...i, about: `${gone}${i.about === undefined ? '' : `: ${i.about}`}` } : i)));
+    items.push(...(await vmAbsentItems(ctx, sys, p)).map((i) => (i.state === 'make' && !i.stays ? { ...i, about: `${gone}${i.about === undefined ? '' : `: ${i.about}`}` } : i)));
   }
 
   const user = ctx.config.env['SUDO_USER'] ?? ctx.config.env['USER'] ?? '';
@@ -726,7 +728,7 @@ export async function applyInstall(ctx: Ctx, sys: HostSystem, plan: InstallPlan,
   if (await stopped(sys, p)) {
     say(
       daemon,
-      ...marked('wait', `${p.label} is stopped (${EGON_HOST} stop)`, l),
+      ...marked('wait', `${p.label} is stopped (${EGON_HOST} stop)`, l, [`(${EGON_HOST} stop)`]),
       ...yourTurn({ where: 'In your own terminal, when the project should run again:', steps: [{ say: 'Start it again; it checks the project with egon doctor first:', copy: [`${EGON_HOST} start ${p.project}`] }] }),
     );
     return true;
@@ -738,7 +740,7 @@ export async function applyInstall(ctx: Ctx, sys: HostSystem, plan: InstallPlan,
     const runsOn = await loaded(sys, p);
     say(
       daemon,
-      ...marked('fail', `egon doctor as ${p.coreUser} found errors; ${runsOn ? 'the daemon keeps running as before; install loads nothing' : 'the daemon is not loaded'}`, l),
+      ...marked('fail', `egon doctor as ${p.coreUser} found errors; ${runsOn ? 'the daemon keeps running as before; install loads nothing' : 'the daemon is not loaded'}`, l, ['egon doctor']),
       '',
       heading(`egon doctor as ${p.coreUser}`, l),
       ...[doctor.stdout.trim(), doctor.stderr.trim()].filter((text) => text !== ''),
@@ -749,7 +751,7 @@ export async function applyInstall(ctx: Ctx, sys: HostSystem, plan: InstallPlan,
   if (await loaded(sys, p)) say(daemon, ...marked('ok', `${p.label} is loaded`, l));
   else {
     await sh(sys, 'launchctl', ['bootstrap', 'system', p.plist]);
-    say(daemon, ...marked('ok', `${p.label} is loaded; it runs egon run as ${p.coreUser} from now on, also after a restart`, l));
+    say(daemon, ...marked('ok', `${p.label} is loaded; it runs egon run as ${p.coreUser} from now on, also after a restart`, l, ['egon run']));
   }
   return true;
 }

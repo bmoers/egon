@@ -1414,4 +1414,35 @@ test('install for a project that has no instance any more says that it removes w
   await w.repo.commit('chore: no instance');
   await w.repo.git.out(['update-ref', 'refs/remotes/origin/main', 'HEAD'], { cwd: w.repo.work });
   assert.match(flat((await w.host('install')).out), /\] the VM egon removed, since the profile has no instance any more: with everything in it \[/);
+
+  // Another project is in the VM: it is not removed, and nothing says so (review of FR 0041).
+  writeFileSync(join(w.hostRoot, '_vm', 'projects', 'x-y.json'), JSON.stringify({ project: 'x-y', uid: 10460, instance: { cpus: 2, memoryMiB: 2048, diskMiB: 10240 } }));
+  const shared = flat((await w.host('install')).out);
+  assert.match(shared, /\] the project's Docker daemon removed, since the profile has no instance any more: egon-o-r in the VM/);
+  assert.match(shared, /\] the VM egon, restarted 1 CPU, [^\[]* → 2 CPUs, [^\[]*\(the disk stays\); the instances that are up in it stop /);
+});
+
+test('R10.2: absent refuses a record of the VM it cannot read, names it and runs nothing of the VM', async (t) => {
+  const w = await world(t, MINE, DOCKER_PROFILE);
+  assert.equal((await w.host('install', '--yes')).code, EXIT.ok);
+  writeFileSync(join(w.hostRoot, '_vm', 'projects', 'x-y.json'), '{');
+  w.mac.calls.length = 0;
+  const r = await w.host('absent', 'o-r', '--yes');
+  assert.equal(r.code, EXIT.refused);
+  assert.match(flat(r.out), /Refused ✗ a record of the VM \S*\/_vm\/projects\/x-y\.json egon cannot read it as one of its records.* Nothing was changed\./);
+  assert.deepEqual(stepLines(r.out), []);
+  assert.equal(w.mac.ran('limactl').length, 0);
+  assert.ok(existsSync(w.p));
+});
+
+test('R1: a command in the daemon\'s line is not broken on a narrow terminal', async (t) => {
+  const w = await running(t);
+  w.setTerminal(43, { NO_COLOR: '1' });
+  w.mac.loaded.delete('system/works.egon.o-r');
+  const daemon = () => under(screen(w.written()).join('\n'), 'Daemon');
+  await w.host('install', '--yes');
+  assert.ok(daemon().some((l) => l.includes('egon run')), daemon().join('\n'));
+  await w.host('stop');
+  await w.host('install', '--yes');
+  assert.ok(daemon().some((l) => l.includes('(egon host stop)')), daemon().join('\n'));
 });
