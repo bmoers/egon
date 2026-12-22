@@ -1260,13 +1260,21 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
 
   // 11b. The stage remote: uat against the test system the CI/CD deployed exactly this commit to
   // (ADR-004 §2.2). Red is a fix round; what the FR cannot fix is Failed.
-  if (hasStage(frc.profile, 'remote') && state.uatRemote?.sha !== sha) {
-    const r = await remoteUat(ctx, frc, gh, { sha, prNumber: state.pr.number, sleep: run.deps.sleep, pollSeconds: run.deps.pollSeconds, ...(run.deps.keychain ? { keychain: run.deps.keychain } : {}) });
-    if (r.kind === 'failed') return fail(run, id, r.message);
-    if (r.kind === 'deploy-red') return fixRound(run, frc, state, { findings: [], scope: [], quoted: [r.quoted] });
-    updateFrState(repo, id, (s) => ({ ...s, uatRemote: { sha, ok: r.ok, url: r.url, deployment: r.deployment.id, at: ctx.now().toISOString() } }));
-    if (!r.ok && r.quoted) return fixRound(run, frc, state, { findings: [], scope: [], quoted: [r.quoted] });
-    return 'again';
+  if (hasStage(frc.profile, 'remote')) {
+    const known = state.uatRemote;
+    if (known?.sha !== sha) {
+      const r = await remoteUat(ctx, frc, gh, { sha, prNumber: state.pr.number, sleep: run.deps.sleep, pollSeconds: run.deps.pollSeconds, ...(run.deps.keychain ? { keychain: run.deps.keychain } : {}) });
+      if (r.kind === 'failed') return fail(run, id, r.message);
+      if (r.kind === 'deploy-red') return fixRound(run, frc, state, { findings: [], scope: [], quoted: [r.quoted] });
+      updateFrState(repo, id, (s) => ({ ...s, uatRemote: { sha, ok: r.ok, url: r.url, deployment: r.deployment.id, at: ctx.now().toISOString() } }));
+      if (!r.ok && r.quoted) return fixRound(run, frc, state, { findings: [], scope: [], quoted: [r.quoted] });
+      return 'again';
+    }
+    // Back here with a red result for this very head: its fix round committed nothing. Only a
+    // person has uat run on it again, by lifting Failed (core/commands/resume.ts).
+    if (!known.ok) {
+      return fail(run, id, `uat on the test system failed against ${known.url} for ${sha.slice(0, 7)}, and no new commit followed; if the cause is not in the code, put it right, then egon resume ${id} runs uat again on that commit`);
+    }
   }
 
   // 12. Gate and merge.
