@@ -1,16 +1,18 @@
 // The stage remote in a run (FR 0015 R2.1, R3 to R6): the deployment of the head, its URL against
 // deploy_url, uat with the secrets of uat, a deployment that came between, the comment, the gate,
-// and a deployment that is inactive before uat (FR 0035).
+// a deployment that is inactive before uat (FR 0035), and a red uat that egon resume runs again
+// (FR 0039).
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { main } from '../core/cli.ts';
 import { EXIT } from '../core/errors.ts';
-import { frStateDir, readFrState } from '../core/state.ts';
+import { frStateDir, readFrState, updateFrState } from '../core/state.ts';
+import { Gh } from '../core/wrap/gh.ts';
 import { Http } from '../core/wrap/http.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
-import { fakeRunner, result } from './helpers/ctx.ts';
+import { fakeRunner, result, tempDir } from './helpers/ctx.ts';
 import { profileText } from './helpers/fr.ts';
 import { makeWorld, REVIEW_CLEAN } from './helpers/run-world.ts';
 
@@ -141,6 +143,7 @@ test('remote: a failed deployment outside Actions is a fix round with its status
   assert.match(brief, /> the build of the image failed/);
 });
 
+// FR 0039 R1.1, R2.1
 test('remote: a red uat is a fix round with the end of its output, and the comment says failed', async (t) => {
   const { w, run } = await remoteWorld(t, { uat: 'grep -q 2 src/a.ts || { echo "expected 2 items"; exit 3; }' });
   let builds = 0;
@@ -156,6 +159,129 @@ test('remote: a red uat is a fix round with the end of its output, and the comme
   const brief = readFileSync(join(frStateDir(w.r, '0001'), 'briefs', 'build-1.md'), 'utf8');
   assert.match(brief, /uat \(stage remote\): exit code 3 against https:\/\/pr-1\.test\.example\.com/);
   assert.match(brief, /> expected 2 items/);
+});
+
+/** uat fails while the returned file is there: a reason outside the code. */
+async function redUatWorld(t: TestContext) {
+  const flag = join(tempDir(t), 'uat-is-red');
+  writeFileSync(flag, '');
+  const world = await remoteWorld(t, { uat: `test ! -e ${flag}` });
+  // The default build writes the same files in every round, so a fix round commits nothing.
+  return { ...world, repair: () => rmSync(flag) };
+}
+
+const uatComments = (w: Awaited<ReturnType<typeof remoteWorld>>['w']) => (w.fake.prs[0]?.comments ?? []).filter((c) => c.startsWith('## uat on the test system'));
+
+/** A run that ends in the Failed of a red uat without a new commit. */
+async function failedAfterRedUat(t: TestContext) {
+  const world = await redUatWorld(t);
+  const r = await world.run();
+  assert.equal(r.end, 'failed', r.message);
+  const head = world.w.fake.deployments[0]?.sha ?? '';
+  return { ...world, r, head };
+}
+
+// FR 0039 R2.2
+test('remote: a round without a commit after a red uat is Failed, naming the URL, the commit and egon resume', async (t) => {
+  const { w, r, head } = await failedAfterRedUat(t);
+  const state = readFrState(w.r, '0001');
+  assert.equal(state?.status, 'failed');
+  assert.equal(state?.fixRound, 1);
+  assert.equal(uatComments(w).length, 1, 'uat ran once');
+  assert.equal(readdirSync(join(frStateDir(w.r, '0001'), 'logs')).filter((f) => f.startsWith('uat-')).length, 1);
+  assert.match(r.message, /uat on the test system/);
+  assert.ok(r.message.includes(URL1), r.message);
+  assert.ok(r.message.includes(head.slice(0, 7)), r.message);
+  assert.match(r.message, /no new commit followed/);
+  assert.match(r.message, /egon resume 0001/);
+  assert.doesNotMatch(r.message, /merge gate/);
+});
+
+// FR 0039 R1.2
+test('remote: a run without egon resume does not run a red uat again', async (t) => {
+  const { w, run, repair } = await failedAfterRedUat(t);
+  repair();
+  const comments = w.fake.prs[0]?.comments.length;
+  await run();
+  assert.equal(w.fake.prs[0]?.comments.length, comments);
+  assert.equal(uatComments(w).length, 1);
+  assert.equal(readFrState(w.r, '0001')?.status, 'failed');
+  assert.equal(readFrState(w.r, '0001')?.uatRemote?.ok, false);
+});
+
+// FR 0039 R3.1, R3.5
+test('remote: egon resume says uat runs again; green the second time, a second comment and the merge', async (t) => {
+  const { w, run, repair, probed } = await failedAfterRedUat(t);
+  repair();
+  assert.equal(await main(['resume', '0001'], w.ctx), EXIT.ok);
+  assert.match(w.ctx.captured.stdout.join('\n'), /uat runs again on the test system/);
+  assert.equal(readFrState(w.r, '0001')?.uatRemote, undefined);
+  const before = probed.length;
+  const r = await run();
+  assert.equal(r.end, 'idle', r.message);
+  assert.deepEqual(probed.slice(before), [URL1]);
+  const comments = uatComments(w);
+  assert.equal(comments.length, 2);
+  assert.match(comments[0] ?? '', /^## uat on the test system: failed/);
+  assert.match(comments[1] ?? '', /^## uat on the test system: passed/);
+  assert.equal(w.fake.prs[0]?.state, 'MERGED');
+});
+
+// FR 0039 R3.2
+test('remote: red the second time, a second comment and a further fix round', async (t) => {
+  const { w, run } = await failedAfterRedUat(t);
+  assert.equal(await main(['resume', '0001'], w.ctx), EXIT.ok);
+  await run();
+  const comments = uatComments(w);
+  assert.equal(comments.length, 2);
+  assert.match(comments[1] ?? '', /^## uat on the test system: failed/);
+  assert.equal(readFrState(w.r, '0001')?.fixRound, 2);
+  assert.match(readFileSync(join(frStateDir(w.r, '0001'), 'briefs', 'build-2.md'), 'utf8'), /uat \(stage remote\)/);
+});
+
+// FR 0039 R3.3
+test('remote: after egon resume, uat runs against the newest deployment of the head', async (t) => {
+  const { w, run, repair, head } = await failedAfterRedUat(t);
+  repair();
+  w.fake.deploy(head, 'test', [{ state: 'success', environment_url: URL7, log_url: LOG }]);
+  assert.equal(await main(['resume', '0001'], w.ctx), EXIT.ok);
+  const r = await run();
+  assert.equal(r.end, 'idle', r.message);
+  assert.equal(readFrState(w.r, '0001')?.uatRemote?.url, URL7);
+});
+
+// FR 0039 R3.4
+test('remote: after egon resume, a newest deployment outside deploy_url is Failed without uat', async (t) => {
+  const { w, run, repair, head } = await failedAfterRedUat(t);
+  repair();
+  w.fake.deploy(head, 'test', [{ state: 'success', environment_url: 'https://www.example.com', log_url: LOG }]);
+  assert.equal(await main(['resume', '0001'], w.ctx), EXIT.ok);
+  const r = await run();
+  assert.equal(r.end, 'failed');
+  assert.match(r.message, /names https:\/\/www\.example\.com, which deploy_url does not allow \(https:\/\/pr-\*\.test\.example\.com\); uat did not run/);
+  assert.equal(uatComments(w).length, 1);
+});
+
+// FR 0039 R3.6
+test('remote: egon resume keeps a green result, and uat does not run again for it', async (t) => {
+  const { w, run } = await remoteWorld(t);
+  // The run breaks at the merge after the green uat, and the FR is Failed for that reason.
+  const gh = w.ctx.gh;
+  const real = w.fake.runner;
+  Object.assign(w.ctx, { gh: new Gh(w.ctx.config.bins.gh, w.ctx.config.env, async (command, args, options) => (args[0] === 'pr' && args[1] === 'merge' ? result('', 1, 'the merge is refused') : real(command, args, options))) });
+  await assert.rejects(run(), /the merge is refused/);
+  updateFrState(w.r, '0001', (s) => ({ ...s, status: 'failed', failure: { at: w.ctx.now().toISOString(), message: 'another reason' } }), w.ctx.now());
+  Object.assign(w.ctx, { gh });
+  const green = readFrState(w.r, '0001')?.uatRemote;
+  assert.equal(green?.ok, true);
+
+  assert.equal(await main(['resume', '0001'], w.ctx), EXIT.ok);
+  assert.doesNotMatch(w.ctx.captured.stdout.join('\n'), /uat runs again/);
+  assert.deepEqual(readFrState(w.r, '0001')?.uatRemote, green);
+  const r = await run();
+  assert.equal(r.end, 'idle', r.message);
+  assert.deepEqual(readFrState(w.r, '0001')?.uatRemote, green);
+  assert.equal(uatComments(w).length, 1);
 });
 
 // FR 0015 R4.1, R4.3, FR 0035 R2.1, R2.4
