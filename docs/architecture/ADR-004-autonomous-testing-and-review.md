@@ -27,7 +27,9 @@ times at most, and `egon resume --verify-base` starts over (§2.4 no. 1; Boris);
 and a session is counted once (§2.7; Boris; FR 0027);
 2026-12-18, the reservation is a commit, and the tests commit is the first after it (§2.4 nos. 1
 and 3; ADR-013, FR 0024);
-2026-12-19, `EGON_PR_AUTHOR` as the app is its bot's login (§2.1; Boris)\
+2026-12-19, `EGON_PR_AUTHOR` as the app is its bot's login (§2.1; Boris);
+2026-12-22, a red `uat` on the test system holds for its commit until `egon resume <id>`
+(§2.2; FR 0039)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -243,6 +245,14 @@ again the same day after an independent review of the draft; what it changed say
 - The core writes the result as a comment on the PR, as it does the review's: green or red, the
   URL, the commit, the end of the log. Red: a fix round. Green: the merge gate goes on
   (ADR-006).
+- **The result is kept for its commit** (FR 0039). egon never runs `uat` a second time for a
+  commit by itself; a new head, from a fix round or a catch-up, has a deployment and a `uat` of
+  its own. A fix round that commits nothing (the code is fine, the test system was not) leaves
+  the head as it was: the FR is then `Failed`, before the merge gate, naming the URL, the commit
+  and `egon resume <id>`. A red result holds until a person runs `egon resume <id>`, which
+  forgets it: the next run takes the commit's newest deployment, checks it as above, runs `uat`
+  and writes a new comment. A green result is never forgotten. With the fix rounds used up, a
+  red `uat` is stop condition 7 (§2.7) and no `Failed`.
 - **Only a code PR waits for it, and only egon's merge** (review; Boris, 2026-12-11). A blocking
   PR and a PR with egon's own FRs have nothing to test. A person can always merge by hand: the
   test system may be down, or `uat` wrong. The core then goes on with `post_merge` and `finish`
