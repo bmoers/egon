@@ -409,7 +409,10 @@ and look at the indicator and the colours through `sudo`. No test covers a real 
 
 ```metrics
 build: conversation
-duration_minutes: 18
-fix_rounds: 0
+duration_minutes: 32
+fix_rounds: 1
+tokens: 3956267
+cost_usd: 5.48
+session_seconds: 341
 stopped: 0
 ```
