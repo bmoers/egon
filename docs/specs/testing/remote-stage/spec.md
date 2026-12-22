@@ -112,13 +112,20 @@ other profile command, and not of a session.
 After the push the CI's checks of the pull request's head come first, and a red check, a
 failed deploy job among them, is handled as in every project. Only once they are green does
 the stage start. Its result is kept for the head commit: a commit whose remote `uat` ran, green
-or red, is not tested again, and after a fix round's or a catch-up's push egon waits for the
-deployment of the new head.
+or red, is not tested again by egon itself, and after a fix round's or a catch-up's push egon
+waits for the deployment of the new head. A red result is forgotten only when a person lifts
+`Failed` of the FR with `egon resume <id>`; a green one is never forgotten.
 
 #### Scenario: A fix round's push
 
 - **WHEN** a fix round pushed a new commit and its checks are green
 - **THEN** egon waits for the deployment of the new commit and runs `uat` against its URL
+
+#### Scenario: A run without a resume
+
+- **WHEN** the remote `uat` of the head commit was red, the FR is `Failed`, and `egon run`
+  starts again without `egon resume <id>`
+- **THEN** `uat` does not run, and the pull request has no new comment
 
 ### Requirement: The core waits for the deployment of the head commit
 
@@ -323,13 +330,24 @@ result is a comment only: egon writes no commit status for it.
 
 A red `uat` on the test system starts a fix round. The next build session's brief holds, marked
 as a quote, how `uat` ended, the URL and the same lines the comment holds. A green one lets the
-FR go on to the merge.
+FR go on to the merge. Where the run comes back to the stage with the head commit unchanged,
+because the round's build session committed nothing, the FR is `Failed`, before the merge gate
+is asked: the message names the `uat` on the test system, the URL it failed against and the
+commit, says that no new commit followed, and names `egon resume <id>` as the way to run `uat`
+again on that commit.
 
 #### Scenario: Red
 
 - **WHEN** `uat` against the deployment exits with a code other than 0
 - **THEN** the comment says failed, and a fix round starts with the end of the output in its
   brief
+
+#### Scenario: A round without a commit
+
+- **WHEN** `uat` against the deployment of the head was red, and the build session of the fix
+  round ends with `done` and no new commit
+- **THEN** the FR is `Failed`, `uat` ran once, and the message names the URL, the commit and
+  `egon resume 0001`, and not the merge gate
 
 ### Requirement: No secret of uat leaves the command
 
@@ -434,3 +452,51 @@ twice, in GitHub's secrets for the deploy and with `egon secret uat` for egon.
 - **WHEN** the skeleton is read as YAML
 - **THEN** it is valid, and its job has an environment with a name and a URL and a concurrency
   group, and does not turn the deployment off
+
+### Requirement: egon resume runs a red uat again
+
+`egon resume <id>` on an FR that is `Failed` forgets a red result of the remote `uat`, and its
+output says that `uat` runs again on the test system. The next run then goes through the stage
+anew for the head commit: it takes the newest deployment of the commit, checks its URL against
+`deploy_url`, waits until the test system answers, runs `uat`, checks for a deployment that
+came between, and writes a new comment; the earlier comment stays. The new result replaces the
+earlier one: green lets the FR go on to the merge, red is a fix round as any red `uat`, counted
+as one. A green result is kept by `egon resume <id>`, and the stage does not run again for it.
+
+#### Scenario: Green the second time
+
+- **WHEN** the FR is `Failed` after a red `uat` without a new commit, `uat` would pass now, and
+  a person runs `egon resume 0001` and then `egon run`
+- **THEN** `uat` runs against the URL of the head's deployment, the pull request has a second
+  comment that says passed, and the FR is merged
+
+#### Scenario: Red the second time
+
+- **WHEN** the same, and `uat` is still red, with a fix round left
+- **THEN** the pull request has a second comment that says failed, and a further fix round
+  starts
+
+#### Scenario: The newest deployment
+
+- **WHEN** the head commit got a newer deployment at another URL inside `deploy_url` before the
+  person ran `egon resume 0001`
+- **THEN** the next run runs `uat` against the newer deployment's URL
+
+#### Scenario: A URL outside deploy_url
+
+- **WHEN** the newest deployment of the head names a URL outside `deploy_url` by the time of
+  the run after `egon resume 0001`
+- **THEN** `uat` does not run, and the FR is `Failed` with the message that names the URL and
+  `deploy_url`
+
+#### Scenario: What resume says
+
+- **WHEN** `egon resume 0001` lifts `Failed` of an FR whose remote `uat` was red
+- **THEN** its output says that `uat` runs again on the test system, and the run state has no
+  result of the remote `uat`
+
+#### Scenario: A green result stays
+
+- **WHEN** an FR is `Failed` for another reason, its run state has a green result of the remote
+  `uat` for the head commit, and a person runs `egon resume 0001` and then `egon run`
+- **THEN** the result is still in the run state, and `uat` does not run again

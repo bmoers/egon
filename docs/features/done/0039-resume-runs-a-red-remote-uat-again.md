@@ -198,3 +198,14 @@ reading them against R1 to R3.
   outside the code (a wrong secret of `uat`, for instance), let the round end without a commit,
   put it right, run `egon resume <id>` and `egon run`: the pull request gets a second comment,
   passed, and egon merges.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 12
+fix_rounds: 0
+tokens: 4487535
+cost_usd: 2.39
+session_seconds: 521
+stopped: 0
+```
