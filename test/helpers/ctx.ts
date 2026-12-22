@@ -111,3 +111,29 @@ export function testCtx(options: TestCtxOptions = {}): Ctx & { captured: Capture
     captured,
   };
 }
+
+/**
+ * What a terminal shows of `text`, line by line: a carriage return goes back to the start of the
+ * line, ESC[K erases from the cursor to its end, colours have no width. Any other escape
+ * sequence throws.
+ */
+export function screen(text: string): string[] {
+  const lines = [''];
+  let at = 0;
+  for (const m of text.matchAll(/\x1b\[[0-9;]*m|\x1b\[K|[^]/gu)) {
+    const c = m[0];
+    const line = lines.at(-1) ?? '';
+    if (c === '\n') {
+      lines.push('');
+      at = 0;
+    } else if (c === '\r') at = 0;
+    else if (c === '\x1b[K') lines[lines.length - 1] = line.slice(0, at);
+    else if (c === '\x1b') throw new Error(`an escape sequence a report never writes: ${JSON.stringify(text.slice(m.index, m.index + 8))}`);
+    else if (c.length === 1) {
+      lines[lines.length - 1] = line.slice(0, at) + c + line.slice(at + 1);
+      at += 1;
+    }
+  }
+  if (lines.at(-1) === '') lines.pop();
+  return lines;
+}

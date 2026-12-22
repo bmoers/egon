@@ -17,7 +17,7 @@ import { yourTurn } from '../core/text.ts';
 import type { HostSystem } from '../core/host/system.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
 import { run, type RunOptions, type RunResult } from '../core/wrap/proc.ts';
-import { fakeRunner, result, tempDir, testCtx } from './helpers/ctx.ts';
+import { fakeRunner, result, screen, tempDir, testCtx } from './helpers/ctx.ts';
 import { profileText } from './helpers/fr.ts';
 import { makeRepo } from './helpers/repo.ts';
 
@@ -84,6 +84,8 @@ class FakeMac {
   setupDrops = 0;
   /** The same for check, right after setup. */
   checkDrops = 0;
+  /** Runs before each command: a step takes time, or the test looks at the output so far. */
+  during: ((command: string, args: readonly string[]) => void) | undefined;
 
   readonly coreHomeOf: (user: string) => string | undefined;
 
@@ -93,6 +95,7 @@ class FakeMac {
 
   runner = async (command: string, args: readonly string[], options: RunOptions = {}) => {
     this.calls.push({ command, args, options });
+    this.during?.(command, args);
     const kind = (path: string) => (path.startsWith('/Users/') ? this.users : this.groups);
     if (command === 'dscl') {
       const [, verb, path = '', key, value] = args;
@@ -243,11 +246,19 @@ async function world(t: TestContext, mine = MINE, profile = 'base: main') {
   let tty = false;
   // The person's egon as an installed release, a copy in Claude Code's plugin cache; without,
   // the working tree of egon runs, as a person who develops it.
+  // stdout is a terminal of this many columns; undefined, none.
+  let columns: number | undefined;
+  let env: Record<string, string> = {};
+  // All of the last command's stdout, as one stream.
+  let written = '';
   let release: { configDir: string; pluginRoot: string } | undefined;
   const command = hostCommand({ system, stdin: () => stdin, stdinIsTTY: () => tty });
   const hostIn = async (cwd: string, ...args: string[]) => {
-    const ctx = testCtx({ cwd, env: { ...repo.env, SUDO_USER: 'bo', ...(release ? { CLAUDE_CONFIG_DIR: release.configDir } : {}) } });
+    const ctx = testCtx({ cwd, env: { ...repo.env, SUDO_USER: 'bo', ...env, ...(release ? { CLAUDE_CONFIG_DIR: release.configDir } : {}) } });
     Object.assign(ctx.config, { hostRoot, ...(release ? { pluginRoot: release.pluginRoot } : {}) });
+    written = '';
+    const { out } = ctx;
+    Object.assign(ctx, { out: { print: (x: string) => (out.print(x), (written += `${x}\n`)), raw: (x: string) => (out.raw(x), (written += x)), error: out.error, ...(columns === undefined ? {} : { columns }) } });
     let turn: ErrorTurn | undefined;
     const code = await command.run(ctx, args).catch(async (e: unknown) => {
       // As the command line would: a refusal by exception is a usage error with its message,
@@ -270,6 +281,10 @@ async function world(t: TestContext, mine = MINE, profile = 'base: main') {
     hostRoot,
     users,
     setUid: (n: number) => (uid = n),
+    /** stdout is a terminal of `n` columns from now on; `more` goes into the env. */
+    setTerminal: (n: number | undefined, more: Record<string, string> = {}) => ((columns = n), (env = more)),
+    /** What the last command wrote to stdout so far. */
+    written: () => written,
     /** The person runs egon `version` from the plugin cache. */
     setRelease: (version: string) => {
       const configDir = join(repo.root, 'person-claude');
@@ -282,6 +297,21 @@ async function world(t: TestContext, mine = MINE, profile = 'base: main') {
   };
 }
 
+/** The report without its line breaks and indents: a sentence as it reads, wherever it wrapped. */
+const flat = (out: string) => out.replace(/\s+/g, ' ');
+
+/** The lines of steps: `[1/5] title`, `[1/5] ✓ title`. */
+const stepLines = (out: string) => out.split('\n').filter((l) => /^\[ *\d+\/\d+\] /.test(l));
+
+/** Everything from a heading to the next empty line. */
+const under = (out: string, title: string) => {
+  const lines = out.split('\n');
+  const at = lines.indexOf(title);
+  assert.notEqual(at, -1, `no heading ${title} in\n${out}`);
+  const end = lines.indexOf('', at);
+  return lines.slice(at + 1, end === -1 ? undefined : end);
+};
+
 test('install lists first and changes nothing without --yes; it says which secrets go where', async (t) => {
   const w = await world(t);
   w.setUid(501);
@@ -293,10 +323,10 @@ test('install lists first and changes nothing without --yes; it says which secre
   w.setUid(0);
   const r = await w.host('install');
   assert.equal(r.code, EXIT.ok, r.err);
-  assert.match(r.out, /^would make: group _egon_o-r \(ID 451\)$/m);
-  assert.match(r.out, /^would make: user _egon_o-r_agent, hidden, no login \(ID 452\)$/m);
-  assert.match(r.out, /^would make: .*\/host\/o-r\/repo, the core's repository: a clone of .* at origin\/main, origin https:\/\/github\.com\/o\/r\.git$/m);
-  assert.match(r.out, /^missing: .*\/secrets\/claude-token \(install --yes names the command that puts it there\)$/m);
+  assert.match(r.out, /^\[ *\d+\/\d+\] group _egon_o-r\n +.*ID 451$/m);
+  assert.match(flat(r.out), /\] user _egon_o-r_agent the agent, [^\[]*hidden, no login, ID 452 \[/);
+  assert.match(flat(r.out), /\] the core's repository \S*\/host\/o-r\/repo a clone of \S+ at origin\/main, origin https:\/\/github\.com\/o\/r\.git \[/);
+  assert.match(under(r.out, 'Secrets')[0] ?? '', /^  ! missing: \S*\/secrets\/claude-token$/);
   // What the person runs next stands apart, in the block "Your turn", as it is to be copied, in
   // the checkout it reads: the shortcut calls sudo itself.
   const turn = yourTurn({ where: `In your own terminal, in ${realpathSync(w.repo.work)}:`, steps: [{ say: 'Make all of it; sudo may ask for your password:', copy: ['egon host install --yes'] }] });
@@ -316,12 +346,12 @@ test('install refuses before anything: another\'s open home, a tool without Home
   w.mac.users.set('_egon_o-r', new Map([['UniqueID', '470'], ['Comment', 'someone else']]));
   const r = await w.host('install', '--yes');
   assert.equal(r.code, EXIT.refused);
-  assert.match(r.out, /refused: .*\/Users\/eve \(others can read or enter it, and so could the agent: chmod o-rx .*\/Users\/eve\)/);
+  assert.match(flat(r.out), /Refused ✗ an open home folder \S*\/Users\/eve others can read or enter it, and so could the agent: chmod o-rx \S*\/Users\/eve ✗/);
   assert.doesNotMatch(r.out, /Users\/bo/, 'the person\'s own home install closes itself');
-  assert.match(r.out, /refused: claude \(not on .*, and neither is Homebrew there \(egon uses Apple silicon's Homebrew, in \/opt\/homebrew\): install Homebrew \(https:\/\/brew\.sh\), then brew install --cask claude-code\)/);
-  assert.match(r.out, /refused: app_id and app_key/);
-  assert.match(r.out, /refused: channels\.telegram/);
-  assert.match(r.out, /refused: _egon_o-r \(the name exists without egon's marker for o\/r; egon never touches it: pick another project with --name\)/);
+  assert.match(flat(r.out), /✗ claude not on \S+, and neither is Homebrew there \(egon uses Apple silicon's Homebrew, in \/opt\/homebrew\): install Homebrew \(https:\/\/brew\.sh\), then brew install --cask claude-code ✗/);
+  assert.match(r.out, /^  ✗ app_id and app_key$/m);
+  assert.match(r.out, /^  ✗ channels\.telegram$/m);
+  assert.match(flat(r.out), /✗ _egon_o-r the name exists without egon's marker for o\/r; egon never touches it: pick another project with --name Nothing/);
   assert.match(r.out, /^Nothing was changed\.$/m);
   const turn = yourTurn({ where: `In your own terminal, in ${realpathSync(w.repo.work)}:`, steps: [{ say: 'Fix what is refused above; each line says how. Then check again:', copy: ['egon host install'] }] });
   assert.ok(r.out.endsWith(turn.join('\n')), r.out);
@@ -342,7 +372,7 @@ test('install gets bun from Homebrew for a Bun project, and only for one', async
   await w.repo.git.out(['fetch', '--quiet', w.repo.origin, '+refs/heads/main:refs/remotes/origin/main'], { cwd: w.repo.work });
   const plan = await w.host('install');
   assert.equal(plan.code, EXIT.ok, plan.err);
-  assert.match(plan.out, /^would make: bun from Homebrew, as the owner of Homebrew: brew as-brew-user install --yes bun \(not on .*\)$/m);
+  assert.match(flat(plan.out), /\] bun from Homebrew brew as-brew-user install --yes bun, as the owner of Homebrew: not on \S+ \[/);
   assert.equal(w.mac.ran('brew').length, 0, 'the list changes nothing');
 });
 
@@ -353,9 +383,9 @@ test('install closes the person\'s own home and gets node and claude from Homebr
   rmTool(w.system, 'claude');
   const plan = await w.host('install');
   assert.equal(plan.code, EXIT.ok, plan.err);
-  assert.match(plan.out, /^would make: chmod o-rx .*\/Users\/bo, bo's own home \(others can read or enter it, and so could the agent\)$/m);
-  assert.match(plan.out, /^would make: node from Homebrew, as the owner of Homebrew: brew as-brew-user install --yes node \(not on .*\)$/m);
-  assert.match(plan.out, /^would make: claude from Homebrew, as the owner of Homebrew: brew as-brew-user install --yes --cask claude-code \(not on .*\)$/m);
+  assert.match(flat(plan.out), /\] your own home, closed to others \S*\/Users\/bo chmod o-rx: others can read or enter it, and so could the agent \[/);
+  assert.match(flat(plan.out), /\] node from Homebrew brew as-brew-user install --yes node, as the owner of Homebrew: not on \S+ \[/);
+  assert.match(flat(plan.out), /\] claude from Homebrew brew as-brew-user install --yes --cask claude-code, as the owner of Homebrew: not on \S+ \[/);
   assert.equal(w.mac.ran('brew').length, 0, 'the list changes nothing');
 
   const r = await w.host('install', '--yes');
@@ -367,7 +397,8 @@ test('install closes the person\'s own home and gets node and claude from Homebr
   assert.ok(brew.every((c) => c.options.asUser === undefined && c.options.env?.['PATH'] === w.system.path));
   const first = (pred: (c: { command: string; args: readonly string[] }) => boolean) => w.mac.calls.findIndex(pred);
   assert.ok(first((c) => c.command.endsWith('/brew')) < first((c) => c.command.endsWith('/claude')), 'Homebrew before the plugin install');
-  assert.match(r.out, /^made: claude from Homebrew/m);
+  assert.match(r.out, /^\[ *\d+\/\d+\] ✓ claude from Homebrew$/m);
+  assert.doesNotMatch(w.written(), /==> Installing/, 'brew\'s own output is not passed on');
 
   // Homebrew without as-brew-user: the failure says how to go on.
   const old = await world(t);
@@ -380,7 +411,7 @@ test('install closes the person\'s own home and gets node and claude from Homebr
   // Its own steps stand apart in the block, before install again.
   assert.match(failed.out, /install gets the tool itself:\n\n {7}brew update\n\n  2  Or install claude yourself:\n\n {7}brew install --cask claude-code\n\n  3  Then run install again:\n\n {7}egon host install --yes\n/);
   // What was made before it failed is said, not lost with the error.
-  assert.match(failed.out, /^made: chmod o-rx .*\/Users\/bo, bo's own home$/m);
+  assert.match(failed.out, /^\[ *1\/\d+\] ✓ your own home, closed to others$/m);
 });
 
 test("sudo's files (second Mac): one only too readable install sets to 0440; one others can write it refuses; visudo -c first", async (t) => {
@@ -393,7 +424,7 @@ test("sudo's files (second Mac): one only too readable install sets to 0440; one
   writeFileSync(join(w.system.sudoersDir, '.skipped.by.includedir'), 'x', { mode: 0o666 });
   const look = await w.host('install');
   assert.equal(look.code, EXIT.ok, look.out + look.err);
-  assert.match(look.out, /^would make: chmod 0440 .*\/sudoers\.d\/colima, a file of root's that no one else may write \(visudo -c refuses its mode 0644; sudo wants 0440\)$/m);
+  assert.match(flat(look.out), /\] a file of sudo's, set to mode 0440 \S*\/sudoers\.d\/colima visudo -c refuses its mode 0644; sudo wants 0440\. It is root's, and no one else may write it \[/);
   const made = await w.host('install', '--yes');
   assert.equal(made.code, EXIT.ok, made.out + made.err);
   assert.equal(mode(colima), '440');
@@ -406,7 +437,7 @@ test("sudo's files (second Mac): one only too readable install sets to 0440; one
   chmodSync(other, 0o666);
   const refused = await open.host('install', '--yes');
   assert.equal(refused.code, EXIT.refused);
-  assert.match(refused.out, /^refused: .*\/sudoers\.d\/other \(mode 0666: others can write it, so whoever can change it could give themselves sudo; egon does not touch it: look at it \(sudo cat .*\/other\); if it is right: sudo chown root:wheel .*\/other && sudo chmod 0440 .*\/other\)$/m);
+  assert.match(flat(refused.out), /✗ a file of sudo's that egon does not trust \S*\/sudoers\.d\/other mode 0666: others can write it, so whoever can change it could give themselves sudo; egon does not touch it: look at it \(sudo cat \S*\/other\); if it is right: sudo chown root:wheel \S*\/other && sudo chmod 0440 \S*\/other Nothing/);
   assert.equal(mode(other), '666');
 
   // sudo's own files fail visudo -c for a reason egon cannot see: it adds no rule, and says how on.
@@ -417,7 +448,7 @@ test("sudo's files (second Mac): one only too readable install sets to 0440; one
   assert.match(stopped.out, /^install stopped: sudo's own files fail visudo -c before egon adds its rule, so it adds none: \/private\/etc\/sudoers\.d\/someone: syntax error near line 3$/m);
   assert.match(stopped.out, /  1  Fix the file named there; this names it again:\n\n {7}sudo visudo -c\n\n  2  Then run install again:\n/);
   assert.ok(!existsSync(join(broken.system.sudoersDir, 'egon-o-r')), 'no rule added');
-  assert.match(stopped.out, /^made: .*\/host\/o-r\/repo, the core's repository/m, 'what was made before is said');
+  assert.match(stopped.out, /^\[ *\d+\/\d+\] ✓ the core's repository\n +\S*\/host\/o-r\/repo$/m, 'what was made before is said');
 });
 
 function rmTool(sys: HostSystem, tool: string): void {
@@ -574,7 +605,7 @@ test('install --yes: the users with the marker, the folders, the core\'s reposit
   assert.equal(readFileSync(join(w.p, 'bin', 'egon'), 'utf8'), readFileSync(join(import.meta.dirname, '..', 'templates', 'egon-shim'), 'utf8'));
   // Only the nightly job of the tools (ADR-010 §2.10): the daemon waits for the secrets.
   assert.deepEqual([...w.mac.loaded], ['system/works.egon.tools']);
-  assert.match(r.out, /^missing: .*\/secrets\/claude-token$/m);
+  assert.match(r.out, /^Secrets\n  ! missing: \S*\/secrets\/claude-token$/m);
   const turn = yourTurn({
     where: `In your own terminal, in ${realpathSync(w.repo.work)}, one command at a time:`,
     steps: [
@@ -662,7 +693,7 @@ test('the secrets from stdin, then install again: doctor as the core passes, the
   w.mac.doctorCode = 1;
   const failed = await w.host('install', '--yes');
   assert.equal(failed.code, EXIT.refused);
-  assert.match(failed.out, /egon doctor as _egon_o-r found errors; the daemon is not loaded/);
+  assert.match(failed.out, /^Daemon\n  ✗ egon doctor as _egon_o-r found errors; the daemon is not loaded\n\negon doctor as _egon_o-r\negon doctor as _egon_o-r\n/m);
   const fix = yourTurn({ where: `In your own terminal, in ${realpathSync(w.repo.work)}:`, steps: [{ say: 'Fix what egon doctor found above, then run install again; it loads the daemon once doctor passes:', copy: ['egon host install --yes'] }] });
   assert.ok(failed.out.endsWith(fix.join('\n')), failed.out);
   assert.deepEqual([...w.mac.loaded], ['system/works.egon.tools'], 'the daemon is not loaded');
@@ -670,20 +701,20 @@ test('the secrets from stdin, then install again: doctor as the core passes, the
   w.mac.doctorCode = 0;
   const ok = await w.host('install', '--yes');
   assert.equal(ok.code, EXIT.ok, ok.out);
-  assert.match(ok.out, /^loaded: works\.egon\.o-r; it runs egon run as _egon_o-r from now on/m);
+  assert.match(ok.out, /^Daemon\n  ✓ works\.egon\.o-r is loaded; it runs egon run as _egon_o-r from now on, also after a restart$/m);
   const doctor = w.mac.calls.filter((c) => c.command.endsWith('/bin/egon')).at(-1);
   assert.deepEqual([doctor?.args[0], doctor?.options.asUser?.user, doctor?.options.cwd], ['doctor', '_egon_o-r', join(w.p, 'repo')]);
 
   const again = await w.host('install', '--yes');
   assert.equal(again.code, EXIT.ok);
-  assert.doesNotMatch(again.out, /^made: /m, 'what exists and is right stays');
-  assert.match(again.out, /keep: works\.egon\.o-r is loaded/);
+  assert.deepEqual(stepLines(again.out), [], 'what exists and is right stays');
+  assert.match(again.out, /^  ✓ works\.egon\.o-r is loaded$/m);
 
   // A daemon install did not stop runs on, and install says so (live, 2026-12-11).
   w.mac.doctorCode = 1;
   const runsOn = await w.host('install', '--yes');
   assert.equal(runsOn.code, EXIT.refused);
-  assert.match(runsOn.out, /egon doctor as _egon_o-r found errors; the daemon keeps running as before; install loads nothing:/);
+  assert.match(runsOn.out, /^  ✗ egon doctor as _egon_o-r found errors; the daemon keeps running as before; install loads nothing$/m);
   assert.ok(w.mac.loaded.has('system/works.egon.o-r'));
 });
 
@@ -698,7 +729,7 @@ async function running(t: TestContext) {
     assert.equal((await w.host('secret', name)).code, EXIT.ok);
   }
   const loaded = await w.host('install', '--yes');
-  assert.match(loaded.out, /^loaded: works\.egon\.o-r/m, loaded.out);
+  assert.match(loaded.out, /^  ✓ works\.egon\.o-r is loaded/m, loaded.out);
   return w;
 }
 
@@ -719,7 +750,8 @@ test('stop and start one project (Boris, 2026-12-05): it stays stopped after a r
 
   // install leaves a stopped daemon stopped.
   const install = await w.host('install', '--yes');
-  assert.match(install.out, /^keep: works\.egon\.o-r is stopped \(egon host stop\); egon host start o-r starts it$/m);
+  assert.match(install.out, /^Daemon\n  ! works\.egon\.o-r is stopped \(egon host stop\)$/m);
+  assert.match(install.out, /^ {6}egon host start o-r$/m);
   assert.ok(!w.mac.loaded.has('system/works.egon.o-r'));
 
   // doctor --autonomous names it, as the person.
@@ -755,7 +787,7 @@ test('stop and start one project (Boris, 2026-12-05): it stays stopped after a r
   assert.equal((await w.host('stop')).code, EXIT.ok);
   const gone = await w.host('absent', '--yes');
   assert.equal(gone.code, EXIT.ok, gone.out);
-  assert.match(gone.out, /^removed: the stop of works\.egon\.o-r in launchd/m);
+  assert.match(gone.out, /^\[ *\d+\/\d+\] ✓ the daemon's stop in launchd$/m);
   assert.ok(!w.mac.disabled.has('system/works.egon.o-r'));
 });
 
@@ -784,14 +816,14 @@ test('install with a new pin updates the core\'s plugin, and says made only once
   assert.equal(r.code, EXIT.ok, `${r.out}\n${r.err}`);
   // plugin install does nothing where egon is installed already (live, 2026-12-04).
   assert.deepEqual(w.mac.ran('claude').slice(2).map((c) => c.args.join(' ')), ['plugin marketplace add bmoers/egon@v0.10.0 --scope project', 'plugin update egon@egon --scope project']);
-  assert.match(r.out, /^made: egon v0\.10\.0 for _egon_o-r \(claude plugin marketplace add, update\)$/m);
+  assert.match(flat(r.out), /\] ✓ the pinned egon for the core egon v0\.10\.0 for _egon_o-r: claude plugin marketplace add, then update \[/);
 
   await pin('v0.11.0');
   w.mac.updateStale = true;
   const stale = await w.host('install', '--yes');
   assert.notEqual(stale.code, EXIT.ok);
   assert.match(stale.out, /^install stopped: .*after claude plugin update, _egon_o-r runs egon 0\.10\.0, not v0\.11\.0/m);
-  assert.doesNotMatch(stale.out, /^made: egon v0\.11\.0/m);
+  assert.match(stale.out, /^\[ *\d+\/\d+\] ✗ the pinned egon for the core$/m);
 });
 
 test('install never sets the Mac back: a checkout behind GitHub, or the person\'s egon another release than the pin (live, 2026-12-11)', async (t) => {
@@ -804,7 +836,7 @@ test('install never sets the Mac back: a checkout behind GitHub, or the person\'
   const calls = w.mac.calls.length;
   const behind = await w.host('install', '--yes');
   assert.equal(behind.code, EXIT.refused);
-  assert.match(behind.out, /^refused: egon v0\.9\.0 for _egon_o-r \(origin\/main of this checkout pins v0\.9\.0, and _egon_o-r already runs v0\.28\.0: the checkout is behind GitHub\. egon update fetches it and installs the pinned release here; then run install again\)$/m);
+  assert.match(flat(behind.out), /Refused ✗ the pinned egon for the core origin\/main of this checkout pins v0\.9\.0, and _egon_o-r already runs v0\.28\.0: the checkout is behind GitHub\. egon update fetches it and installs the pinned release here; then run install again Nothing/);
   assert.match(behind.out, /^Nothing was changed\.$/m);
   const since = w.mac.calls.slice(calls);
   assert.ok(!since.some((c) => c.command.endsWith('/claude')), 'no plugin command');
@@ -817,8 +849,8 @@ test('install never sets the Mac back: a checkout behind GitHub, or the person\'
   w.setRelease('0.8.0');
   const older = await w.host('install', '--yes');
   assert.equal(older.code, EXIT.refused);
-  assert.match(older.out, /^refused: egon v0\.8\.0 \(origin\/main pins v0\.9\.0, and install sets up the Mac for the egon release that runs it: egon update installs the pinned release here; then run install again\)$/m);
-  assert.doesNotMatch(older.out, /^made: /m);
+  assert.match(flat(older.out), /✗ egon v0\.8\.0 origin\/main pins v0\.9\.0, and install sets up the Mac for the egon release that runs it: egon update installs the pinned release here; then run install again Nothing/);
+  assert.deepEqual(stepLines(older.out), []);
 });
 
 test('list: every project with its users and daemon', async (t) => {
@@ -900,10 +932,10 @@ test('absent: names the work first, removes only what carries the marker, with -
 
   const dry = await w.host('absent');
   assert.equal(dry.code, EXIT.ok);
-  assert.match(dry.out, /^work that may exist nowhere else: branch fr\/0003 in /m);
-  assert.match(dry.out, /^work that may exist nowhere else: the agent's clone .*\/work\/0003$/m);
+  assert.match(dry.out, /^Work that may exist nowhere else\n(?:  ! .*\n)*  ! branch fr\/0003 in /m);
+  assert.match(dry.out, /^  ! the agent's clone .*\/work\/0003$/m);
   assert.doesNotMatch(dry.out, /work\/base/);
-  assert.match(dry.out, /^would remove: user _egon_o-r_agent$/m);
+  assert.match(dry.out, /^\[ *\d+\/\d+\] user _egon_o-r_agent$/m);
   const turn = yourTurn({ where: 'In your own terminal:', steps: [{ say: 'Push or copy the work above first, then remove all of it:', copy: ['egon host absent o-r --yes'] }] });
   assert.ok(dry.out.endsWith(turn.join('\n')), dry.out);
   assert.ok(existsSync(w.p));
@@ -914,7 +946,7 @@ test('absent: names the work first, removes only what carries the marker, with -
   assert.ok(!existsSync(join(w.system.sudoersDir, 'egon-o-r')));
   assert.ok(!existsSync(join(w.system.launchDaemons, 'works.egon.o-r.plist')));
   // The Mac's last project takes the nightly job of the tools with it (ADR-010 §2.10).
-  assert.match(r.out, /^removed: .*\/_tools with the job's script and its reports$/m);
+  assert.match(flat(r.out), /\] ✓ the folder of the tools' nightly job \S*\/_tools with the job's script and its reports \[/);
   assert.ok(!existsSync(join(w.hostRoot, '_tools')));
   assert.ok(!existsSync(join(w.system.launchDaemons, 'works.egon.tools.plist')));
   assert.equal(w.mac.loaded.size, 0);
@@ -940,19 +972,19 @@ test('install sets up the nightly job of the tools once per Mac: its script root
   assert.match(plist, /<key>StartCalendarInterval<\/key><dict><key>Hour<\/key><integer>3<\/integer><key>Minute<\/key><integer>30<\/integer><\/dict>/);
   assert.doesNotMatch(plist, /RunAtLoad|KeepAlive|GroupName/);
   assert.ok(w.mac.loaded.has('system/works.egon.tools'));
-  assert.match(r.out, /^made: .*works\.egon\.tools\.plist: every night at 03:30, brew as bo updates claude, git, node within its major, and bun within its major where it is installed$/m);
+  assert.match(flat(r.out), /\] ✓ the tools' nightly job \S*works\.egon\.tools\.plist every night at 03:30, brew as bo updates claude, git, node within its major, and bun within its major where it is installed /);
 
   // Again: all kept; a newer release's script stays.
   writeFileSync(script, '// egon-tools 99\n');
   const again = await w.host('install');
-  assert.match(again.out, /^keep: .*\/_tools\/egon-tools\.mjs, the script of the nightly job \(root's\) \(a newer release's, egon-tools 99\)$/m);
-  assert.match(again.out, /^keep: .*works\.egon\.tools\.plist: every night at 03:30/m);
+  assert.ok(under(again.out, 'Kept').includes("  the script of the tools' nightly job (a newer release's, egon-tools 99)"), again.out);
+  assert.ok(under(again.out, 'Kept').includes("  the tools' nightly job"));
 
   // Homebrew that belongs to root: brew refuses root, so there is no job to make.
   w.mac.brewOwner = 'root';
   const refused = await w.host('install');
   assert.equal(refused.code, EXIT.refused);
-  assert.match(refused.out, /^refused: the nightly job of the tools, works\.egon\.tools \(Homebrew's prefix .* belongs to root, and brew runs only as a user of its own\)$/m);
+  assert.match(flat(refused.out), /✗ the tools' nightly job Homebrew's prefix \S+ belongs to root, and brew runs only as a user of its own Nothing/);
 });
 
 test('the tools: absent leaves the job while another project runs on; list shows it, and what waits for a person comes first at every egon host command', async (t) => {
@@ -1015,7 +1047,7 @@ test('the level (ADR-010 §2.11): install writes it into both LaunchDaemons; a M
   w.setUid(0);
   const plan = await w.host('install');
   assert.doesNotMatch(plan.out, /^attention:/m, 'install is the way');
-  assert.match(plan.out, /^would make: .*works\.egon\.o-r\.plist: egon run as _egon_o-r/m, 'it writes the plist with its level again');
+  assert.match(flat(plan.out), /\] the project's LaunchDaemon \S*works\.egon\.o-r\.plist egon run as _egon_o-r/, 'it writes the plist with its level again');
 });
 
 test('absent refuses a plist or sudoers file without the marker', async (t) => {
@@ -1024,7 +1056,7 @@ test('absent refuses a plist or sudoers file without the marker', async (t) => {
   writeFileSync(join(w.system.launchDaemons, 'works.egon.o-r.plist'), '<plist>someone else</plist>');
   const r = await w.host('absent', '--yes');
   assert.equal(r.code, EXIT.refused);
-  assert.match(r.out, /refused: .*works\.egon\.o-r\.plist \(it carries no marker of o\/r; egon leaves it\)/);
+  assert.match(flat(r.out), /Refused ✗ the project's LaunchDaemon \S*works\.egon\.o-r\.plist it carries no marker of o\/r; egon leaves it Nothing/);
   assert.ok(existsSync(w.p));
 });
 
@@ -1049,7 +1081,7 @@ test("git (second Mac): only Apple's on the PATH, install gets Homebrew's, as Ho
   rmTool(w.system, 'git');
   const look = await w.host('install');
   assert.equal(look.code, EXIT.ok, look.out + look.err);
-  assert.match(look.out, /^would make: git from Homebrew, as the owner of Homebrew: brew as-brew-user install --yes git \(only Apple's git is on .*, and it refuses the agent's clone of the core's repository \(dubious ownership\); Homebrew's does not\)$/m);
+  assert.match(flat(look.out), /\] git from Homebrew brew as-brew-user install --yes git, as the owner of Homebrew: only Apple's git is on \S+, and it refuses the agent's clone of the core's repository \(dubious ownership\); Homebrew's does not \[/);
   w.setUid(501);
   const { mine } = await doctorAutonomous(t, w);
   assert.ok(mine.some((c) => c.level === 'warn' && /^git: only Apple's git is on .*; install --yes gets it from Homebrew$/.test(c.detail)), JSON.stringify(mine));
@@ -1070,8 +1102,8 @@ test("install with instance sets up egon's Docker VM, sized from every project i
   vmRetry.pauseMs = 0;
   t.after(() => (vmRetry.pauseMs = 10_000));
   const plan = await w.host('install');
-  assert.match(plan.out, /^would make: _egon_vm, the owner of egon's Docker VM: user \(ID 453\) and group \(ID 453\), hidden, no login$/m);
-  assert.match(plan.out, /^would make: the VM egon: Lima's rootless docker template, no mounts, 1 CPU, 2GiB memory, 20GiB disk/m);
+  assert.match(flat(plan.out), /\] _egon_vm, the owner of egon's Docker VM user \(ID 453\) and group \(ID 453\), hidden and without login \[/);
+  assert.match(flat(plan.out), /\] the VM egon Lima's rootless docker template, no mounts, 1 CPU, 2GiB memory, 20GiB disk/);
   const r = await w.host('install', '--yes');
   assert.equal(r.code, EXIT.ok, r.err);
   assert.equal(w.mac.users.get('_egon_vm')?.get('Comment'), 'egon:vm');
@@ -1093,7 +1125,7 @@ test("install with instance sets up egon's Docker VM, sized from every project i
   assert.deepEqual(JSON.parse(readFileSync(join(vm, 'projects', 'o-r.json'), 'utf8')), { project: 'o-r', uid: 10451, instance: { cpus: 1, memoryMiB: 1024, diskMiB: 10240 } });
 
   // Install again: nothing to change, no restart; the daemon is there because the VM says so.
-  assert.match((await w.host('install')).out, /^keep: egon-o-r in the VM with a rootless Docker daemon, its socket at .* \(it answers; set up again/m);
+  assert.match((await w.host('install')).out, /^  the project's Docker daemon \(it answers; set up again/m);
   const again = await w.host('install', '--yes');
   assert.equal(again.code, EXIT.ok, again.err);
   assert.equal(w.mac.ran('limactl').filter((c) => c.args[0] === 'edit').length, 0);
@@ -1101,7 +1133,7 @@ test("install with instance sets up egon's Docker VM, sized from every project i
   // A second project in the VM: install restarts it with the size of both.
   writeFileSync(join(vm, 'projects', 'x-y.json'), JSON.stringify({ project: 'x-y', uid: 10460, instance: { cpus: 2, memoryMiB: 2048, diskMiB: 10240 } }));
   const grown = await w.host('install');
-  assert.match(grown.out, /^would make: the VM egon restarted: 1 CPU, 2GiB memory, 20GiB disk → 2 CPUs, 4GiB memory, 30GiB disk, 2 project socket\(s\); the instances that are up in it stop$/m);
+  assert.match(flat(grown.out), /\] the VM egon, restarted 1 CPU, 2GiB memory, 20GiB disk → 2 CPUs, 4GiB memory, 30GiB disk, 2 project socket\(s\); the instances that are up in it stop /);
   assert.equal((await w.host('install', '--yes')).code, EXIT.ok);
   assert.deepEqual([yaml()['cpus'], yaml()['memory'], yaml()['disk']], [2, '4GiB', '30GiB']);
   assert.ok(w.mac.loaded.has('system/works.egon.vm'), 'started again after the change');
@@ -1135,12 +1167,12 @@ test("install finishes a half-made owner of the VM, and refuses a record of the 
   w.setUid(0);
   w.mac.groups.set('_egon_vm', new Map([['PrimaryGroupID', '460'], ['Comment', 'egon:vm']]));
   const half = await w.host('install');
-  assert.match(half.out, /^would make: _egon_vm, the owner of egon's Docker VM: user \(ID 460\), hidden, no login$/m);
+  assert.match(flat(half.out), /\] _egon_vm, the owner of egon's Docker VM user \(ID 460\), hidden and without login \[/);
   mkdirSync(join(w.hostRoot, '_vm', 'projects'), { recursive: true });
   writeFileSync(join(w.hostRoot, '_vm', 'projects', 'x-y.json'), '{');
   const broken = await w.host('install', '--yes');
   assert.equal(broken.code, EXIT.refused);
-  assert.match(broken.out, /refused: .*\/_vm\/projects\/x-y\.json \(egon cannot read it as one of its records/);
+  assert.match(flat(broken.out), /✗ a record of the VM \S*\/_vm\/projects\/x-y\.json egon cannot read it as one of its records/);
   assert.equal(w.mac.ran('limactl').length, 0);
 });
 
@@ -1150,8 +1182,8 @@ test('install refuses a VM larger than the Mac: its CPUs, or its memory less 2 G
   w.setUid(0);
   const r = await w.host('install', '--yes');
   assert.equal(r.code, EXIT.refused);
-  assert.match(r.out, /refused: the VM egon with 16 CPUs \(this Mac has 8: set a smaller instance\.cpus in the profile\)/);
-  assert.match(r.out, /refused: the VM egon with 16GiB memory \(this Mac has 16GiB, and macOS keeps 2GiB/);
+  assert.match(flat(r.out), /✗ the VM egon with 16 CPUs this Mac has 8: set a smaller instance\.cpus in the profile ✗/);
+  assert.match(flat(r.out), /✗ the VM egon with 16GiB memory this Mac has 16GiB, and macOS keeps 2GiB/);
   assert.equal(w.mac.ran('limactl').filter((c) => c.args[0] === 'create').length, 0);
 });
 
@@ -1171,7 +1203,7 @@ test("a failed limactl edit starts the VM again; a newer release's plist of the 
   rmSync(join(vm, 'projects', 'x-y.json'));
   const plist = join(w.system.launchDaemons, 'works.egon.vm.plist');
   writeFileSync(plist, readFileSync(plist, 'utf8').replace(/level [0-9]+;/, 'level 99;'));
-  assert.match((await w.host('install')).out, /^keep: .*works\.egon\.vm\.plist: .* \(a newer release's, level 99\)$/m);
+  assert.match((await w.host('install')).out, /^  the service that keeps the VM running \(a newer release's, level 99\)$/m);
 });
 
 // ADR-010 §2.13
@@ -1180,8 +1212,8 @@ test('install refuses env_pass and uat_secrets names an autonomous agent cannot 
   w.setUid(0);
   const r = await w.host('install', '--yes');
   assert.equal(r.code, EXIT.refused);
-  assert.match(r.out, /refused: MallocLogFile in env_pass \(is not a name of capital letters, digits and single _/);
-  assert.doesNotMatch(r.out, /XDG_CONFIG_HOME in env_pass/);
+  assert.match(flat(r.out), /✗ a name in env_pass MallocLogFile is not a name of capital letters, digits and single _/);
+  assert.doesNotMatch(r.out, /XDG_CONFIG_HOME/);
   assert.equal(existsSync(join(w.system.sudoersDir, 'egon-o-r')), false, 'nothing made');
 });
 
@@ -1207,4 +1239,179 @@ test('install writes the agent\'s wrapper only after its sudo rule, and removes 
   w.mac.visudoAfterRule = result('', 1, 'syntax error');
   await w.host('install', '--yes');
   assert.ok(!existsSync(sudoers) && !existsSync(exec), 'no wrapper without its rule');
+});
+
+// FR 0041: the form of install and absent (spec terminal/form). test/form.test.ts has the steps'
+// timing in every detail; here the two commands print it.
+
+/** The titles of a plan's or a run's steps, of what it keeps and of what it refuses. */
+const titles = (out: string) => [
+  ...stepLines(out).map((l) => l.replace(/^\[ *\d+\/\d+\] (?:[✓✗] )?/, '')),
+  ...[...out.matchAll(/^  ✗ (.*)$/gm)].map((m) => m[1] ?? ''),
+  ...(/^Kept$/m.test(out) ? under(out, 'Kept').map((l) => l.trim().replace(/ \(.*$/, '')) : []),
+];
+
+test('R1.1: every title of install and absent has at most 48 characters, with the longest project name too', async (t) => {
+  const outs: string[] = [];
+  const longest = ['--name', 'a'.repeat(20)];
+  for (const name of [[], longest]) {
+    const w = await world(t, MINE, DOCKER_PROFILE);
+    const project = name[1] ?? 'o-r';
+    chmodSync(join(w.users, 'bo'), 0o755);
+    for (const tool of ['node', 'claude', 'git', 'limactl', 'docker', 'docker-compose', 'docker-buildx']) rmTool(w.system, tool);
+    outs.push((await w.host('install', ...name)).out);
+    const made = await w.host('install', '--yes', ...name);
+    assert.equal(made.code, EXIT.ok, made.out);
+    outs.push((await w.host('install', ...name)).out);
+    w.mac.loaded.add(`system/works.egon.${project}`);
+    w.mac.disabled.add(`system/works.egon.${project}`);
+    outs.push((await w.host('absent', project)).out);
+    // With another project in the VM, absent shrinks it instead.
+    writeFileSync(join(w.hostRoot, '_vm', 'projects', 'x-y.json'), JSON.stringify({ project: 'x-y', uid: 10460, instance: { cpus: 2, memoryMiB: 2048, diskMiB: 10240 } }));
+    outs.push((await w.host('install', ...name)).out, (await w.host('absent', project)).out);
+  }
+  const refusing = await world(t, MINE, 'base: main\nenv_pass: [A__NAME_THAT_IS_MUCH_LONGER_THAN_A_TITLE_OF_FORTY_EIGHT_MAY_BE]');
+  outs.push((await refusing.host('install', '--name', 'x'.repeat(60))).out);
+  for (const out of outs) {
+    assert.ok(titles(out).length > 0, out);
+    for (const title of titles(out)) assert.ok(title !== '' && title.length <= 48, `${title.length}: ${title}`);
+  }
+});
+
+test('R1.2: below the title of a step that writes a file stands its path alone', async (t) => {
+  const w = await world(t);
+  const lines = (await w.host('install', '--yes')).out.split('\n');
+  for (const [title, path] of [
+    ['the sudo rule', join(w.system.sudoersDir, 'egon-o-r')],
+    ["the agent's wrapper", join(w.p, 'bin', 'agent-exec')],
+    ["the project's LaunchDaemon", join(w.system.launchDaemons, 'works.egon.o-r.plist')],
+  ] as const) {
+    const at = lines.findIndex((l) => l.startsWith('[') && l.endsWith(`✓ ${title}`));
+    assert.notEqual(at, -1, title);
+    const start = (lines[at] ?? '').indexOf(title);
+    assert.equal(lines[at + 1], `${' '.repeat(start)}${path}`);
+    assert.match(lines[at + 2] ?? '', new RegExp(`^ {${start}}\\S`));
+  }
+});
+
+test('R1.3, R2, R5.3, R5.5: install on a terminal: colour and the indicator, and the lines of a run without one', async (t) => {
+  const run = async (columns?: number, env: Record<string, string> = {}) => {
+    const w = await world(t);
+    w.setTerminal(columns, env);
+    // Below a folder with another name each time: the paths differ, the lines do not.
+    const own = (text: string) => text.replaceAll(realpathSync(w.repo.root), '/r').replaceAll(w.repo.root, '/r');
+    const plan = await w.host('install');
+    const made = await w.host('install', '--yes');
+    assert.equal(made.code, EXIT.ok, made.out);
+    return { plan: plan.out, stream: own(w.written()), raw: w.written() };
+  };
+  const plain = await run();
+  assert.doesNotMatch(plain.raw, /[\x1b\r]/, 'R2.1');
+  const on = await run(120);
+  assert.match(on.stream, /\] \x1b\[32m✓\x1b\[0m group _egon_o-r/, 'R2.2');
+  assert.match(on.stream, /^\x1b\[1mSecrets\x1b\[0m$/m, 'R2.2');
+  assert.match(on.plan, /^\x1b\[1mKept\x1b\[0m$/m);
+  // Descriptions with a path in them wrap by its length, which differs: compared as they read.
+  assert.equal(flat(screen(on.stream).join('\n')), flat(screen(plain.stream).join('\n')), 'R5.3');
+  assert.doesNotMatch((await run(120, { NO_COLOR: '1' })).stream, /\x1b\[[0-9;]*m/, 'R2.3');
+  const narrow = await run(72);
+  for (const l of screen(narrow.raw)) assert.ok(l.length <= 72 || /\S{40}/.test(l) || /security find-generic-password/.test(l), l);
+});
+
+test('R3.1, R3.2, R3.3: install shows each step as it ends, with its duration; nothing to make, no step', async (t) => {
+  const w = await world(t);
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'] });
+  let meanwhile = '';
+  w.mac.during = (command) => {
+    if (command !== 'dscacheutil') return;
+    meanwhile = w.written();
+    t.mock.timers.tick(12_000);
+  };
+  const r = await w.host('install', '--yes');
+  const n = stepLines(r.out).length;
+  assert.match(meanwhile, new RegExp(`^egon host install · o-r · ${n} to make, 0 kept\\n\\n\\[ 1/${n}\\] ✓ group _egon_o-r\\n`));
+  assert.equal(stepLines(meanwhile).length, 3, 'the three before it');
+  assert.equal(stepLines(r.out)[3], `[ 4/${n}] ✓ the directory cache (12 s)`);
+  const again = await w.host('install', '--yes');
+  assert.match(again.out, /^egon host install · o-r · 0 to make, \d+ kept\n\nSecrets\n/);
+  assert.deepEqual(stepLines(again.out), []);
+});
+
+test('R6.1: a step that fails ends the list; what stopped it and "Your turn" follow, with the exit code of the error', async (t) => {
+  const w = await world(t);
+  w.mac.visudoAll = result('', 1, 'someone: syntax error');
+  const r = await w.host('install', '--yes');
+  assert.equal(r.code, EXIT.failed);
+  const lines = stepLines(r.out);
+  assert.match(lines.at(-1) ?? '', /✗ the sudo rule$/);
+  assert.ok(lines.length > 5 && lines.slice(0, -1).every((l) => l.includes('] ✓ ')));
+  assert.doesNotMatch(r.out, /LaunchDaemon/);
+  assert.match(r.out, /\n\ninstall stopped: sudo's own files fail visudo -c .*\n\n── Your turn/);
+  assert.match(r.out, /^ {7}egon host install --yes$/m);
+});
+
+test('R7.1, R7.2: the plan names the steps the run makes, in its order, without marks; then Kept and Secrets', async (t) => {
+  const w = await world(t);
+  const plan = await w.host('install');
+  const n = stepLines(plan.out).length;
+  assert.ok(plan.out.startsWith(`egon host install · o-r · ${n} to make, 0 kept\n\n[ 1/${n}] group _egon_o-r\n`), plan.out);
+  assert.doesNotMatch(plan.out, /[✓✗]/);
+  assert.deepEqual(under(plan.out, 'Kept'), ['  nothing']);
+  assert.equal(under(plan.out, 'Secrets').length, 3);
+  const run = await w.host('install', '--yes');
+  // From the first step to the first heading after them.
+  const steps = (out: string, end: string) => flat(out.slice(out.indexOf('['), out.indexOf(`\n${end}\n`)).replace(/^(\[[^\]]*\]) ✓/gm, '$1'));
+  assert.equal(steps(run.out, 'Secrets'), steps(plan.out, 'Kept'));
+});
+
+test('R7.3: a refused item: its block, no step, nothing changed', async (t) => {
+  const w = await world(t);
+  mkdirSync(join(w.users, 'eve'));
+  chmodSync(join(w.users, 'eve'), 0o755);
+  for (const args of [['install'], ['install', '--yes']]) {
+    const r = await w.host(...args);
+    assert.equal(r.code, EXIT.refused);
+    assert.match(r.out, /\n\nRefused\n  ✗ an open home folder\n    \S*\/Users\/eve\n    others can read/);
+    assert.match(r.out, /\n\nNothing was changed\.\n\n── Your turn/);
+    assert.deepEqual(stepLines(r.out), []);
+  }
+});
+
+test('R7.4, R8.5: absent: the work first, then its steps; with --yes every step with ✓ and the project gone', async (t) => {
+  const w = await world(t);
+  await w.host('install', '--yes');
+  await w.repo.git.out(['branch', 'fr/0003'], { cwd: join(w.p, 'repo') });
+  const plan = await w.host('absent', 'o-r');
+  const n = stepLines(plan.out).length;
+  assert.match(plan.out, new RegExp(`^egon host absent · o-r · ${n} to remove\\n\\nWork that may exist nowhere else\\n  ! branch fr/0003 in \\S+\\n\\n\\[ *1/${n}\\] [^✓]`));
+  assert.match(plan.out, /^ {6}egon host absent o-r --yes$/m);
+  const r = await w.host('absent', 'o-r', '--yes');
+  assert.equal(r.code, EXIT.ok, r.out);
+  assert.equal(stepLines(r.out).length, n);
+  assert.ok(stepLines(r.out).every((l) => l.includes('] ✓ ')));
+  assert.ok(r.out.endsWith('\n\n✓ Project o-r is gone.'), r.out);
+});
+
+test('R8.1, R8.2, R8.4: the end of install: the secrets, or the daemon', async (t) => {
+  const fresh = await world(t);
+  const missing = await fresh.host('install', '--yes');
+  assert.deepEqual(under(missing.out, 'Secrets'), ['claude-token', 'app.pem', 'telegram-token'].map((f) => `  ! missing: ${join(fresh.p, 'secrets', f)}`));
+  assert.doesNotMatch(missing.out, /^Daemon$/m);
+  const w = await running(t);
+  const loaded = await w.host('install', '--yes');
+  assert.deepEqual(under(loaded.out, 'Daemon'), ['  ✓ works.egon.o-r is loaded']);
+  assert.doesNotMatch(loaded.out, /^Secrets$/m);
+  await w.host('stop');
+  const stopped = await w.host('install', '--yes');
+  assert.deepEqual(under(stopped.out, 'Daemon'), ['  ! works.egon.o-r is stopped (egon host stop)']);
+  assert.ok(!w.mac.loaded.has('system/works.egon.o-r'));
+});
+
+test('install for a project that has no instance any more says that it removes what it had in the VM', async (t) => {
+  const w = await world(t, MINE, DOCKER_PROFILE);
+  assert.equal((await w.host('install', '--yes')).code, EXIT.ok);
+  w.repo.write({ '.claude/egon.md': profileText('base: main') });
+  await w.repo.commit('chore: no instance');
+  await w.repo.git.out(['update-ref', 'refs/remotes/origin/main', 'HEAD'], { cwd: w.repo.work });
+  assert.match(flat((await w.host('install')).out), /\] the VM egon removed, since the profile has no instance any more: with everything in it \[/);
 });
