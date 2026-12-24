@@ -4,7 +4,8 @@
 (§2.2); on 2026-12-14 (Boris): the core asks about red CI it cannot explain or fix (§2.1); on
 2026-12-15 (Boris): a notice of a red base names the base branch, and a run that only waits
 says what it waits for (§2.2); on 2026-12-16 (Boris): the event `waiting` (§2.3); on 2026-12-24:
-a question ends when a person merges or closes the FR's pull request (§2.1; FR 0049)\
+a question ends when a person merges or closes the FR's pull request (§2.1; FR 0049), and the
+core asks about a red `uat` on the test system with the fix rounds used up (§2.1; FR 0038)\
 **Date:** 2026-12-01\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -82,6 +83,12 @@ alone: a question with the checks, the commit, the run's link and fixed options 
 more fix round, block). It goes the same way as a session's, with the same deadline and stop 11.
 The answer resumes no session: the core does what it says, a reply in words being a hint for
 one more fix round. The log's lines go into a comment on the PR, not into the question (2.2).
+
+It asks the same way about a red `uat` on the test system when the fix rounds are used up
+(ADR-004 §2.7; FR 0038): with the URL, the commit, the number of rounds and the PR, and the
+options run `uat` again, one more fix round, block. The output's lines are in the comment with
+the result.
+
 The PR is always open while the core asks, so a person may also settle it there: merging or
 closing the PR ends the question (step 6), and what follows is what follows a merged or a closed
 PR.
@@ -312,7 +319,7 @@ question over in the same chat before one of them answers.
 
 | Event              | When                                                                                                          |
 | ------------------ | ------------------------------------------------------------------------------------------------------------- |
-| `question`         | a session asks, or the core about red CI (through `ask`, not `notify`)                                        |
+| `question`         | a session asks, or the core about red CI or a red remote `uat` (through `ask`, not `notify`)                  |
 | `started`          | the run reserved an FR and begins on it, once per FR; with its title and its file on GitHub                   |
 | `stopped`          | stop condition carried out                                                                                    |
 | `waiting_approval` | a code owner's review, `merge: manual`, `main` without protection; with `## Owner checklist`, if there is one |
