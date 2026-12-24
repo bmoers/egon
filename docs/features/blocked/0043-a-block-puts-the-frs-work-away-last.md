@@ -430,3 +430,27 @@ code does. The review decides this by reading them against R1 to R4.
 ## Owner checklist
 
 None.
+
+## Blocked
+
+Stop condition 6: a path outside touches would have to change, or the branch changed the agent configuration.
+
+Evidence:
+
+> One existing test contradicts R1 and R4 of this FR, and its file, test/run-remote.test.ts, is not in `touches` (which name test/block.test.ts, test/run.test.ts, test/run-ci.test.ts, test/run-release.test.ts and test/helpers/).
+>
+> The test is at test/run-remote.test.ts:636, "remote: a block GitHub refuses halfway is carried out by the next run, without a second question". It came to main with FR 0038 (#145, 2026-12-24), two days after FR 0043 went to ready/ (#134, 2026-12-22). GitHub refuses the comment that starts with `Blocked.` in the first run, and the test expects the notice `stopped` in the second run (line 652):
+>
+>   assert.deepEqual(w.channel.notices.slice(before).map((n) => n.event).filter((e) => e === 'failed' || e === 'stopped'), ['stopped']);
+>
+> The FR asks for the opposite. R1: the comment on the FR's pull request comes only after the run state says `blocked`. R4: "A run that blocks an FR sends its notice `stopped` when the run state says `blocked`, before anything is put away, and not again at a later look." So where the comment is refused, `stopped` has already gone out in the first run and must not go out in the second. No implementation meets both.
+>
+> I checked this with a prototype of the approach in core/steps/block.ts, core/state.ts and core/run.ts (record of the stop, new order, notice before putting away). The whole suite gave 1050 tests, 1049 passed, 1 failed, and the type check was green. The one failure is this test, at this assertion: actual `[]`, expected `['stopped']`. Its other assertions passed. `verify` therefore cannot be green within `touches`.
+>
+> The prototype is discarded: nothing is committed and the working tree is clean.
+
+To continue:
+
+> Add `test/run-remote.test.ts` to `touches` of FR 0043 and move the FR back to ready/. In the prototype run it was the only file outside `touches` with a failing test.
+>
+> The change needed there is the last assertion of the test at line 636: `stopped` is expected once, in the run that broke (the notices before `before`), and not in the run after it. The FR could say so in `## Context` or `## Scope`, so that the review does not take the changed assertion for a weakened test. No requirement of FR 0043 has to change.
