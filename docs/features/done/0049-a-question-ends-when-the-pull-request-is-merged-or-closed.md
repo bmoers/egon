@@ -240,10 +240,10 @@ None.
 ## Implementation notes
 
 ```metrics
-duration_minutes: 13
-fix_rounds: 0
-tokens: 2749800
-cost_usd: 3.18
-session_seconds: 504
+duration_minutes: 32
+fix_rounds: 1
+tokens: 7994080
+cost_usd: 8.65
+session_seconds: 1340
 stopped: 0
 ```
