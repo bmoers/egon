@@ -7,10 +7,15 @@ import assert from 'node:assert/strict';
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ToolsDeps } from '../core/run.ts';
+import { main } from '../core/cli.ts';
+import { EXIT } from '../core/errors.ts';
 import { setHalt } from '../core/runstate.ts';
+import { stopOn } from '../core/shutdown.ts';
+import { stopStarting } from '../core/wrap/proc.ts';
 import { readFrState } from '../core/state.ts';
 import { parseToolsStatus } from '../core/tools.ts';
-import { makeWorld } from './helpers/run-world.ts';
+import { makeWorld, REVIEW_CLEAN, VERIFY, type World, type WorldOptions } from './helpers/run-world.ts';
+import { profileText } from './helpers/fr.ts';
 import { fakeSudo } from './helpers/sudo.ts';
 import { agentKeepNames } from '../core/env.ts';
 import { agentExecText } from '../core/host/install.ts';
@@ -32,8 +37,8 @@ function modes(dir: string): [string, number, boolean][] {
 }
 
 /** A run world as `egon host install` lays a project out: /…/host/o-r/repo, the agent through sudo. */
-async function autonomousWorld(t: TestContext) {
-  const w = await makeWorld(t, { at: 'host/o-r/repo' });
+async function autonomousWorld(t: TestContext, options: WorldOptions = {}) {
+  const w = await makeWorld(t, { ...options, at: 'host/o-r/repo' });
   const host = join(w.repo.root, 'host', 'o-r');
   const home = join(host, 'home', 'agent');
   mkdirSync(join(host, 'work'), { recursive: true });
@@ -345,4 +350,173 @@ test('autonomous: a Mac set up below the level this release needs is told once, 
   at = { level: 2, need: 3 };
   await w.run(undefined, deps);
   assert.deepEqual(w.channel.notices.filter((n) => n.event === 'tools').map((n) => n.tools?.host), [{ level: 1, need: 2 }, { level: 2, need: 3 }]);
+});
+
+// The claim of a busy run (ADR-010 §2.10, FR 0044): /var/egon/_tools/busy/<project>.
+
+/** The project's claim file, as `egon host install` leaves it: there, and empty. */
+function claimFile(w: World): { readonly path: string; readonly read: () => string } {
+  const dir = join(w.repo.root, 'host', '_tools', 'busy');
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, 'o-r');
+  writeFileSync(path, '');
+  return { path, read: () => readFileSync(path, 'utf8') };
+}
+
+/** `text` is a claim of this process: its ID, a date, and nothing else. */
+function assertClaim(text: string, when: string): void {
+  assert.notEqual(text, '', `${when}: no claim`);
+  const claim = JSON.parse(text) as { pid: unknown; since: unknown };
+  assert.deepEqual(Object.keys(claim).sort(), ['pid', 'since'], when);
+  assert.equal(claim.pid, process.pid, when);
+  assert.ok(typeof claim.since === 'string' && !Number.isNaN(Date.parse(claim.since)), `${when}: ${text}`);
+}
+
+/** Watches for `looks` pauses; what the file held in each. */
+async function watchFor(w: World, looks: number, read: () => string) {
+  const paused: string[] = [];
+  const r = await w.run(undefined, {
+    once: false,
+    sleep: async (ms) => {
+      w.clock.t += ms;
+      if (ms === 120_000) paused.push(read());
+    },
+    stopWatching: () => paused.length >= looks,
+  });
+  return { r, paused };
+}
+
+test('FR 0044 R1.1: the claim stands while verify runs on the base and while the sessions run, and is gone when the run pauses', async (t) => {
+  // verify runs in a clone below host/o-r/work/: what it sees of the claim, any user of the Mac sees.
+  const verify = 'commands:\n  verify: "cat ../../../_tools/busy/o-r >> ../../../seen && { test ! -e src/a.test.ts || test -f src/a.ts; }"';
+  const { w } = await autonomousWorld(t, { profile: profileText(verify) });
+  const file = claimFile(w);
+  const sessions: [string, string][] = [];
+  const seen = join(w.repo.root, 'host', 'seen');
+  let onBase = '';
+  w.script = async (s) => {
+    if (s.kind === 'build') onBase = readFileSync(seen, 'utf8');
+    sessions.push([s.kind, file.read()]);
+    if (s.kind === 'review') return REVIEW_CLEAN;
+    await w.build(s.cwd);
+    return { status: 'done', summary: 'built a' };
+  };
+  const { r, paused } = await watchFor(w, 1, file.read);
+  assert.equal(r.end, 'idle');
+  assert.equal(w.fake.prs[0]?.state, 'MERGED');
+  assertClaim(onBase, 'verify on the base');
+  assert.deepEqual(sessions.map(([kind]) => kind), ['build', 'review']);
+  for (const [kind, text] of sessions) assertClaim(text, kind);
+  assert.deepEqual(paused, [''], 'nothing left to take');
+});
+
+test('FR 0044 R1.2: no claim while the run waits for an answer; it is there again when the session goes on', async (t) => {
+  const { w } = await autonomousWorld(t);
+  const file = claimFile(w);
+  const waiting: string[] = [];
+  const sessions: string[] = [];
+  w.channel.answer = () => {
+    waiting.push(file.read());
+    return waiting.length < 3 ? undefined : { text: '80', sender: 'owner', at: '2026-12-01T09:05:00.000Z' };
+  };
+  w.script = async (s) => {
+    sessions.push(file.read());
+    if (s.kind === 'build') return { status: 'question', question: { text: 'Default length?', context: 'T3', options: ['40', '80'] } };
+    if (s.kind === 'review') return REVIEW_CLEAN;
+    await w.build(s.cwd);
+    return { status: 'done', summary: 'built a' };
+  };
+  assert.equal((await w.run()).end, 'idle');
+  assert.deepEqual(waiting, ['', '', ''], 'nothing is claimed while the question is open');
+  assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'resume', 'review']);
+  for (const text of sessions) assertClaim(text, 'a session');
+  assert.equal(file.read(), '', 'the run has ended');
+});
+
+test('FR 0044 R1.3: an FR that waits for an approval claims nothing between the looks', async (t) => {
+  const { w } = await autonomousWorld(t, { profile: profileText(`${VERIFY}\nmerge: manual`) });
+  const file = claimFile(w);
+  let building = '';
+  w.script = async (s) => {
+    if (s.kind === 'review') return REVIEW_CLEAN;
+    building = file.read();
+    await w.build(s.cwd);
+    return { status: 'done', summary: 'built a' };
+  };
+  const { r, paused } = await watchFor(w, 2, file.read);
+  assert.equal(r.end, 'waiting_approval');
+  assertClaim(building, 'the build before it');
+  assert.deepEqual(paused, ['', '']);
+});
+
+test('FR 0044 R1.4: a run that ends with an error while it drives an FR leaves no claim', async (t) => {
+  const { w } = await autonomousWorld(t);
+  const file = claimFile(w);
+  let during = '';
+  w.script = () => {
+    during = file.read();
+    throw new Error('the disk is full');
+  };
+  await assert.rejects(w.run(), /the disk is full/);
+  assertClaim(during, 'the session that failed');
+  assert.equal(file.read(), '');
+});
+
+test('FR 0044 R1.5: the cleanup of egon run on a signal clears its own claim, never another process\'s', async (t) => {
+  const { w } = await autonomousWorld(t);
+  const file = claimFile(w);
+  setHalt(w.r, { fr: '0000', reason: 'red', at: 'then' });
+  // The command registers its cleanup and ends at the halt; the claim is put there again, as a
+  // signal in the middle of an FR finds it.
+  assert.equal(await main(['run', '--once'], w.ctx), EXIT.refused);
+  t.after(() => stopStarting(undefined));
+  writeFileSync(file.path, `${JSON.stringify({ pid: process.pid, since: '2026-12-01T09:00:00.000Z' })}\n`);
+  await stopOn('SIGTERM', () => undefined);
+  assert.equal(file.read(), '');
+  // A second egon run that never got the lock is stopped: the claim of the one that works stays.
+  const other = `${JSON.stringify({ pid: 1, since: '2026-12-01T09:00:00.000Z' })}\n`;
+  writeFileSync(file.path, other);
+  await stopOn('SIGTERM', () => undefined);
+  assert.equal(file.read(), other);
+});
+
+test('FR 0044 R1.6: without the folder, without the file or with one it cannot write, the run works as before and says nothing', async (t) => {
+  for (const place of ['no folder', 'no file', 'read only'] as const) {
+    const { w } = await autonomousWorld(t);
+    const tools = join(w.repo.root, 'host', '_tools');
+    const path = join(tools, 'busy', 'o-r');
+    if (place !== 'no folder') mkdirSync(join(tools, 'busy'), { recursive: true });
+    if (place === 'read only') writeFileSync(path, '', { mode: 0o444 });
+    assert.deepEqual(await w.run(), { end: 'idle', message: 'nothing to take' }, place);
+    assert.equal(w.fake.prs[0]?.state, 'MERGED', place);
+    if (place === 'no folder') assert.ok(!existsSync(tools), 'no folder is made');
+    if (place === 'no file') assert.deepEqual(readdirSync(join(tools, 'busy')), [], 'no file is made');
+    assert.deepEqual(w.channel.events(), ['started', 'merged', 'info'], place);
+    assert.doesNotMatch(JSON.stringify(w.channel.notices), /busy|claim/, place);
+  }
+});
+
+test('FR 0044 R1: a claim a killed run left is cleared at the next start, also where that run only waits', async (t) => {
+  const { w } = await autonomousWorld(t);
+  const file = claimFile(w);
+  writeFileSync(file.path, `${JSON.stringify({ pid: 99_999_999, since: '2026-12-01T03:00:00.000Z' })}\n`);
+  setHalt(w.r, { fr: '0001', reason: 'red', at: '2026-12-01T08:00:00.000Z' });
+  const { r, paused } = await watchFor(w, 1, file.read);
+  assert.equal(r.end, 'refused');
+  assert.deepEqual(paused, ['']);
+});
+
+test('FR 0044 R1: an attended run claims nothing, wherever its repository lies', async (t) => {
+  const { w } = await autonomousWorld(t);
+  const file = claimFile(w);
+  writeFileSync(join(w.r.main, '.claude', 'egon.local.md'), '---\noperation: attended\ninstance: here\ntake: all\n---\n');
+  const during: string[] = [];
+  w.script = async (s) => {
+    during.push(file.read());
+    if (s.kind === 'review') return REVIEW_CLEAN;
+    await w.build(s.cwd);
+    return { status: 'done', summary: 'built a' };
+  };
+  assert.equal((await w.run()).end, 'idle');
+  assert.deepEqual(during, ['', '']);
 });

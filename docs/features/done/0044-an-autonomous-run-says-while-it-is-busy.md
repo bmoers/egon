@@ -303,3 +303,14 @@ reads the claim yet. The review decides this by reading the ADR against R1 and R
 - This install may wait for the release of FR 0048, which raises the level once more: one
   `egon host install --yes` per project then brings both. Until then the daemon and every
   `egon host` command say that the Mac is below the level, and nothing refuses for it.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 78
+fix_rounds: 1
+tokens: 9840758
+cost_usd: 9.64
+session_seconds: 2290
+stopped: 0
+```

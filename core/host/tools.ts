@@ -1,18 +1,19 @@
 // The nightly job of the Mac's tools as `egon host` sets it up, shows it and takes it away
 // (ADR-010 §2.10): one per Mac, run by launchd as Homebrew's owner, never as root. Its script,
 // templates/egon-tools.mjs, is root's; its reports are Homebrew's owner's.
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Ctx } from '../context.ts';
-import { readToolsStatus, TOOL_NAMES, TOOLS_AT, TOOLS_LABEL, toolsLayout, type ToolsLayout } from '../tools.ts';
+import { busyFile, readToolsStatus, TOOL_NAMES, TOOLS_AT, TOOLS_LABEL, toolsLayout, type ToolsLayout } from '../tools.ts';
 import type { InstallItem } from './install.ts';
 import { levelMarker, releaseHostLevel } from './level.ts';
-import { EGON_HOST, onPath, sh, shRun, writeSafely, type HostSystem } from './system.ts';
+import { chown, EGON_HOST, onPath, sh, shRun, writeSafely, type HostSystem, type Project } from './system.ts';
 
 /** The marker in the plist: absent removes only a plist that carries it. */
 const MARK = 'egon:tools';
 const OWNER = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
 const JOB = "the tools' nightly job";
+const CLAIM_FILE = "the project's claim file";
 const JOB_FOLDER = "the folder of the tools' nightly job";
 const AT = `${String(TOOLS_AT.hour).padStart(2, '0')}:${String(TOOLS_AT.minute).padStart(2, '0')}`;
 
@@ -61,10 +62,38 @@ async function jobLoaded(sys: HostSystem): Promise<boolean> {
 }
 
 /**
- * What install sets up for the job, the same for every project of the Mac; [] without Homebrew,
- * which install refuses anyway. `folder` is install's own: a folder with its owner and mode.
+ * The file in which the project's run says that it is busy with an FR (§2.10): the core user's, in
+ * root's folder, so only that run writes it and every user of the Mac reads it. One that is there
+ * is never replaced: it may hold the claim of a run that is at work.
  */
-export async function toolsInstallItems(ctx: Ctx, sys: HostSystem, folder: (title: string, path: string, owner: string, mode: number) => InstallItem): Promise<InstallItem[]> {
+export function claimFileItem(ctx: Ctx, sys: HostSystem, p: Project): InstallItem {
+  const path = busyFile(ctx.config.hostRoot, p.project);
+  const owner = `${p.coreUser}:${p.group}`;
+  const thing = { title: CLAIM_FILE, path, about: `owner ${owner}, mode 0644; the project's run says in it while it is busy with an FR` };
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return { ...thing, state: 'make', apply: async () => writeSafely(sys, path, '', 0o644, owner) };
+  return {
+    ...thing,
+    state: 'keep',
+    why: 'already there; owner and mode are set again',
+    apply: async () => {
+      chmodSync(path, 0o644);
+      await chown(sys, owner, path);
+    },
+  };
+}
+
+/** What absent of one of several projects takes away of the job's folder: the project's claim file. */
+export function claimAbsentItems(ctx: Ctx, p: Project): InstallItem[] {
+  const path = busyFile(ctx.config.hostRoot, p.project);
+  return existsSync(path) ? [{ title: CLAIM_FILE, path, state: 'make', apply: async () => rmSync(path, { force: true }) }] : [];
+}
+
+/**
+ * What install sets up for the job, the same for every project of the Mac but for the project's
+ * claim file; [] without Homebrew, which install refuses anyway. `folder` is install's own: a
+ * folder with its owner and mode.
+ */
+export async function toolsInstallItems(ctx: Ctx, sys: HostSystem, p: Project, folder: (title: string, path: string, owner: string, mode: number) => InstallItem): Promise<InstallItem[]> {
   const brew = onPath(sys, 'brew');
   if (!brew) return [];
   const layout = toolsLayout(ctx.config.hostRoot);
@@ -83,6 +112,7 @@ export async function toolsInstallItems(ctx: Ctx, sys: HostSystem, folder: (titl
   else items.push({ ...script, state: 'make', apply: async () => writeSafely(sys, layout.script, template, 0o755, 'root:wheel') });
 
   items.push(folder("the folder of the tools' reports", layout.state, owner, 0o755));
+  items.push(folder("the folder of the projects' claims", layout.busy, 'root:wheel', 0o755), claimFileItem(ctx, sys, p));
 
   // Homebrew's node lies next to brew; install gets it first where it is missing.
   const plist = toolsPlistPath(sys);

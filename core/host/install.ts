@@ -647,8 +647,9 @@ export async function installPlan(ctx: Ctx, repo: Repo, sys: HostSystem, options
     });
   }
 
-  // The nightly job of the Mac's tools (§2.10), one for all projects: the same items each time.
-  items.push(...(await toolsInstallItems(ctx, sys, (title, path, owner, mode) => folder(title, path, owner, mode, sys))));
+  // The nightly job of the Mac's tools (§2.10), one for all projects: the same items each time,
+  // and the file in which this project's run says to it that it is busy.
+  items.push(...(await toolsInstallItems(ctx, sys, p, (title, path, owner, mode) => folder(title, path, owner, mode, sys))));
 
   // egon's Docker VM (§2.12), for a project whose up runs in Docker; one that no longer does
   // leaves it, as absent would take it out.

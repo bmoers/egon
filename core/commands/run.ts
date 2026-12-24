@@ -20,6 +20,7 @@ import { defaultDeps, runQueue, staleLock } from '../run.ts';
 import { clearWatch, processAlive, releaseOwnLock, withLock } from '../runstate.ts';
 import { onShutdown } from '../shutdown.ts';
 import { openTelegram } from '../telegram.ts';
+import { busyClaim } from '../tools.ts';
 import { Keychain } from '../wrap/keychain.ts';
 
 /** The person's language: egon.local.md, else the profile on the base as it is now. */
@@ -62,8 +63,9 @@ export const run: Command = {
     }
     // A missing token or a wrong bot stops the run before it starts, not at the first question.
     if (settings.telegram) channels.push(await openTelegram(ctx, repo, settings.telegram, person, new Keychain(ctx.config.env)));
-    // Ctrl-C is how a watching run ends: no watch and no lock of this process stay behind.
+    // Ctrl-C is how a watching run ends: no watch, no lock and no claim of this process stay behind.
     onShutdown(() => {
+      busyClaim(repo, ctx.config.hostRoot)?.clearOwn();
       clearWatch(repo);
       releaseOwnLock(repo);
     });
