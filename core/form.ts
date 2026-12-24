@@ -37,6 +37,9 @@ export interface Step extends Thing {
   readonly apply?: () => Promise<void>;
 }
 
+/** Thrown by a step's `apply`: this thing stays, for the reason in the message, and the list goes on. */
+export class Stays extends Error {}
+
 /** Done, or as it should be; waits for a person; failed or refused. */
 export type Mark = 'ok' | 'wait' | 'fail';
 const MARKS: Readonly<Record<Mark, readonly [string, string]>> = { ok: ['✓', '32'], wait: ['!', '33'], fail: ['✗', '31'] };
@@ -80,6 +83,14 @@ export function marked(mark: Mark, text: string, l: Look, verbatim: readonly str
 /** The last line of a command that did all it was asked to: `✓ text`. */
 export const done = (text: string, l: Look) => `${sign('ok', l)} ${text}`;
 
+/**
+ * What a command without steps has to say: `✓ text`, and below it its details, each starting on a
+ * line of its own. `text` is short and holds what a person copies (a path, a command): never broken.
+ */
+export function outcome(mark: Mark, text: string, l: Look, below: readonly string[] = [], verbatim: readonly string[] = []): string[] {
+  return [`${sign(mark, l)} ${text}`, ...below.flatMap((d) => wrapped(d, '  ', l.width, verbatim))];
+}
+
 function details(thing: Thing, indent: string, l: Look): string[] {
   return [...(thing.path === undefined ? [] : [`${indent}${thing.path}`]), ...(thing.about === undefined ? [] : wrapped(thing.about, indent, l.width, thing.verbatim ?? []))];
 }
@@ -100,8 +111,8 @@ export function refused(things: readonly Thing[], l: Look): string[] {
 }
 
 /** The first line of a plan and of a run. */
-export function header(command: string, project: string | undefined, count: { readonly make: number; readonly keep: number } | { readonly remove: number }): string {
-  return [command, ...(project === undefined ? [] : [project]), 'remove' in count ? `${count.remove} to remove` : `${count.make} to make, ${count.keep} kept`].join(' · ');
+export function header(command: string, project: string | undefined, count: { readonly make: number; readonly keep: number } | { readonly remove: number; readonly keep?: number }): string {
+  return [command, ...(project === undefined ? [] : [project]), 'remove' in count ? `${count.remove} to remove` : `${count.make} to make`].join(' · ') + (count.keep === undefined ? '' : `, ${count.keep} kept`);
 }
 
 /** Parts of a report as one text, an empty line between them; an empty part is left out. */
@@ -118,7 +129,8 @@ export function duration(seconds: number): string {
 /**
  * Applies the steps in their order and shows each one that makes something as it ends; what is
  * kept is applied without a word. An empty line follows the last block, also when a step fails:
- * it gets its ✗, no later one runs, and its error goes on to the caller.
+ * it gets its ✗, no later one runs, and its error goes on to the caller. A step that throws
+ * `Stays` gets its ✗ with why below it, and the later ones run.
  */
 export async function runSteps(ctx: Pick<Ctx, 'out' | 'config'>, steps: readonly Step[]): Promise<void> {
   const n = steps.filter((s) => s.state === 'make').length;
@@ -162,7 +174,7 @@ async function runStep(ctx: Pick<Ctx, 'out' | 'config'>, step: Step, lead: strin
       if (!terminal) out.print(line);
     }
   };
-  const end = (mark: Mark) => {
+  const end = (mark: Mark, shown: Thing = step) => {
     const took = elapsed();
     advance();
     if (said === 0) {
@@ -171,7 +183,7 @@ async function runStep(ctx: Pick<Ctx, 'out' | 'config'>, step: Step, lead: strin
       if (terminal) settle(line);
       out.print(`${inside}${sign(mark, l)} ${mark === 'ok' ? 'done' : 'failed'}, ${duration(took)}`);
     }
-    const below = details(step, said === 0 ? `${inside}  ` : inside, l);
+    const below = details(shown, said === 0 ? `${inside}  ` : inside, l);
     if (below.length > 0) out.print(below.join('\n'));
   };
 
@@ -184,6 +196,7 @@ async function runStep(ctx: Pick<Ctx, 'out' | 'config'>, step: Step, lead: strin
     await step.apply?.();
   } catch (error) {
     clearInterval(timer);
+    if (error instanceof Stays) return end('fail', { title: step.title, about: error.message });
     end('fail');
     throw error;
   }

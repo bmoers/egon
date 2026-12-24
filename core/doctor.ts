@@ -1298,6 +1298,24 @@ export function formatChecks(checks: readonly Check[], options: FormatOptions = 
   return out.join('\n');
 }
 
+/** The checks `egon doctor --json` printed, or undefined when `text` is none of its output. */
+export function readChecks(text: string): Check[] | undefined {
+  const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+  const isCheck = (v: unknown): v is Check =>
+    isRecord(v) &&
+    typeof v['area'] === 'string' &&
+    typeof v['detail'] === 'string' &&
+    ['ok', 'warn', 'error'].includes(v['level'] as string) &&
+    ['fix', 'hint'].every((k) => v[k] === undefined || typeof v[k] === 'string') &&
+    (v['row'] === undefined || (isRecord(v['row']) && ['name', 'model', 'effort', 'note'].every((k) => typeof (v['row'] as Record<string, unknown>)[k] === 'string')));
+  try {
+    const checks: unknown = JSON.parse(text);
+    return Array.isArray(checks) && checks.length > 0 && checks.every(isCheck) ? checks : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The sessions as a table: who, model, effort, and why, the last column wrapped. */
 function sessionTable(heading: string, rows: readonly Check[], width: number): string[] {
   const all = rows.map((c) => c.row).filter((r): r is SessionRow => r !== undefined);

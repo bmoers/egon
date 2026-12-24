@@ -246,6 +246,12 @@ test('egon host env stores the files, moves the key files, and leaves nothing be
   assert.equal(readFileSync(join(env, 'apps/api/.env'), 'utf8'), 'PORT=1\n');
   assert.equal(existsSync(join(env, 'files/AWS_SHARED_KEY')), false);
   assert.ok(ctx.captured.stdout.every((line) => !line.includes('hello')), 'no value printed');
+  // FR 0042 R2.4
+  assert.equal(
+    // The path of the test's folder decides whether the files' line wraps.
+    ctx.captured.stdout.join('\n').replaceAll(env, '/env').replace(/ in\n +/, ' in '),
+    ['✓ stored /env/.env', '  2 name(s), not shown, for _egon_p and its agent', '  the file of GOOGLE_APPLICATION_CREDENTIALS in /env/files', '✓ stored /env/apps/api/.env', '  1 name(s), not shown, for _egon_p and its agent'].join('\n'),
+  );
 
   // A problem in the second file: the first is not stored either.
   writeFileSync(join(main, '.env'), 'GREETING=changed\n');

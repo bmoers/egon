@@ -110,6 +110,11 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   the same form (`core/form.ts`, FR 0041): a title of at most 48 characters, the path alone below
   it, `✓`, `!` and `✗`, and on a terminal colour and an indicator at the running step. Homebrew's
   own output is no longer passed on. Not run live yet: the owner checklist of FR 0041.
+  The other commands of `egon host` and `egon cleanup` follow the same form (FR 0042): `list` has a
+  block per project, the tools and the Docker VM, and `egon cleanup` shows what it removes as
+  steps and what stays under `Kept`; one item that cannot go gets its `✗` and the rest is still
+  removed. `install` and `start` take the core's doctor as data (`egon doctor --json`) and show
+  it for the person's terminal. Not run live yet either.
 - **Watching** (ADR-002 §2.3, v0.1.3): where nothing is left to do, or an FR waits for an
   approval or a merge, `run` waits and looks at GitHub every two minutes instead of ending; it
   ends on a halt, on `Failed` and with Ctrl-C. `watch: false` or `egon run --once` end it. An

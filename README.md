@@ -389,7 +389,7 @@ its model, effort and last action, and any open question; it reloads by itself. 
 terminal, `egon watch` follows the sessions step by step, one FR after the other until Ctrl-C,
 and `egon status` shows where egon stands.
 `egon doctor --fix` repairs what needs no decision, and `egon cleanup` lists what finished FRs
-left behind.
+left behind and what it keeps, each with the reason; `--yes` removes the first, step by step.
 
 ### Run on its own (autonomous)
 
@@ -413,8 +413,9 @@ names the commands for your terminal: one per secret, which puts it into its fil
 shortcut `egon` runs every `egon host` command through sudo itself, with Homebrew's `node`
 first, the one the daemon runs; sudo asks for your password.
 
-- `egon host list` shows the projects; `egon host do status` (or `watch`, `resume`, `update`)
-  runs a command as the project's user.
+- `egon host list` shows each project with its daemon, the nightly job of the tools and the
+  Docker VM; `egon host do status` (or `watch`, `resume`, `update`) runs a command as the
+  project's user.
 - `egon host` works in any folder of the Mac. Outside a repository, or in one without egon, the
   shortcut runs it with the newest egon installed there and says so; `egon host do` takes the
   Mac's one project, and with several it names them for `--project <name>`.

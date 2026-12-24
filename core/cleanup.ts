@@ -10,6 +10,7 @@ import { join, relative, resolve } from 'node:path';
 import { agentOf } from './agent.ts';
 import type { Ctx } from './context.ts';
 import { errorText, Failure } from './errors.ts';
+import { runSteps, Stays, type Thing } from './form.ts';
 import type { Repo } from './repo.ts';
 import { frStates } from './run.ts';
 import type { Status } from './state.ts';
@@ -151,50 +152,58 @@ export async function cleanupPlan(ctx: Ctx, repo: Repo): Promise<CleanupItem[]> 
   return items;
 }
 
-/** One line of the list, as the person reads it. */
-export function cleanupLine(repo: Repo, item: CleanupItem, verb: string): string {
+/** An item as the person reads it: a folder inside the checkout by its path there. */
+export function cleanupThing(repo: Repo, item: CleanupItem): Thing {
   const inside = relative(norm(repo.main), norm(item.target));
-  const target = item.kind === 'branch' ? `branch ${item.target}` : inside.startsWith('..') ? item.target : inside;
-  return `${verb}: ${target} (${item.reason})`;
+  return { title: item.kind === 'branch' ? `branch ${item.target}` : inside.startsWith('..') ? item.target : inside, about: item.reason };
+}
+
+const firstChanges = (changes: readonly string[]) => `uncommitted changes: ${changes.slice(0, 10).map((c) => c.slice(3)).join(', ')}`;
+
+/** Removes one item, looked at again right before; returns why it stays, or undefined when it is gone. */
+async function removeItem(ctx: Ctx, repo: Repo, item: CleanupItem): Promise<string | undefined> {
+  if (item.kind === 'branch') {
+    const r = await ctx.git.run(['branch', '-D', item.target], { cwd: repo.main });
+    return r.code === 0 ? undefined : r.stderr.trim() || `git branch -D failed (${r.code})`;
+  }
+  try {
+    if (item.kind === 'clone') {
+      const changes = await removeWork(ctx, agentOf(ctx, repo), item.target);
+      return changes.length > 0 ? firstChanges(changes) : undefined;
+    }
+    if (await isWorktree(ctx, repo, item.target)) {
+      const dirty = await removeWorktree(ctx, repo, item.target);
+      return dirty.length > 0 ? firstChanges(dirty) : undefined;
+    }
+    const stray = strayFiles(item.target);
+    if (stray.length > 0) return `it holds files now: ${stray.slice(0, 10).join(', ')}`;
+    rmSync(item.target, { recursive: true, force: true });
+    return undefined;
+  } catch (error) {
+    // One folder that cannot go (Finder, a file written meanwhile) must not stop the rest.
+    if (!(error instanceof Failure)) throw error;
+    return errorText(error);
+  }
 }
 
 /**
- * Removes what the plan says to remove: folders first (a branch a removed worktree had checked
- * out is free afterwards), then branches, then `git worktree prune`. Returns the items it
- * could not remove after all, with why.
+ * Removes what the plan says to remove, in its order, and shows each item as a step: folders
+ * first (a branch a removed worktree had checked out is free afterwards), then clones, then
+ * branches; then `git worktree prune`. Returns the items it could not remove after all, with why.
  */
 export async function applyCleanup(ctx: Ctx, repo: Repo, items: readonly CleanupItem[]): Promise<CleanupItem[]> {
   const kept: CleanupItem[] = [];
-  for (const item of items.filter((i) => i.remove && i.kind === 'folder')) {
-    try {
-      if (await isWorktree(ctx, repo, item.target)) {
-        const dirty = await removeWorktree(ctx, repo, item.target);
-        if (dirty.length > 0) kept.push({ ...item, remove: false, reason: `uncommitted changes: ${dirty.slice(0, 10).map((c) => c.slice(3)).join(', ')}` });
-      } else if (strayFiles(item.target).length === 0) {
-        rmSync(item.target, { recursive: true, force: true });
-      } else {
-        kept.push({ ...item, remove: false, reason: `it holds files now: ${strayFiles(item.target).slice(0, 10).join(', ')}` });
-      }
-    } catch (error) {
-      // One folder that cannot go (Finder, a file written meanwhile) must not stop the rest.
-      if (!(error instanceof Failure)) throw error;
-      kept.push({ ...item, remove: false, reason: errorText(error) });
-    }
-  }
-  const agent = agentOf(ctx, repo);
-  for (const item of items.filter((i) => i.remove && i.kind === 'clone')) {
-    try {
-      const changes = await removeWork(ctx, agent, item.target);
-      if (changes.length > 0) kept.push({ ...item, remove: false, reason: `uncommitted changes: ${changes.slice(0, 10).map((c) => c.slice(3)).join(', ')}` });
-    } catch (error) {
-      if (!(error instanceof Failure)) throw error;
-      kept.push({ ...item, remove: false, reason: errorText(error) });
-    }
-  }
-  for (const item of items.filter((i) => i.remove && i.kind === 'branch')) {
-    const r = await ctx.git.run(['branch', '-D', item.target], { cwd: repo.main });
-    if (r.code !== 0) kept.push({ ...item, remove: false, reason: r.stderr.trim() || `git branch -D failed (${r.code})` });
-  }
+  const steps = items.filter((i) => i.remove).map((item) => ({
+    ...cleanupThing(repo, item),
+    state: 'make' as const,
+    apply: async () => {
+      const why = await removeItem(ctx, repo, item);
+      if (why === undefined) return;
+      kept.push({ ...item, remove: false, reason: why });
+      throw new Stays(why);
+    },
+  }));
+  await runSteps(ctx, steps);
   await ctx.git.out(['worktree', 'prune'], { cwd: repo.main });
   return kept;
 }

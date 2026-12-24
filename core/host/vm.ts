@@ -645,17 +645,18 @@ export async function vmOwnerState(sys: HostSystem): Promise<VmOwnerState> {
   };
 }
 
-/** egon's Docker VM as `egon host list` shows it, from what every user may read; undefined without one. */
-export async function vmListLine(ctx: Ctx, sys: HostSystem): Promise<string | undefined> {
+/** egon's Docker VM as `egon host list` shows it, one fact per line, from what every user may read; undefined without one. */
+export async function vmFacts(ctx: Ctx, sys: HostSystem): Promise<string[] | undefined> {
   const l = vmLayout(ctx.config.hostRoot);
   const projects = readVmProjects(l);
   if (projects.length === 0 && !existsSync(plistPath(sys, VM_LABEL))) return undefined;
-  const parts = [`vm: ${VM_LABEL} ${(await jobLoaded(sys, VM_LABEL)) ? 'loaded' : 'not loaded'}, sized for ${projects.map((p) => p.project).join(', ') || 'no project'}: ${sizeLine(vmSize(projects))}`];
+  const facts = [`${VM_LABEL} ${(await jobLoaded(sys, VM_LABEL)) ? 'loaded' : 'not loaded'}`, `sized for ${projects.map((p) => p.project).join(', ') || 'no project'}`, sizeLine(vmSize(projects))];
   const night = readVmStatus(l.status);
-  if (!night) parts.push('no nightly prune yet');
+  if (!night) facts.push('no nightly prune yet');
   else {
-    const free = night.disk ? `, ${Math.floor((night.disk.free / night.disk.total) * 100)} % of the disk free` : '';
-    parts.push(`last prune ${night.at.slice(0, 16).replace('T', ' ')} UTC: ${night.failed.length > 0 ? `failed for ${night.failed.map((f) => `${f.project} (${f.step})`).join(', ')}, see ${l.log}` : 'ok'}${free}`);
+    facts.push(`last prune ${night.at.slice(0, 16).replace('T', ' ')} UTC: ${night.failed.length > 0 ? `failed for ${night.failed.map((f) => `${f.project} (${f.step})`).join(', ')}` : 'ok'}`);
+    if (night.failed.length > 0) facts.push(`see ${l.log}`);
+    if (night.disk) facts.push(`${Math.floor((night.disk.free / night.disk.total) * 100)} % of the disk free`);
   }
-  return parts.join('; ');
+  return facts;
 }

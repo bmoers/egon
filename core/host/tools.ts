@@ -152,20 +152,20 @@ export async function toolsAbsentItems(ctx: Ctx, sys: HostSystem): Promise<Insta
   return items;
 }
 
-/** The job as `egon host list` shows it: loaded or not, and its last night. */
-export async function toolsListLine(ctx: Ctx, sys: HostSystem): Promise<string> {
+/** The job as `egon host list` shows it, one fact per line: loaded or not, and its last night. */
+export async function toolsFacts(ctx: Ctx, sys: HostSystem): Promise<string[]> {
   const layout = toolsLayout(ctx.config.hostRoot);
   const loaded = await jobLoaded(sys);
   // A Mac set up before the job existed: the daemon cannot make it, it needs root (§2.10).
-  if (!loaded && !existsSync(layout.dir)) return `tools: no nightly job on this Mac yet; ${EGON_HOST} install --yes sets it up and keeps everything else`;
+  if (!loaded && !existsSync(layout.dir)) return ['no nightly job on this Mac yet', `${EGON_HOST} install --yes sets it up and keeps everything else`];
   const status = readToolsStatus(layout.status);
-  const parts = [`tools: ${TOOLS_LABEL} ${loaded ? `loaded, every night at ${AT}` : 'not loaded'}`];
-  if (!status) parts.push('no nightly run yet');
+  const facts = [`${TOOLS_LABEL} ${loaded ? `loaded, every night at ${AT}` : 'not loaded'}`];
+  if (!status) facts.push('no nightly run yet');
   else {
     // bun only where a Bun project had install get it (FR 0022).
     const versions = TOOL_NAMES.filter((t) => t !== 'bun' || status.tools.bun.after !== null).map((t) => `${t} ${status.tools[t].after ?? '?'}`).join(', ');
-    parts.push(`last run ${status.at.slice(0, 16).replace('T', ' ')} UTC as ${status.owner}: ${status.failed.length > 0 ? 'failed' : 'ok'}; ${versions}`);
-    if (status.held.length > 0) parts.push(`held by brew pin: ${status.held.join(', ')}`);
+    facts.push(`last run ${status.at.slice(0, 16).replace('T', ' ')} UTC as ${status.owner}: ${status.failed.length > 0 ? 'failed' : 'ok'}`, versions);
+    if (status.held.length > 0) facts.push(`held by brew pin: ${status.held.join(', ')}`);
   }
-  return parts.join('; ');
+  return facts;
 }

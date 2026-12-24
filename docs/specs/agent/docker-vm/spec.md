@@ -426,16 +426,17 @@ last night's report names, not measured anew. A missing socket ends the Docker c
 
 ### Requirement: host list shows the VM and its night
 
-`egon host list` has one line for the VM where the Mac has one: whether its service is loaded,
-which projects it is sized for, its size, and the last night's prune with its time, `ok` or the
-projects and steps that failed, and the share of the disk that is free. Before the first night it
-says "no nightly prune yet". A Mac without the VM has no such line.
+`egon host list` has, where the Mac has a VM, the heading `Docker VM` with its facts one per
+line: whether its service is loaded, which projects it is sized for, its size, and the last
+night's prune with its time, `ok` or the projects and steps that failed, and the share of the
+disk that is free. Before the first night it says "no nightly prune yet". A Mac without the VM
+has no such heading.
 
 #### Scenario: After a quiet night
 
 - **WHEN** the VM serves one project and the last night failed nowhere
-- **THEN** `egon host list` names the project, the VM's size, "last prune … UTC: ok" and the
-  free share
+- **THEN** `egon host list` names, below the heading `Docker VM`, the project, the VM's size,
+  "last prune … UTC: ok" and the free share, each on a line of its own
 
 ### Requirement: absent takes a project out, and the VM with the last one
 

@@ -259,3 +259,14 @@ has no such heading.
 ## Owner checklist
 
 None.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 31
+fix_rounds: 1
+tokens: 7965789
+cost_usd: 8.31
+session_seconds: 1223
+stopped: 0
+```
