@@ -153,6 +153,16 @@ export interface QuestionRecord {
     readonly channel: string;
     readonly at: string;
   };
+  /** Ended without an answer: a person merged or closed the FR's pull request (ADR-008 §2.1). */
+  readonly ended?: { readonly at: string; readonly why: QuestionEnd };
+}
+
+/** What a person did with the FR's pull request that ended the question about the FR. */
+export type QuestionEnd = 'merged' | 'closed';
+
+/** The question of an FR that waits for an answer: neither answered nor ended. */
+export function openQuestion(state: Pick<FrState, 'questions'>): QuestionRecord | undefined {
+  return state.questions.find((q) => !q.answer && !q.ended);
 }
 
 /** Text from outside the core, quoted in a brief. */

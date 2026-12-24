@@ -6,7 +6,7 @@ import type { Ctx } from './context.ts';
 import { MESSAGES, type Messages } from './i18n.ts';
 import type { Repo } from './repo.ts';
 import { appendEvent, type ElsewhereFr } from './runstate.ts';
-import { readFrState, updateFrState, type QuestionRecord, type Stage } from './state.ts';
+import { readFrState, updateFrState, type QuestionEnd, type QuestionRecord, type Stage } from './state.ts';
 import type { ToolsNews } from './tools.ts';
 
 /** ADR-008 §2.3. */
@@ -139,7 +139,10 @@ export interface Channel {
    * it is the answer the core took, not a second one of the same round.
    */
   accepted?(question: AskedQuestion, taken: boolean): Promise<void>;
-  /** Tells the other channels that the question is answered, by which channel and with what. */
+  /**
+   * Tells the other channels that the question is closed: by which channel and with what answer,
+   * or by GitHub, with what a person did there (endQuestion).
+   */
   answered(question: AskedQuestion, by: string, answer: string): Promise<void>;
 }
 
@@ -214,14 +217,19 @@ export interface WaitForAnswer {
   /** Minutes between reminders while the question is open (notify_repeat). */
   readonly repeatMinutes: number;
   readonly m?: Messages;
+  /** Asked each time the channels gave no answer: true ends the wait, whatever the deadline. */
+  readonly over?: () => Promise<boolean>;
 }
 
-export type AnswerOutcome = { readonly answered: true; readonly answer: ChannelAnswer; readonly channel: string } | { readonly answered: false };
+/** An answer; or none, at the deadline or because the question is `over` (WaitForAnswer). */
+export type AnswerOutcome =
+  | { readonly answered: true; readonly answer: ChannelAnswer; readonly channel: string }
+  | { readonly answered: false; readonly over: boolean };
 
 /**
  * Asks the open question of an FR (once: a new run waits on, it does not ask again) and waits
- * until an answer comes or the deadline passes, which counts from the first asking
- * (ADR-008 §2.1). Only the core waits; no session runs meanwhile.
+ * until an answer comes, the question is over (`wait.over`) or the deadline passes, which counts
+ * from the first asking (ADR-008 §2.1). Only the core waits; no session runs meanwhile.
  */
 export async function awaitAnswer(
   ctx: Ctx,
@@ -232,17 +240,7 @@ export async function awaitAnswer(
   wait: WaitForAnswer,
 ): Promise<AnswerOutcome> {
   let refs: Record<string, string> = { ...(question.refs ?? {}) };
-  const asked = (): AskedQuestion => ({
-    id: questionId(question.fr, question.session, question.askedAt),
-    refs,
-    fr: question.fr,
-    stage: question.stage,
-    text: question.text,
-    context: question.context,
-    options: question.options,
-    askedAt: question.askedAt,
-    deadline: new Date(Date.parse(question.askedAt) + answerHours * 3_600_000).toISOString(),
-  });
+  const asked = (): AskedQuestion => askedQuestion(question, refs, answerHours);
   const deadline = Date.parse(asked().deadline);
   const send = async (channel: Channel) => {
     try {
@@ -279,8 +277,9 @@ export async function awaitAnswer(
       for (const other of channels) if (other !== channel) await other.answered(q, by, answer.text).catch(() => undefined);
       return { answered: true, answer, channel: channel.name };
     }
+    if (await wait.over?.()) return { answered: false, over: true };
     const now = ctx.now().getTime();
-    if (now >= deadline) return { answered: false };
+    if (now >= deadline) return { answered: false, over: false };
     if (now - reminded >= wait.repeatMinutes * 60_000) {
       reminded = now;
       const m = wait.m ?? MESSAGES.en;
@@ -288,6 +287,38 @@ export async function awaitAnswer(
     }
     if (!longPolling) await wait.sleep(wait.pollSeconds * 1000);
   }
+}
+
+/** What the channels are told of a question a person settled on GitHub, in egon's own words. */
+const ENDED: Readonly<Record<QuestionEnd, string>> = {
+  merged: 'The pull request was merged.',
+  closed: 'The pull request was closed without a merge.',
+};
+
+/**
+ * Ends the open question of an FR whose pull request a person merged or closed (ADR-008 §2.1):
+ * first in the run state, then in every channel, as for an answer another channel took.
+ */
+export async function endQuestion(ctx: Ctx, repo: Repo, channels: readonly Channel[], question: QuestionRecord & { readonly fr: string }, why: QuestionEnd, answerHours: number): Promise<void> {
+  setQuestion(repo, question, (q) => ({ ...q, ended: { at: ctx.now().toISOString(), why } }));
+  appendEvent(repo, ctx.now(), { event: 'question-ended', fr: question.fr, detail: `GitHub: ${ENDED[why]}` });
+  const asked = askedQuestion(question, question.refs ?? {}, answerHours);
+  for (const channel of channels) await channel.answered(asked, 'GitHub', ENDED[why]).catch(() => undefined);
+}
+
+/** A question of the run state as the channels see it; the deadline counts from the asking. */
+function askedQuestion(question: QuestionRecord & { readonly fr: string }, refs: Readonly<Record<string, string>>, answerHours: number): AskedQuestion {
+  return {
+    id: questionId(question.fr, question.session, question.askedAt),
+    refs,
+    fr: question.fr,
+    stage: question.stage,
+    text: question.text,
+    context: question.context,
+    options: question.options,
+    askedAt: question.askedAt,
+    deadline: new Date(Date.parse(question.askedAt) + answerHours * 3_600_000).toISOString(),
+  };
 }
 
 function setQuestion(repo: Repo, question: QuestionRecord & { readonly fr: string }, change: (q: QuestionRecord) => QuestionRecord): void {

@@ -10,7 +10,7 @@ import { agentExecGap, agentOf, hostProject, prepareAgent } from './agent.ts';
 import { localEnvProblem } from './local-env.ts';
 import { nextTryAt, triesOf, verifyBase } from './base-verify.ts';
 import { writeBrief, type ReviewBriefMode } from './brief.ts';
-import { notifyAll, awaitAnswer, SAID_AGAIN, type BaseThen, type Channel, type ChannelAnswer, type Notice, type Waiting } from './channels.ts';
+import { notifyAll, awaitAnswer, endQuestion, SAID_AGAIN, type BaseThen, type Channel, type ChannelAnswer, type Notice, type Waiting } from './channels.ts';
 import { hashFile } from './checks/agent-config.ts';
 import { MESSAGES, type Messages } from './i18n.ts';
 import { changedPaths, head, mergeBase } from './checks/range.ts';
@@ -41,7 +41,7 @@ import { appendEvent, clearLastFailure, clearWatch, readElsewhere, readHalt, rea
 import type { BuildDone, ReviewDone, StopReport } from './schemas.ts';
 import { runSession, settingsLocalPath, type RunStart, type SessionOutcome, type SessionRequest } from './session-run.ts';
 import { oneLine } from './text.ts';
-import { CORE_QUESTION, handedIn, readFrState, shareRunState, updateFrState, type CiAction, type CiQuestion, type FrState, type NextRound, type PendingConflict, type SessionKind, type SessionRecord } from './state.ts';
+import { CORE_QUESTION, handedIn, openQuestion, readFrState, shareRunState, updateFrState, type CiAction, type CiQuestion, type FrState, type NextRound, type PendingConflict, type QuestionEnd, type SessionKind, type SessionRecord } from './state.ts';
 import { ciComment, ciEvidence, quotedEvidence, redChecks, type RedChecks } from './steps/red-ci.ts';
 import { block, finishBlock, readBlockState } from './steps/block.ts';
 import { finalize } from './steps/finalize.ts';
@@ -1032,10 +1032,48 @@ async function releaseIfDone(run: Run, id: string): Promise<Driven | undefined> 
   if (!state && !b) return undefined;
   const { profile } = await loadBaseProfile(ctx, repo);
   if (!(await doneAt(ctx, repo, `origin/${profile.base}`, profile.paths.features, id))) return undefined;
-  if (!b && state?.pr && (await gh.pr(state.pr.number)).state === 'MERGED') return undefined;
+  if (!b && state?.pr) {
+    const pr = await gh.pr(state.pr.number);
+    if (pr.state === 'MERGED') return undefined;
+    // Its run state is put aside below: a question about it ends before that.
+    if (pr.state === 'CLOSED') await settleQuestion(run, state, 'closed');
+  }
   const released = await releaseFr(ctx, repo, gh, id, `FR ${id} is in done/ on ${profile.base}, merged without egon; egon releases it.`);
   await run.notify({ event: 'info', fr: id, line: run.deps.m.releasedDone(id, profile.base, released.archive), next: run.deps.m.queueGoesOn });
   return NEXT;
+}
+
+/**
+ * A person settled on GitHub what egon asks about an FR, by merging or closing its pull request:
+ * the open question, if there is one, ends without an answer (ADR-008 §2.1). Nobody is waited
+ * for any more; what follows is what follows a merged or a closed pull request.
+ */
+async function settleQuestion(run: Run, state: FrState, why: QuestionEnd): Promise<void> {
+  const question = openQuestion(state);
+  if (!question) return;
+  const { profile } = await loadBaseProfile(run.ctx, run.repo);
+  await endQuestion(run.ctx, run.repo, run.deps.channels, { ...question, fr: state.id }, why, profile.limits.answerHours);
+  updateFrState(run.repo, state.id, (s) => (s.status === 'waiting_input' ? { ...s, status: 'running' } : s), run.ctx.now());
+}
+
+/**
+ * Whether a person merged or closed the pull request while egon waits for an answer. A look
+ * GitHub does not answer says nothing: the wait goes on. Only the first of a row is logged.
+ */
+function settledOnGitHub(run: Run, id: string, pr: number): () => Promise<boolean> {
+  let failing = false;
+  return async () => {
+    try {
+      const { state } = await run.gh.pr(pr);
+      failing = false;
+      return state === 'MERGED' || state === 'CLOSED';
+    } catch (error) {
+      if (error instanceof Stopping) throw error;
+      if (!failing) appendEvent(run.repo, run.ctx.now(), { event: 'pr-look-failed', fr: id, detail: `PR #${pr}: ${errorText(error)}` });
+      failing = true;
+      return false;
+    }
+  };
 }
 
 /** The steps of one FR, until it ends or waits. */
@@ -1062,12 +1100,14 @@ async function driveSteps(run: Run, id: string): Promise<Driven> {
     if (state.pr) {
       const pr = await run.gh.pr(state.pr.number);
       if (pr.state === 'MERGED') {
+        await settleQuestion(run, state, 'merged');
         const mergeSha = pr.mergeCommit?.oid ?? '';
         // post_merge done: what is left is finish, which needs no worktree.
         const worktree = state.postMerged?.sha === mergeSha ? 'optional' : 'required';
         return afterMerge(run, await openFr(ctx, id, repo, state.baseSha, { worktree }), mergeSha);
       }
       if (pr.state === 'CLOSED') {
+        await settleQuestion(run, state, 'closed');
         const line = run.deps.m.prClosed(state.pr.number);
         await run.notify({ event: 'info', fr: id, line, next: run.deps.m.decideClosed(id, operationOf(repo) === 'autonomous'), closedPr: state.pr.number });
         return { next: false, end: 'closed', message: line };
@@ -1117,7 +1157,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   }
 
   // 2. An open question: wait for the answer, then resume the session that asked.
-  const question = state.questions.find((q) => !q.answer);
+  const question = openQuestion(state);
   if (question) {
     updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_input' }), ctx.now());
     // A person may take hours: the run is not busy meanwhile (ADR-010 §2.10).
@@ -1127,9 +1167,12 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
       pollSeconds: run.deps.pollSeconds,
       repeatMinutes: run.start.local.notifyRepeat,
       m: run.deps.m,
+      ...(state.pr ? { over: settledOnGitHub(run, id, state.pr.number) } : {}),
     });
     run.busy?.set(ctx.now());
     if (!answered.answered) {
+      // Merged or closed by a person: step 1 of the next look ends the question and goes on.
+      if (answered.over) return 'again';
       if (question.ci) {
         return stopFr(run, frc, {
           condition: '11',
