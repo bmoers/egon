@@ -22,8 +22,10 @@ briefs or session logs.
 that stays, with its reason in parentheses. A folder inside the checkout is named by its path
 relative to the checkout, a branch as `branch <name>`. The last line is
 `egon cleanup --yes removes <n> item(s).`, or `Nothing to clean up.` when it would remove none;
-with nothing kept either, that line is the whole output. It takes no lock, so it also shows its
-list while a run is going.
+with nothing kept either, that line is the whole output. With `--kept` the list is the one of
+`egon cleanup --kept --yes`, and its last line names that command:
+`egon cleanup --kept --yes removes <n> item(s).` It takes no lock, so it also shows its list
+while a run is going.
 
 #### Scenario: A leftover folder, listed
 
@@ -43,6 +45,14 @@ list while a run is going.
 
 - **WHEN** no folder, clone or branch would be removed
 - **THEN** the last line is `Nothing to clean up.`
+
+#### Scenario: A list made with --kept
+
+- **WHEN** `fr/0002-blocked-1` exists, FR 0002 lies in `done/` on the base, nothing else is left
+  behind, and a person runs `egon cleanup --kept`
+- **THEN** the first line says `1 to remove, 0 kept`, the step is
+  `[1/1] branch fr/0002-blocked-1`, and the output ends with
+  `egon cleanup --kept --yes removes 1 item(s).`
 
 ### Requirement: With --yes it removes what the list names
 
@@ -163,19 +173,6 @@ looked at.
 - **WHEN** a local branch `fr/0015` exists and origin has `fr/0015`, reserved by another instance
 - **THEN** the local branch is kept, and nothing on origin changes
 
-### Requirement: The kept work of a blocked FR is never removed
-
-A branch `fr/<id>-blocked-<n>` holds the commits of a blocked attempt, which may exist nowhere
-else. `egon cleanup` never deletes it, whatever the FR's state and whatever origin has; a person
-deletes it once the work is no longer needed. Its line says
-`the work of a blocked FR, kept for a person`.
-
-#### Scenario: Blocked work
-
-- **WHEN** `fr/0002-blocked-1` exists, FR 0002 is `blocked` or `complete`, and origin has no such
-  branch
-- **THEN** `egon cleanup --yes` keeps it and lists it with that reason
-
 ### Requirement: Stale worktree registrations are pruned
 
 After removing, `egon cleanup --yes` lets git forget every registered worktree whose folder no
@@ -214,3 +211,64 @@ through `egon host do cleanup`, which stops the daemon first and starts it again
 - **THEN** `egon doctor` has the warning `egon cleanup would remove 1 item(s) that finished FRs
   left behind`
 - **AND** the folder still exists after `egon doctor --fix`
+
+### Requirement: The kept work of a blocked attempt goes only on request and once its FR is done
+
+A branch `fr/<id>-blocked-<n>` holds the commits of an attempt egon gave up, which may exist
+nowhere else. `egon cleanup` and `egon cleanup --yes` never delete it. With `--kept`, such a
+branch is among what cleanup removes where FR `<id>` lies in `done/` on the base, as origin has
+it when cleanup looks, and in no other folder of the features path, and where no worktree that
+stays has the branch checked out: `egon cleanup --kept` lists it as to remove, and
+`egon cleanup --kept --yes` deletes it. Every number `<n>` of that FR goes by the same rule. What
+the FR's run state says, and whether origin has a branch of that name, play no part.
+
+A kept branch whose FR lies anywhere else, in `ready/`, `blocked/` or `draft/` or in no folder,
+stays with `--kept` too, with the reason `the work of a blocked FR, kept for a person`. Where the
+base on origin cannot be read, every kept branch stays, with the reason `origin cannot be read`.
+A kept branch that a worktree has checked out stays, with that as its reason.
+
+The reason of a kept branch whose FR is done says so: to remove, with `--kept`, it is
+`the work of a blocked attempt; FR <id> is done`; kept, without `--kept`, it is
+`the work of a blocked attempt; FR <id> is done: egon cleanup --kept removes it`. `--kept`
+changes nothing else: folders, clones and the branches `fr/<id>` go by their own rules with and
+without it.
+
+#### Scenario: Without --kept
+
+- **WHEN** `fr/0002-blocked-1` exists, FR 0002 lies in `done/` on the base, and a person runs
+  `egon cleanup --yes`
+- **THEN** the branch is still there, and its line under what is kept says
+  `the work of a blocked attempt; FR 0002 is done: egon cleanup --kept removes it`
+
+#### Scenario: Listed
+
+- **WHEN** `fr/0002-blocked-1` exists, FR 0002 lies in `done/` on the base, and a person runs
+  `egon cleanup --kept`
+- **THEN** the branch is among the items to remove, with the reason
+  `the work of a blocked attempt; FR 0002 is done`, and it is still there
+
+#### Scenario: Removed, and what stays
+
+- **WHEN** `fr/0002-blocked-1`, `fr/0003-blocked-1` and `fr/0004-blocked-1` exist, FR 0002 lies
+  in `done/` on the base, FR 0003 in `blocked/` and FR 0004 in `ready/`, and a person runs
+  `egon cleanup --kept --yes`
+- **THEN** `fr/0002-blocked-1` is gone, and the other two are still there, each with the reason
+  `the work of a blocked FR, kept for a person`
+
+#### Scenario: Every number
+
+- **WHEN** `fr/0002-blocked-1` and `fr/0002-blocked-2` exist, FR 0002 lies in `done/` on the
+  base, and a person runs `egon cleanup --kept --yes`
+- **THEN** both branches are gone
+
+#### Scenario: Origin does not answer
+
+- **WHEN** `fr/0002-blocked-1` exists, origin cannot be read, and a person runs
+  `egon cleanup --kept --yes`
+- **THEN** the branch is still there, with the reason `origin cannot be read`
+
+#### Scenario: Checked out
+
+- **WHEN** a worktree has `fr/0002-blocked-1` checked out, FR 0002 lies in `done/` on the base,
+  and a person runs `egon cleanup --kept --yes`
+- **THEN** the branch is still there, and its reason names the worktree

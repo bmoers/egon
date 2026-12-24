@@ -251,3 +251,14 @@ decides this by reading them against R2 and R3.
 ## Owner checklist
 
 None.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 14
+fix_rounds: 0
+tokens: 4304685
+cost_usd: 1.81
+session_seconds: 531
+stopped: 0
+```
