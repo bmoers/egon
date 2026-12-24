@@ -286,6 +286,57 @@ test('autonomous: the nightly report is told once; a waiting major is said at ev
   assert.equal(readFrState(w.r, '0001')?.status, 'complete', 'the tools stop nothing');
 });
 
+// FR 0048
+for (const [id, projects, who] of [
+  ['R2.1', ['o-r'], 'this project was still busy'],
+  ['R2.2', ['x-y'], 'another project on this Mac was still busy'],
+] as const) {
+  test(`${id}: autonomous: a night that upgraded nothing because ${projects[0]} was busy is told once`, async (t) => {
+    const { w } = await autonomousWorld(t);
+    const report = parseToolsStatus({
+      ...REPORT,
+      tools: { ...REPORT.tools, claude: { before: '2.1.332', after: '2.1.332' } },
+      major: {},
+      waited: { minutes: 180, projects, tools: ['git'] },
+    });
+    assert.ok(report);
+    const deps = { tools: tools({ report: () => report }) };
+    assert.equal((await w.run(undefined, deps)).end, 'idle');
+    assert.equal((await w.run(undefined, deps)).end, 'idle');
+    const told = w.channel.notices.filter((n) => n.event === 'tools');
+    assert.equal(told.length, 1, 'once, not at the next start');
+    assert.equal(told[0]?.line, `the nightly update of egon's tools (2026-12-01 02:30 UTC) upgraded nothing and left git to the next night: it waited 180 minutes, and ${who}`);
+    assert.equal(told[0]?.next, 'egon host list shows the tools and the last nightly update');
+    const own = id === 'R2.1';
+    assert.deepEqual(told[0]?.tools, { updated: [], failed: [], waited: { tools: ['git'], minutes: 180, own, others: own ? 0 : 1 } });
+    assert.doesNotMatch(JSON.stringify(told[0]), /x-y/);
+  });
+}
+
+test('R2.1: autonomous: two like nights in consecutive looks are each told, since each is a report of its own', async (t) => {
+  const { w } = await autonomousWorld(t);
+  const night = (at: string) => {
+    const report = parseToolsStatus({ ...REPORT, at, tools: { ...REPORT.tools, claude: { before: '2.1.332', after: '2.1.332' } }, major: {}, waited: { minutes: 180, projects: ['o-r'], tools: ['git'] } });
+    assert.ok(report);
+    return report;
+  };
+  const told = () => w.channel.notices.filter((n) => n.event === 'tools');
+  // The look that told the first night ends in a pause; the next one finds the second night.
+  let pausesSince = 0;
+  const report = () => night(pausesSince > 0 ? '2026-12-23T05:31:11.000Z' : '2026-12-22T05:30:58.000Z');
+  let pauses = 0;
+  await w.run(undefined, {
+    once: false,
+    stopWatching: () => {
+      if (told().length > 0) pausesSince += 1;
+      return ++pauses >= 6;
+    },
+    tools: tools({ report }),
+  });
+  assert.ok(pausesSince > 1, 'looks after the second night too');
+  assert.deepEqual(told().map((n) => /\((.*) UTC\)/.exec(n.line)?.[1]), ['2026-12-22 05:30', '2026-12-23 05:31']);
+});
+
 test('autonomous: a new claude takes up no FR until one real session passes; a failure is said once and tried again after 30 minutes', async (t) => {
   const { w } = await autonomousWorld(t);
   const sessionsAtCheck: number[] = [];

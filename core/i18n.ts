@@ -9,11 +9,21 @@ import { GITHUB_LOGIN } from './fr.ts';
 import type { Overlap } from './queue.ts';
 import type { ElsewhereFr } from './runstate.ts';
 import type { Stage, Status } from './state.ts';
-import type { ToolsNews } from './tools.ts';
+import type { ToolsNews, WaitedNews } from './tools.ts';
 
 /** `claude 2.1.332 → 2.1.339, git …`: names and versions only, which may leave the machine. */
 const updatedOf = (news: ToolsNews) => news.updated.map((u) => `${u.tool} ${u.from} → ${u.to}`).join(', ');
 const failedOf = (news: ToolsNews) => [...new Set(news.failed.map((f) => f.tool))].join(', ');
+
+/** Who was busy in a night that upgraded nothing: this project or not, and how many others, never a name. */
+const busyEn = ({ own, others }: WaitedNews) => {
+  if (own) return others === 0 ? 'this project was' : `this project and ${others === 1 ? 'one other' : `${others} others`} on this Mac were`;
+  return others === 1 ? 'another project on this Mac was' : `${others} other projects on this Mac were`;
+};
+const busyDe = ({ own, others }: WaitedNews) => {
+  if (own) return others === 0 ? 'dieses Projekt war' : `dieses Projekt und ${others === 1 ? 'ein weiteres' : `${others} weitere`} auf diesem Mac waren`;
+  return others === 1 ? 'ein anderes Projekt auf diesem Mac war' : `${others} andere Projekte auf diesem Mac waren`;
+};
 
 export type Lang = 'en' | 'de';
 
@@ -43,6 +53,11 @@ export interface Messages {
   readonly toolsFailed: (list: string, log: string) => string;
   /** The same, said again at every start while it stands: since that night (UTC). */
   readonly toolsFailedAt: (at: string, list: string, log: string) => string;
+  /**
+   * A night that upgraded nothing because a project stayed busy, with its time (UTC): two such
+   * nights are often alike, and a run that watches leaves out a line it has just said.
+   */
+  readonly toolsWaited: (at: string, waited: WaitedNews) => string;
   readonly toolsMajor: (tool: string, version: string, running: string, owner: string) => string;
   readonly toolsNext: string;
   /** egon's Docker VM after its night (ADR-010 §2.12). */
@@ -625,6 +640,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     toolsUpdated: (list) => `egon's tools on this Mac were updated: ${list}`,
     toolsFailed: (list, log) => `the nightly update of egon's tools failed: ${list}; brew's output is in ${log}`,
     toolsFailedAt: (at, list, log) => `the nightly update of egon's tools failed (${at} UTC): ${list}; brew's output is in ${log}, and it tries again the next night`,
+    toolsWaited: (at, w) => `the nightly update of egon's tools (${at} UTC) upgraded nothing and left ${w.tools.join(', ')} to the next night: it waited ${w.minutes} minutes, and ${busyEn(w)} still busy`,
     toolsMajor: (tool, version, running, owner) =>
       `${tool} ${version} is available; egon's tools stay on ${tool} ${running} until a person upgrades them. Once every project on this Mac supports it (engines in package.json, for example), run as ${owner}: brew upgrade ${tool}`,
     toolsNext: 'egon host list shows the tools and the last nightly update',
@@ -773,6 +789,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
         const parts = [
           ...(news.updated.length > 0 ? [`egon's tools on this Mac were updated: ${updatedOf(news)}.`] : []),
           ...(news.failed.length > 0 ? [`The nightly update of egon's tools failed: ${failedOf(news)}.`] : []),
+          ...(news.waited ? [`The nightly update of egon's tools upgraded nothing and left ${news.waited.tools.join(', ')} to the next night: it waited ${news.waited.minutes} minutes, and ${busyEn(news.waited)} still busy.`] : []),
           ...(news.majors ?? []).map((mj) => `${mj.tool} ${mj.version} is available; egon stays on ${mj.tool} ${mj.running} until a person upgrades it on this Mac.`),
           ...(news.check ? [`claude ${news.check.version} failed egon's check for new Claude Code versions; no FR continues until it passes.`] : []),
           ...(news.host ? [`egon host install --yes must run once more on this Mac, after egon update in the project's checkout (it is set up at level ${news.host.level}; this egon needs ${news.host.need}).`] : []),
@@ -780,7 +797,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
           ...(news.vm?.freePercent !== undefined ? [`egon's Docker VM has ${news.vm.freePercent}% of its disk free after last night's prune.`] : []),
         ];
         if (parts.length === 0) return undefined;
-        const look = news.failed.length > 0 || (news.majors?.length ?? 0) > 0 || news.check || news.host || news.vm;
+        const look = news.failed.length > 0 || news.waited || (news.majors?.length ?? 0) > 0 || news.check || news.host || news.vm;
         return [...parts, ...(look ? [`Details on ${machine}: egon host list`] : [])].join(' ');
       },
       started: (fr, title, machine) => `egon is working on FR ${fr} on ${machine}${title ? `: ${title}` : '.'}`,
@@ -847,6 +864,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     toolsUpdated: (list) => `egons Werkzeuge auf diesem Mac sind aktualisiert: ${list}`,
     toolsFailed: (list, log) => `das nächtliche Update von egons Werkzeugen schlug fehl: ${list}; die Ausgabe von brew steht in ${log}`,
     toolsFailedAt: (at, list, log) => `das nächtliche Update von egons Werkzeugen schlug fehl (${at} UTC): ${list}; die Ausgabe von brew steht in ${log}, und die nächste Nacht versucht es wieder`,
+    toolsWaited: (at, w) => `das nächtliche Update von egons Werkzeugen (${at} UTC) hat nichts aktualisiert und ${w.tools.join(', ')} für die nächste Nacht gelassen: es wartete ${w.minutes} Minuten, und ${busyDe(w)} noch beschäftigt`,
     toolsMajor: (tool, version, running, owner) =>
       `${tool} ${version} ist erschienen, und egons Werkzeuge bleiben bei ${tool} ${running}, bis eine Person es übernimmt: sobald jedes Projekt auf diesem Mac es annimmt (etwa engines in package.json), als ${owner}: brew upgrade ${tool}`,
     toolsNext: 'egon host list zeigt die Werkzeuge und ihre letzte Nacht',
@@ -995,6 +1013,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
         const parts = [
           ...(news.updated.length > 0 ? [`egons Werkzeuge auf diesem Mac sind aktualisiert: ${updatedOf(news)}.`] : []),
           ...(news.failed.length > 0 ? [`Das nächtliche Update von egons Werkzeugen schlug fehl: ${failedOf(news)}.`] : []),
+          ...(news.waited ? [`Das nächtliche Update von egons Werkzeugen hat nichts aktualisiert und ${news.waited.tools.join(', ')} für die nächste Nacht gelassen: Es wartete ${news.waited.minutes} Minuten, und ${busyDe(news.waited)} noch beschäftigt.`] : []),
           ...(news.majors ?? []).map((mj) => `${mj.tool} ${mj.version} ist erschienen; egon bleibt bei ${mj.tool} ${mj.running}, bis eine Person es auf diesem Mac übernimmt.`),
           ...(news.check ? [`claude ${news.check.version} hat egons Prüfung eines neuen Claude Code nicht bestanden; kein FR geht weiter, bis sie besteht.`] : []),
           ...(news.host ? [`egon host install --yes muss auf diesem Mac noch einmal laufen, nach egon update im Checkout des Projekts (eingerichtet auf Stufe ${news.host.level}, dieses egon braucht ${news.host.need}).`] : []),
@@ -1002,7 +1021,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
           ...(news.vm?.freePercent !== undefined ? [`egons Docker-VM hat nach dem Aufräumen der Nacht noch ${news.vm.freePercent} % ihrer Platte frei.`] : []),
         ];
         if (parts.length === 0) return undefined;
-        const look = news.failed.length > 0 || (news.majors?.length ?? 0) > 0 || news.check || news.host || news.vm;
+        const look = news.failed.length > 0 || news.waited || (news.majors?.length ?? 0) > 0 || news.check || news.host || news.vm;
         return [...parts, ...(look ? [`Details auf ${machine}: egon host list`] : [])].join(' ');
       },
       started: (fr, title, machine) => `egon arbeitet auf ${machine} an FR ${fr}${title ? `: ${title}` : '.'}`,

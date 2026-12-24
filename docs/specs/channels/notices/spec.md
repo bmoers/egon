@@ -190,26 +190,29 @@ autonomously.
 
 ### Requirement: Telegram sends a message for the kinds a person acts on or waits for
 
-| Kind               | The message says                                                                       |
-| ------------------ | -------------------------------------------------------------------------------------- |
-| `started`          | that egon works on the FR, on which Mac, and the FR's title; the FR's file as the link |
-| `stopped`          | that the FR stopped, and where the details are                                         |
-| `waiting_approval` | that the FR waits for approval                                                         |
-| `failed`           | that the FR, or the run, is Failed, and where the details are                          |
-| `merged`           | that the FR is merged                                                                  |
-| `halted`           | that the queue is halted, and where the details are                                    |
-| `question`         | that the question about the FR is still open                                           |
-| `waiting`          | what the run waits for, until when no FR starts, and where the details are             |
-| `updated`          | that egon follows the pin and which release runs from now on                           |
-| `tools`            | which tools were updated, what failed, what waits for a person; nothing without news   |
-| `info`             | nothing, but for the two cases below                                                   |
+| Kind               | The message says                                                                                             |
+| ------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `started`          | that egon works on the FR, on which Mac, and the FR's title; the FR's file as the link                       |
+| `stopped`          | that the FR stopped, and where the details are                                                               |
+| `waiting_approval` | that the FR waits for approval                                                                               |
+| `failed`           | that the FR, or the run, is Failed, and where the details are                                                |
+| `merged`           | that the FR is merged                                                                                        |
+| `halted`           | that the queue is halted, and where the details are                                                          |
+| `question`         | that the question about the FR is still open                                                                 |
+| `waiting`          | what the run waits for, until when no FR starts, and where the details are                                   |
+| `updated`          | that egon follows the pin and which release runs from now on                                                 |
+| `tools`            | which tools were updated, what failed, what waits for a person, what a busy night left; nothing without news |
+| `info`             | nothing, but for the two cases below                                                                         |
 
 A notice of the kind `info` goes to Telegram in two cases only: a pull request of an FR was
 closed without a merge (the pull request's number, the FR, the Mac, and the two commands that
 rebuild or block the FR), and reservations left behind. A repeat of a state that waits for a
 person, and a reminder of a failure that still lasts, is the message of its kind and adds, in
 egon's own words, since when it is unchanged: a time, nothing of the notice's line. The title of
-a started FR is one line of the FR's front matter.
+a started FR is one line of the FR's front matter. For a night that upgraded nothing because a project stayed busy, the message of the
+kind `tools` names the tools the night left as they were and the minutes the job waited, and
+says whether this project was busy, another project on this Mac, or both; it names no other
+project.
 
 #### Scenario: Nothing to take
 
@@ -241,6 +244,14 @@ a started FR is one line of the FR's front matter.
 - **WHEN** a repeat of the kind `halted` goes out and the person's language is German
 - **THEN** the message is the German text of a halt with where the details are, and the German
   words for unchanged since that time
+
+#### Scenario: A night that waited
+
+- **WHEN** a notice of the kind `tools` says that the night waited 180 minutes while this
+  project and one other were busy, and left `claude` and `git` as they were
+- **THEN** the message names `claude`, `git` and 180 minutes, says that this project and one
+  other on this Mac were busy, in German where that is the person's language, and holds nothing
+  of the notice's line
 
 ### Requirement: A run that only waits says what it waits for
 

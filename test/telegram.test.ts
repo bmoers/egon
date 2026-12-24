@@ -436,6 +436,22 @@ test('the tools of the Mac (ADR-010 §2.10): names and versions go out, the line
   assert.equal(s.bot.messages().at(-1), 'egon host install --yes muss auf diesem Mac noch einmal laufen, nach egon update im Checkout des Projekts (eingerichtet auf Stufe 1, dieses egon braucht 3). Details auf test-mac: egon host list');
 });
 
+// FR 0048
+test('R3.6: a night that waited goes out in the person\'s language, without the line and without another project\'s name', async (t) => {
+  const s = await setup(t);
+  await s.channel().notify({
+    event: 'tools',
+    line: 'nothing-of-the-line',
+    next: 'x',
+    tools: { updated: [], failed: [], waited: { tools: ['claude', 'git'], minutes: 180, own: true, others: 1 } },
+  });
+  assert.deepEqual(s.bot.messages(), [
+    'Das nächtliche Update von egons Werkzeugen hat nichts aktualisiert und claude, git für die nächste Nacht gelassen: Es wartete 180 Minuten, und dieses Projekt und ein weiteres auf diesem Mac waren noch beschäftigt. Details auf test-mac: egon host list',
+  ]);
+  const en = MESSAGES.en.tg.tools({ updated: [], failed: [], waited: { tools: ['claude', 'git'], minutes: 180, own: true, others: 1 } });
+  assert.equal(en, "The nightly update of egon's tools upgraded nothing and left claude, git to the next night: it waited 180 minutes, and this project and one other on this Mac were still busy. Details on the machine: egon host list");
+});
+
 test('a network error or a second poller never ends the run: logged without the token, then a growing pause; 409 is said once', async (t) => {
   const s = await setup(t);
   const channel = s.channel();

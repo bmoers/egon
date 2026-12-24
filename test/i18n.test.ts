@@ -43,6 +43,7 @@ test('catalogs: no mark after a command or a URL at the end of a line, in both l
       check: { version: '2.1.2' },
       host: { level: 1, need: 2 },
       vm: { failed: ['prune'], freePercent: 9 },
+      waited: { tools: ['git'], minutes: 180, own: true, others: 1 },
     };
     all.push([`${lang}.tg.tools`, m.tg.tools(news as unknown as Parameters<typeof m.tg.tools>[0]) ?? '']);
     // What a run waits for: every case.

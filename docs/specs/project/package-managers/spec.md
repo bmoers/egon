@@ -142,8 +142,9 @@ without Bun's lockfile, install neither asks for `bun` nor gets it.
 ### Requirement: The nightly job keeps Bun within its major
 
 The nightly job of an autonomous Mac updates `bun` as it updates `node`, where Homebrew has it
-installed: within its major. A new major is left as it is and waits for a person; the project's
-run tells them once per major, with the version it found, the one running and the owner of
+installed: within its major, and, like every tool, not in a night in which a project stays busy
+until the job gives up. A new major is left as it is and waits for a person; the project's run
+tells them once per major, with the version it found, the one running and the owner of
 Homebrew, and does not tell it again after a night that names none. A `bun` a person pinned in
 Homebrew stays as it is. The night's report lists `bun` beside the other tools; a failure or a
 hold of `bun` is reported apart from theirs, so that an earlier release of egon on the same Mac
@@ -152,7 +153,7 @@ same. `egon host list` shows `bun` with the last night's versions only where it 
 
 #### Scenario: A patch release
 
-- **WHEN** Homebrew has a newer `bun` of the same major
+- **WHEN** Homebrew has a newer `bun` of the same major and no project is busy
 - **THEN** the job upgrades it, and the report names the version before and after
 
 #### Scenario: A new major
@@ -169,6 +170,12 @@ same. `egon host list` shows `bun` with the last night's versions only where it 
 
 - **WHEN** no project of the Mac had install get `bun`
 - **THEN** the job does nothing for it, and nothing about it fails
+
+#### Scenario: A busy night
+
+- **WHEN** Homebrew has a newer `bun` of the same major and a project stays busy until the job
+  gives up
+- **THEN** `bun` stays as it is, and the report names it among the tools the night left
 
 ### Requirement: Hints name the project's package manager
 

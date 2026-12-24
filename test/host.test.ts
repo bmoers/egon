@@ -1045,6 +1045,37 @@ test('the tools: absent leaves the job while another project runs on; list shows
   assert.ok(w.mac.loaded.has('system/works.egon.tools'));
 });
 
+// FR 0048
+test('R4.1: list says of a night that waited that nothing was upgraded, who was busy, how long and which tools wait; it comes first nowhere', async (t) => {
+  const w = await world(t);
+  w.setUid(0);
+  await w.host('install', '--yes');
+  const state = join(w.hostRoot, '_tools', 'state');
+  const same = (v: string) => ({ before: v, after: v });
+  writeFileSync(
+    join(state, 'status.json'),
+    JSON.stringify({
+      format: 1,
+      at: '2026-12-23T05:31:11.000Z',
+      owner: 'bo',
+      tools: { claude: same('2.1.332'), git: same('2.56.0'), node: same('26.14.0') },
+      failed: [],
+      held: [],
+      major: {},
+      waited: { minutes: 180, projects: ['o-r', 'x-y'], tools: ['git'] },
+    }),
+  );
+  const list = (await w.host('list')).out;
+  assert.deepEqual(under(list, 'Tools'), [
+    '  works.egon.tools loaded, every night at 03:30',
+    '  last run 2026-12-23 05:31 UTC as bo: nothing upgraded',
+    '  busy: o-r, x-y; the job waited 180 minutes',
+    '  left to the next night: git',
+    '  claude 2.1.332, git 2.56.0, node 26.14.0',
+  ]);
+  assert.doesNotMatch(list, /^attention:/m);
+});
+
 // FR 0044 R2.1
 test('install gives the project its claim file: the folder root\'s, the file the core user\'s, empty (ADR-010 §2.10)', async (t) => {
   const w = await world(t);
@@ -1117,13 +1148,13 @@ test('the level (ADR-010 §2.11): install writes it into both LaunchDaemons; a M
   w.setUid(0);
   await w.host('install', '--yes');
   const project = join(w.system.launchDaemons, 'works.egon.o-r.plist');
-  for (const plist of [project, join(w.system.launchDaemons, 'works.egon.tools.plist')]) assert.match(readFileSync(plist, 'utf8'), /^<!-- egon:\S+ \(egon host install, level 9; /m, plist);
+  for (const plist of [project, join(w.system.launchDaemons, 'works.egon.tools.plist')]) assert.match(readFileSync(plist, 'utf8'), /^<!-- egon:\S+ \(egon host install, level 10; /m, plist);
   assert.doesNotMatch((await w.host('list')).out, /^attention:/m);
 
   // As a release before levels left it.
-  writeFileSync(project, readFileSync(project, 'utf8').replace('egon host install, level 9;', 'egon host install;'));
+  writeFileSync(project, readFileSync(project, 'utf8').replace('egon host install, level 10;', 'egon host install;'));
   w.setUid(501);
-  assert.match((await w.host('list')).out, /^attention: this Mac is set up at level 1, and this egon needs level 9: egon host install --yes, in your own terminal in the checkout of o-r \(if it pins an older egon, run egon update there first\); it keeps everything else\n/);
+  assert.match((await w.host('list')).out, /^attention: this Mac is set up at level 1, and this egon needs level 10: egon host install --yes, in your own terminal in the checkout of o-r \(if it pins an older egon, run egon update there first\); it keeps everything else\n/);
   w.setUid(0);
   const plan = await w.host('install');
   assert.doesNotMatch(plan.out, /^attention:/m, 'install is the way');

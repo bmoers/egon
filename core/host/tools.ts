@@ -164,7 +164,10 @@ export async function toolsFacts(ctx: Ctx, sys: HostSystem): Promise<string[]> {
   else {
     // bun only where a Bun project had install get it (FR 0022).
     const versions = TOOL_NAMES.filter((t) => t !== 'bun' || status.tools.bun.after !== null).map((t) => `${t} ${status.tools[t].after ?? '?'}`).join(', ');
-    facts.push(`last run ${status.at.slice(0, 16).replace('T', ' ')} UTC as ${status.owner}: ${status.failed.length > 0 ? 'failed' : 'ok'}`, versions);
+    facts.push(`last run ${status.at.slice(0, 16).replace('T', ' ')} UTC as ${status.owner}: ${status.failed.length > 0 ? 'failed' : status.waited ? 'nothing upgraded' : 'ok'}`);
+    // Here every project of the Mac is named, as list names them all (FR 0048).
+    if (status.waited) facts.push(`busy: ${status.waited.projects.join(', ')}; the job waited ${status.waited.minutes} minutes`, `left to the next night: ${status.waited.tools.join(', ')}`);
+    facts.push(versions);
     if (status.held.length > 0) facts.push(`held by brew pin: ${status.held.join(', ')}`);
   }
   return facts;

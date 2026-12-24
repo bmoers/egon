@@ -469,3 +469,14 @@ this by reading the three documents against R1 to R4.
   the checkout of each of its projects, after `egon update` there. The first brings the new job.
   A project that has not run install since FR 0044 gets its claim file from the same install,
   and counts as not busy until then, as today.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 35
+fix_rounds: 1
+tokens: 8896272
+cost_usd: 8.59
+session_seconds: 1478
+stopped: 0
+```
