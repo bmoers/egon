@@ -311,10 +311,10 @@ red CI, say the same. The review decides this by reading them against R1 to R5.
 ## Implementation notes
 
 ```metrics
-duration_minutes: 18
-fix_rounds: 0
-tokens: 4295908
-cost_usd: 3.94
-session_seconds: 765
+duration_minutes: 38
+fix_rounds: 1
+tokens: 11311718
+cost_usd: 10.38
+session_seconds: 1647
 stopped: 0
 ```
