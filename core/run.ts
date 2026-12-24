@@ -41,7 +41,7 @@ import { appendEvent, clearLastFailure, clearWatch, readElsewhere, readHalt, rea
 import type { BuildDone, ReviewDone, StopReport } from './schemas.ts';
 import { runSession, settingsLocalPath, type RunStart, type SessionOutcome, type SessionRequest } from './session-run.ts';
 import { oneLine } from './text.ts';
-import { CORE_QUESTION, handedIn, openQuestion, readFrState, shareRunState, updateFrState, type CiAction, type CiQuestion, type FrState, type NextRound, type PendingConflict, type QuestionEnd, type SessionKind, type SessionRecord } from './state.ts';
+import { CORE_QUESTION, handedIn, openQuestion, readFrState, shareRunState, updateFrState, type CiAction, type CiQuestion, type FrState, type NextRound, type PendingConflict, type QuestionEnd, type QuotedRecord, type QuestionRecord, type SessionKind, type SessionRecord, type UatAction, type UatQuestion } from './state.ts';
 import { ciComment, ciEvidence, quotedEvidence, redChecks, type RedChecks } from './steps/red-ci.ts';
 import { block, finishBlock, readBlockState } from './steps/block.ts';
 import { finalize } from './steps/finalize.ts';
@@ -50,7 +50,7 @@ import { finish } from './steps/finish.ts';
 import { merge } from './steps/merge.ts';
 import { postMerge } from './steps/post-merge.ts';
 import { publish } from './steps/publish.ts';
-import { remoteUat } from './steps/remote-uat.ts';
+import { remoteUat, uatComment, uatEvidence } from './steps/remote-uat.ts';
 import { doneAt, releaseFr } from './steps/release.ts';
 import { branchesElsewhere, leftBehind, oldReservation } from './elsewhere.ts';
 import { StartRefused, whoIsHere } from './instance.ts';
@@ -1181,11 +1181,20 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
           needed: 'A person finds out why the check is red, changes the FR or the project, then moves the FR back to ready/.',
         });
       }
+      if (question.uat) {
+        return stopFr(run, frc, {
+          condition: '11',
+          evidence: `The question about a red uat stayed open for ${frc.profile.limits.answerHours} hours:\n${question.text}\n\n${uatEvidence(question.uat)}`,
+          needed: UAT_NEEDED,
+        });
+      }
       return stopFr(run, frc, { condition: '11', evidence: `The question stayed open for ${frc.profile.limits.answerHours} hours:\n${question.text}`, needed: 'Answer the question in the FR, then move it back to ready/.' });
     }
     updateFrState(repo, id, (s) => ({ ...s, status: 'running' }), ctx.now());
-    // The core's own question about a red check: egon does what the answer says (Boris, 2026-12-14).
+    // The core's own question about a red check or a red remote uat: egon does what the answer
+    // says (Boris, 2026-12-14).
     if (question.ci) return answerCi(run, frc, question.ci, question.options, answered.answer, answered.channel);
+    if (question.uat) return answerUat(run, frc, question.uat, question.options, answered.answer, answered.channel);
     const record = state.sessions.find((s) => s.id === question.session);
     const kind = record?.kind ?? 'build';
     return handle(run, frc, kind, record?.round ?? state.fixRound, await session(run, frc, kind, record?.round ?? state.fixRound, { kind: 'resume', sessionId: question.session, answer: answered.answer.text }));
@@ -1373,19 +1382,25 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   }
 
   // 11b. The stage remote: uat against the test system the CI/CD deployed exactly this commit to
-  // (ADR-004 §2.2). Red is a fix round; what the FR cannot fix is Failed.
+  // (ADR-004 §2.2). Red is a fix round, and with the rounds used up a person's to decide (§2.7);
+  // what the FR cannot fix is Failed.
   if (hasStage(frc.profile, 'remote')) {
     const known = state.uatRemote;
     if (known?.sha !== sha) {
       const r = await remoteUat(ctx, frc, gh, { sha, prNumber: state.pr.number, sleep: run.deps.sleep, pollSeconds: run.deps.pollSeconds, ...(run.deps.keychain ? { keychain: run.deps.keychain } : {}) });
       if (r.kind === 'failed') return fail(run, id, r.message);
       if (r.kind === 'deploy-red') return fixRound(run, frc, state, { findings: [], scope: [], quoted: [r.quoted] });
-      updateFrState(repo, id, (s) => ({ ...s, uatRemote: { sha, ok: r.ok, url: r.url, deployment: r.deployment.id, at: ctx.now().toISOString() } }));
+      const uatRemote = { sha, ok: r.ok, url: r.url, deployment: r.deployment.id, at: ctx.now().toISOString() };
+      if (!r.ok && r.quoted && state.fixRound >= roundsAllowed(frc, state)) {
+        return askUat(run, frc, uatRemote, { sha, url: r.url, deployment: r.deployment.id, environment: frc.profile.deployEnvironment, ended: r.ended, quoted: r.quoted, pr: state.pr.url, actions: ['again', 'round', 'block'], round: state.fixRound }, state.pr.number);
+      }
+      updateFrState(repo, id, (s) => ({ ...s, uatRemote }));
       if (!r.ok && r.quoted) return fixRound(run, frc, state, { findings: [], scope: [], quoted: [r.quoted] });
       return 'again';
     }
     // Back here with a red result for this very head: its fix round committed nothing. Only a
-    // person has uat run on it again, by lifting Failed (core/commands/resume.ts).
+    // person has uat run on it again, by lifting Failed (core/commands/resume.ts) or in answer to
+    // the core's question (answerUat).
     if (!known.ok) {
       return fail(run, id, `uat on the test system failed against ${known.url} for ${sha.slice(0, 7)}, and no new commit followed; if the cause is not in the code, put it right, then egon resume ${id} runs uat again on that commit`);
     }
@@ -1647,7 +1662,7 @@ async function handle(run: Run, frc: FrContext, kind: SessionKind, round: number
   return 'again';
 }
 
-/** Fix rounds allowed: the profile's, and those a person granted by answering about red CI. */
+/** Fix rounds allowed: the profile's, and those a person granted by answering about red CI or a red remote uat. */
 function roundsAllowed(frc: FrContext, state: FrState): number {
   // In conversation the person is present and decides when to stop (ADR-012 §2.6).
   if (state.conversation) return Number.POSITIVE_INFINITY;
@@ -1683,35 +1698,53 @@ async function askCi(run: Run, frc: FrContext, ask: { why: CiQuestion['why']; sh
   if (state.pr) await gh.call('POST', gh.path(`issues/${state.pr.number}/comments`), { body: ciComment(ci) }, [201]);
   const names = ask.red.names.join(', ') || 'no check';
   const runs = [...new Set(ask.red.quoted.map((q) => q.link).filter((l): l is string => l !== undefined))].join(' ') || '-';
-  const now = ctx.now();
+  openCoreQuestion(run, frc.id, {
+    text: m.ci.question(ask.why, names, ask.sha.slice(0, 7), ask.round, ask.session?.stop?.condition),
+    context: m.ci.context(runs, state.pr?.url ?? '-'),
+    options: actions.map((a) => m.ci.options[a]),
+    ci,
+  });
+  appendEvent(repo, ctx.now(), { event: 'ci-question', fr: frc.id, detail: `${ask.why}: ${names} on ${ask.sha.slice(0, 7)}` });
+  return 'again';
+}
+
+/** Opens a question of the core's own in the run state, with `also` in the same write; the next step sends it. */
+function openCoreQuestion(run: Run, id: string, question: Pick<QuestionRecord, 'text' | 'context' | 'options' | 'ci' | 'uat'>, also: Pick<FrState, 'uatRemote'> = {}): void {
+  const now = run.ctx.now();
   updateFrState(
-    repo,
-    frc.id,
+    run.repo,
+    id,
     (s) => {
       // What the round was for stays, for a follow-up review; a new round sets its own.
       const { next, ...rest } = s;
       return {
         ...rest,
+        ...also,
         ...(next ? { lastRound: next } : {}),
         status: 'waiting_input',
-        questions: [
-          ...s.questions,
-          {
-            session: CORE_QUESTION,
-            stage: s.stage,
-            askedAt: now.toISOString(),
-            text: m.ci.question(ask.why, names, ask.sha.slice(0, 7), ask.round, ask.session?.stop?.condition),
-            context: m.ci.context(runs, state.pr?.url ?? '-'),
-            options: actions.map((a) => m.ci.options[a]),
-            ci,
-          },
-        ],
+        questions: [...s.questions, { session: CORE_QUESTION, stage: s.stage, askedAt: now.toISOString(), ...question }],
       };
     },
     now,
   );
-  appendEvent(repo, now, { event: 'ci-question', fr: frc.id, detail: `${ask.why}: ${names} on ${ask.sha.slice(0, 7)}` });
-  return 'again';
+}
+
+/** What an answer to a question of the core's says: an option by its place, any other text a hint for one more round. */
+function coreAnswer<A extends string>(options: readonly string[], actions: readonly A[], answer: ChannelAnswer): { readonly action: A | 'round'; readonly hint?: string } {
+  const text = answer.text.trim();
+  const index = options.indexOf(text);
+  return index >= 0 ? { action: actions[index] ?? 'round' } : { action: 'round', hint: text };
+}
+
+/**
+ * One more round in answer to a question of the core's, beyond limits.fix_rounds when they are
+ * used up: the person granted it. `about` names what the question was about, for the hint's title.
+ */
+function answeredRound(run: Run, frc: FrContext, about: string, quoted: readonly QuotedRecord[], hint: string | undefined, answer: ChannelAnswer, channel: string, also: Pick<NextRound, 'ci'> = {}): Promise<Driven | 'again'> {
+  const state = updateFrState(run.repo, frc.id, (s) => (s.fixRound >= roundsAllowed(frc, s) ? { ...s, granted: (s.granted ?? 0) + 1 } : s));
+  const by = answer.by ? `${channel}, ${answer.by}` : channel;
+  const hinted = hint ? [{ title: `A hint from the person who answered egon's question about ${about} (${by})`, text: hint }] : [];
+  return fixRound(run, frc, state, { findings: [], scope: [], quoted: [...quoted, ...hinted], ...also });
 }
 
 /**
@@ -1720,9 +1753,7 @@ async function askCi(run: Run, frc: FrContext, ask: { why: CiQuestion['why']; sh
  */
 async function answerCi(run: Run, frc: FrContext, ci: CiQuestion, options: readonly string[], answer: ChannelAnswer, channel: string): Promise<Driven | 'again'> {
   const { ctx, repo } = run;
-  const index = options.indexOf(answer.text.trim());
-  const action: CiAction = (index >= 0 ? ci.actions[index] : undefined) ?? 'round';
-  const hint = index >= 0 ? undefined : answer.text.trim();
+  const { action, hint } = coreAnswer(options, ci.actions, answer);
   appendEvent(repo, ctx.now(), { event: 'ci-answer', fr: frc.id, detail: `${action}${hint ? ' with a hint' : ''}` });
   if (action === 'block') {
     return stopFr(run, frc, {
@@ -1735,11 +1766,44 @@ async function answerCi(run: Run, frc: FrContext, ci: CiQuestion, options: reado
     updateFrState(repo, frc.id, (s) => ({ ...s, rerun: { sha: ci.sha, ids: ci.runIds, at: ctx.now().toISOString() } }));
     return 'again';
   }
-  // One more round, beyond limits.fix_rounds when they are used up: the person granted it.
-  const state = updateFrState(repo, frc.id, (s) => (s.fixRound >= roundsAllowed(frc, s) ? { ...s, granted: (s.granted ?? 0) + 1 } : s));
-  const by = answer.by ? `${channel}, ${answer.by}` : channel;
-  const quoted = [...ci.checks, ...(hint ? [{ title: `A hint from the person who answered egon's question about the red check (${by})`, text: hint }] : [])];
-  return fixRound(run, frc, state, { findings: [], scope: [], quoted, ci: { sha: ci.sha } });
+  return answeredRound(run, frc, 'the red check', ci.checks, hint, answer, channel, { ci: { sha: ci.sha } });
+}
+
+/** What a person does about an FR blocked with a red remote uat. */
+const UAT_NEEDED = 'A person finds out why uat is red on the test system, changes the FR or the project, then moves the FR back to ready/.';
+
+/**
+ * Puts a red `uat` on the test system to a person when no fix round is left (ADR-004 §2.7, FR
+ * 0038): the test system may have been down for one run, and the FR's code may be fine. The
+ * result and the question go into the run state in one write, before the comment: a run that
+ * breaks between them neither runs `uat` a second time nor takes the red result for a round
+ * without a commit.
+ */
+async function askUat(run: Run, frc: FrContext, uatRemote: NonNullable<FrState['uatRemote']>, uat: UatQuestion, pr: number): Promise<'again'> {
+  const { ctx, repo, gh } = run;
+  const m = run.deps.m.uat;
+  const short = uat.sha.slice(0, 7);
+  openCoreQuestion(run, frc.id, { text: m.question(uat.url, short, uat.round), context: m.context(uat.pr), options: uat.actions.map((a) => m.options[a]), uat }, { uatRemote });
+  appendEvent(repo, ctx.now(), { event: 'uat-question', fr: frc.id, detail: `${uat.ended} against ${uat.url} on ${short}` });
+  await gh.call('POST', gh.path(`issues/${pr}/comments`), { body: uatComment(uat) }, [201]);
+  return 'again';
+}
+
+/** Does what the person's answer about a red remote `uat` says, as answerCi does for a red check. */
+async function answerUat(run: Run, frc: FrContext, uat: UatQuestion, options: readonly string[], answer: ChannelAnswer, channel: string): Promise<Driven | 'again'> {
+  const { ctx, repo } = run;
+  const { action, hint } = coreAnswer<UatAction>(options, uat.actions, answer);
+  appendEvent(repo, ctx.now(), { event: 'uat-answer', fr: frc.id, detail: `${action}${hint ? ' with a hint' : ''}` });
+  if (action === 'block') return stopFr(run, frc, { condition: '12', evidence: uatEvidence(uat), needed: UAT_NEEDED });
+  if (action === 'again') {
+    // Only the red result goes, as egon resume has it: the stage runs anew for the same commit.
+    updateFrState(repo, frc.id, (s) => {
+      const { uatRemote: _red, ...rest } = s;
+      return rest;
+    });
+    return 'again';
+  }
+  return answeredRound(run, frc, 'the red uat', [uat.quoted], hint, answer, channel);
 }
 
 /** Findings send the FR back to build, unless the fix rounds are used up (stop 7). */

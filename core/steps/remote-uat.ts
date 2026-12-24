@@ -2,7 +2,8 @@
 // core waits for the deployment of that commit in `deploy_environment`, checks its URL against
 // `deploy_url`, waits until the test system answers, runs `uat` against it with the secrets of
 // uat, checks that no other deployment took the instance meanwhile, and writes the result as a
-// comment on the PR. egon never triggers a deployment.
+// comment on the PR. egon never triggers a deployment. Below it, what the core says about a red
+// `uat` it puts to a person (§2.7): the comment and a block's evidence; run.ts decides.
 import type { QuotedText } from '../brief.ts';
 import type { Ctx } from '../context.ts';
 import { deployUrlAllowed } from '../deploy-url.ts';
@@ -13,13 +14,14 @@ import type { GitHub } from '../github/client.ts';
 import { cameBetween, lookAtDeployment, runOfLogUrl, type Deployment } from '../github/deployments.ts';
 import { loadLocal } from '../local.ts';
 import { redactor } from '../redact.ts';
+import type { UatQuestion } from '../state.ts';
 import { readUatSecrets, uatStoreOf } from '../uat-secrets.ts';
 import { Keychain } from '../wrap/keychain.ts';
 import { Stopping } from '../wrap/proc.ts';
 
 export type RemoteUatOutcome =
-  /** uat ran; green or red, with the comment posted. */
-  | { readonly kind: 'ran'; readonly ok: boolean; readonly url: string; readonly deployment: Deployment; readonly quoted?: QuotedText }
+  /** uat ran; green or red, with the comment posted. `ended`: how, for example `exit code 1`. */
+  | { readonly kind: 'ran'; readonly ok: boolean; readonly ended: string; readonly url: string; readonly deployment: Deployment; readonly quoted?: QuotedText }
   /** A deployment outside Actions failed: a fix round with its status. */
   | { readonly kind: 'deploy-red'; readonly quoted: QuotedText }
   /** Nothing the FR can fix: no or an inactive deployment, a URL outside deploy_url, no answer, one between. */
@@ -128,8 +130,34 @@ export async function remoteUat(ctx: Ctx, frc: FrContext, gh: GitHub, o: RemoteU
   return {
     kind: 'ran',
     ok: uat.ok,
+    ended: uat.ended,
     url,
     deployment,
     ...(uat.ok ? {} : { quoted: { title: `uat (stage remote): ${uat.ended} against ${url}`, text: end } }),
   };
+}
+
+/**
+ * The comment on the PR when the core asks about a red `uat`. The output's lines are in the
+ * comment with the result, written before this one.
+ */
+export function uatComment(q: UatQuestion): string {
+  return [
+    `## Red uat on ${q.sha}: egon asks`,
+    '',
+    `The fix rounds are used up (${q.round}), and \`uat\` on the test system is still red against ${q.url} (${q.ended}). The lines of its output are in the comment with the result above.`,
+    'The question went to the channels; this PR stays open until a person answers it.',
+  ].join('\n');
+}
+
+/** What a block after that question names: where `uat` was red, and where its output is, never a line of it. */
+export function uatEvidence(q: UatQuestion): string {
+  return [
+    `uat on the test system is red after ${q.round} fix round(s):`,
+    `- URL: ${q.url}`,
+    `- Commit: ${q.sha}`,
+    `- Deployment: ${q.deployment} in ${q.environment}`,
+    `- uat: ${q.ended}`,
+    `- Its output: in the comments of ${q.pr}`,
+  ].join('\n');
 }

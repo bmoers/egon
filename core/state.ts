@@ -127,11 +127,37 @@ export interface CiQuestion {
   readonly session?: { readonly summary?: string; readonly stop?: { readonly condition: string; readonly evidence: string; readonly needed: string } };
 }
 
+/** What an answer to a question about a red `uat` on the test system does, in the order of its options. */
+export type UatAction = 'again' | 'round' | 'block';
+
+/**
+ * A red `uat` on the test system with the fix rounds used up, put to a person (ADR-004 §2.7,
+ * FR 0038): the core asks it, no session. The PR stays open until the answer.
+ */
+export interface UatQuestion {
+  /** The commit `uat` was red on. */
+  readonly sha: string;
+  /** The test system it ran against. */
+  readonly url: string;
+  readonly deployment: number;
+  readonly environment: string;
+  /** How `uat` ended, for example `exit code 1`. */
+  readonly ended: string;
+  /** For a round's brief: how it ended and the output's lines, with the secrets of uat replaced. */
+  readonly quoted: QuotedRecord;
+  /** The pull request whose comment holds those lines. */
+  readonly pr: string;
+  /** What each option does, in the order of the question's options. */
+  readonly actions: readonly UatAction[];
+  /** The fix rounds the FR has used. */
+  readonly round: number;
+}
+
 /** The session ID of a question the core asks itself. */
 export const CORE_QUESTION = 'core';
 
 export interface QuestionRecord {
-  /** The session that asked; `core` (CORE_QUESTION) for a question of the core about a red check. */
+  /** The session that asked; `core` (CORE_QUESTION) for a question of the core about a red check or a red remote `uat`. */
   readonly session: string;
   readonly stage: Stage;
   /** When the session asked; answer_hours count from here, also across runs. */
@@ -145,6 +171,8 @@ export interface QuestionRecord {
   readonly options: readonly string[];
   /** A question of the core about a red check, with what it needs to act on the answer. */
   readonly ci?: CiQuestion;
+  /** A question of the core about a red `uat` on the test system, with the same. */
+  readonly uat?: UatQuestion;
   readonly answer?: {
     readonly text: string;
     readonly sender: string;
@@ -244,7 +272,7 @@ export interface FrState {
   /** Time spent in PAUSES before the current status, in ms; the duration leaves it out. */
   readonly pausedMs?: number;
   readonly fixRound: number;
-  /** Fix rounds a person granted beyond limits.fix_rounds, by answering a question about a red check. */
+  /** Fix rounds a person granted beyond limits.fix_rounds, by answering a question about a red check or a red remote `uat`. */
   readonly granted?: number;
   /**
    * A person re-runs red jobs of this commit: check runs with these IDs count as not run yet,
