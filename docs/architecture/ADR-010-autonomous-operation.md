@@ -529,8 +529,8 @@ under launchd checked by a probe (`test/live/docker-probe.sh`; both in CLAUDE.md
   use (Docker CLI reference, `image prune`, read 2026-12-11), and a base image from a registry
   was made upstream, mostly weeks before; as `down` removes every container after its cycle, it
   would go every night, and the day's first cycle would pull it again. It never touches a
-  running container. `egon doctor` warns at the same tenth, and the report of the night says
-  what failed (2.10).
+  running container. `egon doctor` warns at the same tenth, by the free space at that moment, and
+  the report of the night says what failed (2.10).
 - Not chosen: a VM per project (each holds memory of its own; Boris: overkill); the person's
   Docker with the agents in its group (the VM mounts the person's files).
 - **Checked in the proof of concept** (2026-12-11, CLAUDE.md): two rootless daemons in one Lima
@@ -568,6 +568,20 @@ under launchd checked by a probe (`test/live/docker-probe.sh`; both in CLAUDE.md
   ends the instances that are up; a person runs `install` and `absent`, so a person picks when.
 - Then `egon host install` sets it up and `egon doctor` checks it. Until then an autonomous
   project uses `local` without Docker (a dev server as a plain process) or `remote` only.
+- **What `egon doctor` checks of it, as it is now and without root** (FR 0036). It asks launchd for
+  the VM's service (`launchctl print system/works.egon.vm`, which any user may): the socket on
+  the Mac proves nothing, Lima makes it at every start. It asks the project's daemon as the agent
+  (`docker info`). Then one container of `busybox` in that daemon, without a network, removed
+  when it ends, with the VM's root bound read-only, reads two things: the VM's mounts, of which
+  one of the type `virtiofs`, `9p` or `fuse.sshfs` is a file of the Mac and an error, and the
+  free space below `/home`, which the night measures too. An answer without the VM's root or
+  without the disk is a VM that could not be asked, never one without a mount: doctor then warns,
+  the mounts are not checked, and the disk is the last night's report's, with its age. The image
+  stays in the project's daemon.
+  It does not ask `limactl`, which would know both: nobody but the VM's owner may. `LIMA_HOME`
+  lies in the owner's home (0700), `limactl` refuses root, and the core's sudo rules (2.5) reach
+  its agent only. A rule, a service or a socket for the question would open a way to the VM that
+  holds every project's daemon.
 
 ### 2.13 The agent's own launchd domain
 

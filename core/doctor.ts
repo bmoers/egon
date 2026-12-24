@@ -15,7 +15,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'nod
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import { agentDomain, agentExecGap, agentExecKeepOf, agentOf, agentProbe, asAgent, hostLayout, hostProject, type Agent } from './agent.ts';
-import { readVmStatus, VM_LABEL, vmLayout, vmLow } from './vm.ts';
+import { launchdState, parseVmAnswer, readVmStatus, VM_LABEL, VM_PROBE, vmLayout, vmLow, type VmAnswer, type VmStatus } from './vm.ts';
 import { SCREENS, SYSTEM } from './design.ts';
 import { readUatSecret, storeStep, UAT_SECRET_SERVICE, uatSecretsDir, uatStoreOf, type UatStore } from './uat-secrets.ts';
 import { cleanupPlan } from './cleanup.ts';
@@ -54,7 +54,7 @@ import { loadFrSet, loadTree, type FrSet } from './store.ts';
 import { botApi, migratedLine, telegramAccount, TelegramError, type BotApi, type TgChat } from './telegram.ts';
 import { wrap, yourTurn } from './text.ts';
 import { Keychain } from './wrap/keychain.ts';
-import { run as defaultRun, type Runner } from './wrap/proc.ts';
+import { describeEnd, run as defaultRun, type Runner } from './wrap/proc.ts';
 
 export type Level = 'ok' | 'warn' | 'error';
 
@@ -1083,54 +1083,124 @@ export async function testEnvChecks(ctx: Ctx, p: Profile, autonomous: Agent | un
 }
 
 /**
- * Autonomous with local: the project's own Docker daemon in egon's VM (ADR-010 §2.12), proven by
- * asking it as the agent, and the night's prune with the free space of the VM's disk.
+ * Autonomous with local: egon's Docker VM (ADR-010 §2.12) as it is now, without root: launchd
+ * says whether its service runs, the project's own daemon answers the agent, and one container
+ * there reads the VM's mounts and disk. Nobody but the VM's owner may ask limactl. Where the
+ * container cannot say, the disk is the night's report's.
  */
 async function vmChecks(ctx: Ctx, p: Profile, agent: Agent): Promise<Check[]> {
-  if (!p.instance) return [{ area: 'test env', level: 'ok', detail: 'no instance in the profile: up runs as a plain process, without Docker' }];
-  const socket = (agent.dockerHost ?? '').replace(/^unix:\/\//, '');
+  // What the project's daemon and its image answer is the agent's: no control character of it
+  // reaches the terminal.
+  const check = (level: Level, detail: string, fix?: string): Check => ({ area: 'test env', level, detail: detail.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' '), ...(fix ? { fix } : {}) });
+  if (!p.instance) return [check('ok', 'no instance in the profile: up runs as a plain process, without Docker')];
   const install = 'egon host install --yes, in your own terminal in your checkout of this repository';
-  if (!agent.dockerHost || !existsSync(socket)) {
+
+  const service = await ctx.runShell(`exec /bin/launchctl print system/${VM_LABEL}`, { cwd: '/', env: { PATH: '/usr/bin:/bin' }, timeoutMs: 30_000 });
+  if (service.code !== 0) {
     return [
-      {
-        area: 'test env',
-        level: 'error',
-        detail: `the profile has instance, and ${socket || 'the socket'} of this project's Docker daemon in egon's VM is not there: the VM is stopped, or install has not set it up`,
-        fix: `sudo launchctl kickstart system/${VM_LABEL} starts the VM; when launchd does not have it (Could not find service): sudo launchctl bootstrap system /Library/LaunchDaemons/${VM_LABEL}.plist; if it was never set up: ${install}`,
-      },
+      check(
+        'error',
+        `the profile has instance, and launchd does not have ${VM_LABEL}, the service of egon's Docker VM (launchctl print: ${describeEnd(service)})`,
+        `sudo launchctl bootstrap system /Library/LaunchDaemons/${VM_LABEL}.plist loads it; if the VM was never set up: ${install}`,
+      ),
     ];
   }
-  const r = await ctx.runShell(`exec "$EGON_DOCKER_BIN" info --format '{{.ServerVersion}}'`, {
-    cwd: '/',
-    // The core's own PATH, Homebrew's first, as launchd gives the daemon: docker is Homebrew's.
-    env: { PATH: ctx.config.env['PATH'] ?? '/usr/bin:/bin', HOME: agent.home ?? '/var/empty', DOCKER_HOST: agent.dockerHost, DOCKER_CONFIG: join(agent.home ?? '/var/empty', 'tmp', 'docker-doctor'), EGON_DOCKER_BIN: ctx.config.bins.docker },
-    timeoutMs: 30_000,
-    ...asAgent(agent),
-  });
+  const state = launchdState(service.stdout);
+  if (state !== undefined && state !== 'running') {
+    return [check('error', `${VM_LABEL}, the service of egon's Docker VM, does not run: launchd says "${state}"`, `sudo launchctl kickstart system/${VM_LABEL}`)];
+  }
+  const socket = (agent.dockerHost ?? '').replace(/^unix:\/\//, '');
+  if (!agent.dockerHost || !existsSync(socket)) {
+    return [
+      check(
+        'error',
+        `${socket || 'the socket'} of this project's Docker daemon in egon's VM is not there: the VM still starts, or the project is not set up in it`,
+        `run egon doctor again in a minute; if it stays so: ${install}`,
+      ),
+    ];
+  }
+
+  const { dockerHost } = agent;
+  const docker = (script: string, timeoutMs: number) =>
+    ctx.runShell(script, {
+      cwd: '/',
+      // The core's own PATH, Homebrew's first, as launchd gives the daemon: docker is Homebrew's.
+      env: { PATH: ctx.config.env['PATH'] ?? '/usr/bin:/bin', HOME: agent.home ?? '/var/empty', DOCKER_HOST: dockerHost, DOCKER_CONFIG: join(agent.home ?? '/var/empty', 'tmp', 'docker-doctor'), EGON_DOCKER_BIN: ctx.config.bins.docker },
+      timeoutMs,
+      ...asAgent(agent),
+    });
+  const info = await docker(`exec "$EGON_DOCKER_BIN" info --format '{{.ServerVersion}}'`, 30_000);
+  if (info.code !== 0) {
+    return [
+      check(
+        'error',
+        `${agent.user ?? 'the agent'} gets no answer from ${dockerHost}: ${(info.stderr || info.stdout).trim().split('\n').at(-1) || describeEnd(info)}`,
+        `${install}; it sets up the daemon again and changes nothing that is already correct`,
+      ),
+    ];
+  }
   const checks: Check[] = [
-    r.code === 0
-      ? { area: 'test env', level: 'ok', detail: `up, uat and down get this project's own Docker daemon in egon's VM (Docker ${r.stdout.trim()}), ${p.instance.cpus} CPU, ${formatSize(p.instance.memoryMiB)}, ${formatSize(p.instance.diskMiB)}` }
-      : {
-          area: 'test env',
-          level: 'error',
-          detail: `${agent.user ?? 'the agent'} gets no answer from ${agent.dockerHost}: ${(r.stderr || r.stdout).trim().split('\n').slice(-1)[0] ?? `exit ${r.code}`}`,
-          fix: `${install}; it sets up the daemon again and changes nothing that is already correct`,
-        },
+    check('ok', `up, uat and down get this project's own Docker daemon in egon's VM (Docker ${info.stdout.trim()}), ${p.instance.cpus} CPU, ${formatSize(p.instance.memoryMiB)}, ${formatSize(p.instance.diskMiB)}`),
   ];
+
+  // With no config, docker takes a credential helper it finds on PATH, and its logins with it:
+  // the pull of busybox goes with the system's PATH, where Homebrew's helpers are not.
+  // `docker run` passes TERM on to the container and stays until that ends, and behind sudo the
+  // core's KILL does not reach it: at the limit the agent's own shell ends it, after 3 s, and
+  // waits until it is gone.
+  const asked = await docker(
+    `bin=$(command -v "$EGON_DOCKER_BIN") || exit 127
+PATH=/usr/bin:/bin
+"$bin" ${VM_PROBE} & run=$!
+trap 'kill -TERM $run; for i in 1 2 3; do sleep 1; kill -0 $run || exit 143; done; kill -KILL $run; wait $run; exit 137' TERM
+wait $run`,
+    60_000,
+  );
+  const answer: VmAnswer | string = asked.timedOut ? 'the container did not end within a minute' : asked.code === 0 ? parseVmAnswer(asked.stdout) : dockerWhy(asked.stderr) || describeEnd(asked);
+  const share = (disk: { readonly total: number; readonly free: number }) => `${Math.floor((disk.free / disk.total) * 100)} %`;
+  const more = `the nightly prune removes unused images and the build cache under a tenth; for more disk: a larger instance.disk in the profile, then ${install}`;
   const l = vmLayout(ctx.config.hostRoot);
   const night = readVmStatus(l.status);
-  if (!night) checks.push({ area: 'test env', level: 'ok', detail: "the VM's nightly prune has not run yet" });
-  else {
-    // The project's folder holds its work folder (agent.ts, hostLayout).
-    const mine = night.failed.filter((f) => f.project === basename(dirname(agent.workDir)) || f.project === '*');
-    const free = night.disk ? `${Math.floor((night.disk.free / night.disk.total) * 100)} % of the VM's disk free` : "the VM's disk not read";
-    // Each on its own: a failed prune is often why the disk ran low.
-    const low = night.disk !== undefined && vmLow(night);
-    if (low) checks.push({ area: 'test env', level: 'warn', detail: `${free} after the prune of ${night.at.slice(0, 16).replace('T', ' ')} UTC`, fix: `less than a tenth free: the nightly prune already removed unused images and the build cache; for more disk: a larger instance.disk in the profile, then ${install}` });
-    if (mine.length > 0) checks.push({ area: 'test env', level: 'warn', detail: `the prune of ${night.at.slice(0, 16).replace('T', ' ')} UTC failed for this project (${mine.map((f) => f.step).join(', ')})`, fix: `${l.log} has its output` });
-    if (!low && mine.length === 0) checks.push({ area: 'test env', level: 'ok', detail: `the prune of ${night.at.slice(0, 16).replace('T', ' ')} UTC: ${free}` });
+  const pruned = night ? `the prune of ${night.at.slice(0, 16).replace('T', ' ')} UTC` : '';
+
+  if (typeof answer !== 'string') {
+    const free = `${share(answer.disk)} of its disk free`;
+    if (answer.macMounts.length > 0) {
+      checks.push(
+        check(
+          'error',
+          `egon's VM mounts files of the Mac, which every container of a project reaches: ${answer.macMounts.map((m) => `${m.at} (${m.type})`).join(', ')}; egon makes the VM without a mount, so it was changed outside egon`,
+          `as root, set mounts: null in ${l.limaYaml}, then sudo launchctl kickstart -k system/${VM_LABEL}, which restarts the VM and ends the instances that are up in it`,
+        ),
+      );
+    } else checks.push(check('ok', `egon's VM mounts no file of the Mac and has ${free}`));
+    if (vmLow(answer)) checks.push(check('warn', `egon's VM has ${free} now, less than a tenth`, more));
+  } else {
+    checks.push(check('warn', `egon's VM could not be asked: ${answer}; its mounts are not checked, and its disk is the last report's`, 'run egon doctor again; it asks with a container of the image busybox, which the daemon pulls once from Docker Hub'));
+    if (night?.disk) {
+      const at = `${share(night.disk)} of the disk of egon's VM free after ${pruned}${hoursAgo(ctx.now(), night)}`;
+      checks.push(vmLow(night) ? check('warn', at, more) : check('ok', at));
+    } else checks.push(check('ok', "the free space of the VM's disk is not known"));
   }
+
+  // Each on its own: a failed prune is often why the disk ran low. The project's folder holds its
+  // work folder (agent.ts, hostLayout).
+  const mine = (night?.failed ?? []).filter((f) => f.project === basename(dirname(agent.workDir)) || f.project === '*');
+  if (!night) checks.push(check('ok', "the VM's nightly prune has not run yet"));
+  else if (mine.length > 0) checks.push(check('warn', `${pruned} failed for this project (${mine.map((f) => f.step).join(', ')})`, `${l.log} has its output`));
   return checks;
+}
+
+/** Why `docker run` failed: its own first line, not the "Unable to find image" of a pull before it. */
+function dockerWhy(stderr: string): string {
+  const lines = stderr.split('\n').map((line) => line.trim()).filter((line) => line !== '');
+  return lines.find((line) => line.startsWith('docker: ')) ?? lines[0] ?? '';
+}
+
+/** `, 30 hours ago`; nothing where the report's time is none. */
+function hoursAgo(now: Date, night: VmStatus): string {
+  const hours = Math.floor((now.getTime() - Date.parse(night.at)) / 3_600_000);
+  return Number.isNaN(hours) ? '' : `, ${Math.max(0, hours)} hour${hours === 1 ? '' : 's'} ago`;
 }
 
 /** Whether doctor looks for Playwright: a design kept in this checkout, attended (FR 0017 R6.4). */

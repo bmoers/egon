@@ -1,5 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
@@ -16,7 +18,7 @@ import { initialFrState, readFrState, updateFrState, writeFrState, type FrState,
 import { LSREGISTER } from '../core/local-channel.ts';
 import { GitHub } from '../core/github/client.ts';
 import type { Fetch } from '../core/wrap/http.ts';
-import type { Runner } from '../core/wrap/proc.ts';
+import type { Runner, RunOptions } from '../core/wrap/proc.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
 import { fakeRunner, result, tempDir, testCtx } from './helpers/ctx.ts';
 import { FakeGitHub } from './helpers/fake-github.ts';
@@ -28,6 +30,7 @@ import { fakeSudo } from './helpers/sudo.ts';
 import { agentExecText } from '../core/host/install.ts';
 import { agentKeepNames } from '../core/env.ts';
 import { project, type HostSystem } from '../core/host/system.ts';
+import { parseVmAnswer, VM_PROBE } from '../core/vm.ts';
 import type { Ctx } from '../core/context.ts';
 
 const LOCAL_OK = '---\nclaude_token: keychain\nclaude_token_created: 2026-12-01\nchannels:\n  local:\n    notify: "off"\n---\n';
@@ -144,7 +147,7 @@ test('test env: a secret of uat that is not stored is an error that names it and
   assert.doesNotMatch(ok[0]?.detail ?? '', /a long password|tester@/);
 });
 
-// FR 0014 R8.1, FR 0016 R5.1
+// FR 0014 R8.1
 test('test env: the stages and their commands; attended with local, the Docker endpoint the commands get', async (t) => {
   const ctx = testCtx();
   Object.assign(ctx.config, { bins: { ...ctx.config.bins, docker: join(tempDir(t), 'no-docker') } });
@@ -158,36 +161,265 @@ test('test env: the stages and their commands; attended with local, the Docker e
   const plain = await testEnvChecks(ctx, local, agent);
   assert.equal(plain[1]?.level, 'ok');
   assert.match(plain[1]?.detail ?? '', /no instance in the profile: up runs as a plain process/);
-  const docker = parseProfile(profileText('test_env: [local]\ninstance: { cpus: 1 }\ncommands:\n  up: docker compose up\n  uat: npm run uat'));
-  const stopped = await testEnvChecks(ctx, docker, agent);
-  assert.equal(stopped[1]?.level, 'error');
-  assert.match(stopped[1]?.detail ?? '', /docker\.sock of this project's Docker daemon in egon's VM is not there/);
-  assert.match(stopped[1]?.fix ?? '', /sudo launchctl kickstart system\/works\.egon\.vm starts the VM; when launchd does not have it \(Could not find service\): sudo launchctl bootstrap system/);
-  // The socket there: the daemon asked through it, with docker found on the core's own PATH
-  // (Homebrew's), not only in /usr/bin (review, 2026-12-11).
-  const bin = join(root, 'brew-bin');
-  mkdirSync(join(root, '_vm', 'sock', 'p'), { recursive: true });
-  writeFileSync(join(root, '_vm', 'sock', 'p', 'docker.sock'), '');
-  mkdirSync(bin);
-  writeFileSync(join(bin, 'docker'), '#!/bin/sh\n[ "$DOCKER_HOST" = "unix://' + join(root, '_vm', 'sock', 'p', 'docker.sock') + '" ] && echo 29.10.2\n', { mode: 0o755 });
-  Object.assign(ctx.config, { bins: { ...ctx.config.bins, docker: 'docker' }, env: { ...ctx.config.env, PATH: `${bin}:/usr/bin:/bin` } });
-  const { user: _user, ...self } = agent;
-  const up = await testEnvChecks(ctx, docker, self);
-  assert.equal(up[1]?.level, 'ok', up[1]?.detail);
-  assert.match(up[1]?.detail ?? '', /this project's own Docker daemon in egon's VM \(Docker 29\.10\.2\), 1 CPU, 1GiB, 10GiB/);
-  // The night: a low disk and this project's failed prune, each said on its own (review, 2026-12-11).
-  Object.assign(ctx.config, { hostRoot: root });
-  mkdirSync(join(root, '_vm', 'state'), { recursive: true });
-  writeFileSync(join(root, '_vm', 'state', 'status.json'), JSON.stringify({ format: 1, at: '2026-12-12T04:15:00Z', disk: { total: 1000, free: 50 }, failed: [{ project: 'p', step: 'volumes' }] }));
-  const night = await testEnvChecks(ctx, docker, self);
-  assert.deepEqual(night.slice(2).map((c) => c.level), ['warn', 'warn']);
-  assert.match(night[2]?.detail ?? '', /^5 % of the VM's disk free after the prune of 2026-12-12 04:15 UTC$/);
-  assert.match(night[3]?.detail ?? '', /failed for this project \(volumes\)/);
   assert.deepEqual(await testEnvChecks(ctx, parseProfile(profileText('')), undefined), [{ area: 'test env', level: 'ok', detail: 'none: no instance and no uat (test_env)' }]);
   const remote = await testEnvChecks(ctx, parseProfile(profileText('test_env: [remote]\ndeploy_url: ["https://pr-*.test.example.com"]\nuat_secrets: [TEST_PASSWORD]\ncommands:\n  uat: npm run uat')), undefined);
   assert.equal(remote[0]?.detail, 'stage remote: uat `npm run uat`');
   assert.equal(remote[1]?.detail, "remote: the deployment of a PR's head in the environment test, within 30 min, at a URL of https://pr-*.test.example.com; uat gets TEST_PASSWORD");
   assert.equal(remote.length, 2, 'no Docker line without local');
+});
+
+// --- egon's Docker VM, asked live (FR 0036) ---
+// launchd is a stub; docker is a script on the core's own PATH that logs its arguments, so the
+// shell lines doctor runs are run as they are.
+
+const LAUNCHD_RUNNING = 'system/works.egon.vm = {\n\tactive count = 1\n\tpath = /Library/LaunchDaemons/works.egon.vm.plist\n\tstate = running\n\n\tpid = 512\n\tresource coalition = {\n\t\tstate = active\n\t}\n}\n';
+const ROOT_MOUNT = '/dev/vda1 /vm ext4 ro,relatime 0 0\n';
+const OWN_MOUNTS = 'overlay / overlay rw,relatime 0 0\nproc /proc proc rw 0 0\n';
+
+interface VmWorld {
+  readonly launchctl?: { readonly out?: string; readonly code?: number };
+  readonly socket?: boolean;
+  /** `docker info` answers, or ends with 1. */
+  readonly daemon?: boolean;
+  readonly container?: { readonly out?: string; readonly code?: number; readonly err?: string; /** The client ignores TERM and goes on. */ readonly hangs?: boolean };
+  readonly night?: unknown;
+  readonly now?: Date;
+}
+
+function vmWorld(t: TestContext, w: VmWorld) {
+  const root = tempDir(t);
+  const bin = join(root, 'brew-bin');
+  const log = join(root, 'docker.log');
+  const pidFile = join(root, 'docker.pid');
+  const socket = join(root, '_vm', 'sock', 'p', 'docker.sock');
+  mkdirSync(bin);
+  mkdirSync(join(root, '_vm', 'sock', 'p'), { recursive: true });
+  mkdirSync(join(root, '_vm', 'state'), { recursive: true });
+  if (w.socket !== false) writeFileSync(socket, '');
+  if (w.night !== undefined) writeFileSync(join(root, '_vm', 'state', 'status.json'), JSON.stringify(w.night));
+  writeFileSync(join(root, 'out'), w.container?.out ?? `${OWN_MOUNTS}${ROOT_MOUNT}disk 1000 400\n`);
+  writeFileSync(join(root, 'err'), w.container?.err ?? '');
+  writeFileSync(
+    join(bin, 'docker'),
+    `#!/bin/sh
+echo "$DOCKER_HOST $*" >> '${log}'
+[ "$DOCKER_HOST" = 'unix://${socket}' ] || exit 9
+case "$1" in
+  info) ${w.daemon === false ? "echo 'Cannot connect to the Docker daemon' >&2; exit 1" : 'echo 29.10.2'} ;;
+  run) ${w.container?.hangs ? `echo $$ > '${pidFile}'; trap '' TERM; exec sleep 30` : ''}
+    cat '${join(root, 'out')}'; cat '${join(root, 'err')}' >&2; exit ${w.container?.code ?? 0} ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const ctx = testCtx({ env: { PATH: `${bin}:/usr/bin:/bin` }, now: w.now ?? new Date('2026-12-12T10:15:00Z') });
+  Object.assign(ctx.config, { bins: { ...ctx.config.bins, docker: 'docker' }, hostRoot: root });
+  const real = ctx.runShell;
+  const shell: { script: string; options: RunOptions }[] = [];
+  const runShell: Ctx['runShell'] = async (script, options) => {
+    shell.push({ script, options });
+    if (/launchctl print/.test(script)) return result(w.launchctl?.out ?? LAUNCHD_RUNNING, w.launchctl?.code ?? 0);
+    // A hanging container: a short limit, and no KILL of the core's, as behind sudo.
+    return real(script, w.container?.hangs && options.timeoutMs === 60_000 ? { ...options, timeoutMs: 500, killGraceMs: 60_000 } : options);
+  };
+  Object.assign(ctx, { runShell });
+  const agent = { workDir: join(root, 'p', 'work'), home: join(root, 'p', 'home', 'agent'), claudeConfigDir: '', sudo: 'sudo', dockerHost: `unix://${socket}` };
+  const profile = parseProfile(profileText('test_env: [local]\ninstance: { cpus: 1 }\ncommands:\n  up: docker compose up\n  uat: npm run uat'));
+  return {
+    socket,
+    pidFile,
+    shell,
+    docker: () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []),
+    /** What doctor says of Docker, without the line of the stages. */
+    checks: async (as: { user?: string; sudo?: string } = {}) => (await testEnvChecks(ctx, profile, { ...agent, ...as })).slice(1),
+  };
+}
+
+const nightOf = (free: number, more: Record<string, unknown> = {}) => ({ format: 1, at: '2026-12-12T04:15:00Z', disk: { total: 1000, free }, failed: [], ...more });
+const levels = (checks: readonly Check[]) => checks.map((c) => c.level);
+
+// FR 0036 R1.1
+test('docker vm: launchd does not have the service: an error with both ways on, and Docker is not asked', async (t) => {
+  const w = vmWorld(t, { launchctl: { code: 113 } });
+  const checks = await w.checks();
+  assert.deepEqual(levels(checks), ['error']);
+  assert.match(checks[0]?.fix ?? '', /sudo launchctl bootstrap system \/Library\/LaunchDaemons\/works\.egon\.vm\.plist/);
+  assert.match(checks[0]?.fix ?? '', /egon host install --yes/);
+  assert.deepEqual(w.docker(), []);
+  assert.match(w.shell[0]?.script ?? '', /launchctl print system\/works\.egon\.vm/);
+  assert.equal(w.shell[0]?.options.asUser, undefined, 'as the user doctor runs as, without sudo');
+});
+
+// FR 0036 R1.2
+test('docker vm: a service that does not run: an error with its state and the start, and Docker is not asked', async (t) => {
+  const w = vmWorld(t, { launchctl: { out: LAUNCHD_RUNNING.replace('state = running', 'state = spawn scheduled') } });
+  const checks = await w.checks();
+  assert.deepEqual(levels(checks), ['error']);
+  assert.match(checks[0]?.detail ?? '', /spawn scheduled/);
+  assert.match(checks[0]?.fix ?? '', /sudo launchctl kickstart system\/works\.egon\.vm/);
+  assert.deepEqual(w.docker(), []);
+});
+
+// FR 0036 R1.3
+test('docker vm: the service runs without the socket: an error that names it, not a stopped VM', async (t) => {
+  const w = vmWorld(t, { socket: false });
+  const checks = await w.checks();
+  assert.deepEqual(levels(checks), ['error']);
+  assert.ok(checks[0]?.detail.includes(w.socket));
+  assert.match(checks[0]?.fix ?? '', /egon host install --yes/);
+  assert.doesNotMatch(`${checks[0]?.detail} ${checks[0]?.fix}`, /stopped/);
+  assert.deepEqual(w.docker(), []);
+});
+
+// FR 0036 R1.4
+test('docker vm: an answer of launchd without a state says nothing of the service, and the daemon is asked', async (t) => {
+  // The state of a nested block is not the service's.
+  const w = vmWorld(t, { launchctl: { out: LAUNCHD_RUNNING.replace('\tstate = running\n', '') } });
+  const checks = await w.checks();
+  assert.ok(!checks.some((c) => c.level !== 'ok' || /launchd|service/.test(c.detail)), JSON.stringify(checks));
+  assert.match(checks[0]?.detail ?? '', /this project's own Docker daemon in egon's VM \(Docker 29\.10\.2\), 1 CPU, 1GiB, 10GiB/);
+});
+
+test('docker vm: a daemon that does not answer ends the checks with Docker\'s line', async (t) => {
+  const w = vmWorld(t, { daemon: false, night: nightOf(50) });
+  const checks = await w.checks();
+  assert.deepEqual(levels(checks), ['error']);
+  assert.match(checks[0]?.detail ?? '', /Cannot connect to the Docker daemon/);
+  assert.equal(w.docker().length, 1);
+});
+
+// FR 0036 R1.5
+test('docker vm: a mount of the Mac is an error with its place and type', async (t) => {
+  const out = `${OWN_MOUNTS}${ROOT_MOUNT}mount0 /vm/Users/someone virtiofs ro 0 0\n:/x /vm/Volumes/My\\040Disk fuse.sshfs ro 0 0\ntmpfs /vm/run tmpfs ro 0 0\ndisk 1000 400\n`;
+  const checks = await vmWorld(t, { container: { out }, night: nightOf(400) }).checks();
+  const errors = checks.filter((c) => c.level === 'error');
+  assert.equal(errors.length, 1);
+  assert.match(errors[0]?.detail ?? '', /\/Users\/someone \(virtiofs\), \/Volumes\/My Disk \(fuse\.sshfs\)/);
+  assert.doesNotMatch(errors[0]?.detail ?? '', /\/vm\/|tmpfs/);
+  assert.ok(errors[0]?.fix);
+  assert.ok(!checks.some((c) => /mounts no file/.test(c.detail)));
+});
+
+// FR 0036 R1.6
+test('docker vm: a disk that filled today: the share now, not the night\'s', async (t) => {
+  const checks = await vmWorld(t, { container: { out: `${ROOT_MOUNT}disk 1000 50\n` }, night: nightOf(400) }).checks();
+  const warnings = checks.filter((c) => c.level === 'warn');
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]?.detail ?? '', /\b5 % /);
+  assert.match(warnings[0]?.fix ?? '', /larger instance\.disk.*egon host install --yes/);
+  assert.ok(!checks.some((c) => /40 %/.test(c.detail)));
+  assert.ok(!checks.some((c) => c.level === 'error'));
+});
+
+// FR 0036 R1.7
+test('docker vm: all well: one line with the mounts and the free share', async (t) => {
+  const checks = await vmWorld(t, { night: nightOf(400) }).checks();
+  assert.deepEqual([...new Set(levels(checks))], ['ok']);
+  assert.equal(checks.filter((c) => /mounts no file of the Mac/.test(c.detail) && /40 % of its disk free/.test(c.detail)).length, 1);
+  const first = await vmWorld(t, {}).checks();
+  assert.ok(first.some((c) => c.level === 'ok' && /nightly prune has not run yet/.test(c.detail)));
+});
+
+// FR 0036 R1.8
+test('docker vm: not asked: Docker\'s line, the mounts unchecked, and the low disk of the last report with its age', async (t) => {
+  const err = "Unable to find image 'busybox:latest' locally\ndocker: Error response from daemon: pull access denied for busybox\n\nRun 'docker run --help' for more information\n";
+  const checks = await vmWorld(t, { container: { out: '', code: 125, err }, night: nightOf(50), now: new Date('2026-12-13T10:15:00Z') }).checks();
+  assert.ok(!checks.some((c) => c.level === 'error'));
+  const warnings = checks.filter((c) => c.level === 'warn');
+  assert.equal(warnings.length, 2);
+  assert.match(warnings[0]?.detail ?? '', /pull access denied.*mounts are not checked/);
+  assert.match(warnings[1]?.detail ?? '', /5 % .*2026-12-12 04:15 UTC.*30 hours ago/);
+  // Without a report, or with one that has no disk, the free space is not known.
+  for (const night of [undefined, { ...nightOf(0), disk: null }]) {
+    const unknown = await vmWorld(t, { container: { out: '', code: 125, err }, night }).checks();
+    assert.equal(unknown.filter((c) => c.level === 'warn').length, 1);
+    assert.ok(unknown.some((c) => c.level === 'ok' && /free space .*is not known/.test(c.detail)));
+  }
+});
+
+// FR 0036 R1.9
+test('docker vm: an answer without the VM\'s root or without the disk is never taken as no mount', async (t) => {
+  for (const out of [`${OWN_MOUNTS}disk 1000 400\n`, `${OWN_MOUNTS}${ROOT_MOUNT}`, `${ROOT_MOUNT}disk 1000\n`, '']) {
+    const checks = await vmWorld(t, { container: { out }, night: nightOf(400) }).checks();
+    assert.equal(checks.filter((c) => c.level === 'warn' && /could not be asked/.test(c.detail)).length, 1, out);
+    assert.ok(!checks.some((c) => /mounts no file/.test(c.detail)), out);
+  }
+});
+
+// FR 0036 R1.10
+test('docker vm: a failed prune beside a full disk: two warnings', async (t) => {
+  const night = nightOf(400, { failed: [{ project: 'p', step: 'volumes' }, { project: 'other', step: 'images' }] });
+  const checks = await vmWorld(t, { container: { out: `${ROOT_MOUNT}disk 1000 50\n` }, night }).checks();
+  const warnings = checks.filter((c) => c.level === 'warn');
+  assert.equal(warnings.length, 2);
+  assert.match(warnings[0]?.detail ?? '', /5 % /);
+  assert.match(warnings[1]?.detail ?? '', /failed for this project \(volumes\)/);
+  assert.match(warnings[1]?.fix ?? '', /night\.log/);
+});
+
+// FR 0036 R3.2
+test('docker vm: one container as the agent, removed, without a network, the VM\'s root read-only', async (t) => {
+  const sudo = fakeSudo(t);
+  const w = vmWorld(t, { night: nightOf(400) });
+  const checks = await w.checks({ user: '_egon_p_agent', sudo: sudo.path });
+  assert.ok(checks.every((c) => c.level === 'ok'), JSON.stringify(checks));
+  const [info, run, ...more] = w.docker();
+  assert.match(info ?? '', / info /);
+  assert.match(run ?? '', / run --rm --network none -v \/:\/vm:ro busybox /);
+  assert.deepEqual(more.filter((l) => l.startsWith('unix:')), []);
+  assert.deepEqual(sudo.calls().map((c) => c.user), ['_egon_p_agent', '_egon_p_agent']);
+  assert.equal(w.shell.at(-1)?.options.timeoutMs, 60_000);
+});
+
+// FR 0036 R1: within a minute. The agent's docker client lies behind sudo, where the core's KILL
+// does not reach it, and it holds stdout; it only passes TERM on to the container.
+test('docker vm: a container that does not end is cut off at the limit, the client with it', async (t) => {
+  const w = vmWorld(t, { container: { hangs: true }, night: nightOf(400) });
+  const pid = () => Number(readFileSync(w.pidFile, 'utf8'));
+  t.after(() => {
+    try {
+      process.kill(pid(), 'SIGKILL');
+    } catch {
+      // Gone, as it should be.
+    }
+  });
+  const started = Date.now();
+  const checks = await w.checks();
+  assert.ok(Date.now() - started < 12_000, `${Date.now() - started} ms`);
+  const warnings = checks.filter((c) => c.level === 'warn');
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]?.detail ?? '', /could not be asked: .*within a minute; its mounts are not checked/);
+  assert.throws(() => process.kill(pid(), 0), /ESRCH/, 'the client is gone');
+});
+
+test('docker vm: the container\'s script ends on TERM by a handler, which a PID 1 needs, and gives its answer', async (t) => {
+  // docker as a stand-in that runs the container's command here, with cat and df of its own.
+  const bin = tempDir(t);
+  const tool = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  tool('docker', 'while [ "$1" != sh ]; do shift; done\nexec "$@"');
+  tool('df', "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/vda1 1000 600 400 60%% /vm\\n'");
+  const start = () => spawn('/bin/sh', ['-c', `exec docker ${VM_PROBE}`], { env: { PATH: `${bin}:/usr/bin:/bin` }, stdio: ['ignore', 'pipe', 'inherit'], detached: true });
+
+  tool('cat', `echo '${ROOT_MOUNT.trim()}'`);
+  const well = start();
+  let out = '';
+  well.stdout.on('data', (chunk: Buffer) => (out += chunk.toString()));
+  const [code] = await once(well, 'close');
+  assert.deepEqual([code, parseVmAnswer(out)], [0, { macMounts: [], disk: { total: 1000, free: 400 } }]);
+
+  tool('cat', 'echo started\nexec sleep 20');
+  const hung = start();
+  t.after(() => {
+    try {
+      process.kill(-(hung.pid ?? 0), 'SIGKILL');
+    } catch {
+      // Nothing left of the group.
+    }
+  });
+  await once(hung.stdout, 'data');
+  hung.kill('SIGTERM');
+  // An exit code, not a signal: the default action of TERM does not exist for a PID 1.
+  assert.deepEqual(await once(hung, 'exit'), [143, null]);
 });
 
 test('sessions: which role and which FR in ready/ runs with what, and why; a refused choice is a warning', () => {
