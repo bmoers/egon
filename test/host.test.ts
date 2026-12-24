@@ -1023,6 +1023,64 @@ test('the tools: absent leaves the job while another project runs on; list shows
   assert.ok(w.mac.loaded.has('system/works.egon.tools'));
 });
 
+// FR 0044 R2.1
+test('install gives the project its claim file: the folder root\'s, the file the core user\'s, empty (ADR-010 §2.10)', async (t) => {
+  const w = await world(t);
+  const busy = join(w.hostRoot, '_tools', 'busy');
+  const plan = await w.host('install');
+  assert.match(flat(plan.out), /\] the folder of the projects' claims \S*\/_tools\/busy owner root:wheel, mode 0755 \[/);
+  assert.match(flat(plan.out), /\] the project's claim file \S*\/_tools\/busy\/o-r owner _egon_o-r:_egon_o-r, mode 0644; /);
+  assert.ok(!existsSync(busy), 'the plan makes nothing');
+
+  const r = await w.host('install', '--yes');
+  assert.equal(r.code, EXIT.ok, r.err);
+  const file = join(busy, 'o-r');
+  assert.ok(statSync(busy).isDirectory());
+  assert.equal(statSync(busy).mode & 0o777, 0o755);
+  assert.ok(lstatSync(file).isFile());
+  assert.equal(statSync(file).mode & 0o777, 0o644);
+  assert.equal(readFileSync(file, 'utf8'), '');
+  const owners = w.mac.ran('chown').map((c) => c.args.filter((a) => a !== '-h').join(' '));
+  assert.ok(owners.includes(`root:wheel ${busy}`), owners.join('\n'));
+  assert.ok(owners.includes(`_egon_o-r:_egon_o-r ${file}`), owners.join('\n'));
+  assert.deepEqual(readdirSync(busy), ['o-r'], 'nothing else is left in it');
+});
+
+// FR 0044 R2.2
+test('install again keeps the claim of a run that is busy, and sets the file\'s owner and mode again', async (t) => {
+  const w = await world(t);
+  await w.host('install', '--yes');
+  const file = join(w.hostRoot, '_tools', 'busy', 'o-r');
+  const claim = '{"pid":4711,"since":"2026-12-22T02:28:06.000Z"}\n';
+  writeFileSync(file, claim);
+  chmodSync(file, 0o666);
+  const inode = statSync(file).ino;
+  const before = w.mac.calls.length;
+  const kept = under((await w.host('install')).out, 'Kept');
+  assert.ok(kept.includes("  the project's claim file (already there; owner and mode are set again)"), kept.join('\n'));
+  assert.ok(kept.includes("  the folder of the projects' claims (already there; owner and mode are set again)"), kept.join('\n'));
+  const r = await w.host('install', '--yes');
+  assert.equal(r.code, EXIT.ok, r.err);
+  assert.equal(readFileSync(file, 'utf8'), claim);
+  assert.equal(statSync(file).ino, inode, 'the same file, not one in its place');
+  assert.equal(statSync(file).mode & 0o777, 0o644);
+  assert.ok(w.mac.calls.slice(before).some((c) => c.command === 'chown' && c.args.at(-1) === file && c.args.at(-2) === '_egon_o-r:_egon_o-r'));
+});
+
+// FR 0044 R2.3
+test('absent of one of two projects removes its claim file and leaves the folder and the other\'s', async (t) => {
+  const w = await world(t);
+  await w.host('install', '--yes');
+  w.mac.users.set('_egon_o-other', new Map([['Comment', 'egon:o/other:core'], ['UniqueID', '460']]));
+  const busy = join(w.hostRoot, '_tools', 'busy');
+  writeFileSync(join(busy, 'o-other'), '{"pid":1,"since":"2026-12-22T02:28:06.000Z"}\n');
+  const r = await w.host('absent', 'o-r', '--yes');
+  assert.equal(r.code, EXIT.ok, r.out);
+  assert.match(flat(r.out), /\] ✓ the project's claim file \S*\/_tools\/busy\/o-r \[/);
+  assert.deepEqual(readdirSync(busy), ['o-other']);
+  assert.match(readFileSync(join(busy, 'o-other'), 'utf8'), /"pid":1/);
+});
+
 test('the tools: a Mac set up before the job existed is told how to get it; the daemon cannot make it without root', async (t) => {
   const w = await world(t);
   w.setUid(0);
@@ -1037,13 +1095,13 @@ test('the level (ADR-010 §2.11): install writes it into both LaunchDaemons; a M
   w.setUid(0);
   await w.host('install', '--yes');
   const project = join(w.system.launchDaemons, 'works.egon.o-r.plist');
-  for (const plist of [project, join(w.system.launchDaemons, 'works.egon.tools.plist')]) assert.match(readFileSync(plist, 'utf8'), /^<!-- egon:\S+ \(egon host install, level 8; /m, plist);
+  for (const plist of [project, join(w.system.launchDaemons, 'works.egon.tools.plist')]) assert.match(readFileSync(plist, 'utf8'), /^<!-- egon:\S+ \(egon host install, level 9; /m, plist);
   assert.doesNotMatch((await w.host('list')).out, /^attention:/m);
 
   // As a release before levels left it.
-  writeFileSync(project, readFileSync(project, 'utf8').replace('egon host install, level 8;', 'egon host install;'));
+  writeFileSync(project, readFileSync(project, 'utf8').replace('egon host install, level 9;', 'egon host install;'));
   w.setUid(501);
-  assert.match((await w.host('list')).out, /^attention: this Mac is set up at level 1, and this egon needs level 8: egon host install --yes, in your own terminal in the checkout of o-r \(if it pins an older egon, run egon update there first\); it keeps everything else\n/);
+  assert.match((await w.host('list')).out, /^attention: this Mac is set up at level 1, and this egon needs level 9: egon host install --yes, in your own terminal in the checkout of o-r \(if it pins an older egon, run egon update there first\); it keeps everything else\n/);
   w.setUid(0);
   const plan = await w.host('install');
   assert.doesNotMatch(plan.out, /^attention:/m, 'install is the way');
