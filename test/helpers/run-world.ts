@@ -19,6 +19,8 @@ export class FakeChannel implements Channel {
   readonly name = 'fake';
   readonly notices: Notice[] = [];
   readonly asked: AskedQuestion[] = [];
+  /** What it was told of a question closed without an answer of its own. */
+  readonly closed: { readonly fr: string; readonly by: string; readonly text: string }[] = [];
   /** The answer poll gives, or undefined; a function may throw to break the run. */
   answer: ((q: AskedQuestion) => ChannelAnswer | undefined) | undefined;
 
@@ -31,7 +33,9 @@ export class FakeChannel implements Channel {
   async poll(q: AskedQuestion): Promise<ChannelAnswer | undefined> {
     return this.answer?.(q);
   }
-  async answered(): Promise<void> {}
+  async answered(q: AskedQuestion, by: string, text: string): Promise<void> {
+    this.closed.push({ fr: q.fr, by, text });
+  }
   events(): string[] {
     return this.notices.map((n) => n.event);
   }
