@@ -12,7 +12,7 @@ import { parseProfile } from '../core/profile.ts';
 import { locateRepo, type Repo } from '../core/repo.ts';
 import { yourTurn } from '../core/text.ts';
 import { readHalt, setHalt } from '../core/runstate.ts';
-import { initialFrState, readFrState, updateFrState, writeFrState, type Status } from '../core/state.ts';
+import { initialFrState, readFrState, updateFrState, writeFrState, type FrState, type Status } from '../core/state.ts';
 import { LSREGISTER } from '../core/local-channel.ts';
 import { GitHub } from '../core/github/client.ts';
 import type { Fetch } from '../core/wrap/http.ts';
@@ -850,7 +850,7 @@ async function frInProgress(t: TestContext, status: Status = 'waiting_approval',
 
 const branchAt = async (w: Awaited<ReturnType<typeof frInProgress>>) => w.repo.git.out(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: w.path });
 
-test('T1: an FR in progress without its worktree is an error naming --fix; --fix recreates it from the local branch', async (t) => {
+test('T1, FR 0051 R1.1: an FR in progress without its worktree is an error naming --fix; --fix recreates it from the local branch', async (t) => {
   const w = await frInProgress(t);
   await w.lose();
   const before = find(await w.checks(), 'run state').filter((c) => c.level === 'error');
@@ -885,20 +885,21 @@ test('merged, post_merge green, cut off in finish (egon host stop): no error, th
   assert.equal(find(await w.checks(), 'run state').filter((c) => c.level === 'error').length, 1);
 });
 
-test('T2: only origin/fr/<id> left: --fix creates the local branch at its commit and the worktree on it', async (t) => {
+test('T2, FR 0051 R1.2: only origin/fr/<id> left and no work in the run state: --fix creates the local branch at its commit and the worktree on it', async (t) => {
   const w = await frInProgress(t);
   await w.git(['push', '--quiet', 'origin', 'fr/0001']);
   await w.git(['fetch', '--quiet', 'origin']);
   const remote = await w.git(['rev-parse', 'refs/remotes/origin/fr/0001']);
   await w.lose();
   await w.git(['branch', '-D', 'fr/0001']);
+  assert.equal(find(await w.checks(), 'run state').find((c) => c.level === 'error')?.fix, 'egon doctor --fix recreates it from origin/fr/0001');
   const lines = await repairRunState(w.ctx, w.r);
   assert.deepEqual(lines, ['fixed: FR 0001: worktree .egon/worktrees/0001 recreated on fr/0001 (from origin/fr/0001)']);
   assert.equal(await w.git(['rev-parse', 'refs/heads/fr/0001']), remote);
   assert.equal(await branchAt(w), 'fr/0001');
 });
 
-test('T3: a folder in the way with only .DS_Store is replaced; one with a file of its own stays an error', async (t) => {
+test('T3, FR 0051 R1.3: a folder in the way with only .DS_Store is replaced; one with a file of its own stays an error', async (t) => {
   const w = await frInProgress(t);
   await w.lose();
   mkdirSync(w.path, { recursive: true });
@@ -916,7 +917,7 @@ test('T3: a folder in the way with only .DS_Store is replaced; one with a file o
   assert.equal(readFileSync(join(v.path, 'notes.txt'), 'utf8'), 'mine');
 });
 
-test('T4: no branch fr/<id> anywhere: nothing changes, the error stays with the reason', async (t) => {
+test('T4, FR 0051 R1.4: no branch fr/<id> anywhere: nothing changes, the error stays with the reason', async (t) => {
   const w = await frInProgress(t);
   await w.lose();
   await w.git(['branch', '-D', 'fr/0001']);
@@ -924,7 +925,156 @@ test('T4: no branch fr/<id> anywhere: nothing changes, the error stays with the 
   assert.match(error?.detail ?? '', /has no worktree at .* and no branch fr\/0001, here or on origin/);
   assert.deepEqual(await repairRunState(w.ctx, w.r), [`not fixed: FR 0001: no branch fr/0001, here or on origin, to recreate the worktree from`]);
   assert.equal(existsSync(w.path), false);
-  assert.equal(find(await w.checks(), 'run state').filter((c) => c.level === 'error').length, 1);
+  assert.deepEqual(find(await w.checks(), 'run state').filter((c) => c.level === 'error').map((c) => c.fix), ["a person decides which branch holds the FR's work (egon status shows the FR)"]);
+});
+
+// --- doctor --fix and the FR's work (FR 0051) ----------------------------------------------
+
+const BUILT_AT = '2026-12-03T09:30:00.000Z';
+const VERIFIED_AT = '2026-12-03T09:40:00.000Z';
+const buildSession = (endedAt: string) => ({ kind: 'build' as const, id: 's1', round: 0, startedAt: '2026-12-03T09:00:00.000Z', endedAt });
+
+/**
+ * FR 0001 as the core reserved and built it: fr/0001 starts at the reservation commit, which is
+ * all origin's fr/0001 holds until a test pushes, and has one commit of work on top.
+ */
+async function reservedFr(t: TestContext) {
+  const s = await setup(t);
+  const r: Repo = await locateRepo(s.ctx);
+  const git = (args: string[]) => s.repo.git.out(args, { cwd: s.repo.work });
+  const path = join(r.worktreesDir, '0001');
+  const inTree = (args: string[]) => s.repo.git.out(args, { cwd: path });
+  await git(['worktree', 'add', '--quiet', '-b', 'fr/0001', path, 'HEAD']);
+  await inTree(['commit', '--quiet', '--allow-empty', '-m', reservationMessage('0001', 'me')]);
+  const reservation = await inTree(['rev-parse', 'HEAD']);
+  await git(['push', '--quiet', 'origin', 'fr/0001']);
+  writeFileSync(join(path, 'a.ts'), 'built\n');
+  await inTree(['add', 'a.ts']);
+  await inTree(['commit', '--quiet', '-m', 'feat: a']);
+  const built = await inTree(['rev-parse', 'HEAD']);
+  writeFrState(r, initialFrState({ id: '0001', base: 'main', baseSha: await git(['rev-parse', 'main']), reservation: { sha: reservation, instance: 'me', at: '2026-12-03T09:00:00.000Z' }, worktree: path, startedAt: '2026-12-03T09:00:00.000Z' }));
+  const state = (patch: Partial<FrState>) => updateFrState(r, '0001', (x) => ({ ...x, ...patch }), new Date('2026-12-03T10:00:00.000Z'));
+  state({ status: 'running' });
+  const push = () => git(['push', '--quiet', 'origin', 'fr/0001']);
+  /** The worktree goes, and the local branch: renamed as a block keeps it, or deleted. */
+  const lose = async (keptAs?: string) => {
+    rmSync(path, { recursive: true, force: true });
+    await git(['worktree', 'prune']);
+    await git(keptAs ? ['branch', '-m', 'fr/0001', keptAs] : ['branch', '-D', 'fr/0001']);
+  };
+  const checks = () => doctor(s.ctx, { keychain: s.keychain, userSettings: s.userSettings, connect: s.connect });
+  const errors = async () => find(await checks(), 'run state').filter((c) => c.level === 'error');
+  const branches = () => git(['for-each-ref', '--format=%(refname:short)', 'refs/heads/fr/']);
+  return { ...s, r, git, path, reservation, built, state, push, lose, checks, errors, branches };
+}
+
+/** Neither a branch nor a worktree was made; returns the one `not fixed:` line. */
+async function refused(w: Awaited<ReturnType<typeof reservedFr>>): Promise<string> {
+  const before = await w.branches();
+  const lines = await repairRunState(w.ctx, w.r);
+  assert.equal(lines.length, 1, JSON.stringify(lines));
+  assert.match(lines[0] ?? '', /^not fixed: FR 0001: /);
+  assert.equal(await w.branches(), before);
+  assert.equal(existsSync(w.path), false);
+  return lines[0] ?? '';
+}
+
+test("FR 0051 R1.5: origin's branch holds the work: --fix creates fr/0001 at its commit", async (t) => {
+  const w = await reservedFr(t);
+  await w.push();
+  w.state({ testsCommit: w.built, verified: { sha: w.built, at: VERIFIED_AT }, finalized: { sha: w.built, at: VERIFIED_AT }, reviewed: { sha: w.built, at: VERIFIED_AT, file: 'r.json', clean: true }, sessions: [buildSession(BUILT_AT)] });
+  await w.lose();
+  assert.equal((await w.errors())[0]?.fix, 'egon doctor --fix recreates it from origin/fr/0001');
+  assert.deepEqual(await repairRunState(w.ctx, w.r), ['fixed: FR 0001: worktree .egon/worktrees/0001 recreated on fr/0001 (from origin/fr/0001)']);
+  assert.equal(await w.git(['rev-parse', 'refs/heads/fr/0001']), w.built);
+  assert.equal(await w.repo.git.out(['rev-parse', 'HEAD'], { cwd: w.path }), w.built);
+});
+
+test('FR 0051 R1.6: origin has the reservation alone and the work is on a kept branch: nothing is made, and it is named', async (t) => {
+  const w = await reservedFr(t);
+  w.state({ verified: { sha: w.built, at: VERIFIED_AT }, finalized: { sha: w.built, at: VERIFIED_AT }, sessions: [buildSession(BUILT_AT)] });
+  await w.lose('fr/0001-blocked-1');
+  const line = await refused(w);
+  assert.ok(line.includes(w.built.slice(0, 7)), line);
+  assert.match(line, /fr\/0001-blocked-1/);
+  const [error] = await w.errors();
+  assert.equal(line, `not fixed: FR 0001: ${error?.detail.replace(/^FR 0001 \(running\) has no worktree at [^:]*: /, '')}`, 'the check gives the same reason');
+  assert.equal(error?.fix, "a person decides which branch holds the FR's work; where it is fr/0001-blocked-1: git branch -m fr/0001-blocked-1 fr/0001, then egon doctor --fix");
+  assert.equal(await w.branches(), 'fr/0001-blocked-1');
+  for (const c of await w.checks()) assert.doesNotMatch(`${c.detail}\n${c.fix ?? ''}`, /--fix recreates/);
+  // The way on it names works.
+  await w.git(['branch', '-m', 'fr/0001-blocked-1', 'fr/0001']);
+  assert.deepEqual(await repairRunState(w.ctx, w.r), ['fixed: FR 0001: worktree .egon/worktrees/0001 recreated on fr/0001 (from the local branch)']);
+});
+
+test('FR 0051 R1: of several kept branches, the highest number that descends from the reservation and holds every named commit', async (t) => {
+  const w = await reservedFr(t);
+  w.state({ finalized: { sha: w.built, at: VERIFIED_AT } });
+  await w.git(['branch', 'fr/0001-blocked-2', w.built]);
+  await w.git(['branch', 'fr/0001-blocked-10', w.built]);
+  // Higher, but without the finalized commit, and without the reservation.
+  await w.git(['branch', 'fr/0001-blocked-11', w.reservation]);
+  await w.git(['branch', 'fr/0001-blocked-12', 'main']);
+  await w.lose('fr/0001-blocked-1');
+  const line = await refused(w);
+  assert.match(line, /fr\/0001-blocked-10$/);
+  assert.match((await w.errors())[0]?.fix ?? '', /git branch -m fr\/0001-blocked-10 fr\/0001, then egon doctor --fix$/);
+});
+
+test('FR 0051 R1: a kept branch is named also where origin has no branch at all', async (t) => {
+  const w = await reservedFr(t);
+  w.state({ finalized: { sha: w.built, at: VERIFIED_AT } });
+  await w.git(['push', '--quiet', 'origin', '--delete', 'fr/0001']);
+  await w.lose('fr/0001-blocked-1');
+  assert.match(await refused(w), /no branch fr\/0001, here or on origin.*fr\/0001-blocked-1$/);
+  assert.match((await w.errors())[0]?.fix ?? '', /git branch -m fr\/0001-blocked-1 fr\/0001/);
+});
+
+test('FR 0051 R1.7: built and never verified: the build session is the work, and the kept branch is named', async (t) => {
+  const w = await reservedFr(t);
+  w.state({ sessions: [buildSession(BUILT_AT)] });
+  await w.lose('fr/0001-blocked-1');
+  const line = await refused(w);
+  assert.match(line, /a build session ended without a verify after it/);
+  assert.match(line, /fr\/0001-blocked-1$/);
+});
+
+test("FR 0051 R1.8: a fix round after the push: a build session ended since the last verify", async (t) => {
+  const w = await reservedFr(t);
+  await w.push();
+  w.state({ verified: { sha: w.built, at: VERIFIED_AT }, reviewed: { sha: w.built, at: VERIFIED_AT, file: 'r.json', clean: false }, sessions: [buildSession(BUILT_AT), { ...buildSession('2026-12-03T09:50:00.000Z'), id: 's2', round: 1 }] });
+  await w.lose();
+  assert.match(await refused(w), /a build session ended since the last verify/);
+  assert.equal((await w.errors())[0]?.fix, "a person decides which branch holds the FR's work (egon status shows the FR)");
+});
+
+test('FR 0051 R1: a time that cannot be read, and a commit git does not know, refuse', async (t) => {
+  const w = await reservedFr(t);
+  await w.push();
+  w.state({ verified: { sha: w.built, at: 'not a time' }, sessions: [buildSession(BUILT_AT)] });
+  await w.lose();
+  assert.match(await refused(w), /a build session ended since the last verify/);
+  w.state({ testsCommit: '0123456789012345678901234567890123456789', verified: { sha: w.built, at: VERIFIED_AT } });
+  assert.match(await refused(w), /0123456/);
+});
+
+test('FR 0051 R1.9: a kept branch of an earlier try does not descend from the reservation and is not named', async (t) => {
+  const w = await reservedFr(t);
+  w.state({ sessions: [buildSession(BUILT_AT)] });
+  await w.git(['branch', 'fr/0001-blocked-1', 'main']);
+  await w.lose();
+  assert.doesNotMatch(await refused(w), /blocked/);
+  const [error] = await w.errors();
+  assert.doesNotMatch(`${error?.detail}\n${error?.fix}`, /blocked/);
+  assert.match(error?.fix ?? '', /^a person decides which branch holds the FR's work/);
+});
+
+test('FR 0051 R1.10: a hand-over that origin lacks: the reason names its commit', async (t) => {
+  const w = await reservedFr(t);
+  w.state({ conversation: { by: 'boris', at: '2026-12-03T09:00:00.000Z', path: 'docs/features/ready/0001-a.md', handedIn: { round: 0, sha: w.built, at: BUILT_AT } } });
+  await w.lose();
+  const line = await refused(w);
+  assert.ok(line.includes(w.built.slice(0, 7)), line);
 });
 
 test('T5: --fix appends the missing exclude entries, once', async (t) => {

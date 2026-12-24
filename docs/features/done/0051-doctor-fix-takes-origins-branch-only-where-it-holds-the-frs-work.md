@@ -293,3 +293,14 @@ what `--fix` repairs. The review decides this by reading them against R1 and R2.
 ## Owner checklist
 
 None.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 24
+fix_rounds: 0
+tokens: 4227673
+cost_usd: 1.98
+session_seconds: 1114
+stopped: 0
+```
