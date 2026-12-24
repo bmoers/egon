@@ -206,9 +206,10 @@ autonomously.
 
 A notice of the kind `info` goes to Telegram in two cases only: a pull request of an FR was
 closed without a merge (the pull request's number, the FR, the Mac, and the two commands that
-rebuild or block the FR), and reservations left behind. A reminder of a failure that still
-lasts adds since when it is unchanged. The title of a started FR is one line of the FR's front
-matter.
+rebuild or block the FR), and reservations left behind. A repeat of a state that waits for a
+person, and a reminder of a failure that still lasts, is the message of its kind and adds, in
+egon's own words, since when it is unchanged: a time, nothing of the notice's line. The title of
+a started FR is one line of the FR's front matter.
 
 #### Scenario: Nothing to take
 
@@ -226,6 +227,20 @@ matter.
 - **WHEN** pull request #12 of FR 0004 was closed without a merge
 - **THEN** the message names #12, FR 0004, the Mac, and `egon resume 0004 --rebuild` and
   `egon resume 0004 --block`
+
+#### Scenario: A repeat of an approval
+
+- **WHEN** a repeat of the kind `waiting_approval` for FR 0004 goes out, first said at 09:00
+  UTC, with a line that names a file, and the FR has a pull request
+- **THEN** the message says that FR 0004 is waiting for approval and that this is unchanged
+  since 09:00 UTC, with the pull request's link on a line of its own
+- **AND** nothing of the line is in it
+
+#### Scenario: A repeat of a halt, in German
+
+- **WHEN** a repeat of the kind `halted` goes out and the person's language is German
+- **THEN** the message is the German text of a halt with where the details are, and the German
+  words for unchanged since that time
 
 ### Requirement: A run that only waits says what it waits for
 
@@ -324,3 +339,131 @@ nothing.
 
 - **WHEN** a run says that FR 0015 is built elsewhere, or that FR 0016 waits for it
 - **THEN** Telegram sends nothing
+
+### Requirement: A state that waits for a person is said again
+
+A run that watches (attended with `watch` not `false` and without `--once`, and every autonomous
+run) says a notice of the kind `waiting_approval` again while the state lasts: when a look finds
+the same notice as before (the same kind, FR and line) and `notify_repeat` minutes of the local
+settings have passed since it was last sent. The state is over when a look does not find it any
+more: the pull request is merged or closed, the approval is there, or the reason is another one.
+Another line is a new notice: it goes out at once, and the minutes count from it. This holds for
+an FR's own pull request and for a blocking pull request that waits for a person alike; the
+notice `stopped` itself is sent once.
+
+A notice sent again while its state lasts is a repeat, whether the minutes passed or the look
+sent it for another reason. A repeat carries, as data, since when: the time this run first sent
+the notice. Its line is the first notice's line with egon's words that it is unchanged since
+that time; its FR, next step, link and further text are the first notice's. Its record in the
+run's events has that time too. A repeat is a notice of its own: it goes to every channel, also
+to one that failed to send the one before, and each channel treats it as a notice of its kind.
+
+A run that ends where the state begins repeats nothing.
+
+#### Scenario: An FR waits for a merge
+
+- **WHEN** the profile says `merge: manual`, `notify_repeat` is 60, a watching run's FR 0001
+  waits for the merge, and the run has looked every two minutes for 62 minutes
+- **THEN** the channels got two notices of the kind `waiting_approval` for FR 0001
+- **AND** the second carries the time of the first as since when, holds the first one's line
+  and that time in its line, and has the first one's next step and link
+
+#### Scenario: Before the time
+
+- **WHEN** the same run has looked for 58 minutes
+- **THEN** the channels got one notice of the kind `waiting_approval`
+
+#### Scenario: Again and again
+
+- **WHEN** the same run has looked for 122 minutes
+- **THEN** the channels got three such notices, and the second and the third carry the time of
+  the first
+
+#### Scenario: The state is over
+
+- **WHEN** a person merges the pull request after the first repeat, and the run looks for
+  another 62 minutes
+- **THEN** no further notice of the kind `waiting_approval` goes out, and the notice `merged`
+  carries no since when
+
+#### Scenario: Another number of minutes
+
+- **WHEN** `notify_repeat` is 10 and the run has looked for 12 minutes
+- **THEN** the channels got two notices of the kind `waiting_approval`
+
+#### Scenario: A blocking pull request waits
+
+- **WHEN** a stop blocks FR 0001, its blocking pull request waits for a person, and a watching
+  run has looked for 62 minutes
+- **THEN** the channels got one notice of the kind `stopped` and two of the kind
+  `waiting_approval` for FR 0001, the second of them a repeat
+
+#### Scenario: The record
+
+- **WHEN** a repeat went out
+- **THEN** the newest notice in the run's events is of the kind `waiting_approval` and has the
+  time of the first notice as since when
+
+#### Scenario: A run that ends
+
+- **WHEN** `egon run --once` reaches an FR that waits for a merge
+- **THEN** it sends one notice of the kind `waiting_approval` and ends
+
+### Requirement: A halt is said again where the run lives on
+
+An autonomous run says the notice of the kind `halted` again every `notify_repeat` minutes as
+long as the queue is halted, as a repeat like the one of an approval: with the time this run
+first said the halt as since when, and the halt's reason in its line. This holds for the run in
+which the queue halted and for a run started while it is halted. After `egon resume` nothing is
+said again. Attended, a halt ends the run: `egon run` says it once at each start and repeats
+nothing.
+
+#### Scenario: Started while halted
+
+- **WHEN** the queue is halted, `notify_repeat` is 60, and an autonomous run has looked every
+  two minutes for 62 minutes
+- **THEN** the channels got two notices of the kind `halted`, the second with the time of the
+  first as since when
+
+#### Scenario: The run that halted
+
+- **WHEN** an autonomous run merges FR 0001, `post_merge` fails, and the run looks for another
+  62 minutes
+- **THEN** the channels got two notices of the kind `halted`, the second with the time of the
+  first as since when and the reason of the halt in its line
+
+#### Scenario: Within the time
+
+- **WHEN** the queue is halted and an autonomous run has looked for six minutes
+- **THEN** the channels got one notice of the kind `halted`
+
+#### Scenario: Attended
+
+- **WHEN** an attended, watching run merges FR 0001 and `post_merge` fails
+- **THEN** it sends one notice of the kind `halted` and ends
+
+### Requirement: What is said once stays said once
+
+Only the kinds `waiting_approval` and `halted` are said again by `notify_repeat`. A watching
+run does not repeat a notice of the kinds `started`, `stopped`, `merged`, `info`, `waiting`,
+`updated` or `tools` however long it looks: not that there is nothing to take, not an FR built
+elsewhere, and not a reservation left behind, which is named once per reservation. The reminder
+of an open question and the daily reminder of an unexpected end keep their own rules.
+
+#### Scenario: Nothing to take
+
+- **WHEN** a watching run has nothing to take and has looked for 62 minutes with `notify_repeat`
+  at 60
+- **THEN** the channels got one notice that there is nothing to take
+
+#### Scenario: A reservation left behind
+
+- **WHEN** another instance's reservation looks left behind and a watching run has looked for
+  62 minutes
+- **THEN** the channels got one notice that carries that reservation
+
+#### Scenario: A red base
+
+- **WHEN** `verify` is red on the base, every try is used, and a watching run has looked for
+  another 62 minutes
+- **THEN** no further notice of the kind `waiting` goes out
