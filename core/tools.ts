@@ -309,12 +309,15 @@ export function failedList(failed: ToolsStatus['failed']): string {
   return failed.map((f) => (f.tool === 'brew' ? `brew ${f.step}` : `${f.tool} (brew ${f.step})`)).join(', ');
 }
 
+/** `2026-12-08 02:30`: when the job wrote its report, in UTC. */
+const nightOf = (status: ToolsStatus): string => status.at.slice(0, 16).replace('T', ' ');
+
 /** The line of a report for the terminal and the run's log; brew's output stays in its log. */
 export function toolsLine(m: Messages, news: ToolsNews, status: ToolsStatus, layout: ToolsLayout): string {
   const parts = [
     ...(news.updated.length > 0 ? [m.toolsUpdated(updatedList(news))] : []),
     ...(news.failed.length > 0 ? [m.toolsFailed(failedList(news.failed), layout.log)] : []),
-    ...(news.waited ? [m.toolsWaited(news.waited)] : []),
+    ...(news.waited ? [m.toolsWaited(nightOf(status), news.waited)] : []),
     ...(news.majors ?? []).map((mj) => m.toolsMajor(mj.tool, mj.version, mj.running, status.owner)),
   ];
   return parts.join('; ');
@@ -329,6 +332,6 @@ export function toolsAttention(m: Messages, status: ToolsStatus | undefined, lay
   return [
     ...(behind ? [m.hostBehind(behind.level, behind.need)] : []),
     ...(status ? MAJOR_TOOLS.flatMap((tool) => (status.major[tool] ? [m.toolsMajor(tool, status.major[tool].version, status.major[tool].running, status.owner)] : [])) : []),
-    ...(status && status.failed.length > 0 ? [m.toolsFailedAt(status.at.slice(0, 16).replace('T', ' '), failedList(status.failed), layout.log)] : []),
+    ...(status && status.failed.length > 0 ? [m.toolsFailedAt(nightOf(status), failedList(status.failed), layout.log)] : []),
   ];
 }

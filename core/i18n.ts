@@ -53,8 +53,11 @@ export interface Messages {
   readonly toolsFailed: (list: string, log: string) => string;
   /** The same, said again at every start while it stands: since that night (UTC). */
   readonly toolsFailedAt: (at: string, list: string, log: string) => string;
-  /** A night that upgraded nothing because a project stayed busy. */
-  readonly toolsWaited: (waited: WaitedNews) => string;
+  /**
+   * A night that upgraded nothing because a project stayed busy, with its time (UTC): two such
+   * nights are often alike, and a run that watches leaves out a line it has just said.
+   */
+  readonly toolsWaited: (at: string, waited: WaitedNews) => string;
   readonly toolsMajor: (tool: string, version: string, running: string, owner: string) => string;
   readonly toolsNext: string;
   /** egon's Docker VM after its night (ADR-010 §2.12). */
@@ -637,7 +640,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     toolsUpdated: (list) => `egon's tools on this Mac were updated: ${list}`,
     toolsFailed: (list, log) => `the nightly update of egon's tools failed: ${list}; brew's output is in ${log}`,
     toolsFailedAt: (at, list, log) => `the nightly update of egon's tools failed (${at} UTC): ${list}; brew's output is in ${log}, and it tries again the next night`,
-    toolsWaited: (w) => `the nightly update of egon's tools upgraded nothing and left ${w.tools.join(', ')} to the next night: it waited ${w.minutes} minutes, and ${busyEn(w)} still busy`,
+    toolsWaited: (at, w) => `the nightly update of egon's tools (${at} UTC) upgraded nothing and left ${w.tools.join(', ')} to the next night: it waited ${w.minutes} minutes, and ${busyEn(w)} still busy`,
     toolsMajor: (tool, version, running, owner) =>
       `${tool} ${version} is available; egon's tools stay on ${tool} ${running} until a person upgrades them. Once every project on this Mac supports it (engines in package.json, for example), run as ${owner}: brew upgrade ${tool}`,
     toolsNext: 'egon host list shows the tools and the last nightly update',
@@ -861,7 +864,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     toolsUpdated: (list) => `egons Werkzeuge auf diesem Mac sind aktualisiert: ${list}`,
     toolsFailed: (list, log) => `das nächtliche Update von egons Werkzeugen schlug fehl: ${list}; die Ausgabe von brew steht in ${log}`,
     toolsFailedAt: (at, list, log) => `das nächtliche Update von egons Werkzeugen schlug fehl (${at} UTC): ${list}; die Ausgabe von brew steht in ${log}, und die nächste Nacht versucht es wieder`,
-    toolsWaited: (w) => `das nächtliche Update von egons Werkzeugen hat nichts aktualisiert und ${w.tools.join(', ')} für die nächste Nacht gelassen: es wartete ${w.minutes} Minuten, und ${busyDe(w)} noch beschäftigt`,
+    toolsWaited: (at, w) => `das nächtliche Update von egons Werkzeugen (${at} UTC) hat nichts aktualisiert und ${w.tools.join(', ')} für die nächste Nacht gelassen: es wartete ${w.minutes} Minuten, und ${busyDe(w)} noch beschäftigt`,
     toolsMajor: (tool, version, running, owner) =>
       `${tool} ${version} ist erschienen, und egons Werkzeuge bleiben bei ${tool} ${running}, bis eine Person es übernimmt: sobald jedes Projekt auf diesem Mac es annimmt (etwa engines in package.json), als ${owner}: brew upgrade ${tool}`,
     toolsNext: 'egon host list zeigt die Werkzeuge und ihre letzte Nacht',
