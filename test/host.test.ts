@@ -767,7 +767,7 @@ test('stop and start one project (Boris, 2026-12-05): it stays stopped after a r
   assert.deepEqual([...w.mac.loaded], ['system/works.egon.tools', 'system/works.egon.other']);
   assert.ok(w.mac.disabled.has('system/works.egon.o-r'));
   assert.ok(existsSync(w.p), 'everything of the project stays');
-  assert.equal((await w.host('stop')).out, '✓ works.egon.o-r is already stopped (egon host start o-r)', 'R2.2');
+  assert.equal((await w.host('stop')).out, '✓ o-r is already stopped (egon host start o-r)', 'R2.2');
   assert.match((await w.host('list')).out, /^o-r · o\/r\n  ! daemon stopped \(egon host start o-r\)$/m);
 
   // install leaves a stopped daemon stopped.
@@ -793,7 +793,7 @@ test('stop and start one project (Boris, 2026-12-05): it stays stopped after a r
   assert.equal(start.code, EXIT.ok, start.out);
   assert.match(start.out, /^✓ started works\.egon\.o-r\n  It runs egon run as _egon_o-r again, even after a restart\. egon host do status shows its run\.$/);
   assert.ok(w.mac.loaded.has('system/works.egon.o-r') && !w.mac.disabled.has('system/works.egon.o-r'));
-  assert.equal((await w.host('start')).out, '✓ works.egon.o-r is already running (egon host do status)', 'R2.2');
+  assert.equal((await w.host('start')).out, '✓ o-r is already running (egon host do status)', 'R2.2');
 
   // A project whose install never got as far as the daemon: start names install, never a raw launchctl error.
   const half = await world(t);
