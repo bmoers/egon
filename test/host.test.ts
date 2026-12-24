@@ -220,7 +220,24 @@ class FakeMac {
   }
 }
 
+/** The tests whose clock stands. */
+const still = new WeakSet<TestContext>();
+
+/**
+ * A step says how long it took from one second on (`✓ <title> (1 s)`), and on a busy machine a
+ * git clone takes that long: the clock stands, so a report reads the same however fast the machine
+ * is. A test of the durations moves a clock of its own (R3.1, with t.mock.timers).
+ */
+function clockStands(t: TestContext): void {
+  // Once per test, however many worlds it makes: mocked twice, it would not be restored.
+  if (still.has(t)) return;
+  still.add(t);
+  const at = Date.now();
+  t.mock.method(Date, 'now', () => at);
+}
+
 async function world(t: TestContext, mine = MINE, profile = 'base: main') {
+  clockStands(t);
   const repo = await makeRepo(t);
   repo.write({ '.claude/egon.md': profileText(profile), '.claude/settings.json': PIN });
   await repo.commit('chore: profile and pin');
