@@ -3,7 +3,7 @@
 // the seconds the test ticks.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { duration, header, heading, look, marked, planned, runSteps, type Step } from '../core/form.ts';
+import { duration, header, heading, look, marked, outcome, planned, runSteps, Stays, type Step } from '../core/form.ts';
 import { screen, testCtx } from './helpers/ctx.ts';
 
 /** A ctx whose whole output is one stream, as a terminal of `columns` or a file gets it. */
@@ -173,5 +173,31 @@ test('R6: a step that fails has ✗, short or long, and ends the list; the error
     const after = text();
     tick(60);
     assert.equal(text(), after, 'nothing is drawn after the end');
+  }
+});
+
+test('FR 0042 R2: a result: its line with a mark in one piece, its details below, each on a line of its own, wrapped', () => {
+  const narrow = look(output(40, { NO_COLOR: '1' }).ctx);
+  const lines = outcome('wait', 'a thing', narrow, [LONG, '/a path/that is longer than/forty columns/are in all'], ['/a path/that is longer than/forty columns/are in all']);
+  assert.equal(lines[0], '! a thing');
+  assert.equal(lines.at(-1), '  /a path/that is longer than/forty columns/are in all');
+  for (const l of lines.slice(1, -1)) assert.ok(/^ {2}\S/.test(l) && l.length <= 40, l);
+  assert.deepEqual(outcome('ok', 'done', look(output(80).ctx)), ['\x1b[32m✓\x1b[0m done']);
+});
+
+test('FR 0042 R4, R5: a command that removes may count what it keeps; a step that stays says why and the list goes on', async (t) => {
+  assert.equal(header('egon cleanup', undefined, { remove: 1, keep: 0 }), 'egon cleanup · 1 to remove, 0 kept');
+  const tick = clock(t);
+  for (const seconds of [0, 40]) {
+    const { ctx, text } = output();
+    await runSteps(ctx, steps(3, 2, () => {
+      tick(seconds);
+      throw new Stays('it holds a file now');
+    }));
+    const lines = text().split('\n');
+    assert.ok(lines.includes(seconds === 0 ? '[2/3] ✗ the slow one' : '      ✗ failed, 40 s'), text());
+    assert.ok(lines.some((l) => l.trim() === 'it holds a file now'));
+    assert.doesNotMatch(text(), /about 2/, 'why, in place of what it is');
+    assert.ok(lines.includes('[3/3] ✓ thing 3'));
   }
 });

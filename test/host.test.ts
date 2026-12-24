@@ -8,12 +8,13 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { dirname, join } from 'node:path';
 import { main } from '../core/cli.ts';
 import { hostCommand } from '../core/commands/host.ts';
-import { doctor, type Check } from '../core/doctor.ts';
+import { doctor, formatChecks, type Check } from '../core/doctor.ts';
 import { frBranches } from '../core/host/absent.ts';
 import { vmRetry } from '../core/host/vm.ts';
 import { EgonError, EXIT, type ErrorTurn } from '../core/errors.ts';
 import { parseLocal } from '../core/local.ts';
 import { yourTurn } from '../core/text.ts';
+import { vmLayout } from '../core/vm.ts';
 import type { HostSystem } from '../core/host/system.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
 import { run, type RunOptions, type RunResult } from '../core/wrap/proc.ts';
@@ -58,6 +59,9 @@ class FakeMac {
   readonly disabled = new Set<string>();
   readonly calls: Call[] = [];
   doctorCode = 0;
+  /** What the core's doctor prints, on stdout and on stderr; without, a line that is no data. */
+  doctorOut: string | undefined;
+  doctorErr = '';
   brewCode = 0;
   /** The release the core's marketplace points at, from its last marketplace add. */
   marketplace = '';
@@ -135,9 +139,10 @@ class FakeMac {
     if (command.endsWith('/bin/egon')) {
       // The core's own egon, through sudo: doctor, or a command for `host do`, its output as it
       // comes where the caller follows it.
-      const out = `egon ${args.join(' ')} as ${options.asUser?.user}\n`;
+      const doctor = args[0] === 'doctor';
+      const out = (doctor ? this.doctorOut : undefined) ?? `egon ${args.join(' ')} as ${options.asUser?.user}\n`;
       options.onStdout?.(Buffer.from(out));
-      return result(out, args[0] === 'doctor' ? this.doctorCode : 0);
+      return result(out, doctor ? this.doctorCode : 0, doctor ? this.doctorErr : '');
     }
     if (command.endsWith('/claude') && (args[1] === 'install' || args[1] === 'update')) {
       // What Claude Code records for the project's install. plugin install does nothing where
@@ -710,7 +715,7 @@ test('the secrets from stdin, then install again: doctor as the core passes, the
   w.mac.doctorCode = 1;
   const failed = await w.host('install', '--yes');
   assert.equal(failed.code, EXIT.refused);
-  assert.match(failed.out, /^Daemon\n  ✗ egon doctor as _egon_o-r found errors; the daemon is not loaded\n\negon doctor as _egon_o-r\negon doctor as _egon_o-r\n/m);
+  assert.match(failed.out, /^Daemon\n  ✗ egon doctor as _egon_o-r found errors; the daemon is not loaded\n\negon doctor as _egon_o-r\negon doctor --json as _egon_o-r\n/m);
   const fix = yourTurn({ where: `In your own terminal, in ${realpathSync(w.repo.work)}:`, steps: [{ say: 'Fix what egon doctor found above, then run install again; it loads the daemon once doctor passes:', copy: ['egon host install --yes'] }] });
   assert.ok(failed.out.endsWith(fix.join('\n')), failed.out);
   assert.deepEqual([...w.mac.loaded], ['system/works.egon.tools'], 'the daemon is not loaded');
@@ -757,13 +762,13 @@ test('stop and start one project (Boris, 2026-12-05): it stays stopped after a r
 
   const stop = await w.host('stop');
   assert.equal(stop.code, EXIT.ok, stop.out + stop.err);
-  assert.match(stop.out, /^stopped: works\.egon\.o-r; the run ended\. It stays stopped, even after this Mac restarts\. Users, folders, secrets and an FR in progress stay as they are; the other projects of this Mac keep running\.$/m);
+  assert.match(stop.out, /^✓ stopped works\.egon\.o-r; the run ended\n  It stays stopped, even after this Mac restarts\.\n  Users, folders, secrets and an FR in progress stay as they are; the other projects of this Mac\n  keep running\.\n\n── Your turn/);
   assert.match(stop.out, /^ {6}egon host start o-r$/m);
   assert.deepEqual([...w.mac.loaded], ['system/works.egon.tools', 'system/works.egon.other']);
   assert.ok(w.mac.disabled.has('system/works.egon.o-r'));
   assert.ok(existsSync(w.p), 'everything of the project stays');
-  assert.match((await w.host('stop')).out, /^works\.egon\.o-r is already stopped; egon host start o-r starts it\.$/m);
-  assert.match((await w.host('list')).out, /^o-r: o\/r; .*daemon stopped \(egon host start o-r\)/m);
+  assert.equal((await w.host('stop')).out, '✓ works.egon.o-r is already stopped (egon host start o-r)', 'R2.2');
+  assert.match((await w.host('list')).out, /^o-r · o\/r\n  ! daemon stopped \(egon host start o-r\)$/m);
 
   // install leaves a stopped daemon stopped.
   const install = await w.host('install', '--yes');
@@ -781,14 +786,14 @@ test('stop and start one project (Boris, 2026-12-05): it stays stopped after a r
   w.mac.doctorCode = 1;
   const refused = await w.host('start');
   assert.equal(refused.code, EXIT.refused);
-  assert.match(refused.out, /^egon doctor as _egon_o-r found errors; works\.egon\.o-r stays stopped:$/m);
+  assert.match(refused.out, /^✗ works\.egon\.o-r stays stopped; egon doctor found errors\n\negon doctor as _egon_o-r\n/);
   assert.ok(w.mac.disabled.has('system/works.egon.o-r'));
   w.mac.doctorCode = 0;
   const start = await w.host('start');
   assert.equal(start.code, EXIT.ok, start.out);
-  assert.match(start.out, /^started: works\.egon\.o-r; it runs egon run as _egon_o-r again, even after a restart\./m);
+  assert.match(start.out, /^✓ started works\.egon\.o-r\n  It runs egon run as _egon_o-r again, even after a restart\. egon host do status shows its run\.$/);
   assert.ok(w.mac.loaded.has('system/works.egon.o-r') && !w.mac.disabled.has('system/works.egon.o-r'));
-  assert.match((await w.host('start')).out, /^works\.egon\.o-r is already running/m);
+  assert.equal((await w.host('start')).out, '✓ works.egon.o-r is already running (egon host do status)', 'R2.2');
 
   // A project whose install never got as far as the daemon: start names install, never a raw launchctl error.
   const half = await world(t);
@@ -797,7 +802,7 @@ test('stop and start one project (Boris, 2026-12-05): it stays stopped after a r
   rmSync(join(half.system.launchDaemons, 'works.egon.o-r.plist'));
   const early = await half.host('start');
   assert.equal(early.code, EXIT.refused);
-  assert.match(early.out, /^works\.egon\.o-r has no LaunchDaemon yet .*; install did not get that far\.$/m);
+  assert.match(early.out, /^! works\.egon\.o-r has no LaunchDaemon yet\n  \S*works\.egon\.o-r\.plist\n  egon host install did not get that far\.\n/);
   assert.match(early.out, /^ {6}egon host install --yes$/m);
 
   // absent clears a stop as well: a project of the same name later would start stopped.
@@ -875,9 +880,9 @@ test('list: every project with its users and daemon', async (t) => {
   assert.match((await w.host('list')).out, /No autonomous egon project/);
   await w.host('install', '--yes');
   const r = await w.host('list');
-  assert.match(r.out, /^o-r: o\/r; users _egon_o-r, _egon_o-r_agent; daemon not loaded; egon v0\.9\.0; no events yet$/m);
+  assert.match(r.out, /^egon host list · 1 project\(s\)\n\no-r · o\/r\n  ! daemon not loaded\n  users _egon_o-r, _egon_o-r_agent\n  egon v0\.9\.0\n  no events yet\n\nTools\n/);
   w.setUid(501);
-  assert.match((await w.host('list')).out, /^o-r: o\/r; users _egon_o-r, _egon_o-r_agent; daemon not loaded; more with sudo$/m);
+  assert.match((await w.host('list')).out, /^o-r · o\/r\n  ! daemon not loaded\n  users _egon_o-r, _egon_o-r_agent\n  more with sudo\n\n/m);
 });
 
 test('do: a reading command as the core; a writing one stops the daemon and starts it again; run is refused, watch streams', async (t) => {
@@ -893,7 +898,7 @@ test('do: a reading command as the core; a writing one stops the daemon and star
   assert.equal(resume.code, EXIT.ok);
   const daemon = (c: Call) => c.args[0] !== 'print' && !c.args.some((a) => a.includes('works.egon.tools'));
   assert.deepEqual(w.mac.ran('launchctl').filter(daemon).map((c) => c.args[0]), ['bootout', 'bootstrap']);
-  assert.match(resume.err, /The daemon for o-r was paused while egon resume runs\.\n(?:.*\n)*The daemon for o-r is running again\./);
+  assert.match(resume.err, /^! The daemon for o-r was paused while egon resume runs\.\n(?:.*\n)*✓ The daemon for o-r is running again\.$/);
   assert.ok(w.mac.loaded.has('system/works.egon.o-r'));
 
   // doctor --fix writes the run state and takes the lock the daemon holds.
@@ -928,7 +933,7 @@ test('outside a repository: no project, the one project, or several to name', as
   const none = await w.hostIn(home, 'do', 'status');
   assert.equal(none.err, 'no autonomous egon project on this Mac');
   await w.host('install', '--yes');
-  assert.match((await w.hostIn(home, 'list')).out, /^o-r: o\/r; /m);
+  assert.match((await w.hostIn(home, 'list')).out, /^o-r · o\/r$/m);
   assert.equal((await w.hostIn(home, 'do', 'status')).code, EXIT.ok);
   // A second project: a folder outside them names both, and --project picks one.
   w.mac.users.set('_egon_x-y', new Map([['UniqueID', '460'], ['Comment', 'egon:x/y:core']]));
@@ -1026,11 +1031,11 @@ test('the tools: absent leaves the job while another project runs on; list shows
   const list = await w.host('list');
   assert.match(list.out, /^attention: node 27\.0\.0 is available; egon's tools stay on node 26\.14\.0 until a person upgrades them\. Once every project on this Mac supports it .* run as bo: brew upgrade node\n/, 'first');
   assert.match(list.out, /^attention: the nightly update of egon's tools failed \(2026-12-08 02:30 UTC\): git \(brew upgrade\); brew's output is in .*\/_tools\/state\/update\.log, and it tries again the next night$/m);
-  assert.match(list.out, /^tools: works\.egon\.tools loaded, every night at 03:30; last run 2026-12-08 02:30 UTC as bo: failed; claude 2\.1\.339, git 2\.56\.0, node 26\.14\.0$/m);
+  assert.deepEqual(under(list.out, 'Tools'), ['  works.egon.tools loaded, every night at 03:30', '  last run 2026-12-08 02:30 UTC as bo: failed', '  claude 2.1.339, git 2.56.0, node 26.14.0']);
   // bun where a Bun project had install get it (FR 0022).
   const report = JSON.parse(readFileSync(join(state, 'status.json'), 'utf8')) as { tools: Record<string, unknown> };
   writeFileSync(join(state, 'status.json'), JSON.stringify({ ...report, tools: { ...report.tools, bun: { before: '1.4.4', after: '1.4.5' } } }));
-  assert.match((await w.host('list')).out, /; claude 2\.1\.339, git 2\.56\.0, node 26\.14\.0, bun 1\.4\.5$/m);
+  assert.match((await w.host('list')).out, /^  claude 2\.1\.339, git 2\.56\.0, node 26\.14\.0, bun 1\.4\.5$/m);
 
   w.setUid(0);
   const r = await w.host('absent', 'o-r', '--yes');
@@ -1104,7 +1109,7 @@ test('the tools: a Mac set up before the job existed is told how to get it; the 
   await w.host('install', '--yes');
   rmSync(join(w.hostRoot, '_tools'), { recursive: true });
   w.mac.loaded.delete('system/works.egon.tools');
-  assert.match((await w.host('list')).out, /^tools: no nightly job on this Mac yet; egon host install --yes sets it up and keeps everything else$/m);
+  assert.deepEqual(under((await w.host('list')).out, 'Tools'), ['  no nightly job on this Mac yet', '  egon host install --yes sets it up and keeps everything else']);
 });
 
 test('the level (ADR-010 §2.11): install writes it into both LaunchDaemons; a Mac below it is told first at every egon host command but install', async (t) => {
@@ -1520,4 +1525,142 @@ test('R1: a command in the daemon\'s line is not broken on a narrow terminal', a
   await w.host('stop');
   await w.host('install', '--yes');
   assert.ok(daemon().some((l) => l.includes('(egon host stop)')), daemon().join('\n'));
+});
+
+// FR 0042: the other commands of egon host in the same form.
+
+test('R1.1, R1.2: list: a block per project, the daemon first with its mark; the events and the release only as root', async (t) => {
+  const w = await running(t);
+  const git = join(w.p, 'repo', '.git', 'egon');
+  mkdirSync(git, { recursive: true });
+  writeFileSync(join(git, 'events.jsonl'), '{"at":"2026-12-20T10:00:00.000Z","event":"reserved"}\n{"at":"2026-12-20T10:05:00.000Z","event":"merged"}\n');
+  w.mac.users.set('_egon_x-y', new Map([['UniqueID', '460'], ['Comment', 'egon:x/y:core']]));
+  w.mac.disabled.add('system/works.egon.x-y');
+  const { out } = await w.host('list');
+  assert.ok(out.startsWith('egon host list · 2 project(s)\n\no-r · o/r\n'), out);
+  assert.deepEqual(under(out, 'o-r · o/r'), ['  ✓ daemon loaded', '  users _egon_o-r, _egon_o-r_agent', '  egon v0.9.0', '  last: merged at 2026-12-20T10:05:00.000Z']);
+  assert.deepEqual(under(out, 'x-y · x/y'), ['  ! daemon stopped (egon host start x-y)', '  users _egon_x-y (no _egon_x-y_agent)', '  egon not installed', '  no events yet']);
+  assert.doesNotMatch(out, /; /);
+  assert.doesNotMatch(out, /^Docker VM$/m, 'R8: no VM, no heading');
+  w.setUid(501);
+  const person = (await w.host('list')).out;
+  assert.deepEqual(under(person, 'o-r · o/r'), ['  ✓ daemon loaded', '  users _egon_o-r, _egon_o-r_agent', '  more with sudo']);
+  assert.deepEqual(under(person, 'x-y · x/y').at(-1), '  more with sudo');
+  w.setTerminal(80);
+  const colour = (await w.host('list')).out;
+  assert.match(colour, /^\x1b\[1mo-r · o\/r\x1b\[0m\n  \x1b\[32m✓\x1b\[0m daemon loaded$/m);
+});
+
+test('R1.3, R8.1: list: the tools and the Docker VM below the projects, one fact per line', async (t) => {
+  const w = await world(t, MINE, DOCKER_PROFILE);
+  assert.equal((await w.host('install', '--yes')).code, EXIT.ok);
+  const first = (await w.host('list')).out;
+  assert.deepEqual(under(first, 'Tools'), ['  works.egon.tools loaded, every night at 03:30', '  no nightly run yet']);
+  assert.deepEqual(under(first, 'Docker VM'), ['  works.egon.vm loaded', '  sized for o-r', '  1 CPU, 2GiB memory, 20GiB disk', '  no nightly prune yet']);
+  assert.ok(first.indexOf('\no-r · ') < first.indexOf('\nTools\n') && first.indexOf('\nTools\n') < first.indexOf('\nDocker VM\n'));
+  const status = vmLayout(w.hostRoot).status;
+  mkdirSync(dirname(status), { recursive: true });
+  const night = { format: 1, at: '2026-12-12T03:15:09.000Z', failed: [] as object[], disk: { free: 113, total: 141 } };
+  writeFileSync(status, JSON.stringify(night));
+  assert.deepEqual(under((await w.host('list')).out, 'Docker VM').slice(3), ['  last prune 2026-12-12 03:15 UTC: ok', '  80 % of the disk free']);
+  writeFileSync(status, JSON.stringify({ ...night, failed: [{ project: 'o-r', step: 'volumes' }] }));
+  assert.match(flat((await w.host('list')).out), /last prune 2026-12-12 03:15 UTC: failed for o-r \(volumes\) see \S+ 80 % of the disk free$/);
+});
+
+test('R2.1, R2.2: stop fits a terminal of 60 columns, coloured; stopped already is one line', async (t) => {
+  const w = await running(t);
+  w.setTerminal(60);
+  const { out } = await w.host('stop');
+  assert.ok(out.startsWith('\x1b[32m✓\x1b[0m stopped works.egon.o-r; the run ended\n  It stays stopped'), out);
+  for (const l of screen(out.slice(0, out.indexOf('── Your turn')))) assert.ok(l.length <= 60, l);
+  assert.match(out, /^ {6}egon host start o-r$/m);
+  assert.equal(screen((await w.host('stop')).out).length, 1);
+});
+
+test('R2.4: a stored secret: its path behind the mark, for whom below it, never the value', async (t) => {
+  const w = await world(t);
+  await w.host('install', '--yes');
+  w.setStdin('sk-ant-oat01-secret\n');
+  assert.equal((await w.host('secret', 'claude-token')).out, `✓ stored ${join(w.p, 'secrets', 'claude-token')}\n  not shown, for _egon_o-r only`);
+  w.setStdin('a test password');
+  assert.equal((await w.host('secret', 'uat', 'TEST_PASSWORD')).out, `✓ stored ${join(w.p, 'secrets', 'uat', 'TEST_PASSWORD')}\n  not shown, for _egon_o-r only\n  only the remote uat gets it`);
+});
+
+test('R3.1: do resume: its own lines on stderr around the command, the command\'s output byte for byte on stdout', async (t) => {
+  const w = await running(t);
+  // Characters of several bytes, cut in the middle by the pipe.
+  const bytes = Buffer.from('  ✓ größer …\n\n');
+  const real = w.system.runner;
+  const order: string[] = [];
+  Object.assign(w.system, {
+    runner: async (command: string, args: readonly string[], options: RunOptions = {}) => {
+      if (command === 'launchctl' && args[0] !== 'print') order.push(args[0] ?? '');
+      if (!command.endsWith('/bin/egon')) return real(command, args, options);
+      order.push('command');
+      for (const byte of bytes) options.onStdout?.(Buffer.from([byte]));
+      return { ...result(bytes.toString()), stderr: 'a word of the command\n' };
+    },
+  });
+  const r = await w.host('do', 'resume', '0001');
+  assert.equal(r.raw, bytes.toString());
+  assert.equal(r.out, '');
+  assert.equal(r.err, '! The daemon for o-r was paused while egon resume runs.\na word of the command\n✓ The daemon for o-r is running again.');
+  assert.deepEqual(order, ['bootout', 'command', 'bootstrap']);
+});
+
+const LONG_DETAIL = 'the token of the project cannot be read by the core user, and without it no session of egon starts on this Mac at all';
+const CORE_CHECKS: Check[] = [
+  { area: 'node', level: 'ok', detail: 'Node 26.14.0' },
+  { area: 'claude token', level: 'error', detail: LONG_DETAIL, fix: 'egon host secret claude-token' },
+  { area: 'origin', level: 'warn', detail: 'something to look at' },
+];
+const ESCAPES = /\x1b/;
+
+test('R2.3, R6.1, R6.2: the core\'s doctor report in start and install has the width and colour of the person\'s terminal', async (t) => {
+  const w = await running(t);
+  await w.host('stop');
+  w.mac.doctorCode = 1;
+  w.mac.doctorOut = JSON.stringify(CORE_CHECKS, null, 2);
+  const report = (out: string) => out.slice(out.indexOf('egon doctor · '), out.indexOf('\n\n── Your turn'));
+
+  w.setTerminal(80);
+  const on = await w.host('start');
+  assert.equal(on.code, EXIT.refused);
+  assert.match(on.out, /^\x1b\[31m✗\x1b\[0m works\.egon\.o-r stays stopped; egon doctor found errors\n\n\x1b\[1megon doctor as _egon_o-r\x1b\[0m\n/);
+  assert.match(report(on.out), /^  \x1b\[31m✗\x1b\[0m claude token  the token/m);
+  for (const l of screen(report(on.out))) assert.ok(l.length <= 80, l);
+  assert.ok(flat(screen(report(on.out)).join('\n')).includes(LONG_DETAIL));
+  assert.match(on.out, /── Your turn[^]*^ {6}egon host start o-r$/m);
+  assert.ok(!w.mac.loaded.has('system/works.egon.o-r'));
+
+  w.setTerminal(80, { NO_COLOR: '1' });
+  assert.doesNotMatch((await w.host('start')).out, ESCAPES);
+  w.setTerminal(undefined);
+  const off = await w.host('start');
+  assert.doesNotMatch(off.out, ESCAPES);
+  assert.ok(report(off.out).split('\n').some((l) => l.length > 80));
+  for (const l of report(off.out).split('\n')) assert.ok(l.length <= 100, l);
+  assert.equal(report(off.out), formatChecks(CORE_CHECKS, { title: 'o-r' }), 'the same checks in the same order');
+
+  // install shows it the same way.
+  w.mac.disabled.delete('system/works.egon.o-r');
+  w.setTerminal(80);
+  const install = await w.host('install', '--yes');
+  assert.equal(install.code, EXIT.refused);
+  assert.match(install.out, /^  \x1b\[31m✗\x1b\[0m claude token  the token/m);
+  for (const l of screen(report(install.out))) assert.ok(l.length <= 80, l);
+});
+
+test('R6.3: a core\'s doctor without checks that can be read: what it printed as it came, and refused as before', async (t) => {
+  const w = await running(t);
+  await w.host('stop');
+  w.mac.doctorCode = 1;
+  w.mac.doctorErr = '  TypeError: it crashed\n    at doctor.ts:1\n';
+  for (const text of ['half a line of ' + 'x'.repeat(120), '[{"area":"node"', '{"checks":1}', '[]', '[{"area":"node","level":"fine","detail":"x"}]', '[{"area":"sessions","level":"ok","detail":"x","row":{}}]']) {
+    w.mac.doctorOut = `${text}\n`;
+    const r = await w.host('start');
+    assert.equal(r.code, EXIT.refused, text);
+    assert.ok(r.out.includes(`\negon doctor as _egon_o-r\n${text}\n  TypeError: it crashed\n    at doctor.ts:1\n\n── Your turn`), r.out);
+    assert.ok(!w.mac.loaded.has('system/works.egon.o-r'));
+  }
 });
