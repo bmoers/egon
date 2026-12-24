@@ -639,6 +639,8 @@ test('remote: a block GitHub refuses halfway is carried out by the next run, wit
   await assert.rejects(run());
   assert.equal(github.tried(), 1);
   assert.equal(readFrState(w.r, '0001')?.questions[0]?.answer?.text, options().block);
+  // The run that broke said so; the next one only carries the answer out.
+  const before = w.channel.notices.length;
   github.heal();
   const r = await run();
   assert.equal(r.end, 'idle', r.message);
@@ -647,7 +649,7 @@ test('remote: a block GitHub refuses halfway is carried out by the next run, wit
   assert.ok(blocked.includes(URL1), blocked);
   assert.equal(w.channel.asked.length, 1);
   assert.equal(uatComments(w).length, 2, 'uat ran once for each head');
-  assert.ok(!w.channel.events().includes('failed'));
+  assert.deepEqual(w.channel.notices.slice(before).map((n) => n.event).filter((e) => e === 'failed' || e === 'stopped'), ['stopped']);
 });
 
 // FR 0038 R4.1
