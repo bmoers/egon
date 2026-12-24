@@ -336,11 +336,13 @@ version holds, and the core writes the FR's requirements into it again.
 
 ### Requirement: An FR a person merged by hand is let go
 
-Where an FR with run state lies in `done/` on the base and egon did not merge it, the run lets it
-go at its next look: it closes the FR's open pull requests with a word why, removes its working
-copies and the branches of a blocking pull request, keeps the FR's commits on a local branch
+Where an FR with run state lies in `done/` on the base and no pull request of the FR was
+merged, because a person brought its work to the base another way, the run lets it go at its
+next look: it closes the FR's open pull requests with a word why, removes its working copies
+and the branches of a blocking pull request, keeps the FR's commits on a local branch
 `fr/<id>-blocked-<n>` and the run state beside it, says so in one line, and goes on with the
-queue. An FR egon merged itself is finished as always.
+queue. An FR whose pull request was merged is finished as always, whoever merged it, egon or a
+person: the check after the merge, then the finish.
 
 #### Scenario: Done by hand
 
@@ -348,6 +350,12 @@ queue. An FR egon merged itself is finished as always.
   closed its pull request
 - **THEN** the run says that it releases the FR and where the run state is kept, and takes the
   next FR
+
+#### Scenario: The pull request merged by a person
+
+- **WHEN** a person merged the FR's open pull request on GitHub, and the run looks again
+- **THEN** the run goes on with the check after the merge and the finish: the FR is complete,
+  and the run says that it is merged, not that it is released
 
 ### Requirement: An FR whose pull request a person closed waits for their decision
 
@@ -407,3 +415,60 @@ session is per run and is added up.
 
 - **WHEN** a run reports less than the total its record knows
 - **THEN** the record's figures do not go down
+
+### Requirement: A question ends when the pull request of its FR is merged or closed
+
+A person may settle on GitHub what egon asks about an FR: by merging the FR's pull request or
+by closing it. While egon waits for the answer to a question about an FR whose pull request is
+open, the core's own question or a session's, it looks at that pull request each time the
+channels gave no answer. Where the pull request is no longer open, the wait ends without an
+answer, and the deadline no longer counts. Every channel is told that the question is closed,
+in the way it is told of an answer another channel took, with GitHub named as the place and, in
+egon's own words, whether the pull request was merged or closed. The run state keeps the
+question with when and why it ended, and `egon status` no longer shows it as open. Nothing is
+granted, nothing is blocked and no session is resumed by it.
+
+The run then goes on as at every look: after a merge with what follows a merge, the check after
+the merge and the finish; after a close with the notice that names the person's two ways,
+`egon resume <id> --rebuild` and `egon resume <id> --block`. A look GitHub does not answer
+changes nothing: the wait goes on, and egon looks again after the next poll of the channels. A
+run that starts while such a question is open looks at the pull request before it waits, as
+every run does, and ends the question the same way. A question about an FR without a pull
+request waits as before, and so does a question whose pull request stays open: an answer or
+the deadline ends it.
+
+#### Scenario: Merged while egon waits
+
+- **WHEN** the core's question about red CI is open, no channel has an answer, and a person
+  merges the pull request, with the base green after it
+- **THEN** the same run goes on with the check after the merge and the finish: the FR is
+  complete, the notice says merged, no fix round was granted and nothing is blocked
+- **AND** the channel was told once that the question is closed, with GitHub named and that the
+  pull request was merged
+
+#### Scenario: Closed while egon waits
+
+- **WHEN** the core's question about red CI is open, no channel has an answer, and a person
+  closes the pull request without a merge
+- **THEN** the run ends at the FR with "PR #1 was closed without a merge", the notice names
+  `egon resume 0001 --rebuild` and `egon resume 0001 --block`, and nothing is blocked
+- **AND** `egon status` shows no open question for the FR
+
+#### Scenario: A session's question
+
+- **WHEN** the build session of a fix round for red CI asked a question, no channel has an
+  answer, and a person merges the pull request, with the base green after it
+- **THEN** the session is not resumed, and the run goes on with the check after the merge and
+  the finish: the FR is complete
+
+#### Scenario: Merged between two runs
+
+- **WHEN** the run that asked about red CI has ended, a person merges the pull request, and
+  `egon run` starts again
+- **THEN** it waits for no answer and finishes the FR, and the run state's question is ended
+
+#### Scenario: A look that fails
+
+- **WHEN** GitHub does not answer one look at the pull request, and the person's answer comes
+  at the next poll
+- **THEN** the run does not end: it takes the answer and does what it says

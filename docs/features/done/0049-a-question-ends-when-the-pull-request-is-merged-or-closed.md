@@ -236,3 +236,14 @@ person merged by hand. The review decides this by reading them against R1 and R2
 ## Owner checklist
 
 None.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 32
+fix_rounds: 1
+tokens: 7994080
+cost_usd: 8.65
+session_seconds: 1340
+stopped: 0
+```

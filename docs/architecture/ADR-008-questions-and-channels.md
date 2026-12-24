@@ -3,7 +3,8 @@
 **Status:** Accepted; changed on 2026-12-09 (Boris): `telegram` in a group of several people
 (§2.2); on 2026-12-14 (Boris): the core asks about red CI it cannot explain or fix (§2.1); on
 2026-12-15 (Boris): a notice of a red base names the base branch, and a run that only waits
-says what it waits for (§2.2); on 2026-12-16 (Boris): the event `waiting` (§2.3)\
+says what it waits for (§2.2); on 2026-12-16 (Boris): the event `waiting` (§2.3); on 2026-12-24:
+a question ends when a person merges or closes the FR's pull request (§2.1; FR 0049)\
 **Date:** 2026-12-01\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
@@ -54,6 +55,17 @@ If `structured_output` is missing, that is `Failed`.
 4. Question and answer go into the PR description and into `## Implementation notes`.
 5. If the question stays unanswered until `limits.answer_hours` (default 24): stop condition 11,
    the FR goes to `blocked/` with the open question.
+6. If the FR has an open pull request and a person merges or closes it while the question is
+   open, the question ends without an answer, whoever asked it, and the deadline no longer
+   counts (FR 0049). While it waits, the core looks at the pull request each time the channels
+   gave no answer; a look GitHub does not answer changes nothing, and the deadline ends the wait
+   only after a look that found the pull request open. Every channel is told that the question is
+   closed, as it is told of an answer another channel took: by GitHub, and whether
+   the pull request was merged or closed. The run state keeps when and why it ended. No session is
+   resumed, and nothing is granted or blocked: the run goes on as after every merged pull request
+   (the check after the merge, `finish`) or closed one (the notice with the person's two ways,
+   ADR-005 §2.2). A run that starts later sees it before it waits and ends the question the same
+   way.
 
 `run` waits in the process for the answer and then goes on working. The open question is in
 the run state with its time: a new `run` keeps waiting instead of asking again, and the deadline
@@ -70,6 +82,9 @@ alone: a question with the checks, the commit, the run's link and fixed options 
 more fix round, block). It goes the same way as a session's, with the same deadline and stop 11.
 The answer resumes no session: the core does what it says, a reply in words being a hint for
 one more fix round. The log's lines go into a comment on the PR, not into the question (2.2).
+The PR is always open while the core asks, so a person may also settle it there: merging or
+closing the PR ends the question (step 6), and what follows is what follows a merged or a closed
+PR.
 
 ### 2.2 Channels: one interface, replaceable adapters
 
