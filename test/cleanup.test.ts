@@ -1,6 +1,6 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../core/cli.ts';
@@ -8,12 +8,16 @@ import { EXIT } from '../core/errors.ts';
 import { locateRepo } from '../core/repo.ts';
 import { initialFrState, updateFrState, writeFrState, type Status } from '../core/state.ts';
 import { testCtx } from './helpers/ctx.ts';
+import { profileText } from './helpers/fr.ts';
 import { makeRepo } from './helpers/repo.ts';
 
 /** A repository with origin, as the core lays it out; FRs get worktrees, branches and run state. */
 async function world(t: TestContext, env: Record<string, string> = {}) {
   const repo = await makeRepo(t);
   appendFileSync(join(repo.work, '.git', 'info', 'exclude'), '.egon/\n');
+  repo.write({ '.claude/egon.md': profileText('commands:\n  setup: "true"\n  verify: "true"') });
+  await repo.commit('chore: add the profile');
+  await repo.push();
   const ctx = testCtx({ cwd: repo.work, env: { ...repo.env, ...env } });
   const r = await locateRepo(ctx);
   const git = (args: string[], cwd = repo.work) => repo.git.out(args, { cwd });
@@ -35,6 +39,12 @@ async function world(t: TestContext, env: Record<string, string> = {}) {
     folder(name: string, files: Record<string, string>) {
       mkdirSync(path(name), { recursive: true });
       for (const [file, content] of Object.entries(files)) writeFileSync(join(path(name), file), content);
+    },
+    /** Puts FR `id` into a status folder of the features path on origin's base. */
+    async file(folder: string, id: string) {
+      repo.write({ [`docs/features/${folder}/${id}-a-small-feature.md`]: `FR ${id}\n` });
+      await repo.commit(`docs: ${id} into ${folder}`);
+      await repo.push();
     },
     async branches(): Promise<string[]> {
       return (await git(['for-each-ref', '--format=%(refname:short)', 'refs/heads/fr/'])).split('\n').filter((b) => b !== '');
@@ -190,7 +200,8 @@ test('git worktree prune runs after removing: a worktree whose folder is gone is
 test('egon help lists cleanup', async () => {
   const ctx = testCtx();
   assert.equal(await main(['help'], ctx), EXIT.ok);
-  assert.match(ctx.captured.stdout.join('\n'), /^ {2}cleanup \[--yes\]\n {6}remove what finished FRs left behind/m);
+  assert.match(ctx.captured.stdout.join('\n'), /^ {2}cleanup \[--yes\] \[--kept\]\n {6}remove what finished FRs left behind/m);
+  assert.match(ctx.captured.stdout.join('\n').replace(/\s+/g, ' '), /the kept work of blocked attempts/);
 });
 
 test('FR 0042 R4.2: one to remove, one kept: the step, then the branch under Kept', async (t) => {
@@ -250,4 +261,97 @@ test('FR 0042 R5: on stdout an empty line follows the first line, with a step an
   stdout = '';
   await w.cleanup('--yes');
   assert.equal(stdout, 'egon cleanup · 0 to remove, 1 kept\n\nKept\n  branch fr/0007 (no run state)\n\nNothing to clean up.\n');
+});
+
+const KEPT = 'the work of a blocked FR, kept for a person';
+const doneReason = (id: string) => `the work of a blocked attempt; FR ${id} is done`;
+
+test('R2.1: without --kept the kept work of a done FR stays, and its line names the command', async (t) => {
+  const w = await world(t);
+  await w.file('done', '0002');
+  await w.git(['branch', 'fr/0002-blocked-1']);
+  const line = `  branch fr/0002-blocked-1 (${doneReason('0002')}: egon cleanup --kept removes it)`;
+  for (const args of [[], ['--yes']]) {
+    const r = await w.cleanup(...args);
+    assert.equal(r.code, EXIT.ok);
+    assert.ok(r.out.split('\n').includes(line), r.out);
+    assert.deepEqual(await w.branches(), ['fr/0002-blocked-1']);
+  }
+});
+
+test('R2.2: with --kept it is listed to remove, and still there', async (t) => {
+  const w = await world(t);
+  await w.file('done', '0002');
+  await w.git(['branch', 'fr/0002-blocked-1']);
+  const r = await w.cleanup('--kept');
+  assert.match(r.out, /^\[1\/1\] branch fr\/0002-blocked-1\n {6}the work of a blocked attempt; FR 0002 is done$/m);
+  assert.deepEqual(await w.branches(), ['fr/0002-blocked-1']);
+});
+
+test('R2.3: with --kept --yes the kept work of a done FR goes; blocked and ready stay', async (t) => {
+  const w = await world(t);
+  await w.file('done', '0002');
+  await w.file('blocked', '0003');
+  await w.file('ready', '0004');
+  for (const id of ['0002', '0003', '0004']) await w.git(['branch', `fr/${id}-blocked-1`]);
+  // Neither the run state nor a branch of that name on origin plays a part.
+  w.state('0002', 'failed');
+  w.state('0003', 'complete');
+  await w.git(['push', '--quiet', 'origin', 'fr/0002-blocked-1']);
+  const r = await w.cleanup('--kept', '--yes');
+  assert.equal(r.code, EXIT.ok);
+  assert.deepEqual(await w.branches(), ['fr/0003-blocked-1', 'fr/0004-blocked-1']);
+  for (const id of ['0003', '0004']) assert.ok(r.out.split('\n').includes(`  branch fr/${id}-blocked-1 (${KEPT})`), r.out);
+});
+
+test('R2.3: a done FR that lies in another folder too, or in draft/ or none, keeps its work', async (t) => {
+  const w = await world(t);
+  await w.file('done', '0002');
+  await w.file('ready', '0002');
+  await w.file('draft', '0003');
+  for (const id of ['0002', '0003', '0004']) await w.git(['branch', `fr/${id}-blocked-1`]);
+  const r = await w.cleanup('--kept', '--yes');
+  assert.deepEqual(await w.branches(), ['fr/0002-blocked-1', 'fr/0003-blocked-1', 'fr/0004-blocked-1']);
+  for (const id of ['0002', '0003', '0004']) assert.ok(r.out.split('\n').includes(`  branch fr/${id}-blocked-1 (${KEPT})`), r.out);
+});
+
+test('R2.4: every number of the FR goes', async (t) => {
+  const w = await world(t);
+  await w.file('done', '0002');
+  for (const n of [1, 2]) await w.git(['branch', `fr/0002-blocked-${n}`]);
+  await w.cleanup('--kept', '--yes');
+  assert.deepEqual(await w.branches(), []);
+});
+
+test('R2.5: where origin cannot be read, every kept branch stays and says so', async (t) => {
+  const w = await world(t);
+  await w.file('done', '0002');
+  await w.git(['branch', 'fr/0002-blocked-1']);
+  renameSync(w.repo.origin, `${w.repo.origin}.gone`);
+  for (const args of [['--kept', '--yes'], ['--kept'], []]) {
+    const r = await w.cleanup(...args);
+    assert.equal(r.code, EXIT.ok, r.err);
+    assert.ok(r.out.split('\n').includes('  branch fr/0002-blocked-1 (origin cannot be read)'), r.out);
+    assert.deepEqual(await w.branches(), ['fr/0002-blocked-1']);
+  }
+});
+
+test('R2.6: a kept branch that a worktree has checked out stays, the worktree named', async (t) => {
+  const w = await world(t);
+  await w.file('done', '0002');
+  await w.git(['branch', 'fr/0002-blocked-1']);
+  await w.git(['worktree', 'add', '--quiet', w.path('hand'), 'fr/0002-blocked-1']);
+  const r = await w.cleanup('--kept', '--yes');
+  assert.ok(r.out.split('\n').includes('  branch fr/0002-blocked-1 (checked out in .egon/worktrees/hand)'), r.out);
+  assert.deepEqual(await w.branches(), ['fr/0002-blocked-1']);
+});
+
+test('R3.4: a list made with --kept names that command in its last line', async (t) => {
+  const w = await world(t);
+  await w.file('done', '0002');
+  await w.git(['branch', 'fr/0002-blocked-1']);
+  assert.equal(
+    (await w.cleanup('--kept')).out,
+    ['egon cleanup · 1 to remove, 0 kept', '', '[1/1] branch fr/0002-blocked-1', `      ${doneReason('0002')}`, '', 'egon cleanup --kept --yes removes 1 item(s).'].join('\n'),
+  );
 });
