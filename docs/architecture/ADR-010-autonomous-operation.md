@@ -365,7 +365,18 @@ how it went, a failure too.
   core has: that egon lies in the core user's home, and code a core user can change must never
   run as root or as Homebrew's owner. Its reports lie in `/var/egon/_tools/state/`, the owner's,
   0755: `status.json` and `update.log`, the output of the last night. The `_` keeps them apart
-  from the projects, whose names have none.
+  from the projects, whose names have none. Since 2026-12-22 (Boris) the folder of the claims,
+  `/var/egon/_tools/busy/`, lies beside them, root's, 0755, and in it one file per project,
+  `busy/<project>`, that project's core user's, 0644: so only that project's run writes it, and
+  every user of the Mac reads it. `install` makes the folder and the file of its project, `absent`
+  removes the file, and with the Mac's last project the folder goes too. A claim is what a job
+  that is not the project's can tell by whether the project is busy: one JSON object with the
+  run's process ID (`pid`) and since when (`since`); an empty file is no claim. The run sets it
+  when a look takes up work, before it drives an open FR and before it verifies the base for a new
+  one. It clears it before it pauses until its next look, while it waits for a person's answer,
+  when it starts and when it ends, by a result, an error or a signal. A run that was killed leaves
+  a claim whose process is gone, by which a reader tells it from a live one. Without the file the
+  run works all the same, and an attended run claims nothing.
 - **What it updates:** `brew update`, then the cask `claude-code`, `git`, and `node` within its
   major. A new major of `node` (the formula follows the newest) waits for a person: a project may
   not accept it (egon.works on 2026-12-07: `engines` with `engine-strict` refused Node 26, and no
