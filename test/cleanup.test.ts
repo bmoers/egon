@@ -234,3 +234,20 @@ test('FR 0042 R5.2: one of two cannot go: it shows with ✗ and why and stays un
   assert.ok(existsSync(join(w.path('0001'), 'late.txt')));
   assert.equal(existsSync(w.path('0005')), false);
 });
+
+test('FR 0042 R5: on stdout an empty line follows the first line, with a step and with none', async (t) => {
+  const w = await world(t);
+  // As consoleOutput writes it: a line break only where the text does not end with one.
+  let stdout = '';
+  Object.assign(w.ctx, { out: { ...w.ctx.out, print: (text: string) => (stdout += text.endsWith('\n') ? text : `${text}\n`) } });
+  w.folder('0005', { '.DS_Store': 'finder' });
+  await w.git(['branch', 'fr/0007']);
+  await w.cleanup('--yes');
+  assert.equal(
+    stdout,
+    ['egon cleanup · 1 to remove, 1 kept', '', '[1/1] ✓ .egon/worktrees/0005', "        git does not list it; only macOS's own files", '', 'Kept', '  branch fr/0007 (no run state)', '', 'Removed 1 item(s).', ''].join('\n'),
+  );
+  stdout = '';
+  await w.cleanup('--yes');
+  assert.equal(stdout, 'egon cleanup · 0 to remove, 1 kept\n\nKept\n  branch fr/0007 (no run state)\n\nNothing to clean up.\n');
+});
