@@ -557,6 +557,7 @@ export function dashboardPage(data: DashboardData, m: Messages): string {
     '</ul>',
     '</div>',
     '</header>',
+    '<main class="page">',
     ...(data.halt
       ? [
           `<div class="banner tone-blocked" role="status">${icon('halted')}<div class="banner__body"><p class="banner__title">${e(m.page.haltedSince)} ${clock(data.halt.at, m, data.now)}</p><p>${wrapping(data.halt.reason)}</p>${(data.halt.rerun ?? []).map((c) => `<pre class="pre" tabindex="0">${e(c)}</pre>`).join('')}<p>${e(data.halt.rerun?.length ? m.page.haltNextRerun : m.page.haltNext)}</p></div></div>`,
@@ -566,7 +567,6 @@ export function dashboardPage(data: DashboardData, m: Messages): string {
             `<div class="banner tone-neutral" role="status">${icon('idle')}<div class="banner__body"><p class="banner__title">${e(m.page.watchingSince)} ${clock(data.watch.since, m, data.now)}</p><p>${wrapping(data.watch.message)}</p><p>${e(m.page.nextLook)} ${clock(data.watch.next, m, data.now)}</p>${canLook(data) ? lookForm(data, m) : ''}</div></div>`,
           ]
         : []),
-    '<main class="page">',
     '<div class="layout">',
     '<div class="stack">',
     '<section class="section" id="questions" aria-labelledby="questions-t">',

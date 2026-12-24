@@ -232,3 +232,25 @@ test('a repeat takes the place of its own state only: another reason before it, 
   // The daily reminder of an unexpected end keeps its rule: each one stays a notice.
   assert.equal(lines([again('2026-12-02T09:50:00Z', 'still', '2026-12-01T09:50:00Z', 'failed'), note('2026-12-01T09:50:00Z', 'failed', '0004', 'ended')]).length, 2);
 });
+
+/** The banner sits in the page's content, so it has its width, margins and gap (FR 0057). */
+const banners = (html: string) => html.match(/<div class="banner /g)?.length ?? 0;
+const first = (tone: string) => new RegExp(`</header>\\s*<main class="page">\\s*<div class="banner ${tone}" role="status">`);
+
+test('R1.1: the watch banner directly follows <main class="page">, and it is the only banner (FR 0057)', () => {
+  const html = page({ watch: { since: '2026-12-02T09:58:00Z', next: '2026-12-02T10:00:00Z', end: 'waiting_approval', message: 'merge: manual' } });
+  assert.match(html, first('tone-neutral'));
+  assert.equal(banners(html), 1);
+});
+
+test('R1.2: the halt banner directly follows <main class="page">, and it is the only banner (FR 0057)', () => {
+  const html = page({ halt: { fr: '0001', reason: 'red', at: '2026-12-02T09:59:00Z' } });
+  assert.match(html, first('tone-blocked'));
+  assert.equal(banners(html), 1);
+});
+
+test('R1.3: without watch and halt, the layout directly follows <main class="page"> (FR 0057)', () => {
+  const html = page();
+  assert.match(html, /<\/header>\s*<main class="page">\s*<div class="layout">/);
+  assert.equal(banners(html), 0);
+});
