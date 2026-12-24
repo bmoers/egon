@@ -583,7 +583,7 @@ function refusing(w: UsedUp['w'], refused: (body: string) => boolean): { tried: 
   let tried = 0;
   Object.assign(w.ctx, {
     gh: new Gh(w.ctx.config.bins.gh, w.ctx.config.env, async (command, args, o) => {
-      if (!args.some((x) => x.endsWith('/comments')) || !refused(o?.input ?? '')) return real(command, args, o);
+      if (!args.some((x) => x.endsWith('/comments')) || !refused(String(o?.input ?? ''))) return real(command, args, o);
       tried += 1;
       return result('', 1, 'the network is down');
     }),
@@ -598,19 +598,19 @@ test('remote: a comment GitHub refuses holds no question up, and it is written w
   const { w, run } = await usedUpWorld(t, []);
   const github = refusing(w, (body) => body.includes('egon asks'));
   let polls = 0;
-  let seen: { comments: number; logs: number } | undefined;
+  let seen: { comments: number; results: number } | undefined;
   w.channel.answer = () => {
     polls += 1;
     if (polls === 3) github.heal();
     if (polls < 5) return undefined;
-    seen = { comments: askComments(w).length, logs: uatLogs(w) };
+    seen = { comments: askComments(w).length, results: uatComments(w).length };
     return { text: options().block, sender: 'boris', at: new Date(w.clock.t).toISOString() };
   };
   await run();
   assert.equal(w.channel.asked.length, 1, 'asked in the same run');
   assert.ok(github.tried() >= 2, 'tried again while it waits');
   assert.equal(seen?.comments, 1, 'written once, before the answer');
-  assert.equal(seen?.logs, 2, 'uat ran once for each head');
+  assert.equal(seen?.results, 2, 'uat ran once for each head');
   assert.equal(readEvents(w.r).filter((e) => e.event === 'uat-comment-failed').length, 1, 'logged once for the row');
   assert.match(await blockedFr(w), /Stop condition 12/);
 });
@@ -639,7 +639,6 @@ test('remote: a block GitHub refuses halfway is carried out by the next run, wit
   await assert.rejects(run());
   assert.equal(github.tried(), 1);
   assert.equal(readFrState(w.r, '0001')?.questions[0]?.answer?.text, options().block);
-  const ran = uatLogs(w);
   github.heal();
   const r = await run();
   assert.equal(r.end, 'idle', r.message);
@@ -647,7 +646,7 @@ test('remote: a block GitHub refuses halfway is carried out by the next run, wit
   assert.match(blocked, /Stop condition 12/);
   assert.ok(blocked.includes(URL1), blocked);
   assert.equal(w.channel.asked.length, 1);
-  assert.equal(ran, 2);
+  assert.equal(uatComments(w).length, 2, 'uat ran once for each head');
   assert.ok(!w.channel.events().includes('failed'));
 });
 
