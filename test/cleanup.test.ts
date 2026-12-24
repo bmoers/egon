@@ -275,7 +275,7 @@ test('R2.1: without --kept the kept work of a done FR stays, and its line names 
     const r = await w.cleanup(...args);
     assert.equal(r.code, EXIT.ok);
     // A long line wraps to the terminal's width; the command to copy is never broken.
-    assert.ok(r.out.replace(/\n {6}/g, ' ').includes(`\n  ${line}\n`), r.out);
+    assert.ok(r.out.replace(/\n {4}/g, ' ').includes(`\n  ${line}\n`), r.out);
     assert.match(r.out, /^.*egon cleanup --kept.*$/m);
     assert.deepEqual(await w.branches(), ['fr/0002-blocked-1']);
   }
