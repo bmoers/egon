@@ -41,9 +41,12 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   follow-up review of the fix when the review has seen every file it changed. Red CI egon can
   neither explain nor fix (a log it could not read, the rounds used up, a CI round without a
   commit) is a question to a person, with the PR open: re-run by the person, one more round, or
-  block (stop 12; ADR-004 §2.7, Boris, 2026-12-14). An FR a person merged by hand (in `done/` on
-  the base) is let go; one whose PR a person closed waits for `egon resume <id> --rebuild` or
-  `--block` (ADR-005 §2.2).
+  block (stop 12; ADR-004 §2.7, Boris, 2026-12-14). A person may settle it on GitHub instead: a
+  question about an FR, the core's or a session's, ends when a person merges or closes the FR's
+  PR, and the run goes on from there (ADR-008 §2.1, FR 0049; not run live). An FR whose work a
+  person brought to `done/` on the base another way than by its PR is let go; one whose PR a
+  person merged is finished as always; one whose PR a person closed waits for
+  `egon resume <id> --rebuild` or `--block` (ADR-005 §2.2).
 - **Merge** (ADR-006): the merge gate with code PRs and blocking PRs; squash with
   `--match-head-commit`, never `--admin`; `merge: auto` only on a protected base with a required
   check and the dismissal of stale approvals; `merge: manual` stops before the merge; a conflict
