@@ -68,3 +68,9 @@ test('catalogs: no mark after a command or a URL at the end of a line, in both l
   assert.deepEqual(params((url: string, w: boolean) => `${url}${w}`), ['url', 'w']);
   assert.ok(!COMMAND_OR_URL_THEN_MARK.test('egon is watching and continues after the merge.'));
 });
+
+test('the line of a state said again: the line, then since when, with no mark after a command in it (FR 0034)', () => {
+  const at = '2026-12-02T09:00:00.000Z';
+  assert.equal(MESSAGES.en.unchangedSince('After fixing it, run egon resume', at), `After fixing it, run egon resume (unchanged since ${at})`);
+  assert.equal(MESSAGES.de.unchangedSince('dann egon resume', at), `dann egon resume (unverändert seit ${at})`);
+});

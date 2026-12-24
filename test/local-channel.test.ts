@@ -640,7 +640,7 @@ test('FR 0034 R5.1, R5.2: a state said again is one notice with the newest line;
   const c = await channel(t, { notify: 'off' });
   const { cookie } = await login(c.keyUrl);
   const page = async () => (await call(c.page, { cookie })).body;
-  const since = new Date().toISOString();
+  const since = c.ctx.now().toISOString();
   await c.local.notify({ ...NEEDS, line: 'the first' });
   await c.local.notify({ ...NEEDS, line: 'the second', since });
   await c.local.notify({ ...NEEDS, line: 'the third', since });
@@ -659,7 +659,7 @@ test('FR 0034 R5: repeats of this run push no other notice out of the 50', async
   const c = await channel(t, { notify: 'off' });
   const { cookie } = await login(c.keyUrl);
   await c.local.notify({ event: 'merged', fr: '0001', line: 'the oldest', next: '' });
-  const since = new Date().toISOString();
+  const since = c.ctx.now().toISOString();
   await c.local.notify({ ...NEEDS, line: 'said' });
   for (let i = 0; i < 60; i += 1) await c.local.notify({ ...NEEDS, line: `again ${i}`, since });
   const body = (await call(c.page, { cookie })).body;

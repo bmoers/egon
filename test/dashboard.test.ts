@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Notice } from '../core/channels.ts';
-import { dashboardPage, frFileUrl, type DashboardData, type PageFr } from '../core/dashboard.ts';
+import { dashboardPage, foldRepeats, frFileUrl, type DashboardData, type PageFr } from '../core/dashboard.ts';
 import { MESSAGES } from '../core/i18n.ts';
 import { initialFrState, type FrState } from '../core/state.ts';
 
@@ -209,4 +209,26 @@ test('watching: the header says so, with why and the next look; halted wins', ()
   const halted = page({ watch, halt: { fr: '0001', reason: 'post_merge red', at: '2026-12-02T09:59:00Z' } });
   assert.match(halted, /Halted since/);
   assert.ok(!halted.includes('Watching since'));
+});
+
+test('a repeat takes the place of its own state only: another reason before it, another kind, FR or run stays (FR 0034 R5)', () => {
+  const again = (at: string, line: string, since: string, event: Notice['event'] = 'waiting_approval') => {
+    const n = note(at, event, '0004', line);
+    return { ...n, notice: { ...n.notice, since } };
+  };
+  const lines = (notices: Parameters<typeof foldRepeats>[0]) => foldRepeats(notices).map((n) => n.notice.line);
+  assert.deepEqual(
+    lines([
+      again('2026-12-02T09:50:00Z', 'b again', '2026-12-02T08:50:00Z'),
+      note('2026-12-02T09:00:00Z', 'waiting_approval', '0005', 'another FR'),
+      note('2026-12-02T08:55:00Z', 'info', '0004', 'another kind'),
+      note('2026-12-02T08:50:00Z', 'waiting_approval', '0004', 'b'),
+      again('2026-12-02T08:40:00Z', 'a again', '2026-12-02T07:40:00Z'),
+      note('2026-12-02T07:40:00Z', 'waiting_approval', '0004', 'a'),
+      note('2026-12-02T07:00:00Z', 'waiting_approval', '0004', 'an earlier run'),
+    ]),
+    ['b again', 'another FR', 'another kind', 'a again', 'an earlier run'],
+  );
+  // The daily reminder of an unexpected end keeps its rule: each one stays a notice.
+  assert.equal(lines([again('2026-12-02T09:50:00Z', 'still', '2026-12-01T09:50:00Z', 'failed'), note('2026-12-01T09:50:00Z', 'failed', '0004', 'ended')]).length, 2);
 });

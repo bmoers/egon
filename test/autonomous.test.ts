@@ -563,7 +563,7 @@ test('FR 0034 R2.2: the autonomous run that halted says it again, until egon res
     updateFrState(w.r, '0001', (s) => {
       const { failure: _lifted, ...rest } = s;
       return { ...rest, status: 'running' };
-    });
+    }, w.ctx.now());
   });
   assert.equal(r.end, 'idle');
   assert.equal(before, 2);
