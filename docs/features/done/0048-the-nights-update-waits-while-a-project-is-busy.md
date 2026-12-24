@@ -473,10 +473,10 @@ this by reading the three documents against R1 to R4.
 ## Implementation notes
 
 ```metrics
-duration_minutes: 18
-fix_rounds: 0
-tokens: 3579523
-cost_usd: 3.58
-session_seconds: 765
+duration_minutes: 35
+fix_rounds: 1
+tokens: 8896272
+cost_usd: 8.59
+session_seconds: 1478
 stopped: 0
 ```
