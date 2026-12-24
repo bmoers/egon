@@ -4,16 +4,19 @@
 // clone of the agent's (ADR-010 §2.4) and every local fr/ branch, each to remove or to keep with
 // the reason; only what holds no work and
 // belongs to a finished FR is removed. A Failed FR keeps its worktree for a person (ADR-005),
-// and a blocked FR its work in fr/<id>-blocked-<n> (block.ts), always (Boris, 2026-12-03).
+// and a blocked FR its work in fr/<id>-blocked-<n> (block.ts). That kept work goes only when a
+// person asks for it (--kept) and FR <id> lies in done/ on the base as origin has it, never
+// otherwise (Boris, 2026-12-03: never; 2026-12-22: on request, once the FR is done).
 import { existsSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { agentOf } from './agent.ts';
 import type { Ctx } from './context.ts';
-import { errorText, Failure } from './errors.ts';
+import { EgonError, errorText, Failure } from './errors.ts';
 import { runSteps, Stays, type Thing } from './form.ts';
-import type { Repo } from './repo.ts';
+import { fetchOrigin, loadBaseProfile, type Repo } from './repo.ts';
 import { frStates } from './run.ts';
 import type { Status } from './state.ts';
+import { doneAt } from './steps/release.ts';
 import { removeWork, workState } from './work.ts';
 import { isWorktree, removeWorktree, strayFiles, workInProgress } from './worktree.ts';
 
@@ -67,8 +70,27 @@ async function originBranches(ctx: Ctx, repo: Repo): Promise<Set<string> | undef
   );
 }
 
-/** What `egon cleanup` would remove and what it keeps, with the reasons. */
-export async function cleanupPlan(ctx: Ctx, repo: Repo): Promise<CleanupItem[]> {
+/** Which of these FRs lie in done/ on the base, as origin has it now; undefined when it cannot be read. */
+async function doneOnBase(ctx: Ctx, repo: Repo, ids: readonly string[]): Promise<Set<string> | undefined> {
+  try {
+    await fetchOrigin(ctx, repo);
+    const { profile, ref } = await loadBaseProfile(ctx, repo);
+    const done = new Set<string>();
+    for (const id of new Set(ids)) if (await doneAt(ctx, repo, ref, profile.paths.features, id)) done.add(id);
+    return done;
+  } catch (error) {
+    if (!(error instanceof EgonError)) throw error;
+    return undefined;
+  }
+}
+
+/**
+ * What `egon cleanup` would remove and what it keeps, with the reasons. `ask` is the command's:
+ * the base is then asked whether the FRs of the kept branches are done, and with `ask.kept` their
+ * kept work is to remove. Without it (doctor, which only counts what to remove) nothing is
+ * fetched and every kept branch stays.
+ */
+export async function cleanupPlan(ctx: Ctx, repo: Repo, ask?: { readonly kept: boolean }): Promise<CleanupItem[]> {
   const status = new Map(frStates(repo).map((s) => [s.id, s.status]));
   const listed = await worktrees(ctx, repo);
   const items: CleanupItem[] = [];
@@ -135,14 +157,23 @@ export async function cleanupPlan(ctx: Ctx, repo: Repo): Promise<CleanupItem[]> 
 
   const local = (await ctx.git.out(['for-each-ref', '--format=%(refname:short)', 'refs/heads/fr/'], { cwd: repo.main })).split('\n').filter((b) => BRANCH.test(b)).sort();
   const origin = local.length > 0 ? await originBranches(ctx, repo) : new Set<string>();
+  const keptIds = local.flatMap((name) => (BRANCH.exec(name)?.[2] ? [BRANCH.exec(name)?.[1] ?? ''] : []));
+  const done = ask && keptIds.length > 0 ? await doneOnBase(ctx, repo, keptIds) : new Set<string>();
   for (const name of local) {
     const branch = (remove: boolean, reason: string) => items.push({ kind: 'branch', target: name, remove, reason });
     const id = BRANCH.exec(name)?.[1] ?? '';
     const holder = listed.find((w) => w.branch === name && !leaving.has(w.path));
     const s = status.get(id);
     if (holder) branch(false, `checked out in ${shown(holder.path)}`);
-    // block() renames fr/<id> to keep the build's commits, which may exist nowhere else.
-    else if (BRANCH.exec(name)?.[2]) branch(false, 'the work of a blocked FR, kept for a person');
+    // block() renames fr/<id> to keep the build's commits, which may exist nowhere else. Only the
+    // base says whether the FR is done: neither run state nor a branch on origin plays a part.
+    else if (BRANCH.exec(name)?.[2]) {
+      const attempt = `the work of a blocked attempt; FR ${id} is done`;
+      if (done === undefined) branch(false, 'origin cannot be read');
+      else if (!done.has(id)) branch(false, 'the work of a blocked FR, kept for a person');
+      else if (ask?.kept) branch(true, attempt);
+      else branch(false, `${attempt}: egon cleanup --kept removes it`);
+    }
     else if (origin === undefined) branch(false, 'origin cannot be read');
     else if (origin.has(name)) branch(false, 'origin still has it');
     else if (s === undefined) branch(false, 'no run state');
