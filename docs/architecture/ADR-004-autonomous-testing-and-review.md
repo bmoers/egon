@@ -530,8 +530,9 @@ The result goes to the PR as a comment and, when switched on, to `<reviews>/<id>
   was down for one run blocked an FR whose code was fine. The core asks over the channels, and
   the PR stays open. The question names the URL, the commit and the number of fix rounds, its
   context the PR; the output's lines are in the comment with the result (§2.2), a second comment
-  says that egon asks and why, and no line of the output goes over a channel (ADR-008 §2.2). Its
-  options:
+  says that egon asks and why, and no line of the output goes over a channel (ADR-008 §2.2). A
+  comment GitHub refuses holds the question up as little as the answer: egon writes it later. An
+  answer holds until it is carried out, by the next run where one broke on the way. Its options:
   - **Run `uat` again:** the red result is forgotten, and the stage runs anew for the same commit
     (§2.2), against its newest deployment. The earlier comment stays. Green goes on to the merge,
     red is judged anew: with no round left, the core asks again. This is egon's own step, unlike

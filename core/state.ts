@@ -151,6 +151,8 @@ export interface UatQuestion {
   readonly actions: readonly UatAction[];
   /** The fix rounds the FR has used. */
   readonly round: number;
+  /** The comment that says that egon asks is on the PR; until then egon tries again. */
+  readonly commented?: true;
 }
 
 /** The session ID of a question the core asks itself. */
@@ -191,6 +193,18 @@ export type QuestionEnd = 'merged' | 'closed';
 /** The question of an FR that waits for an answer: neither answered nor ended. */
 export function openQuestion(state: Pick<FrState, 'questions'>): QuestionRecord | undefined {
   return state.questions.find((q) => !q.answer && !q.ended);
+}
+
+/**
+ * The last question about a red remote `uat` whose answer a run did not carry out any more, since it
+ * broke on the way (GitHub refused a call of the block). Every answer carried out leaves its trace:
+ * `uat` again forgets the red result, a round raises the counter, a block ends the run state.
+ */
+export function unappliedUat(state: Pick<FrState, 'questions' | 'uatRemote' | 'fixRound'>): (QuestionRecord & Required<Pick<QuestionRecord, 'uat' | 'answer'>>) | undefined {
+  const last = [...state.questions].reverse().find((q) => q.uat);
+  if (!last?.uat || !last.answer) return undefined;
+  const red = state.uatRemote?.ok === false && state.uatRemote.sha === last.uat.sha;
+  return red && state.fixRound === last.uat.round ? { ...last, uat: last.uat, answer: last.answer } : undefined;
 }
 
 /** Text from outside the core, quoted in a brief. */

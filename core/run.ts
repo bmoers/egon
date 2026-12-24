@@ -41,7 +41,7 @@ import { appendEvent, clearLastFailure, clearWatch, readElsewhere, readHalt, rea
 import type { BuildDone, ReviewDone, StopReport } from './schemas.ts';
 import { runSession, settingsLocalPath, type RunStart, type SessionOutcome, type SessionRequest } from './session-run.ts';
 import { oneLine } from './text.ts';
-import { CORE_QUESTION, handedIn, openQuestion, readFrState, shareRunState, updateFrState, type CiAction, type CiQuestion, type FrState, type NextRound, type PendingConflict, type QuestionEnd, type QuotedRecord, type QuestionRecord, type SessionKind, type SessionRecord, type UatAction, type UatQuestion } from './state.ts';
+import { CORE_QUESTION, handedIn, openQuestion, readFrState, shareRunState, unappliedUat, updateFrState, type CiAction, type CiQuestion, type FrState, type NextRound, type PendingConflict, type QuestionEnd, type QuotedRecord, type QuestionRecord, type SessionKind, type SessionRecord, type UatAction, type UatQuestion } from './state.ts';
 import { ciComment, ciEvidence, quotedEvidence, redChecks, type RedChecks } from './steps/red-ci.ts';
 import { block, finishBlock, readBlockState } from './steps/block.ts';
 import { finalize } from './steps/finalize.ts';
@@ -1160,6 +1160,11 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   // 2. An open question: wait for the answer, then resume the session that asked.
   const question = openQuestion(state);
   if (question) {
+    // The comment about a red uat comes before the question, but never holds it up: refused, it
+    // is tried again at every look, by the next run too, and once more with the answer.
+    const comment = question.uat && !question.uat.commented && state.pr ? uatCommenter(run, id, question.uat, state.pr.number) : undefined;
+    await comment?.();
+    const look = state.pr ? lookAtPr(run, id, state.pr.number) : undefined;
     updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_input' }), ctx.now());
     // A person may take hours: the run is not busy meanwhile (ADR-010 §2.10).
     run.busy?.clear();
@@ -1168,12 +1173,20 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
       pollSeconds: run.deps.pollSeconds,
       repeatMinutes: run.start.local.notifyRepeat,
       m: run.deps.m,
-      ...(state.pr ? { look: lookAtPr(run, id, state.pr.number) } : {}),
+      ...(look
+        ? {
+            look: async () => {
+              await comment?.();
+              return look();
+            },
+          }
+        : {}),
     });
     run.busy?.set(ctx.now());
+    // Merged or closed by a person: step 1 of the next look ends the question and goes on.
+    if (!answered.answered && answered.over) return 'again';
+    await comment?.();
     if (!answered.answered) {
-      // Merged or closed by a person: step 1 of the next look ends the question and goes on.
-      if (answered.over) return 'again';
       if (question.ci) {
         return stopFr(run, frc, {
           condition: '11',
@@ -1198,6 +1211,13 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
     const record = state.sessions.find((s) => s.id === question.session);
     const kind = record?.kind ?? 'build';
     return handle(run, frc, kind, record?.round ?? state.fixRound, await session(run, frc, kind, record?.round ?? state.fixRound, { kind: 'resume', sessionId: question.session, answer: answered.answer.text }));
+  }
+
+  // 2b. An answer about a red uat that a run broke on before it was carried out: it still holds.
+  const left = unappliedUat(state);
+  if (left) {
+    updateFrState(repo, id, (s) => ({ ...s, status: 'running' }), ctx.now());
+    return answerUat(run, frc, left.uat, left.options, left.answer, left.answer.channel);
   }
 
   // 3. A build session the run lost while it worked: resume it with a fixed text.
@@ -1392,7 +1412,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
       if (r.kind === 'deploy-red') return fixRound(run, frc, state, { findings: [], scope: [], quoted: [r.quoted] });
       const uatRemote = { sha, ok: r.ok, url: r.url, deployment: r.deployment.id, at: ctx.now().toISOString() };
       if (!r.ok && r.quoted && state.fixRound >= roundsAllowed(frc, state)) {
-        return askUat(run, frc, uatRemote, { sha, url: r.url, deployment: r.deployment.id, environment: frc.profile.deployEnvironment, ended: r.ended, quoted: r.quoted, pr: state.pr.url, actions: ['again', 'round', 'block'], round: state.fixRound }, state.pr.number);
+        return askUat(run, frc, uatRemote, { sha, url: r.url, deployment: r.deployment.id, environment: frc.profile.deployEnvironment, ended: r.ended, quoted: r.quoted, pr: state.pr.url, actions: ['again', 'round', 'block'], round: state.fixRound });
       }
       updateFrState(repo, id, (s) => ({ ...s, uatRemote }));
       if (!r.ok && r.quoted) return fixRound(run, frc, state, { findings: [], scope: [], quoted: [r.quoted] });
@@ -1775,18 +1795,40 @@ const UAT_NEEDED = 'A person finds out why uat is red on the test system, change
 /**
  * Puts a red `uat` on the test system to a person when no fix round is left (ADR-004 §2.7, FR
  * 0038): the test system may have been down for one run, and the FR's code may be fine. The
- * result and the question go into the run state in one write, before the comment: a run that
- * breaks between them neither runs `uat` a second time nor takes the red result for a round
- * without a commit.
+ * result and the question go into the run state in one write: a run that breaks here neither runs
+ * `uat` a second time nor takes the red result for a round without a commit. The next step writes
+ * the comment and sends the question.
  */
-async function askUat(run: Run, frc: FrContext, uatRemote: NonNullable<FrState['uatRemote']>, uat: UatQuestion, pr: number): Promise<'again'> {
-  const { ctx, repo, gh } = run;
+function askUat(run: Run, frc: FrContext, uatRemote: NonNullable<FrState['uatRemote']>, uat: UatQuestion): 'again' {
+  const { ctx, repo } = run;
   const m = run.deps.m.uat;
   const short = uat.sha.slice(0, 7);
   openCoreQuestion(run, frc.id, { text: m.question(uat.url, short, uat.round), context: m.context(uat.pr), options: uat.actions.map((a) => m.options[a]), uat }, { uatRemote });
   appendEvent(repo, ctx.now(), { event: 'uat-question', fr: frc.id, detail: `${uat.ended} against ${uat.url} on ${short}` });
-  await gh.call('POST', gh.path(`issues/${pr}/comments`), { body: uatComment(uat) }, [201]);
   return 'again';
+}
+
+/**
+ * Writes the comment that says that egon asks, once; each call tries again until GitHub takes it.
+ * A comment GitHub refuses is no reason not to ask. Only the first failure of a row is logged.
+ */
+function uatCommenter(run: Run, id: string, uat: UatQuestion, pr: number): () => Promise<void> {
+  const { ctx, repo, gh } = run;
+  let written = false;
+  let failing = false;
+  return async () => {
+    if (written) return;
+    try {
+      await gh.call('POST', gh.path(`issues/${pr}/comments`), { body: uatComment(uat) }, [201]);
+    } catch (error) {
+      if (error instanceof Stopping) throw error;
+      if (!failing) appendEvent(repo, ctx.now(), { event: 'uat-comment-failed', fr: id, detail: `PR #${pr}: ${errorText(error)}` });
+      failing = true;
+      return;
+    }
+    written = true;
+    updateFrState(repo, id, (s) => ({ ...s, questions: s.questions.map((q) => (q.uat && !q.answer && !q.ended ? { ...q, uat: { ...q.uat, commented: true as const } } : q)) }));
+  };
 }
 
 /** Does what the person's answer about a red remote `uat` says, as answerCi does for a red check. */
