@@ -384,15 +384,24 @@ how it went, a failure too.
   major, where `install` got it for a Bun project (Boris, 2026-12-13, FR 0022: a project with
   `bun.lock` or `bun.lockb` at the root of its base); a report of a job before `egon-tools 2`
   names no `bun` and is read all the same.
-- **Nothing stops for it.** A new `claude` or `git` takes effect from the next session or
-  command; `node` within its major keeps its ABI. The daemon itself goes on on the `node` it
+- **It waits while a project is busy** (Boris, 2026-12-22, FR 0048; until then "Nothing stops for
+  it", and the night upgraded whatever the projects did). With something to upgrade, the job looks
+  at the claims first. While one names a process that exists, whichever user's, it upgrades
+  nothing and looks again every 5 minutes, for up to 3 hours; then it leaves the upgrades to the
+  next night and says so in its report (`waited`). A run that only waits claims nothing, and a
+  project without a claim file counts as not busy. Once no claim counts, the job upgrades what it
+  found and looks at no claim again. So for a run that takes up an FR while an upgrade is under
+  way, what held before still does: a new `claude` or `git` takes effect from the next session or
+  command. `node` within its major keeps its ABI. The daemon itself goes on on the `node` it
   started with; once no FR is open and Homebrew's `node` is another, the run ends and launchd
   starts it on the new one.
 - **The report goes to the person every time something happened.** Each daemon reads
   `status.json` at every look and says a new report once over its channels: what was updated
   (from, to), what failed (the tool and the step; brew's output stays on the machine, ADR-008),
   and a new major of `node` that waits, with the command (`brew upgrade node`, as Homebrew's
-  owner). A night with nothing to update says nothing. As long as a major waits or the last night
+  owner). A night that upgraded nothing because a project stayed busy is told too: the tools it
+  left, how long it waited, and whether this project was busy, never with another project's name.
+  A night with nothing to update says nothing. As long as a major waits or the last night
   failed, every `egon host` command says so first, and so does every start of the run in its
   log, so it is not lost.
 - **A new `claude` is checked before egon goes on with it.** When `claude --version` at a look is
@@ -402,8 +411,11 @@ how it went, a failure too.
   30 minutes. An FR the run is driving between two looks goes on with the new `claude`. The check does not probe
   the deny rules (`test/live/probes.ts` stays a person's); autonomous, the users of 2.1 are the
   first barrier.
-- Not chosen: updating only between FRs (the job cannot read the projects' run state, and the
-  update needs no pause); taking a new major of `node` by itself.
+- Not chosen: a job that finds out by itself whether a project is busy, so the run says it (the job
+  cannot read the projects' run state, and the process table gives no rule: helper processes of
+  the projects' users live for days, and a profile command can be any program); taking a new major
+  of `node` by itself. Left for later: a job that asks a run to pause between two FRs, should a
+  queue be busy night after night, and keeping the old version of a tool for a day.
 
 ### 2.11 What `install` sets up has a level
 

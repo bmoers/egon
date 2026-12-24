@@ -428,9 +428,10 @@ first, the one the daemon runs; sudo asks for your password.
 **The tools stay current.** With the first project, `install` also sets up one job for the whole
 Mac: every night at 03:30, as the owner of Homebrew (never as root), it updates Claude Code (the
 cask `claude-code`, Claude Code's stable channel), `git`, and `node` and `bun` (where a Bun
-project installed it) within their major. A new major of `node` or `bun` waits for you, because a
-project may not accept it yet. Each project's daemon
-tells you over Telegram what was updated and what failed; a waiting major and a failed night
+project installed it) within their major. It waits while a project is busy with an FR, for up to
+three hours, and then leaves the updates to the next night. A new major of `node` or `bun` waits
+for you, because a project may not accept it yet. Each project's daemon
+tells you over Telegram what was updated, what failed and what a busy night left; a waiting major and a failed night
 come first at every `egon host` command, and `egon host list` shows the last night. A new Claude
 Code passes one real session before egon goes on with it.
 

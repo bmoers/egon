@@ -97,7 +97,10 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   `install` would refuse and how far the project is. A nightly job per Mac keeps the tools
   current (ADR-010 §2.10, Boris, 2026-12-07): as the owner of Homebrew, never as root, it
   updates the cask `claude-code`, `git`, and `node` within its major; a new major of `node`
-  waits for a person. Every daemon tells its person what was updated or failed; a waiting major
+  waits for a person. It upgrades nothing while a project's run says that it is busy with an FR:
+  it looks again every 5 minutes for up to 3 hours, then leaves the upgrades to the next night
+  (FR 0048, Boris, 2026-12-22; host level 10; not run live yet). Every daemon tells its person
+  what was updated or failed, and a night that waited in vain; a waiting major
   and a failed night come first at every `egon host` command and every start of the run. A new
   `claude` passes one real session before the run takes up an FR with it, and a run on an older
   `node` than Homebrew's ends once no FR is open, so launchd starts it on the new one. What
