@@ -74,3 +74,13 @@ test('the line of a state said again: the line, then since when, with no mark af
   assert.equal(MESSAGES.en.unchangedSince('After fixing it, run egon resume', at), `After fixing it, run egon resume (unchanged since ${at})`);
   assert.equal(MESSAGES.de.unchangedSince('dann egon resume', at), `dann egon resume (unverändert seit ${at})`);
 });
+
+test("the core's question about a red uat: the URL, the commit and the rounds; the PR in its context; three answers (FR 0038)", () => {
+  for (const lang of ['en', 'de'] as const) {
+    const m = MESSAGES[lang].uat;
+    const text = m.question('https://pr-1.test.example.com', 'abcdef0', 2);
+    for (const part of ['https://pr-1.test.example.com', 'abcdef0', '2']) assert.ok(text.includes(part), text);
+    assert.ok(m.context(URL).includes(URL));
+    assert.equal(new Set([m.options.again, m.options.round, m.options.block]).size, 3);
+  }
+});
