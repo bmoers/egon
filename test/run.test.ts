@@ -6,14 +6,17 @@ import { join } from 'node:path';
 import { readBaseVerify } from '../core/base-verify.ts';
 import { main } from '../core/cli.ts';
 import { EXIT, UsageError } from '../core/errors.ts';
+import type { Notice } from '../core/channels.ts';
 import { LookAgain } from '../core/look.ts';
+import { reservationMessage } from '../core/reservation.ts';
 import { staleLock } from '../core/run.ts';
 import { processAlive, readWatch, setHalt } from '../core/runstate.ts';
 import { frStateDir, readFrState, updateFrState } from '../core/state.ts';
 import { INTERRUPTED } from '../core/session-run.ts';
 import { tempDir, testCtx } from './helpers/ctx.ts';
+import { readEvents } from './helpers/events.ts';
 import { frText, profileText } from './helpers/fr.ts';
-import { defaultScript, makeWorld, REVIEW_CLEAN, stream, VERIFY } from './helpers/run-world.ts';
+import { defaultScript, makeWorld, REVIEW_CLEAN, stream, VERIFY, type World } from './helpers/run-world.ts';
 
 test('normal path: build, checks, finalize, review, PR, CI, merge, finish; then nothing to take', async (t) => {
   const w = await makeWorld(t);
@@ -881,4 +884,176 @@ test('an FR in ready/ that egon does not take is named with why, not hidden behi
   assert.equal(r.end, 'idle');
   assert.equal(r.message, 'nothing to take; not taken: 0002 (design must be true, or left out (ADR-007 §2.3))');
   assert.equal(w.channel.notices.at(-1)?.next, 'fix the FR and merge the fix; egon validate shows why');
+});
+
+// FR 0034: a state that waits for a person is said again every notify_repeat minutes.
+
+const MANUAL = profileText(`${VERIFY}\nmerge: manual`);
+const LOOK_MS = 120_000;
+
+/** The attended settings with `notify_repeat`. */
+function repeatEvery(w: World, minutes: number): void {
+  w.repo.write({ '.claude/egon.local.md': `---\nnotify_repeat: ${minutes}\n---\n` });
+}
+
+/** Watches until the run has looked every two minutes for `minutes`; `after` runs in the pause that ends at that minute. */
+async function lookFor(w: World, minutes: number, after: (minute: number) => Promise<void> | void = () => undefined) {
+  let pauses = 0;
+  return w.run(undefined, {
+    once: false,
+    sleep: async (ms) => {
+      w.clock.t += ms;
+      if (ms !== LOOK_MS) return;
+      pauses += 1;
+      await after(pauses * 2);
+    },
+    // The look at `minutes` still happens: the watch ends in the pause behind it.
+    stopWatching: () => pauses * 2 > minutes,
+  });
+}
+
+const ofKind = (w: World, event: Notice['event']) => w.channel.notices.filter((n) => n.event === event);
+/** When each notice of the kind was recorded, as the run's events have it. */
+const recorded = (w: World, event: Notice['event']) => readEvents(w.r).filter((e) => e.event === `notice:${event}`);
+
+test('FR 0034 R1.1: an FR that waits for a merge is said again after notify_repeat minutes, as a repeat', async (t) => {
+  const w = await makeWorld(t, { profile: MANUAL });
+  repeatEvery(w, 60);
+  assert.equal((await lookFor(w, 62)).end, 'waiting_approval');
+  const [first, second, ...more] = ofKind(w, 'waiting_approval');
+  assert.ok(first && second);
+  assert.equal(more.length, 0);
+  assert.equal(second.fr, '0001');
+  assert.equal(first.since, undefined);
+  const at = recorded(w, 'waiting_approval')[0]?.at ?? '?';
+  assert.equal(second.since, at);
+  assert.ok(second.line.includes(first.line) && second.line.includes(at), second.line);
+  assert.equal(second.next, first.next);
+  assert.ok(first.link);
+  assert.equal(second.link, first.link);
+});
+
+test('FR 0034 R1.2: before notify_repeat minutes have passed, the state is said once', async (t) => {
+  const w = await makeWorld(t, { profile: MANUAL });
+  repeatEvery(w, 60);
+  await lookFor(w, 58);
+  assert.equal(ofKind(w, 'waiting_approval').length, 1);
+});
+
+test('FR 0034 R1.3: it is said again and again, each time with the time of the first', async (t) => {
+  const w = await makeWorld(t, { profile: MANUAL });
+  repeatEvery(w, 60);
+  await lookFor(w, 122);
+  const at = recorded(w, 'waiting_approval')[0]?.at;
+  assert.ok(at);
+  const said = ofKind(w, 'waiting_approval');
+  assert.deepEqual(said.map((n) => n.since), [undefined, at, at]);
+  // The words come once, not on top of the repeat before.
+  assert.equal(said[2]?.line, said[1]?.line);
+});
+
+test('FR 0034 R1.4: once the pull request is merged, nothing is said again', async (t) => {
+  const w = await makeWorld(t, { profile: MANUAL });
+  repeatEvery(w, 60);
+  const r = await lookFor(w, 126, async (minute) => {
+    if (minute !== 62) return;
+    assert.equal(ofKind(w, 'waiting_approval').length, 2, 'the first repeat is out');
+    await w.mergeByHand(1);
+  });
+  assert.equal(r.end, 'idle');
+  assert.equal(ofKind(w, 'waiting_approval').length, 2);
+  const merged = ofKind(w, 'merged');
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0]?.since, undefined);
+});
+
+test('FR 0034 R1.5: notify_repeat of the local settings sets the minutes', async (t) => {
+  const w = await makeWorld(t, { profile: MANUAL });
+  repeatEvery(w, 10);
+  await lookFor(w, 12);
+  assert.equal(ofKind(w, 'waiting_approval').length, 2);
+});
+
+test('FR 0034 R1.6: a stop is said once, its blocking pull request that waits is said again', async (t) => {
+  const w = await makeWorld(t, { profile: MANUAL });
+  repeatEvery(w, 60);
+  w.script = async () => ({ status: 'stop', stop: { condition: '4', evidence: 'needs left-pad', needed: 'Name it in new_dependencies.' } });
+  await lookFor(w, 62);
+  assert.equal(ofKind(w, 'stopped').length, 1);
+  const said = ofKind(w, 'waiting_approval');
+  assert.deepEqual(said.map((n) => n.fr), ['0001', '0001']);
+  assert.deepEqual(said.map((n) => n.since), [undefined, recorded(w, 'waiting_approval')[0]?.at]);
+});
+
+test('FR 0034 R1.7: the record of a repeat has since when', async (t) => {
+  const w = await makeWorld(t, { profile: MANUAL });
+  repeatEvery(w, 60);
+  await lookFor(w, 62);
+  const notices = readEvents(w.r).filter((e) => e.event.startsWith('notice:'));
+  const last = notices.at(-1) as (typeof notices)[number] & { readonly since?: string };
+  assert.equal(last.event, 'notice:waiting_approval');
+  assert.equal(last.since, recorded(w, 'waiting_approval')[0]?.at);
+  assert.notEqual(last.since, last.at);
+});
+
+test('FR 0034 R1.8: a run with --once says it once and ends', async (t) => {
+  const w = await makeWorld(t, { profile: MANUAL });
+  repeatEvery(w, 60);
+  assert.equal((await w.run()).end, 'waiting_approval');
+  assert.equal(ofKind(w, 'waiting_approval').length, 1);
+});
+
+test('FR 0034 R1: another line is a new notice, said at once, and the minutes count from it', async (t) => {
+  const w = await makeWorld(t);
+  repeatEvery(w, 60);
+  w.fake.newPrReview = 'REVIEW_REQUIRED';
+  await lookFor(w, 92, (minute) => {
+    const pr = w.fake.prs[0];
+    if (minute === 30 && pr) pr.reviewDecision = 'CHANGES_REQUESTED';
+  });
+  const said = ofKind(w, 'waiting_approval');
+  assert.deepEqual(said.map((n) => n.since), [undefined, undefined, recorded(w, 'waiting_approval')[1]?.at]);
+  assert.match(said[0]?.line ?? '', /a review by a code owner is pending/);
+  assert.match(said[1]?.line ?? '', /a reviewer requested changes/);
+  assert.match(said[2]?.line ?? '', /a reviewer requested changes/);
+});
+
+test('FR 0034 R2.4: attended, a halt is said once and ends the run', async (t) => {
+  const w = await makeWorld(t, { profile: profileText(`${VERIFY}\n  post_merge: "exit 1"`) });
+  repeatEvery(w, 60);
+  assert.equal((await lookFor(w, 62)).end, 'halted');
+  assert.equal(ofKind(w, 'halted').length, 1);
+});
+
+test('FR 0034 R3.1: nothing to take is said once, however long the run looks', async (t) => {
+  const w = await makeWorld(t, { frs: {} });
+  repeatEvery(w, 60);
+  assert.equal((await lookFor(w, 62)).end, 'idle');
+  assert.deepEqual(w.channel.notices.map((n) => n.line), ['nothing to take']);
+});
+
+test('FR 0034 R3.2: a reservation left behind is named once, however long the run looks', async (t) => {
+  const w = await makeWorld(t, { frs: { 'docs/features/ready/0015-a-small-feature.md': frText({ id: '0015' }) } });
+  repeatEvery(w, 60);
+  const at = new Date(w.clock.t - 30 * 3_600_000).toISOString();
+  const origin = { cwd: w.repo.origin };
+  const base = (await w.fake.refSha('refs/heads/main')) ?? '';
+  const tree = await w.fake.git.out(['rev-parse', `${base}^{tree}`], origin);
+  const commit = await w.fake.git.out(['-c', 'user.name=someone', '-c', 'user.email=someone@example.invalid', 'commit-tree', tree, '-p', base, '-m', reservationMessage('0015', 'mona')], { ...origin, env: { GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at } });
+  await w.fake.git.out(['update-ref', 'refs/heads/fr/0015', commit], origin);
+  await lookFor(w, 62);
+  assert.equal(w.channel.notices.filter((n) => n.left !== undefined).length, 1);
+});
+
+test('FR 0034 R3.3: a red base with every try used is not said again', async (t) => {
+  const w = await makeWorld(t, { profile: profileText('commands:\n  verify: "exit 1"') });
+  repeatEvery(w, 60);
+  let usedUp = -1;
+  // The third try comes 32 minutes after the first; 62 more minutes follow it.
+  assert.equal((await lookFor(w, 102, (minute) => {
+    if (minute === 40) usedUp = ofKind(w, 'waiting').length;
+  })).end, 'base_red');
+  assert.equal(readBaseVerify(w.r)?.tries, 3);
+  assert.equal(usedUp, 2);
+  assert.equal(ofKind(w, 'waiting').length, 2);
 });

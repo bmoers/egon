@@ -25,7 +25,7 @@ import { basename, join } from 'node:path';
 import { readBaseVerify } from './base-verify.ts';
 import type { AskedQuestion, Channel, ChannelAnswer, Notice, NoticeEvent } from './channels.ts';
 import type { Ctx } from './context.ts';
-import { dashboardPage, frFileUrl, hintPage, notFoundPage, openQuestions, type PageFr, type PageNotice, type PageQuestion, type PageSession } from './dashboard.ts';
+import { dashboardPage, foldRepeats, frFileUrl, hintPage, notFoundPage, openQuestions, type PageFr, type PageNotice, type PageQuestion, type PageSession } from './dashboard.ts';
 import { Failure } from './errors.ts';
 import { originRepoName } from './github/client.ts';
 import { MESSAGES, type Messages } from './i18n.ts';
@@ -223,7 +223,7 @@ export class LocalChannel implements Channel {
    */
   readonly #formKey = randomBytes(24).toString('base64url');
   readonly #open = new Map<string, Open>();
-  readonly #notices: PageNotice[] = [];
+  #notices: PageNotice[] = [];
   /** The notices of earlier runs, newest first, read once at the start (FR 0003). */
   #earlier: PageNotice[] = [];
   /** Notices received in this run; the script reloads when it changes. */
@@ -256,9 +256,10 @@ export class LocalChannel implements Channel {
     this.#startedAt = this.#ctx.now().toISOString();
     // Why the last run ended, after a restart: its notices from events.jsonl. They are no new
     // events of this run, so the page's script does not reload for them.
-    this.#earlier = readNoticeEvents(this.#repo, MAX_NOTICES)
+    // Repeats are folded before the page's 50 are counted, so they push no other notice out.
+    const recorded = readNoticeEvents(this.#repo, Number.POSITIVE_INFINITY)
       .reverse()
-      .map((entry) => ({
+      .map((entry): PageNotice => ({
         at: entry.at,
         notice: {
           event: entry.event.slice('notice:'.length) as NoticeEvent,
@@ -266,8 +267,10 @@ export class LocalChannel implements Channel {
           line: entry.detail ?? '',
           next: entry.next ?? '',
           ...(entry.link ? { link: entry.link } : {}),
+          ...(entry.since ? { since: entry.since } : {}),
         },
       }));
+    this.#earlier = foldRepeats(recorded).slice(0, MAX_NOTICES);
     try {
       this.#version = (JSON.parse(readFileSync(join(this.#ctx.config.pluginRoot, '.claude-plugin', 'plugin.json'), 'utf8')) as { version?: string }).version ?? '?';
     } catch {
@@ -323,9 +326,8 @@ export class LocalChannel implements Channel {
   }
 
   async notify(notice: Notice): Promise<void> {
-    this.#notices.unshift({ notice, at: this.#ctx.now().toISOString() });
     this.#events += 1;
-    this.#notices.length = Math.min(this.#notices.length, MAX_NOTICES);
+    this.#notices = foldRepeats([{ notice, at: this.#ctx.now().toISOString() }, ...this.#notices]).slice(0, MAX_NOTICES);
     if (notice.event === 'started' && notice.fr) {
       await this.#signal(this.#notifyM.startedEvent(notice.fr, notice.title ?? ''));
     } else if (['stopped', 'failed', 'waiting', 'halted', 'waiting_approval', 'merged'].includes(notice.event)) {

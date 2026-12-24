@@ -7,7 +7,7 @@
 // when reserve kept it, no run phase beyond halted, no option hints. Status always with label and icon, never colour
 // alone; no inline style, no inline script, no data URI (CSP `default-src 'self'`).
 import type { BaseVerify } from './base-verify.ts';
-import type { AskedQuestion, ChannelAnswer, Notice, NoticeEvent } from './channels.ts';
+import { SAID_AGAIN, type AskedQuestion, type ChannelAnswer, type Notice, type NoticeEvent } from './channels.ts';
 import type { Messages, PageStatus } from './i18n.ts';
 import type { Elsewhere, Halt, Watch } from './runstate.ts';
 import { metricsOf } from './steps/finalize.ts';
@@ -406,6 +406,24 @@ function noticeText(text: string, m: Messages): string {
     from = found.index + found[0].length;
   }
   return [...parts, wrapping(text.slice(from))].join('');
+}
+
+/**
+ * A state said several times is one notice (ADR-008 §2.3): a repeat takes the place of what it
+ * repeats, the notices of its kind and FR from its `since` on. A notice from before is another
+ * state and stays. `notices` are newest first.
+ */
+export function foldRepeats(notices: readonly PageNotice[]): PageNotice[] {
+  const since = new Map<string, number>();
+  return notices.filter(({ notice: n, at }) => {
+    if (!SAID_AGAIN.has(n.event)) return true;
+    const key = `${n.event}|${n.fr ?? ''}`;
+    const from = since.get(key);
+    // A time that cannot be read replaces nothing.
+    if (from !== undefined && Date.parse(at) >= from) return false;
+    if (n.since) since.set(key, Date.parse(n.since));
+    return true;
+  });
 }
 
 /**

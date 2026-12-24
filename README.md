@@ -358,7 +358,9 @@ repository pins (without it, `/egon:run` shows the full path). The run works thr
 `ready/` one by one; when nothing is left, or an FR waits for an approval or a merge, it watches
 and looks at GitHub again every two minutes. It ends when the queue halts, when an FR fails, or
 with Ctrl-C; `egon run --once` or `watch: false` in `.claude/egon.local.md` ends it instead of
-watching.
+watching. While an FR waits for you, the run says so again every `notify_repeat` minutes
+(`.claude/egon.local.md`, 60 by default), with since when; an autonomous run does the same while
+the queue is halted.
 
 **More than one egon on a repository.** Every checkout that runs egon has a name: your GitHub
 login, `autonomous` on an autonomous Mac, or `instance` in `.claude/egon.local.md` where you run

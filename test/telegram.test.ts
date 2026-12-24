@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { awaitAnswer, ConsoleChannel, questionId, type AskedQuestion, type Channel, type ChannelAnswer } from '../core/channels.ts';
-import { MESSAGES } from '../core/i18n.ts';
+import { MESSAGES, type Messages } from '../core/i18n.ts';
 import { parseLocal } from '../core/local.ts';
 import { locateRepo } from '../core/repo.ts';
 import { KEYCHAIN } from '../core/secret.ts';
@@ -84,7 +84,7 @@ const private_ = { id: Number(USER), type: 'private' };
 const me = { id: Number(USER), first_name: 'Bo' };
 const stranger = { id: 999, first_name: 'Eve' };
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, m: Messages = MESSAGES.de) {
   const repo = await makeRepo(t);
   const bot = new FakeBot();
   const clock = { t: Date.parse('2026-12-01T09:00:00Z') };
@@ -96,7 +96,7 @@ async function setup(t: TestContext) {
       api: new BotApi(ctx.http, TOKEN),
       userId: USER,
       bot: 'sandbox_bot',
-      m: MESSAGES.de,
+      m,
       sleep: async (ms) => {
         clock.t += ms;
       },
@@ -810,4 +810,18 @@ test('awaitAnswer with a long-polling channel: no pause of its own, every channe
   assert.equal(out.answered && out.channel, 'local');
   assert.equal(sleeps, 0);
   assert.equal(together, 2, 'both channels polled at the same time');
+});
+
+test('FR 0034 R4.4: a repeat of an approval says since when, with the link on its own line and nothing of the notice\'s line', async (t) => {
+  const s = await setup(t, MESSAGES.en);
+  await s.channel().notify({ event: 'waiting_approval', fr: '0004', line: 'contracts/api.md has a code owner', next: 'approve it', since: '2026-12-02T09:00:00.000Z', link: 'https://github.com/o/r/pull/7' });
+  const [text = ''] = s.bot.messages();
+  assert.match(text, /^FR 0004 is waiting for approval\. Unchanged since 2026-12-02 09:00 UTC\.\nhttps:\/\/github\.com\/o\/r\/pull\/7$/);
+  assert.ok(!text.includes('contracts'));
+});
+
+test('FR 0034 R4.5: a repeat of a halt in German: the halt, where the details are, and since when', async (t) => {
+  const s = await setup(t);
+  await s.channel().notify({ event: 'halted', line: 'red on main', next: 'x', since: '2026-12-02T09:00:00.000Z' });
+  assert.deepEqual(s.bot.messages(), ['Die Warteschlange ist angehalten. Details auf test-mac: egon status Gleich seit 2026-12-02 09:00 UTC.']);
 });

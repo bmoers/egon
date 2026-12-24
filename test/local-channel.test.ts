@@ -632,3 +632,52 @@ test('/count changes its state version when the run moves on, so the page reload
   assert.notEqual(await version(), building, 'build to review alone changes it');
   assert.equal(await version(), await version(), 'nothing changed: the same version');
 });
+
+// FR 0034 R5: a notice said again shows once.
+const NEEDS = { event: 'waiting_approval', fr: '0004', next: 'approve it' } as const;
+
+test('FR 0034 R5.1, R5.2: a state said again is one notice with the newest line; merged, Earlier holds it once', async (t) => {
+  const c = await channel(t, { notify: 'off' });
+  const { cookie } = await login(c.keyUrl);
+  const page = async () => (await call(c.page, { cookie })).body;
+  const since = c.ctx.now().toISOString();
+  await c.local.notify({ ...NEEDS, line: 'the first' });
+  await c.local.notify({ ...NEEDS, line: 'the second', since });
+  await c.local.notify({ ...NEEDS, line: 'the third', since });
+  const waiting = await page();
+  assert.equal(noticesOf(waiting), 1);
+  assert.ok(waiting.includes('the third') && !waiting.includes('the first') && !waiting.includes('the second'));
+  assert.ok(!waiting.includes('Earlier'));
+  await c.local.notify({ event: 'merged', fr: '0004', line: 'it is merged', next: '' });
+  const merged = await page();
+  assert.equal(noticesOf(merged), 2);
+  assert.match(merged, /Earlier \(1\)/);
+  assert.ok(merged.indexOf('it is merged') < merged.indexOf('Earlier (1)') && merged.indexOf('Earlier (1)') < merged.indexOf('the third'));
+});
+
+test('FR 0034 R5: repeats of this run push no other notice out of the 50', async (t) => {
+  const c = await channel(t, { notify: 'off' });
+  const { cookie } = await login(c.keyUrl);
+  await c.local.notify({ event: 'merged', fr: '0001', line: 'the oldest', next: '' });
+  const since = c.ctx.now().toISOString();
+  await c.local.notify({ ...NEEDS, line: 'said' });
+  for (let i = 0; i < 60; i += 1) await c.local.notify({ ...NEEDS, line: `again ${i}`, since });
+  const body = (await call(c.page, { cookie })).body;
+  assert.equal(noticesOf(body), 2);
+  assert.ok(body.includes('the oldest') && body.includes('again 59'));
+});
+
+test('FR 0034 R5.3: an earlier run that repeated for days: its state once, and the ten other notices', async (t) => {
+  const since = '2026-12-01T09:00:00.000Z';
+  const later = (hours: number) => new Date(Date.parse(since) + hours * 3_600_000).toISOString();
+  const c = await channelAfter(t, [
+    ...Array.from({ length: 10 }, (_, i) => ev(`2026-12-01T08:0${i}:00.000Z`, 'notice:merged', { fr: `001${i}`, detail: `other ${i}` })),
+    ev(since, 'notice:waiting_approval', { fr: '0004', detail: 'needs a merge' }),
+    ...Array.from({ length: 60 }, (_, i) => ev(later(i + 1), 'notice:waiting_approval', { fr: '0004', detail: `needs a merge, again ${i}`, since })),
+  ]);
+  const page = await c.page();
+  assert.equal(noticesOf(page), 11);
+  assert.equal(page.match(/needs a merge/g)?.length, 1);
+  assert.ok(page.includes('needs a merge, again 59'));
+  for (let i = 0; i < 10; i += 1) assert.ok(page.includes(`other ${i}`));
+});

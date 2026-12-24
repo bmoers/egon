@@ -457,3 +457,28 @@ script the page works the same and shows the state of the moment it was loaded.
 
 - **WHEN** a run starts and loads the notices of earlier runs
 - **THEN** the page does not reload because of them
+
+### Requirement: A notice said again shows once on the page
+
+On the local page a repeat takes the place of the notice it repeats and of the repeats before
+it: a state said several times is one notice in the list, with the newest repeat's time, line
+and next step. What it replaced is neither in the list nor under "Earlier". This holds for the
+notices of this run and for the recorded ones of earlier runs, so repeats never push other
+notices out of the 50 the page shows.
+
+#### Scenario: Two repeats
+
+- **WHEN** the run said that FR 0004 needs approval and repeated it twice
+- **THEN** the page's notices have one "Needs approval" for FR 0004, with the line of the
+  second repeat, and no "Earlier"
+
+#### Scenario: Then merged
+
+- **WHEN** FR 0004 is merged after that
+- **THEN** "Merged" is in the list and "Earlier (1)" holds the one "Needs approval"
+
+#### Scenario: An earlier run that repeated for days
+
+- **WHEN** an earlier run recorded ten notices about other FRs, then a notice that FR 0004
+  needs approval and 60 repeats of it, and a new run starts
+- **THEN** the page shows FR 0004's state once and the ten other notices

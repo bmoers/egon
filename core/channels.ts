@@ -43,6 +43,12 @@ export type Waiting =
   /** FRs that are Failed and wait for `egon resume`. */
   | { readonly for: 'failed_frs'; readonly frs: readonly string[] };
 
+/**
+ * The kinds of a state that waits for a person: a run that lives on says them again every
+ * notify_repeat minutes while the state lasts (ADR-008 §2.3), and the page shows them once.
+ */
+export const SAID_AGAIN: ReadonlySet<NoticeEvent> = new Set(['waiting_approval', 'halted']);
+
 export interface Notice {
   readonly event: NoticeEvent;
   readonly fr?: string;
@@ -61,7 +67,10 @@ export interface Notice {
   readonly link?: string;
   /** The FR's title (started): one line from its front matter, may leave the machine (Boris, 2026-12-10). */
   readonly title?: string;
-  /** A reminder of the same failure: since when it lasts (a time, nothing more, may leave the machine). */
+  /**
+   * A repeat of a state that waits for a person, or a reminder of the same failure: since when
+   * it lasts (a time, nothing more, may leave the machine).
+   */
   readonly since?: string;
   /** The release egon installed itself (updated): a tag, may leave the machine. */
   readonly release?: string;
@@ -187,6 +196,8 @@ export async function notifyAll(ctx: Ctx, repo: Repo, channels: readonly Channel
     // The page of a later run shows it with its next step and link (FR 0003).
     ...(notice.next ? { next: notice.next } : {}),
     ...(notice.link ? { link: notice.link } : {}),
+    // And shows a state said again once (ADR-008 §2.3).
+    ...(notice.since ? { since: notice.since } : {}),
   });
   for (const channel of channels) {
     try {

@@ -244,6 +244,8 @@ export interface EventEntry {
   /** A notice's next step and link, so the page can show it after a restart (FR 0003). */
   readonly next?: string;
   readonly link?: string;
+  /** A notice said again: since when its state lasts, the time of the first one (ADR-008 §2.3). */
+  readonly since?: string;
 }
 
 /** How far back the page looks in events.jsonl for the notices of earlier runs (FR 0003). */

@@ -359,3 +359,14 @@ What's next records the change. The review decides this by reading them against 
   same with "Unchanged since …"; the page shows one "Needs approval"; after the merge nothing
   more comes.
 - After the merge: put `notify_repeat` back.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 61
+fix_rounds: 1
+tokens: 10734992
+cost_usd: 11.31
+session_seconds: 2086
+stopped: 0
+```
