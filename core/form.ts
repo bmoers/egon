@@ -1,7 +1,8 @@
 // The one form of what egon prints for a person at a terminal (spec terminal/form): a block is a
 // title and its details, a mark says how a thing stands, a heading starts a part, and a command
-// that makes or removes things shows each step as it ends. A terminal adds colour and the
-// indicator of the running step and nothing else: without one the same lines come, each whole.
+// that makes or removes things shows each step as it ends, and a check of what it keeps only when
+// it takes a second or more, or fails. A terminal adds colour and the indicator of what runs and
+// nothing else: without one the same lines come, each whole.
 //
 // The indicator is drawn with a carriage return and ESC[K only, on the line the cursor is on
 // (Boris, 2026-12-21): a cursor moved to another line would leave rests of characters where a
@@ -34,6 +35,8 @@ export interface Thing {
 /** A thing a command makes or removes (`make`), or keeps; `apply` runs for both. */
 export interface Step extends Thing {
   readonly state: 'keep' | 'make' | 'refuse';
+  /** What keeping means: the detail of its check. */
+  readonly why?: string;
   readonly apply?: () => Promise<void>;
 }
 
@@ -95,6 +98,8 @@ function details(thing: Thing, indent: string, l: Look): string[] {
   return [...(thing.path === undefined ? [] : [`${indent}${thing.path}`]), ...(thing.about === undefined ? [] : wrapped(thing.about, indent, l.width, thing.verbatim ?? []))];
 }
 
+/** A check has no counter: it stands under the steps' marks, two spaces in. */
+const CHECK = '  ';
 const counter = (i: number, n: number) => `[${String(i).padStart(String(n).length)}/${n}] `;
 
 /** The steps of a plan, before anything is made: `[1/5] title` with their details, no mark. */
@@ -126,41 +131,71 @@ export function duration(seconds: number): string {
   return [...(min > 0 ? [`${min} min`] : []), ...(s > 0 || min === 0 ? [`${s} s`] : [])].join(' ');
 }
 
+/** Runs a check of `title`, with `✗` where `passed` says no to what it gives back, or where it throws. */
+export type Check = <T>(title: string, work: () => Promise<T>, passed: (result: T) => boolean) => Promise<T>;
+
 /**
  * Applies the steps in their order and shows each one that makes something as it ends; what is
- * kept is applied without a word. An empty line follows the last block, also when a step fails:
- * it gets its ✗, no later one runs, and its error goes on to the caller. A step that throws
- * `Stays` gets its ✗ with why below it, and the later ones run.
+ * kept is applied as a check, which shows only from one second on or when it fails. `last` runs
+ * after them, with a way to show a check of its own. An empty line follows the last block that
+ * showed, also when a step or a check fails: it gets its ✗, no later one runs, and its error goes
+ * on to the caller. A step that throws `Stays` gets its ✗ with why below it, and the later ones run.
  */
-export async function runSteps(ctx: Pick<Ctx, 'out' | 'config'>, steps: readonly Step[]): Promise<void> {
+export async function runSteps<T = void>(ctx: Pick<Ctx, 'out' | 'config'>, steps: readonly Step[], last?: (check: Check) => Promise<T>): Promise<T | undefined> {
   const n = steps.filter((s) => s.state === 'make').length;
   let i = 0;
+  let shown = false;
+  /** Shows `thing` while `work` runs, and how it ended. */
+  const run = async <R>(thing: Thing, lead: string, work: () => Promise<R>, passed: (result: R) => boolean = () => true): Promise<R> => {
+    const end = begin(ctx, thing, lead, lead === CHECK);
+    let result: R;
+    try {
+      result = await work();
+    } catch (error) {
+      shown = end('fail', error instanceof Stays ? { title: thing.title, about: error.message } : thing) || shown;
+      throw error;
+    }
+    shown = end(passed(result) ? 'ok' : 'fail') || shown;
+    return result;
+  };
   try {
     for (const step of steps) {
-      if (step.state === 'make') await runStep(ctx, step, counter(++i, n));
-      else await step.apply?.();
+      const { apply, why } = step;
+      try {
+        if (step.state === 'make') await run(step, counter(++i, n), async () => apply?.());
+        else if (apply) await run({ title: step.title, ...(why === undefined ? {} : { about: why }) }, CHECK, apply);
+      } catch (error) {
+        if (!(error instanceof Stays)) throw error;
+      }
     }
+    return await last?.((title, work, passed) => run({ title }, CHECK, work, passed));
   } finally {
-    if (i > 0) ctx.out.print('');
+    if (shown) ctx.out.print('');
   }
 }
 
-async function runStep(ctx: Pick<Ctx, 'out' | 'config'>, step: Step, lead: string): Promise<void> {
+/**
+ * Shows that `thing` runs, until the function it returns is called with how it ended; that one
+ * says whether anything was shown. `quiet`: nothing shows within the first second, and nothing at
+ * all of what ended well by then.
+ */
+function begin(ctx: Pick<Ctx, 'out' | 'config'>, thing: Thing, lead: string, quiet: boolean): (mark: Mark, shown?: Thing) => boolean {
   const { out } = ctx;
   const terminal = out.columns !== undefined;
   const l = look(ctx);
   const began = Date.now();
   const elapsed = () => Math.max(0, Math.floor((Date.now() - began) / 1000));
-  const title = `${lead}${step.title}`;
   const inside = ' '.repeat(lead.length);
   /** The line the indicator is on: the title's, then the newest `running, …`. */
-  let line = title;
+  let line = `${lead}${thing.title}`;
   let said = 0;
   let frame = 0;
 
   /** A line that stays, in place of the one with the indicator. */
   const settle = (text: string) => out.print(terminal ? `${ERASE}${text}` : text);
   const draw = () => {
+    // Once drawn it stays, also when the clock of the machine is set back.
+    if (quiet && frame === 0 && elapsed() < 1) return;
     // One column stays free: in the last one some terminals wrap before the carriage return.
     const room = Math.max((out.columns || MAX_WIDTH) - 3, 1);
     out.raw(`${ERASE}${line.length > room ? `${line.slice(0, room - 1)}…` : line} ${FRAMES[frame++ % FRAMES.length]}`);
@@ -174,32 +209,26 @@ async function runStep(ctx: Pick<Ctx, 'out' | 'config'>, step: Step, lead: strin
       if (!terminal) out.print(line);
     }
   };
-  const end = (mark: Mark, shown: Thing = step) => {
-    const took = elapsed();
-    advance();
-    if (said === 0) {
-      settle(`${lead}${sign(mark, l)} ${step.title}${took >= 1 ? ` (${duration(took)})` : ''}`);
-    } else {
-      if (terminal) settle(line);
-      out.print(`${inside}${sign(mark, l)} ${mark === 'ok' ? 'done' : 'failed'}, ${duration(took)}`);
-    }
-    const below = details(shown, said === 0 ? `${inside}  ` : inside, l);
-    if (below.length > 0) out.print(below.join('\n'));
-  };
 
   if (terminal) draw();
   const timer = setInterval(() => {
     advance();
     if (terminal) draw();
   }, terminal ? FRAME_MS : 1_000);
-  try {
-    await step.apply?.();
-  } catch (error) {
+
+  return (mark, shown = thing) => {
     clearInterval(timer);
-    if (error instanceof Stays) return end('fail', { title: step.title, about: error.message });
-    end('fail');
-    throw error;
-  }
-  clearInterval(timer);
-  end('ok');
+    const took = elapsed();
+    if (quiet && mark === 'ok' && took < 1 && frame === 0 && said === 0) return false;
+    advance();
+    if (said === 0) {
+      settle(`${lead}${sign(mark, l)} ${thing.title}${took >= 1 ? ` (${duration(took)})` : ''}`);
+    } else {
+      if (terminal) settle(line);
+      out.print(`${inside}${sign(mark, l)} ${mark === 'ok' ? 'done' : 'failed'}, ${duration(took)}`);
+    }
+    const below = details(shown, said === 0 ? `${inside}  ` : inside, l);
+    if (below.length > 0) out.print(below.join('\n'));
+    return true;
+  };
 }

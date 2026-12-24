@@ -44,8 +44,6 @@ import {
 
 /** One thing install or absent makes, removes, keeps or refuses, as a report shows it (core/form.ts). */
 export interface InstallItem extends Step {
-  /** Why it is refused, or what keeping means. */
-  readonly why?: string;
   /** Among what absent removes, a thing that stays, changed: the VM another project uses. */
   readonly stays?: true;
 }
@@ -704,15 +702,21 @@ export function installAgain(plan: InstallPlan, yes = true): string {
 }
 
 /**
- * Makes what the plan says, in its order, each step shown as it ends; then says how things stand:
- * the secrets, or the core's doctor and the daemon. False when that doctor found errors.
+ * Makes what the plan says, in its order, each step shown as it ends, and the core's doctor after
+ * them as a check; then says how things stand: the secrets, or the daemon. False when that doctor
+ * found errors.
  */
 export async function applyInstall(ctx: Ctx, sys: HostSystem, plan: InstallPlan, l: Look): Promise<boolean> {
   const p = plan.project;
   if (!p || plan.items.some((i) => i.state === 'refuse')) return false;
-  await runSteps(ctx, plan.items);
   const say = (...lines: readonly string[]) => ctx.out.print(lines.join('\n'));
   const missing = plan.secrets.filter((s) => !s.present);
+  // The core's doctor, as the core: only a project it passes runs. None without the secrets, and
+  // a daemon a person stopped stays stopped: egon host start loads it, after the same doctor.
+  const doctor = await runSteps(ctx, plan.items, async (check) => {
+    if (missing.length > 0 || (await stopped(sys, p))) return undefined;
+    return check(`egon doctor as ${p.coreUser}`, () => coreDoctor(ctx, sys, p, l), (d) => d.passed);
+  });
   if (missing.length > 0) {
     say(
       heading('Secrets', l),
@@ -732,8 +736,7 @@ export async function applyInstall(ctx: Ctx, sys: HostSystem, plan: InstallPlan,
     return true;
   }
   const daemon = heading('Daemon', l);
-  // A daemon a person stopped stays stopped: egon host start loads it, after the same doctor.
-  if (await stopped(sys, p)) {
+  if (!doctor) {
     say(
       daemon,
       ...marked('wait', `${p.label} is stopped (${EGON_HOST} stop)`, l, [`(${EGON_HOST} stop)`]),
@@ -741,8 +744,6 @@ export async function applyInstall(ctx: Ctx, sys: HostSystem, plan: InstallPlan,
     );
     return true;
   }
-  // The core's doctor, as the core: only a project it passes runs.
-  const doctor = await coreDoctor(ctx, sys, p, l);
   if (!doctor.passed) {
     // install loads nothing then, and stops only a daemon whose plist it wrote anew.
     const runsOn = await loaded(sys, p);
