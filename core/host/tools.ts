@@ -90,7 +90,8 @@ export function claimAbsentItems(ctx: Ctx, p: Project): InstallItem[] {
 
 /**
  * What install sets up for the job, the same for every project of the Mac but for the project's
- * claim file; [] without Homebrew, which install refuses anyway. `folder` is install's own: a folder with its owner and mode.
+ * claim file; [] without Homebrew, which install refuses anyway. `folder` is install's own: a
+ * folder with its owner and mode.
  */
 export async function toolsInstallItems(ctx: Ctx, sys: HostSystem, p: Project, folder: (title: string, path: string, owner: string, mode: number) => InstallItem): Promise<InstallItem[]> {
   const brew = onPath(sys, 'brew');
