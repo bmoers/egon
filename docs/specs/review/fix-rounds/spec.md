@@ -76,12 +76,13 @@ session fixes them along. They are not part of the evidence when the rounds are 
 ### Requirement: The fix rounds of an FR are limited
 
 An FR gets at most `limits.fix_rounds` fix rounds (default 2), and those a person granted in
-answer to a question about red CI. Where another round would be needed after that, egon blocks
-the FR with stop condition 7. The evidence says after how many rounds, and names what was left:
-the findings, the paths outside `touches`, each red check with its link and the last 20 lines of
-its log, the files of a conflict. Red CI with the rounds used up is not stop 7 but a question
-to a person. An FR that comes back from `blocked/`, or that a person has built anew, starts with
-its counter at zero.
+answer to a question about red CI or about a red `uat` on the test system. Where another round
+would be needed after that, egon blocks the FR with stop condition 7. The evidence says after
+how many rounds, and names what was left: the findings, the paths outside `touches`, each red
+check with its link and the last 20 lines of its log, the files of a conflict. Red CI with the
+rounds used up is not stop 7 but a question to a person, and so is a red `uat` on the test
+system. An FR that comes back from `blocked/`, or that a person has built anew, starts with its
+counter at zero.
 
 #### Scenario: Findings after the last round
 
@@ -99,6 +100,11 @@ its counter at zero.
 
 - **WHEN** the rounds are used up and a CI check is red
 - **THEN** the FR is not blocked: the core asks a person
+
+#### Scenario: A red uat on the test system after the last round
+
+- **WHEN** the rounds are used up and `uat` on the test system is red
+- **THEN** the FR is not blocked with stop condition 7: the core asks a person
 
 ### Requirement: A fix round continues the build session
 

@@ -113,8 +113,9 @@ After the push the CI's checks of the pull request's head come first, and a red 
 failed deploy job among them, is handled as in every project. Only once they are green does
 the stage start. Its result is kept for the head commit: a commit whose remote `uat` ran, green
 or red, is not tested again by egon itself, and after a fix round's or a catch-up's push egon
-waits for the deployment of the new head. A red result is forgotten only when a person lifts
-`Failed` of the FR with `egon resume <id>`; a green one is never forgotten.
+waits for the deployment of the new head. A red result is forgotten only by a person: when
+they lift `Failed` of the FR with `egon resume <id>`, or when they answer egon's question about
+a red `uat` with running it again. A green one is never forgotten.
 
 #### Scenario: A fix round's push
 
@@ -334,7 +335,8 @@ FR go on to the merge. Where the run comes back to the stage with the head commi
 because the round's build session committed nothing, the FR is `Failed`, before the merge gate
 is asked: the message names the `uat` on the test system, the URL it failed against and the
 commit, says that no new commit followed, and names `egon resume <id>` as the way to run `uat`
-again on that commit.
+again on that commit. Where the FR has no fix round left, a red `uat` starts no round and does
+not block the FR: egon asks a person.
 
 #### Scenario: Red
 
@@ -348,6 +350,12 @@ again on that commit.
   round ends with `done` and no new commit
 - **THEN** the FR is `Failed`, `uat` ran once, and the message names the URL, the commit and
   `egon resume 0001`, and not the merge gate
+
+#### Scenario: Red with the rounds used up
+
+- **WHEN** `limits.fix_rounds` is 1 and `uat` against the deployment of the head is red after
+  fix round 1
+- **THEN** no fix round starts, the FR is not blocked, and a question is open
 
 ### Requirement: No secret of uat leaves the command
 
@@ -500,3 +508,95 @@ as one. A green result is kept by `egon resume <id>`, and the stage does not run
 - **WHEN** an FR is `Failed` for another reason, its run state has a green result of the remote
   `uat` for the head commit, and a person runs `egon resume 0001` and then `egon run`
 - **THEN** the result is still in the run state, and `uat` does not run again
+
+### Requirement: A red uat with the fix rounds used up is a question to a person
+
+Where `uat` on the test system is red and the FR has no fix round left, of `limits.fix_rounds`
+and of those a person granted, the core asks over the channels, and the pull request stays
+open. The comment with the result is written as for every red `uat`; a second comment says that
+egon asks, why, and that the pull request stays open until a person answers. The question is
+egon's own text: it names the URL `uat` failed against, the commit and the number of fix
+rounds, and its context names the pull request, where the output's lines are. No line of
+`uat`'s output and no value of `uat_secrets` goes over a channel. It offers three answers, in
+this order: run `uat` again, one more fix round, block. An FR built in a person's conversation
+is never asked.
+
+#### Scenario: The question
+
+- **WHEN** `limits.fix_rounds` is 1 and `uat` against `https://pr-1.test.example.com` is red
+  after fix round 1
+- **THEN** one question is asked whose text names that URL, the first seven characters of the
+  head commit and one fix round, with three options, and the pull request is open
+
+#### Scenario: Nothing of the output over a channel
+
+- **WHEN** the red `uat` printed a line of its own and the value of `TEST_PASSWORD`
+- **THEN** the question's text, context and options hold neither that line nor the value
+
+#### Scenario: The comment
+
+- **WHEN** the question is asked
+- **THEN** the pull request has, after the comment that says failed, a comment that says that
+  egon asks and that the fix rounds are used up
+
+### Requirement: The person's answer about a red uat decides how it goes on
+
+The core does what the answer says:
+
+| Answer             | What follows                                                                                                    |
+| ------------------ | --------------------------------------------------------------------------------------------------------------- |
+| Run `uat` again    | the red result is forgotten, and the stage runs anew for the same commit                                        |
+| One more fix round | a fix round with how `uat` ended, the URL and the output's lines in its brief: the person granted it            |
+| A reply in words   | one more fix round with the reply as a quoted hint in the brief                                                 |
+| Block              | stop condition 12                                                                                               |
+
+Run anew, the stage takes the newest deployment of the commit, checks its URL against
+`deploy_url`, waits until the test system answers, runs `uat`, checks for a deployment that
+came between, and writes a new comment; the earlier comment stays. The new result replaces the
+earlier one: green lets the FR go on to the merge, red is judged anew, and with no round left
+egon asks again. Where the stage ends without a result, the FR is `Failed` as the stage has it.
+A granted round counts as those granted about red CI do. The evidence of a block says after how
+many fix rounds, and names the commit, the URL, the deployment, how `uat` ended and the pull
+request whose comment holds the output; it holds no line of the output. A question that stays
+without an answer for `limits.answer_hours` blocks the FR with stop condition 11 and the same
+evidence.
+
+#### Scenario: Run again, green
+
+- **WHEN** the person answers with running `uat` again, and `uat` passes now
+- **THEN** `uat` ran twice against the URL of the head's deployment, the pull request has a
+  second result comment that says passed, the FR is merged, and no round was granted
+
+#### Scenario: Run again, red
+
+- **WHEN** the person answers with running `uat` again, and `uat` is still red
+- **THEN** the pull request has a second result comment that says failed, and a second question
+  is asked
+
+#### Scenario: The newest deployment
+
+- **WHEN** the head commit got a newer deployment at another URL inside `deploy_url` before the
+  person answered with running `uat` again
+- **THEN** `uat` runs against the newer deployment's URL
+
+#### Scenario: One more round beyond the limit
+
+- **WHEN** `limits.fix_rounds` is 1, and the person answers "One more fix round"
+- **THEN** fix round 2 starts, it is counted as granted, and its brief holds the end of `uat`'s
+  output as a quote
+
+#### Scenario: A hint
+
+- **WHEN** the person replies with a sentence of their own
+- **THEN** a fix round starts whose brief quotes the sentence as a hint from the person
+
+#### Scenario: Block
+
+- **WHEN** the person answers with block
+- **THEN** the FR is blocked with stop condition 12, and the evidence names the URL and the
+  commit and holds no line of `uat`'s output
+
+#### Scenario: No answer
+
+- **WHEN** nobody answers within `limits.answer_hours`
+- **THEN** the FR is blocked with stop condition 11
