@@ -139,6 +139,55 @@ export function readVmStatus(path: string): VmStatus | undefined {
 }
 
 /** Whether the disk has less than a tenth free. */
-export function vmLow(status: VmStatus): boolean {
+export function vmLow(status: Pick<VmStatus, 'disk'>): boolean {
   return status.disk !== undefined && status.disk.free < status.disk.total * VM_LOW_SHARE;
+}
+
+/**
+ * The state of a service in what `launchctl print` says, or undefined where it names none. Only
+ * the service's own line, one tab deep: the blocks below it have states of their own. The output
+ * is no API (`man launchctl`), so a missing line is no finding.
+ */
+export function launchdState(text: string): string | undefined {
+  return /^\tstate = (.+)$/m.exec(text)?.[1]?.trim();
+}
+
+/** Where the container of `VM_PROBE` finds the VM's root. */
+const PROBE_ROOT = '/vm';
+
+/**
+ * What doctor asks the VM, as arguments of docker (ADR-010 §2.12): the mounts below its root and,
+ * as `disk <total> <free>` in KiB, the filesystem below /home, measured as the night does
+ * (templates/egon-vm.sh, disk). The bind is recursive by Docker's default, so the VM's own mounts
+ * show below it. A line for the core's shell; the inner quotes and $ are awk's, past the
+ * container's shell.
+ */
+export const VM_PROBE = `run --rm --network none -v /:${PROBE_ROOT}:ro busybox sh -c 'cat /proc/mounts && df -Pk ${PROBE_ROOT}/home | awk "NR==2 { print \\"disk\\", \\$2, \\$4 }"'`;
+
+/** The types Lima's mounts of the Mac have in the VM: vz, qemu's 9p and reverse-sshfs. */
+const MAC_MOUNTS = ['virtiofs', '9p', 'fuse.sshfs'];
+
+export interface VmAnswer {
+  /** The mounts of files of the Mac, by their place in the VM. */
+  readonly macMounts: readonly { readonly at: string; readonly type: string }[];
+  /** In KiB. */
+  readonly disk: { readonly total: number; readonly free: number };
+}
+
+/** The answer to `VM_PROBE`, or what it lacks: such an answer never means "no mount". */
+export function parseVmAnswer(text: string): VmAnswer | string {
+  const mounts: { at: string; type: string }[] = [];
+  let disk: VmAnswer['disk'] | undefined;
+  for (const line of text.split('\n')) {
+    const d = /^disk (\d+) (\d+)$/.exec(line);
+    if (d) disk = { total: Number(d[1]), free: Number(d[2]) };
+    const [, at, type] = line.split(' ');
+    if (d || at === undefined || type === undefined) continue;
+    // The kernel writes a blank in a path as \040.
+    if (at === PROBE_ROOT) mounts.push({ at: '/', type });
+    else if (at.startsWith(`${PROBE_ROOT}/`)) mounts.push({ at: at.slice(PROBE_ROOT.length).replaceAll('\\040', ' '), type });
+  }
+  if (!mounts.some((m) => m.at === '/')) return "its answer names no mount of the VM's root";
+  if (!disk || disk.total === 0) return "its answer has no size of the VM's disk";
+  return { macMounts: mounts.filter((m) => MAC_MOUNTS.includes(m.type)), disk };
 }
