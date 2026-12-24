@@ -9,17 +9,18 @@
 // file, so its value is never an argument.
 import { chmodSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import type { Command } from '../cli.ts';
 import { EgonError, EXIT, runIt, step, UsageError, type ExitCode } from '../errors.ts';
-import { done, header, heading, look, marked, parts, plain, planned, refused as refusedBlocks, runSteps } from '../form.ts';
+import { done, header, heading, look, marked, outcome, parts, plain, planned, refused as refusedBlocks, runSteps } from '../form.ts';
 import { privateKey } from '../github/app.ts';
 import { originRepoName } from '../github/client.ts';
 import { absentPlan } from '../host/absent.ts';
 import { applyInstall, coreDoctor, inCheckout, installAgain, installPlan, markedProject, SECRET_FILES, SECRET_NAMES, type SecretName } from '../host/install.ts';
 import { chown, defaultSystem, loaded, markedAccounts, project, sh, stopped, EGON_HOST, pruneSharedAs, writeSecretAs, writeSharedAs, type HostSystem, type Project } from '../host/system.ts';
 import { behindOn, macBehindLine, macLevels, releaseHostLevel } from '../host/level.ts';
-import { toolsListLine } from '../host/tools.ts';
-import { vmListLine } from '../host/vm.ts';
+import { toolsFacts } from '../host/tools.ts';
+import { vmFacts } from '../host/vm.ts';
 import { MESSAGES } from '../i18n.ts';
 import { envFileNames, envFileProblems } from '../env.ts';
 import { hostEnvPlan } from '../local-env.ts';
@@ -187,33 +188,39 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
 
         case 'list': {
           noMore(0);
-          const marked = await markedAccounts(sys);
-          const cores = marked.filter((m) => m.role === 'core');
+          const accounts = await markedAccounts(sys);
+          const cores = accounts.filter((m) => m.role === 'core');
           if (cores.length === 0) {
             ctx.out.print('No autonomous egon project on this Mac.');
             return EXIT.ok;
           }
+          const l = look(ctx);
+          const facts = (title: string, all: readonly string[], verbatim: readonly string[] = []) => [heading(title, l), ...all.flatMap((f) => plain(f, l, verbatim))];
+          const blocks: string[][] = [];
           for (const core of cores) {
             const p = project(ctx, sys, core.name.replace(/^_egon_/, ''), core.repoName);
-            const agent = marked.some((m) => m.role === 'agent' && m.name === p.agentUser);
-            const daemon = (await loaded(sys, p)) ? 'daemon loaded' : (await stopped(sys, p)) ? `daemon stopped (${EGON_HOST} start ${p.project})` : 'daemon not loaded';
-            const parts = [`${p.project}: ${p.repoName}`, `users ${p.coreUser}${agent ? `, ${p.agentUser}` : ` (no ${p.agentUser})`}`, daemon];
+            const agent = accounts.some((m) => m.role === 'agent' && m.name === p.agentUser);
+            const start = `(${EGON_HOST} start ${p.project})`;
+            const daemon = (await loaded(sys, p)) ? marked('ok', 'daemon loaded', l) : marked('wait', (await stopped(sys, p)) ? `daemon stopped ${start}` : 'daemon not loaded', l, [start]);
+            const more = [`users ${p.coreUser}${agent ? `, ${p.agentUser}` : ` (no ${p.agentUser})`}`];
             // What only root may read: the version installed and the last event.
-            if (sys.uid() !== 0) parts.push('more with sudo');
+            if (sys.uid() !== 0) more.push('more with sudo');
             else try {
               const version = installedVersion(join(p.coreHome, '.claude'), p.repo);
-              parts.push(`egon ${version ? `v${version}` : 'not installed'}`);
+              more.push(`egon ${version ? `v${version}` : 'not installed'}`);
               const events = readFileSync(join(p.repo, '.git', 'egon', 'events.jsonl'), 'utf8').trimEnd().split('\n');
               const last = JSON.parse(events.at(-1) ?? '{}') as { at?: string; event?: string };
-              if (last.at) parts.push(`last: ${last.event ?? '?'} at ${last.at}`);
+              if (last.at) more.push(`last: ${last.event ?? '?'} at ${last.at}`);
             } catch {
-              parts.push('no events yet');
+              more.push('no events yet');
             }
-            ctx.out.print(parts.join('; '));
+            const [title = '', ...rows] = facts(`${p.project} · ${p.repoName}`, more);
+            blocks.push([title, ...daemon, ...rows]);
           }
-          ctx.out.print(await toolsListLine(ctx, sys));
-          const vm = await vmListLine(ctx, sys);
-          if (vm) ctx.out.print(vm);
+          const vm = await vmFacts(ctx, sys);
+          ctx.out.print(
+            parts([`${EGON_HOST} list · ${cores.length} project(s)`], ...blocks, facts('Tools', await toolsFacts(ctx, sys), [`${EGON_HOST} install --yes`]), vm ? facts('Docker VM', vm) : []),
+          );
           return EXIT.ok;
         }
 
@@ -224,9 +231,10 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           noMore(1);
           asRoot(sys, args);
           const p = await findProject(ctx, sys, rest[0]);
+          const l = look(ctx);
           const wasLoaded = await loaded(sys, p);
           if (!wasLoaded && (await stopped(sys, p))) {
-            ctx.out.print(`${p.label} is already stopped; ${EGON_HOST} start ${p.project} starts it.`);
+            ctx.out.print(outcome('ok', `${p.project} is already stopped (${EGON_HOST} start ${p.project})`, l).join('\n'));
             return EXIT.ok;
           }
           await sh(sys, 'launchctl', ['disable', `system/${p.label}`]);
@@ -234,7 +242,10 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           if (wasLoaded) await sh(sys, 'launchctl', ['bootout', `system/${p.label}`]);
           ctx.out.print(
             [
-              `stopped: ${p.label}${wasLoaded ? '; the run ended' : ''}. It stays stopped, even after this Mac restarts. Users, folders, secrets and an FR in progress stay as they are; the other projects of this Mac keep running.`,
+              ...outcome('ok', `stopped ${p.label}${wasLoaded ? '; the run ended' : ''}`, l, [
+                'It stays stopped, even after this Mac restarts.',
+                'Users, folders, secrets and an FR in progress stay as they are; the other projects of this Mac keep running.',
+              ]),
               ...yourTurn({ where: 'In your own terminal, when the project should run again:', steps: [{ say: 'Start it again; it checks the project with egon doctor first:', copy: [`${EGON_HOST} start ${p.project}`] }] }),
             ].join('\n'),
           );
@@ -245,15 +256,16 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           noMore(1);
           asRoot(sys, args);
           const p = await findProject(ctx, sys, rest[0]);
+          const l = look(ctx);
           if (await loaded(sys, p)) {
-            ctx.out.print(`${p.label} is already running; ${EGON_HOST} do status shows its run.`);
+            ctx.out.print(outcome('ok', `${p.project} is already running (${EGON_HOST} do status)`, l).join('\n'));
             return EXIT.ok;
           }
           // An install that did not get as far as the daemon: install finishes it, not start.
           if (!existsSync(p.plist)) {
             ctx.out.print(
               [
-                `${p.label} has no LaunchDaemon yet (${p.plist}); install did not get that far.`,
+                ...outcome('wait', `${p.label} has no LaunchDaemon yet`, l, [p.plist, `${EGON_HOST} install did not get that far.`], [p.plist, `${EGON_HOST} install`]),
                 ...yourTurn({ where: 'In your own terminal, in the checkout of the project:', steps: [{ say: 'Finish the install; it names what is still missing:', copy: [`${EGON_HOST} install --yes`] }] }),
               ].join('\n'),
             );
@@ -261,12 +273,13 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           }
           // As install loads it: only a project the core's doctor passes, and enabled only then,
           // so a failing one stays off after a restart too.
-          const doctor = await coreDoctor(ctx, sys, p);
-          if (doctor.code !== 0) {
+          const doctor = await coreDoctor(ctx, sys, p, l);
+          if (!doctor.passed) {
             ctx.out.print(
               [
-                `egon doctor as ${p.coreUser} found errors; ${p.label} stays stopped:`,
-                ...[doctor.stdout.trim(), doctor.stderr.trim()].filter((l) => l !== ''),
+                ...outcome('fail', `${p.label} stays stopped; egon doctor found errors`, l),
+                '',
+                ...doctor.report,
                 ...yourTurn({ where: 'In your own terminal:', steps: [{ say: 'Fix what egon doctor found above, then start it again:', copy: [`${EGON_HOST} start ${p.project}`] }] }),
               ].join('\n'),
             );
@@ -274,7 +287,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           }
           await sh(sys, 'launchctl', ['enable', `system/${p.label}`]);
           await sh(sys, 'launchctl', ['bootstrap', 'system', p.plist]);
-          ctx.out.print(`started: ${p.label}; it runs egon run as ${p.coreUser} again, even after a restart. ${EGON_HOST} do status shows its run.`);
+          ctx.out.print(outcome('ok', `started ${p.label}`, l, [`It runs egon run as ${p.coreUser} again, even after a restart. ${EGON_HOST} do status shows its run.`], ['egon run', `${EGON_HOST} do status`]).join('\n'));
           return EXIT.ok;
         }
 
@@ -316,24 +329,29 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           // The daemon holds the run's lock while it runs: a writing command needs it stopped.
           const writes = (WRITING_COMMANDS as readonly string[]).includes(command) || (command === 'doctor' && rest.includes('--fix'));
           const stop = writes && (await loaded(sys, p));
+          const l = look(ctx);
           if (stop) {
             await sh(sys, 'launchctl', ['bootout', `system/${p.label}`]);
-            ctx.out.error(`The daemon for ${p.project} was paused while egon ${command} runs.`);
+            ctx.out.error(outcome('wait', `The daemon for ${p.project} was paused while egon ${command} runs.`, l).join('\n'));
           }
           let code: number | null = null;
           try {
             let streamed = false;
+            // A character of several bytes may come in two chunks.
+            const text = new StringDecoder('utf8');
             const r = await asCore(ctx, sys, p, rest, (chunk) => {
               streamed = true;
-              ctx.out.raw(chunk.toString('utf8'));
+              ctx.out.raw(text.write(chunk));
             });
             code = r.code;
+            const cut = text.end();
+            if (cut !== '') ctx.out.raw(cut);
             if (!streamed && r.stdout !== '') ctx.out.print(r.stdout.trimEnd());
             if (r.stderr !== '') ctx.out.error(r.stderr.trimEnd());
           } finally {
             if (stop) {
               await sh(sys, 'launchctl', ['bootstrap', 'system', p.plist]);
-              ctx.out.error(`The daemon for ${p.project} is running again.`);
+              ctx.out.error(outcome('ok', `The daemon for ${p.project} is running again.`, l).join('\n'));
             }
           }
           return code === 0 ? EXIT.ok : code === 2 ? EXIT.usage : code === 3 ? EXIT.failed : EXIT.refused;
@@ -364,7 +382,7 @@ export function hostCommand(deps: HostDeps = { system: defaultSystem(), stdin: (
           const path = join(p.secrets, SECRET_FILES[which]);
           // secrets/ is the core user's: the core user writes there, never root (ADR-010 §2.3).
           await writeSecretAs(sys, { user: p.coreUser, sudo: ctx.config.bins.sudo }, p.secrets, SECRET_FILES[which], `${value}\n`);
-          ctx.out.print(`stored ${path} (not shown), for ${p.coreUser} only`);
+          ctx.out.print(outcome('ok', `stored ${path}`, look(ctx), [`not shown, for ${p.coreUser} only`]).join('\n'));
           return EXIT.ok;
         }
 
@@ -466,7 +484,8 @@ export async function storeLocalEnv(ctx: Ctx, sys: HostSystem, p: Pick<Project, 
   for (const plan of plans) {
     await writeSharedAs(sys, as, env, plan.file, plan.text);
     const moved = plan.keys.map((k) => k.name);
-    ctx.out.print(`stored ${join(env, plan.file)} (${plan.names} name(s), not shown), for ${p.coreUser} and its agent${moved.length > 0 ? `; the file of ${moved.join(', ')} in ${files}` : ''}`);
+    const below = [`${plan.names} name(s), not shown, for ${p.coreUser} and its agent`, ...(moved.length > 0 ? [`the file of ${moved.join(', ')} in ${files}`] : [])];
+    ctx.out.print(outcome('ok', `stored ${join(env, plan.file)}`, look(ctx), below, [files]).join('\n'));
   }
 }
 
@@ -493,6 +512,6 @@ async function hostUatSecret(ctx: Ctx, sys: HostSystem, deps: HostDeps, projectN
   // As the core user, never root: secrets/ is the core user's (ADR-010 §2.3). It makes
   // secrets/uat (0700) when it is missing, and refuses a link in its place.
   await writeSecretAs(sys, { user: p.coreUser, sudo: ctx.config.bins.sudo }, dir, secretName, `${value}\n`, true);
-  ctx.out.print(`stored ${path} (not shown), for ${p.coreUser} only; only the remote uat gets it`);
+  ctx.out.print(outcome('ok', `stored ${path}`, look(ctx), [`not shown, for ${p.coreUser} only`, 'only the remote uat gets it']).join('\n'));
   return EXIT.ok;
 }

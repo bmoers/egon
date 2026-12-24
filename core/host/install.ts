@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import { agentExecPath, hostProject } from '../agent.ts';
 import { agentKeepNames, agentKeepProblem } from '../env.ts';
 import type { Ctx } from '../context.ts';
+import { formatChecks, readChecks } from '../doctor.ts';
 import { Failure, step } from '../errors.ts';
 import { heading, marked, runSteps, type Look, type Step, type Thing } from '../form.ts';
 import { originRepoName } from '../github/client.ts';
@@ -21,7 +22,6 @@ import { yourTurn } from '../text.ts';
 import { levelMarker, releaseHostLevel, RESERVED_LABELS } from './level.ts';
 import { toolsInstallItems } from './tools.ts';
 import { vmAbsentItems, vmInstallItems, vmOwnerState } from './vm.ts';
-import type { RunResult } from '../wrap/proc.ts';
 import {
   accounts,
   chown,
@@ -401,14 +401,21 @@ function unsafeSudoers(sys: HostSystem, st: Stats): boolean {
   return !st.isFile() || st.uid !== sys.rootUid || (st.mode & 0o022) !== 0;
 }
 
-/** egon doctor as the project's core user, in its repository: only a project it passes runs. */
-export function coreDoctor(ctx: Ctx, sys: HostSystem, p: Project): Promise<RunResult> {
-  return sys.runner(join(p.root, 'bin', 'egon'), ['doctor'], {
+/**
+ * egon doctor as the project's core user, in its repository: only a project it passes runs. Its
+ * checks come as data and are shown for the person's terminal, which the core's process does not
+ * have; without checks that can be read (it crashed, an older release) as it printed them.
+ */
+export async function coreDoctor(ctx: Ctx, sys: HostSystem, p: Project, l: Look): Promise<{ passed: boolean; report: string[] }> {
+  const r = await sys.runner(join(p.root, 'bin', 'egon'), ['doctor', '--json'], {
     cwd: p.repo,
     env: { PATH: sys.path, HOME: p.coreHome, DISABLE_AUTOUPDATER: '1' },
     timeoutMs: 600_000,
     asUser: { user: p.coreUser, sudo: ctx.config.bins.sudo },
   });
+  const checks = readChecks(r.stdout);
+  const said = [checks ? formatChecks(checks, { title: p.project, width: l.width, color: l.color }) : r.stdout, r.stderr].map((text) => text.replace(/^\n+|\s+$/g, ''));
+  return { passed: r.code === 0, report: [heading(`egon doctor as ${p.coreUser}`, l), ...said.filter((text) => text !== '')] };
 }
 
 /** Whether `home` is the person's: the same folder as /Users/<person>, whatever its case. */
@@ -735,16 +742,15 @@ export async function applyInstall(ctx: Ctx, sys: HostSystem, plan: InstallPlan,
     return true;
   }
   // The core's doctor, as the core: only a project it passes runs.
-  const doctor = await coreDoctor(ctx, sys, p);
-  if (doctor.code !== 0) {
+  const doctor = await coreDoctor(ctx, sys, p, l);
+  if (!doctor.passed) {
     // install loads nothing then, and stops only a daemon whose plist it wrote anew.
     const runsOn = await loaded(sys, p);
     say(
       daemon,
       ...marked('fail', `egon doctor as ${p.coreUser} found errors; ${runsOn ? 'the daemon keeps running as before; install loads nothing' : 'the daemon is not loaded'}`, l, ['egon doctor']),
       '',
-      heading(`egon doctor as ${p.coreUser}`, l),
-      ...[doctor.stdout.trim(), doctor.stderr.trim()].filter((text) => text !== ''),
+      ...doctor.report,
       ...yourTurn({ where: inCheckout(plan), steps: [{ say: 'Fix what egon doctor found above, then run install again; it loads the daemon once doctor passes:', copy: [installAgain(plan)] }] }),
     );
     return false;
