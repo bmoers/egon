@@ -15,6 +15,7 @@ import { Gh } from '../core/wrap/gh.ts';
 import { Http } from '../core/wrap/http.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
 import { fakeRunner, result, tempDir } from './helpers/ctx.ts';
+import { readEvents } from './helpers/events.ts';
 import { profileText } from './helpers/fr.ts';
 import { makeWorld, REVIEW_CLEAN } from './helpers/run-world.ts';
 
@@ -575,28 +576,79 @@ test('remote: after the comment that says failed, one that says that egon asks a
   assert.match(ask ?? '', /stays open until a person answers/);
 });
 
-// FR 0038 R3: the question is as good as asked once uat ran, whatever the comment does.
-test('remote: a comment GitHub refuses loses no question, and uat does not run again for it', async (t) => {
-  const { w, run } = await usedUpWorld(t, [() => options().block]);
+/** GitHub refuses every comment whose body `refused` names, until `heal`. */
+function refusing(w: UsedUp['w'], refused: (body: string) => boolean): { tried: () => number; heal: () => void } {
   const real = w.fake.runner;
   const gh = w.ctx.gh;
-  const refusing = async (...[command, args, o]: Parameters<typeof real>) => (o?.input?.includes('egon asks') ? result('', 1, 'the network is down') : real(command, args, o));
-  Object.assign(w.ctx, { gh: new Gh(w.ctx.config.bins.gh, w.ctx.config.env, refusing) });
-  await assert.rejects(run());
-  Object.assign(w.ctx, { gh });
-  assert.equal(w.channel.asked.length, 0, 'the run ended before it asked');
-  const ran = uatLogs(w);
-  // The answer comes while the run state is still there; a block moves it aside.
-  const answer = w.channel.answer;
-  let then = 0;
-  w.channel.answer = (q) => {
-    then = uatLogs(w);
-    return answer?.(q);
+  let tried = 0;
+  Object.assign(w.ctx, {
+    gh: new Gh(w.ctx.config.bins.gh, w.ctx.config.env, async (command, args, o) => {
+      if (!args.some((x) => x.endsWith('/comments')) || !refused(o?.input ?? '')) return real(command, args, o);
+      tried += 1;
+      return result('', 1, 'the network is down');
+    }),
+  });
+  return { tried: () => tried, heal: () => Object.assign(w.ctx, { gh }) };
+}
+
+const askComments = (w: UsedUp['w']) => (w.fake.prs[0]?.comments ?? []).filter((c) => c.startsWith('## Red uat on'));
+
+// FR 0038 R3.1, R3.3 (review): the question does not wait for the comment, and the comment comes later.
+test('remote: a comment GitHub refuses holds no question up, and it is written while egon waits', async (t) => {
+  const { w, run } = await usedUpWorld(t, []);
+  const github = refusing(w, (body) => body.includes('egon asks'));
+  let polls = 0;
+  let seen: { comments: number; logs: number } | undefined;
+  w.channel.answer = () => {
+    polls += 1;
+    if (polls === 3) github.heal();
+    if (polls < 5) return undefined;
+    seen = { comments: askComments(w).length, logs: uatLogs(w) };
+    return { text: options().block, sender: 'boris', at: new Date(w.clock.t).toISOString() };
   };
   await run();
-  assert.equal(w.channel.asked.length, 1);
-  assert.equal(then, ran);
+  assert.equal(w.channel.asked.length, 1, 'asked in the same run');
+  assert.ok(github.tried() >= 2, 'tried again while it waits');
+  assert.equal(seen?.comments, 1, 'written once, before the answer');
+  assert.equal(seen?.logs, 2, 'uat ran once for each head');
+  assert.equal(readEvents(w.r).filter((e) => e.event === 'uat-comment-failed').length, 1, 'logged once for the row');
   assert.match(await blockedFr(w), /Stop condition 12/);
+});
+
+// FR 0038 R3.3 (review): the run that waits ends before the comment came; the next one writes it.
+test('remote: a comment still missing when a run ends is written by the next run, and the question is not sent again', async (t) => {
+  const { w, run } = await usedUpWorld(t, []);
+  const github = refusing(w, (body) => body.includes('egon asks'));
+  w.channel.answer = () => {
+    throw new Error('the run was stopped');
+  };
+  await assert.rejects(run(), /the run was stopped/);
+  assert.equal(w.channel.asked.length, 1);
+  assert.equal(askComments(w).length, 0);
+  github.heal();
+  await assert.rejects(run(), /the run was stopped/);
+  await assert.rejects(run(), /the run was stopped/);
+  assert.equal(askComments(w).length, 1, 'written once');
+  assert.equal(w.channel.asked.length, 1);
+});
+
+// FR 0038 R4.6 (review): the person's answer holds, whatever GitHub does to the block.
+test('remote: a block GitHub refuses halfway is carried out by the next run, without a second question', async (t) => {
+  const { w, run } = await usedUpWorld(t, [() => options().block]);
+  const github = refusing(w, (body) => body.includes('Blocked.'));
+  await assert.rejects(run());
+  assert.equal(github.tried(), 1);
+  assert.equal(readFrState(w.r, '0001')?.questions[0]?.answer?.text, options().block);
+  const ran = uatLogs(w);
+  github.heal();
+  const r = await run();
+  assert.equal(r.end, 'idle', r.message);
+  const blocked = await blockedFr(w);
+  assert.match(blocked, /Stop condition 12/);
+  assert.ok(blocked.includes(URL1), blocked);
+  assert.equal(w.channel.asked.length, 1);
+  assert.equal(ran, 2);
+  assert.ok(!w.channel.events().includes('failed'));
 });
 
 // FR 0038 R4.1
