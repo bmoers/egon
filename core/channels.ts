@@ -217,18 +217,24 @@ export interface WaitForAnswer {
   /** Minutes between reminders while the question is open (notify_repeat). */
   readonly repeatMinutes: number;
   readonly m?: Messages;
-  /** Asked each time the channels gave no answer: true ends the wait, whatever the deadline. */
-  readonly over?: () => Promise<boolean>;
+  /** Asked each time the channels gave no answer; without it, only an answer or the deadline ends the wait. */
+  readonly look?: () => Promise<Look>;
 }
 
-/** An answer; or none, at the deadline or because the question is `over` (WaitForAnswer). */
+/**
+ * Whether a question still stands, by a look elsewhere: `over` ends the wait, whatever the
+ * deadline; `unknown` (the look failed) lets it go on, past the deadline too, until a look says.
+ */
+export type Look = 'open' | 'over' | 'unknown';
+
+/** An answer; or none, at the deadline or because the question is `over` (Look). */
 export type AnswerOutcome =
   | { readonly answered: true; readonly answer: ChannelAnswer; readonly channel: string }
   | { readonly answered: false; readonly over: boolean };
 
 /**
  * Asks the open question of an FR (once: a new run waits on, it does not ask again) and waits
- * until an answer comes, the question is over (`wait.over`) or the deadline passes, which counts
+ * until an answer comes, the question is over (`wait.look`) or the deadline passes, which counts
  * from the first asking (ADR-008 §2.1). Only the core waits; no session runs meanwhile.
  */
 export async function awaitAnswer(
@@ -277,10 +283,11 @@ export async function awaitAnswer(
       for (const other of channels) if (other !== channel) await other.answered(q, by, answer.text).catch(() => undefined);
       return { answered: true, answer, channel: channel.name };
     }
-    if (await wait.over?.()) return { answered: false, over: true };
+    const look = (await wait.look?.()) ?? 'open';
+    if (look === 'over') return { answered: false, over: true };
     const now = ctx.now().getTime();
-    if (now >= deadline) return { answered: false, over: false };
-    if (now - reminded >= wait.repeatMinutes * 60_000) {
+    if (now >= deadline && look === 'open') return { answered: false, over: false };
+    if (now < deadline && now - reminded >= wait.repeatMinutes * 60_000) {
       reminded = now;
       const m = wait.m ?? MESSAGES.en;
       await notifyAll(ctx, repo, channels, { event: 'question', fr: question.fr, line: m.stillOpen(question.text), next: m.answerInChannelBefore(asked().deadline) });

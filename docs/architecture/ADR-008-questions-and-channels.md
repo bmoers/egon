@@ -58,8 +58,9 @@ If `structured_output` is missing, that is `Failed`.
 6. If the FR has an open pull request and a person merges or closes it while the question is
    open, the question ends without an answer, whoever asked it, and the deadline no longer
    counts (FR 0049). While it waits, the core looks at the pull request each time the channels
-   gave no answer; a look GitHub does not answer changes nothing. Every channel is told that the
-   question is closed, as it is told of an answer another channel took: by GitHub, and whether
+   gave no answer; a look GitHub does not answer changes nothing, and the deadline ends the wait
+   only after a look that found the pull request open. Every channel is told that the question is
+   closed, as it is told of an answer another channel took: by GitHub, and whether
    the pull request was merged or closed. The run state keeps when and why it ended. No session is
    resumed, and nothing is granted or blocked: the run goes on as after every merged pull request
    (the check after the merge, `finish`) or closed one (the notice with the person's two ways,

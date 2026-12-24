@@ -10,7 +10,7 @@ import { agentExecGap, agentOf, hostProject, prepareAgent } from './agent.ts';
 import { localEnvProblem } from './local-env.ts';
 import { nextTryAt, triesOf, verifyBase } from './base-verify.ts';
 import { writeBrief, type ReviewBriefMode } from './brief.ts';
-import { notifyAll, awaitAnswer, endQuestion, SAID_AGAIN, type BaseThen, type Channel, type ChannelAnswer, type Notice, type Waiting } from './channels.ts';
+import { notifyAll, awaitAnswer, endQuestion, SAID_AGAIN, type BaseThen, type Channel, type ChannelAnswer, type Look, type Notice, type Waiting } from './channels.ts';
 import { hashFile } from './checks/agent-config.ts';
 import { MESSAGES, type Messages } from './i18n.ts';
 import { changedPaths, head, mergeBase } from './checks/range.ts';
@@ -1022,8 +1022,8 @@ export async function driveConversation(ctx: Ctx, repo: Repo, deps: RunDeps, id:
 
 /**
  * An FR whose work a person merged by hand lies in done/ on the base: egon lets it go instead of
- * holding the queue on its closed PR (a client project, 2026-12-14). Not when egon merged it
- * itself: then post_merge and finish follow as always.
+ * holding the queue on its closed PR (a client project, 2026-12-14). Not when the FR's pull
+ * request was merged, whoever merged it: then post_merge and finish follow as always.
  */
 async function releaseIfDone(run: Run, id: string): Promise<Driven | undefined> {
   const { ctx, repo, gh } = run;
@@ -1058,20 +1058,21 @@ async function settleQuestion(run: Run, state: FrState, why: QuestionEnd): Promi
 
 /**
  * Whether a person merged or closed the pull request while egon waits for an answer. A look
- * GitHub does not answer says nothing: the wait goes on. Only the first of a row is logged.
+ * GitHub does not answer is `unknown`, never `open`: at the deadline that would block an FR that
+ * may be merged. Only the first of a row is logged.
  */
-function settledOnGitHub(run: Run, id: string, pr: number): () => Promise<boolean> {
+function lookAtPr(run: Run, id: string, pr: number): () => Promise<Look> {
   let failing = false;
   return async () => {
     try {
       const { state } = await run.gh.pr(pr);
       failing = false;
-      return state === 'MERGED' || state === 'CLOSED';
+      return state === 'MERGED' || state === 'CLOSED' ? 'over' : 'open';
     } catch (error) {
       if (error instanceof Stopping) throw error;
       if (!failing) appendEvent(run.repo, run.ctx.now(), { event: 'pr-look-failed', fr: id, detail: `PR #${pr}: ${errorText(error)}` });
       failing = true;
-      return false;
+      return 'unknown';
     }
   };
 }
@@ -1167,7 +1168,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
       pollSeconds: run.deps.pollSeconds,
       repeatMinutes: run.start.local.notifyRepeat,
       m: run.deps.m,
-      ...(state.pr ? { over: settledOnGitHub(run, id, state.pr.number) } : {}),
+      ...(state.pr ? { look: lookAtPr(run, id, state.pr.number) } : {}),
     });
     run.busy?.set(ctx.now());
     if (!answered.answered) {
