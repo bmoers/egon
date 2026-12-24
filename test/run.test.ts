@@ -7,6 +7,7 @@ import { readBaseVerify } from '../core/base-verify.ts';
 import { main } from '../core/cli.ts';
 import { EXIT, UsageError } from '../core/errors.ts';
 import type { Notice } from '../core/channels.ts';
+import { openFr } from '../core/frctx.ts';
 import { LookAgain } from '../core/look.ts';
 import { reservationMessage } from '../core/reservation.ts';
 import { staleLock } from '../core/run.ts';
@@ -343,7 +344,7 @@ async function waitingForOwner(t: TestContext) {
   return { w, pr };
 }
 
-test('T10 (FR 0012): an FR in progress whose worktree is gone: run names egon doctor --fix', async (t) => {
+test('T10 (FR 0012), FR 0051 R2.1: an FR in progress whose worktree is gone: run names egon doctor --fix', async (t) => {
   const { w } = await waitingForOwner(t);
   rmSync(join(w.r.main, '.egon', 'worktrees', '0001'), { recursive: true, force: true });
   await w.repo.git.out(['worktree', 'prune'], { cwd: w.repo.work });
@@ -356,6 +357,30 @@ test('T10 (FR 0012): an FR in progress whose worktree is gone: run names egon do
       e.turn?.steps[0]?.say === 'Recreate it from fr/0001:' &&
       e.turn.steps[0].copy?.[0] === 'egon doctor --fix',
   );
+});
+
+test('FR 0051 R2.2: the local branch is gone and origin lacks the finalized commit: run names egon doctor, never --fix', async (t) => {
+  const { w } = await waitingForOwner(t);
+  const state = readFrState(w.r, '0001');
+  assert.ok(state?.finalized);
+  const reservation = state.reservation?.sha ?? '';
+  await w.fake.git.out(['update-ref', 'refs/heads/fr/0001', reservation], { cwd: w.repo.origin });
+  await w.repo.git.out(['fetch', '--quiet', 'origin'], { cwd: w.repo.work });
+  rmSync(join(w.r.main, '.egon', 'worktrees', '0001'), { recursive: true, force: true });
+  await w.repo.git.out(['worktree', 'prune'], { cwd: w.repo.work });
+  await w.repo.git.out(['branch', '-D', 'fr/0001'], { cwd: w.repo.work });
+  const named = (e: unknown) => `${(e as UsageError).message}\n${JSON.stringify((e as UsageError).turn)}`;
+  await assert.rejects(
+    w.run(),
+    (e: unknown) =>
+      e instanceof UsageError &&
+      /^FR 0001 has no worktree at .*\/\.egon\/worktrees\/0001$/.test(e.message) &&
+      e.turn?.steps[0]?.copy?.[0] === 'egon doctor' &&
+      !named(e).includes('--fix'),
+  );
+  // Not in progress: the error names neither.
+  updateFrState(w.r, '0001', (s) => ({ ...s, status: 'failed' }), new Date('2026-12-02T00:00:00.000Z'));
+  await assert.rejects(openFr(w.ctx, '0001'), (e: unknown) => e instanceof UsageError && /has no worktree at/.test(e.message) && e.turn === undefined);
 });
 
 const pinSettings = (ref: string) => `${JSON.stringify({ enabledPlugins: { 'egon@egon': true }, extraKnownMarketplaces: { egon: { source: { source: 'github', repo: 'o/egon', ref } } } }, null, 2)}\n`;
