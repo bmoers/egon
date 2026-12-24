@@ -407,8 +407,30 @@ tokens are spent.
 or `waiting_approval`, at the path its run state names and on `fr/<id>`: from the local branch,
 or, where only origin has the branch, from origin's, creating the local branch at that commit. A
 folder in the way that git does not list is removed first only when it holds nothing but macOS's
-own files. Not repaired, and left as an error with the reason: a folder in the way with files of
-its own, an FR with no branch here or on origin, and a worktree on the wrong branch.
+own files.
+
+It takes origin's branch only where the run state shows no work of the FR that this branch
+cannot be shown to hold. The run state shows work in two ways. It names commits: the FR's tests
+commit, the commits the FR was last verified, finalized and reviewed on, and, for an FR built in
+a person's conversation, the commit of the hand-over it records. And it records a build session
+of the FR that ended after the FR was last verified, or that ended at all where the FR never
+was: what such a session committed, no commit in the run state names. Origin's branch is taken
+where it contains every one of those commits and no such session ended. An FR whose run state
+shows no work, one that is only reserved or whose first build has not ended, is recreated from
+origin's branch as it is.
+
+Not repaired, and left as an error with the reason: a folder in the way with files of its own,
+an FR with no branch here or on origin, a worktree on the wrong branch, and an FR whose local
+branch is gone while its run state shows work that origin's branch cannot be shown to hold. For
+the last, the reason says what that work is: a commit origin's branch lacks, by its first seven
+characters, or else a build session that ended since the last verify. Where an FR is left without a
+branch to recreate its worktree from, and a local branch `fr/<id>-blocked-<n>` descends from the
+reservation the run state names and contains every commit it names, the reason names that
+branch, the one with the highest number, as where the FR's work may be, and the fix names the
+way on with it: `git branch -m fr/<id>-blocked-<n> fr/<id>`, then `egon doctor --fix`. In each
+of these cases the fix says that a person decides which branch holds the FR's work. `--fix`
+itself never renames a branch. `egon doctor` without `--fix` reports the same reason and the
+same fix, and says of no worktree that `--fix` recreates it where `--fix` would not.
 
 #### Scenario: From the local branch
 
@@ -418,7 +440,8 @@ its own, an FR with no branch here or on origin, and a worktree on the wrong bra
 
 #### Scenario: Only origin has the branch
 
-- **WHEN** the local branch is gone too and origin has `fr/0001`
+- **WHEN** the local branch is gone too, origin has `fr/0001`, and the run state shows no work
+  of the FR: it names no commit, and no build session ended
 - **THEN** `--fix` creates `fr/0001` at origin's commit and the worktree on it
 
 #### Scenario: A folder with a file of its own in the way
@@ -430,6 +453,55 @@ its own, an FR with no branch here or on origin, and a worktree on the wrong bra
 
 - **WHEN** neither a local `fr/0001` nor origin's exists
 - **THEN** nothing changes, and the error stays with the reason
+
+#### Scenario: Origin's branch holds the work
+
+- **WHEN** the local branch is gone, the run state names a reviewed commit that origin's
+  `fr/0001` contains, and the last build session ended before the FR was last verified
+- **THEN** `--fix` creates `fr/0001` at origin's commit and the worktree on it
+
+#### Scenario: Origin has the reservation alone, and the work is on a kept branch
+
+- **WHEN** the run state of FR 0001 names its reservation and a finalized commit, the local
+  `fr/0001` is gone, origin's `fr/0001` is at the reservation commit, and `fr/0001-blocked-1`
+  descends from the reservation and contains the finalized commit
+- **THEN** `egon doctor --fix` creates neither a branch nor a worktree, and prints a line
+  `not fixed: FR 0001: …` that names the first seven characters of the finalized commit and
+  `fr/0001-blocked-1`
+- **AND** the checks after it report an error for FR 0001 whose fix names
+  `git branch -m fr/0001-blocked-1 fr/0001`, and the branch `fr/0001-blocked-1` is still there
+- **AND** `egon doctor` without `--fix` reports the same error and nowhere says that `--fix`
+  recreates the worktree
+
+#### Scenario: Built, and never verified
+
+- **WHEN** the run state of FR 0001 names its reservation and none of the commits, a build
+  session of the FR has ended, the local `fr/0001` is gone, origin's `fr/0001` is at the
+  reservation commit, and `fr/0001-blocked-1` descends from the reservation
+- **THEN** `--fix` creates neither a branch nor a worktree, and the line `not fixed: FR 0001: …`
+  says that a build session ended without a verify after it, and names `fr/0001-blocked-1`
+
+#### Scenario: A fix round after the push
+
+- **WHEN** the run state names a reviewed commit that origin's `fr/0001` contains, a build
+  session of the FR ended after the FR was last verified, and the local `fr/0001` is gone
+- **THEN** `--fix` creates neither a branch nor a worktree, and the reason says that a build
+  session ended since the last verify
+
+#### Scenario: A kept branch of an earlier try
+
+- **WHEN** the run state of FR 0001 names its reservation, a build session of the FR has ended,
+  the local `fr/0001` is gone, origin's `fr/0001` is at the reservation commit, and a branch
+  `fr/0001-blocked-1` exists that does not descend from that reservation
+- **THEN** `--fix` creates neither a branch nor a worktree, the reason names no branch
+  `fr/0001-blocked-<n>`, and the fix says that a person decides
+
+#### Scenario: A hand-over that origin lacks
+
+- **WHEN** FR 0001 is built in a person's conversation, its run state records a hand-over at a
+  commit that origin's `fr/0001` does not contain, and the local `fr/0001` is gone
+- **THEN** `--fix` creates neither a branch nor a worktree, and the reason names the first seven
+  characters of that commit
 
 ### Requirement: --fix puts the checkout's local leftovers right
 
@@ -496,3 +568,25 @@ All of these stay findings after `--fix`.
 
 - **WHEN** `egon cleanup` would remove a folder
 - **THEN** the folder still exists after `egon doctor --fix`, and the warning stays
+
+### Requirement: A missing worktree is reported with the repair that exists
+
+A command that needs the worktree of an FR and finds none ends with an error that says so. For
+an FR in progress the error names `egon doctor --fix` only where `--fix` would recreate the
+worktree, by the rule it goes by; where it would not, the error names `egon doctor`, which
+reports why and how to go on. For an FR that is not in progress the error names neither.
+
+#### Scenario: The repair exists
+
+- **WHEN** the worktree of FR 0001, which waits for an approval, is gone, its local branch
+  `fr/0001` is there, and `egon run` starts
+- **THEN** the run ends with "FR 0001 has no worktree at …" and a step that names
+  `egon doctor --fix`
+
+#### Scenario: The repair does not exist
+
+- **WHEN** the worktree and the local branch of FR 0001, which is in progress, are gone, the run
+  state names a finalized commit, origin's `fr/0001` is at the reservation commit, and
+  `egon run` starts
+- **THEN** the run ends with "FR 0001 has no worktree at …" and a step that names `egon doctor`,
+  and the error nowhere names `egon doctor --fix`
