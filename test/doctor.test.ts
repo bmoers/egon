@@ -1,5 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
@@ -28,6 +30,7 @@ import { fakeSudo } from './helpers/sudo.ts';
 import { agentExecText } from '../core/host/install.ts';
 import { agentKeepNames } from '../core/env.ts';
 import { project, type HostSystem } from '../core/host/system.ts';
+import { parseVmAnswer, VM_PROBE } from '../core/vm.ts';
 import type { Ctx } from '../core/context.ts';
 
 const LOCAL_OK = '---\nclaude_token: keychain\nclaude_token_created: 2026-12-01\nchannels:\n  local:\n    notify: "off"\n---\n';
@@ -178,7 +181,7 @@ interface VmWorld {
   readonly socket?: boolean;
   /** `docker info` answers, or ends with 1. */
   readonly daemon?: boolean;
-  readonly container?: { readonly out?: string; readonly code?: number; readonly err?: string };
+  readonly container?: { readonly out?: string; readonly code?: number; readonly err?: string; /** The client ignores TERM and goes on. */ readonly hangs?: boolean };
   readonly night?: unknown;
   readonly now?: Date;
 }
@@ -187,6 +190,7 @@ function vmWorld(t: TestContext, w: VmWorld) {
   const root = tempDir(t);
   const bin = join(root, 'brew-bin');
   const log = join(root, 'docker.log');
+  const pidFile = join(root, 'docker.pid');
   const socket = join(root, '_vm', 'sock', 'p', 'docker.sock');
   mkdirSync(bin);
   mkdirSync(join(root, '_vm', 'sock', 'p'), { recursive: true });
@@ -202,7 +206,8 @@ echo "$DOCKER_HOST $*" >> '${log}'
 [ "$DOCKER_HOST" = 'unix://${socket}' ] || exit 9
 case "$1" in
   info) ${w.daemon === false ? "echo 'Cannot connect to the Docker daemon' >&2; exit 1" : 'echo 29.10.2'} ;;
-  run) cat '${join(root, 'out')}'; cat '${join(root, 'err')}' >&2; exit ${w.container?.code ?? 0} ;;
+  run) ${w.container?.hangs ? `echo $$ > '${pidFile}'; trap '' TERM; exec sleep 30` : ''}
+    cat '${join(root, 'out')}'; cat '${join(root, 'err')}' >&2; exit ${w.container?.code ?? 0} ;;
 esac
 `,
     { mode: 0o755 },
@@ -214,13 +219,15 @@ esac
   const runShell: Ctx['runShell'] = async (script, options) => {
     shell.push({ script, options });
     if (/launchctl print/.test(script)) return result(w.launchctl?.out ?? LAUNCHD_RUNNING, w.launchctl?.code ?? 0);
-    return real(script, options);
+    // A hanging container: a short limit, and no KILL of the core's, as behind sudo.
+    return real(script, w.container?.hangs && options.timeoutMs === 60_000 ? { ...options, timeoutMs: 500, killGraceMs: 60_000 } : options);
   };
   Object.assign(ctx, { runShell });
   const agent = { workDir: join(root, 'p', 'work'), home: join(root, 'p', 'home', 'agent'), claudeConfigDir: '', sudo: 'sudo', dockerHost: `unix://${socket}` };
   const profile = parseProfile(profileText('test_env: [local]\ninstance: { cpus: 1 }\ncommands:\n  up: docker compose up\n  uat: npm run uat'));
   return {
     socket,
+    pidFile,
     shell,
     docker: () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []),
     /** What doctor says of Docker, without the line of the stages. */
@@ -362,6 +369,57 @@ test('docker vm: one container as the agent, removed, without a network, the VM\
   assert.deepEqual(more.filter((l) => l.startsWith('unix:')), []);
   assert.deepEqual(sudo.calls().map((c) => c.user), ['_egon_p_agent', '_egon_p_agent']);
   assert.equal(w.shell.at(-1)?.options.timeoutMs, 60_000);
+});
+
+// FR 0036 R1: within a minute. The agent's docker client lies behind sudo, where the core's KILL
+// does not reach it, and it holds stdout; it only passes TERM on to the container.
+test('docker vm: a container that does not end is cut off at the limit, the client with it', async (t) => {
+  const w = vmWorld(t, { container: { hangs: true }, night: nightOf(400) });
+  const pid = () => Number(readFileSync(w.pidFile, 'utf8'));
+  t.after(() => {
+    try {
+      process.kill(pid(), 'SIGKILL');
+    } catch {
+      // Gone, as it should be.
+    }
+  });
+  const started = Date.now();
+  const checks = await w.checks();
+  assert.ok(Date.now() - started < 12_000, `${Date.now() - started} ms`);
+  const warnings = checks.filter((c) => c.level === 'warn');
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]?.detail ?? '', /could not be asked: .*within a minute; its mounts are not checked/);
+  assert.throws(() => process.kill(pid(), 0), /ESRCH/, 'the client is gone');
+});
+
+test('docker vm: the container\'s script ends on TERM by a handler, which a PID 1 needs, and gives its answer', async (t) => {
+  // docker as a stand-in that runs the container's command here, with cat and df of its own.
+  const bin = tempDir(t);
+  const tool = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  tool('docker', 'while [ "$1" != sh ]; do shift; done\nexec "$@"');
+  tool('df', "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/vda1 1000 600 400 60%% /vm\\n'");
+  const start = () => spawn('/bin/sh', ['-c', `exec docker ${VM_PROBE}`], { env: { PATH: `${bin}:/usr/bin:/bin` }, stdio: ['ignore', 'pipe', 'inherit'], detached: true });
+
+  tool('cat', `echo '${ROOT_MOUNT.trim()}'`);
+  const well = start();
+  let out = '';
+  well.stdout.on('data', (chunk: Buffer) => (out += chunk.toString()));
+  const [code] = await once(well, 'close');
+  assert.deepEqual([code, parseVmAnswer(out)], [0, { macMounts: [], disk: { total: 1000, free: 400 } }]);
+
+  tool('cat', 'echo started\nexec sleep 20');
+  const hung = start();
+  t.after(() => {
+    try {
+      process.kill(-(hung.pid ?? 0), 'SIGKILL');
+    } catch {
+      // Nothing left of the group.
+    }
+  });
+  await once(hung.stdout, 'data');
+  hung.kill('SIGTERM');
+  // An exit code, not a signal: the default action of TERM does not exist for a PID 1.
+  assert.deepEqual(await once(hung, 'exit'), [143, null]);
 });
 
 test('sessions: which role and which FR in ready/ runs with what, and why; a refused choice is a warning', () => {
