@@ -174,6 +174,39 @@ test('R1.5: a look GitHub does not answer changes nothing: the answer of the nex
   assert.deepEqual(w.channel.closed, []);
 });
 
+test('R1.5: a look that fails after the deadline is no stop 11: egon looks again, sees the merge and finishes the FR', async (t) => {
+  const w = await askingWorld(t, { profile: profileText(`${VERIFY}\nlimits:\n  answer_hours: 1`) });
+  let failures = 0;
+  const waiting = whileWaiting(w, async () => {
+    w.clock.t += 2 * 3_600_000;
+    await merge(w);
+    failures = 2;
+  });
+  w.fake.failOn = (args) => args[0] === 'pr' && args[1] === 'view' && failures > 0 && (failures -= 1) >= 0;
+  assert.equal((await w.run(undefined, waiting)).end, 'idle');
+  assert.equal(failures, 0, 'both looks failed');
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+  assert.equal(readFrState(w.r, '0001')?.questions[0]?.ended?.why, 'merged');
+  assert.ok(!w.channel.events().includes('stopped'));
+  assert.equal(w.fake.prs.length, 1, 'no blocking PR');
+  assert.equal(readEvents(w.r).filter((e) => e.event === 'pr-look-failed').length, 1, 'logged once for the row');
+});
+
+test('R1.5: the pull request seen open after the deadline, once GitHub answers again, is stop 11 as before', async (t) => {
+  const w = await askingWorld(t, { profile: profileText(`${VERIFY}\nlimits:\n  answer_hours: 1`) });
+  let failures = 0;
+  const waiting = whileWaiting(w, () => {
+    w.clock.t += 2 * 3_600_000;
+    failures = 1;
+  });
+  w.fake.failOn = (args) => args[0] === 'pr' && args[1] === 'view' && failures > 0 && (failures -= 1) >= 0;
+  await w.run(undefined, waiting);
+  assert.equal(failures, 0);
+  assert.ok(w.channel.events().includes('stopped'));
+  assert.equal(w.fake.prs[0]?.state, 'CLOSED');
+  assert.deepEqual(w.channel.closed, []);
+});
+
 test('R2.1: done by hand: the FR is let go, its question closed with its pull request, and the run takes the next FR', async (t) => {
   const w = await askingWorld(t, {
     frs: {
