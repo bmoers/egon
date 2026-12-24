@@ -289,10 +289,10 @@ it by reading both against R1 to R3.
 ## Implementation notes
 
 ```metrics
-duration_minutes: 38
-fix_rounds: 1
-tokens: 7312118
-cost_usd: 8.28
-session_seconds: 1642
+duration_minutes: 56
+fix_rounds: 2
+tokens: 9332686
+cost_usd: 10.27
+session_seconds: 2118
 stopped: 0
 ```
