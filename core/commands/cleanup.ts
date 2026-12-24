@@ -45,7 +45,10 @@ export const cleanup: Command = {
     await withLock(repo, 'cleanup', ctx.now(), async () => {
       const plan = await cleanupPlan(ctx, repo);
       const removing = plan.filter((i) => i.remove).length;
-      if (plan.length > 0) ctx.out.print(`${top(plan).join('')}\n`);
+      if (plan.length > 0) {
+        ctx.out.print(top(plan).join(''));
+        ctx.out.print('');
+      }
       const notRemoved = await applyCleanup(ctx, repo, plan);
       ctx.out.print(
         parts(
