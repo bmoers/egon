@@ -68,3 +68,14 @@ The banner of a watching run and that of a halted queue is the first element ins
 ## Owner checklist
 
 None.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 11
+fix_rounds: 0
+tokens: 1307733
+cost_usd: 1.13
+session_seconds: 340
+stopped: 0
+```
