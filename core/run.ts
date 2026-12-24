@@ -351,6 +351,8 @@ class QuietRepeats {
   #changed = false;
   /** The states that last, by the key of their notice: the first notice, and when it went out first and last. */
   readonly #lasting = new Map<string, { readonly first: Notice; readonly since: string; sent: number }>();
+  /** The open FRs this look has not come to; undefined while it has not even listed them. */
+  #ahead: Set<string> | undefined;
 
   constructor(m: Messages) {
     this.#m = m;
@@ -374,9 +376,27 @@ class QuietRepeats {
     return n;
   }
 
-  /** A look ended in a pause: its notices are the ones not to repeat in the next; a state it did not find is over. */
+  /** The look has listed the open FRs; an FR that is not among them waits for nobody any more. */
+  lists(open: Iterable<string>): void {
+    this.#ahead = new Set(open);
+  }
+
+  /** The look comes to this FR. */
+  comesTo(fr: string): void {
+    this.#ahead?.delete(fr);
+  }
+
+  /**
+   * A look ended in a pause: its notices are the ones not to repeat in the next. A state it did
+   * not find is over, unless the look never came to its FR: a wait before that (the pin, a local
+   * env file) says nothing of the pull request, which still waits. A halt is read at every look.
+   */
   pause(): void {
-    for (const key of this.#lasting.keys()) if (!this.#now.has(key)) this.#lasting.delete(key);
+    for (const [key, { first }] of this.#lasting) {
+      const missed = first.event === 'waiting_approval' && (this.#ahead === undefined || this.#ahead.has(first.fr ?? ''));
+      if (!this.#now.has(key) && !missed) this.#lasting.delete(key);
+    }
+    this.#ahead = undefined;
     this.#before = this.#now;
     this.#now = new Set();
     this.#changed = false;
@@ -623,10 +643,12 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, busy: BusyCl
       seen = withTold();
       setElsewhere(repo, { lookedAt: ctx.now().toISOString(), frs: seen });
     }
+    quiet.lists(open);
     if (open.size > 0) {
       busy?.set(ctx.now());
       for (const id of [...open].sort()) {
         at.fr = id;
+        quiet.comesTo(id);
         const driven = await drive(run, id);
         delete at.fr;
         if (!driven.next) {
