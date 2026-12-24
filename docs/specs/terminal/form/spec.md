@@ -253,3 +253,99 @@ under a heading, with the facts and "Your turn" it has today:
 
 - **WHEN** `egon host absent <project> --yes` has removed everything
 - **THEN** every step shows with `✓`, and the last line is `✓ Project <project> is gone.`
+
+### Requirement: egon host list shows blocks
+
+`egon host list` prints a first line `egon host list · <n> project(s)`, an empty line, and a
+block per project: the title `<project> · <owner>/<repository>`, and below it one line per fact
+that today's line joins with `; `: first the daemon's state with a mark (`✓ daemon loaded`, `!
+daemon stopped (egon host start <project>)`, `! daemon not loaded`), then the users, and, as
+root, the release installed and the last event, or without root `more with sudo`. After the
+projects, the heading `Tools` and, where the Mac has the VM, the heading `Docker VM`, each with
+its facts one per line. Without a project the output is the one line it is today.
+
+#### Scenario: Two projects
+
+- **WHEN** `egon host list` runs as root on a Mac with two projects, one loaded and one stopped
+- **THEN** the first line says `2 project(s)`, each project's block starts with `<project> ·
+  <owner>/<repository>`, the first has `✓ daemon loaded` and the second `! daemon stopped (egon
+  host start <project>)`, and no line holds `; `
+
+#### Scenario: Without root
+
+- **WHEN** it runs without root
+- **THEN** each block has the daemon's state and the users, and the line `more with sudo`
+
+#### Scenario: Tools and the VM
+
+- **WHEN** it runs on a Mac with the nightly job and the Docker VM
+- **THEN** the headings `Tools` and `Docker VM` follow the projects, with the facts today's two
+  lines hold, one per line
+
+### Requirement: A command's result is a line with a mark
+
+`egon host stop`, `start`, `secret` (also `secret uat`) and `env` give their result as one
+line with a mark, at most as wide as the terminal, and what else they say today as details
+below it, wrapped to the width; "Your turn" follows where it does today. `✓` where the command
+did what was asked or it was so already; `!` where a person has to act first; `✗` where it
+refused.
+
+#### Scenario: stop
+
+- **WHEN** `egon host stop <project>` stops a loaded daemon
+- **THEN** the first line is `✓ stopped works.egon.<project>; the run ended`, the sentences
+  about what stays follow as details, and "Your turn" names `egon host start <project>`
+
+#### Scenario: Already so
+
+- **WHEN** `egon host stop <project>` runs for a stopped daemon, or `egon host start <project>`
+  for a loaded one
+- **THEN** the output is one line with `✓` that says it is so already
+
+#### Scenario: start refuses
+
+- **WHEN** `egon host start <project>` runs and the core's doctor finds errors
+- **THEN** the first line has `✗` and says the daemon stays stopped, and the doctor's report
+  and "Your turn" follow
+
+#### Scenario: A secret and an env file
+
+- **WHEN** `egon host secret claude-token` stores a value, and `egon host env` stores a file
+- **THEN** each prints `✓ stored <path>` with what today's line says after it (`not shown`, for
+  whom, the number of names), and no value
+
+### Requirement: egon host do marks its own lines
+
+The two lines `egon host do` adds to a writing command go to stderr as today and carry a mark:
+`! The daemon for <project> was paused while egon <command> runs.` and `✓ The daemon for
+<project> is running again.` What the command itself prints is passed on unchanged.
+
+#### Scenario: A writing command
+
+- **WHEN** `egon host do resume 0001` runs while the daemon is loaded
+- **THEN** stderr holds the line with `!` before the command's output and the line with `✓`
+  after it, and stdout holds the command's output byte for byte
+
+### Requirement: The core's doctor report fits the person's terminal
+
+Where `egon host install --yes` and `egon host start` show the report of `egon doctor` as the
+core user, it is rendered for the person's terminal: wrapped to its width, with colour when it
+is a terminal and `NO_COLOR` is not set, and with the same checks, in the same order, as the
+core's doctor found.
+
+#### Scenario: A terminal of 80 columns
+
+- **WHEN** `egon host start <project>` runs on a terminal of 80 columns and the core's doctor
+  finds an error whose text is longer than 80 characters
+- **THEN** no line of the report is longer than 80 characters, and the error's mark is red
+
+#### Scenario: Without a terminal
+
+- **WHEN** the same runs without a terminal
+- **THEN** the report has no escape sequence and is 100 columns wide at most
+
+#### Scenario: The doctor gives no data
+
+- **WHEN** the core's doctor ends without checks that can be read (it crashed, or an older
+  release runs as the core)
+- **THEN** what it printed is shown as it came, and the command refuses as today

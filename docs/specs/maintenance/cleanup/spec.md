@@ -16,20 +16,28 @@ briefs or session logs.
 
 ### Requirement: Without --yes nothing changes
 
-`egon cleanup` without `--yes` changes no file and no branch. It prints one line per item:
-first `would remove: <item> (<reason>)` for each item it would remove, then
-`keep: <item> (<reason>)` for each it keeps. A folder inside the checkout is named by its path
+`egon cleanup` without `--yes` changes no file and no branch. It prints a first line
+`egon cleanup · <n> to remove, <m> kept`, each item it would remove as a step without a mark
+(`[<i>/<n>] <item>`, the reason as its detail), and below the heading `Kept` one line per item
+that stays, with its reason in parentheses. A folder inside the checkout is named by its path
 relative to the checkout, a branch as `branch <name>`. The last line is
-`egon cleanup --yes removes <n> item(s).`, or `Nothing to clean up.` when it would remove none.
-It takes no lock, so it also shows its list while a run is going.
+`egon cleanup --yes removes <n> item(s).`, or `Nothing to clean up.` when it would remove none;
+with nothing kept either, that line is the whole output. It takes no lock, so it also shows its
+list while a run is going.
 
 #### Scenario: A leftover folder, listed
 
 - **WHEN** `.egon/worktrees/0005` holds only `.DS_Store` and git does not list it as a worktree,
   and a person runs `egon cleanup`
-- **THEN** the output has a line `would remove: .egon/worktrees/0005 (…)` and ends with
-  `egon cleanup --yes removes 1 item(s).`
-- **AND** the folder still exists
+- **THEN** the first line says `1 to remove, 0 kept`, the step is `[1/1] .egon/worktrees/0005`
+  with its reason below, the output ends with `egon cleanup --yes removes 1 item(s).`, and the
+  folder still exists
+
+#### Scenario: One to remove, one kept
+
+- **WHEN** `egon cleanup` finds one worktree folder to remove and one branch to keep
+- **THEN** the first line says `1 to remove, 1 kept`, the step is `[1/1] <the folder>` with its
+  reason below, and under `Kept` stands the branch with its reason
 
 #### Scenario: Nothing left
 
@@ -39,21 +47,21 @@ It takes no lock, so it also shows its list while a run is going.
 ### Requirement: With --yes it removes what the list names
 
 `egon cleanup --yes` works out the same list again and removes what it names: folders first,
-then clones, then branches. It prints `removed: …` for each item it removed, `kept: …` for each
-it kept, and `Removed <n> item(s).` or `Nothing to clean up.` last. An item that cannot be
-removed after all (a file written meanwhile, a change made meanwhile, git refusing) is kept and
-listed with why, and the rest is still removed.
+then clones, then branches. It prints the same first line and each step when it ends, with `✓`,
+or with `✗` and why where the item could not be removed after all (a file written meanwhile, a
+change made meanwhile, git refusing); such an item is kept, and the rest is still removed. What
+stays is listed under `Kept`. The last line is `Removed <n> item(s).` or `Nothing to clean up.`
 
 #### Scenario: Removed
 
 - **WHEN** the list names `.egon/worktrees/0005` as to remove and a person runs
   `egon cleanup --yes`
-- **THEN** the folder is gone and the output has `removed: .egon/worktrees/0005 (…)`
+- **THEN** the step shows as `[1/1] ✓ .egon/worktrees/0005`, and the folder is gone
 
 #### Scenario: One item cannot go
 
 - **WHEN** one of two items to remove cannot be removed
-- **THEN** the other is removed, and the first is listed as `kept:` with the reason
+- **THEN** the other is removed, and the first shows with `✗` and why, and is still there
 
 ### Requirement: A folder git does not list goes only when it holds nothing
 
