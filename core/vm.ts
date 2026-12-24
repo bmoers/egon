@@ -160,9 +160,11 @@ const PROBE_ROOT = '/vm';
  * as `disk <total> <free>` in KiB, the filesystem below /home, measured as the night does
  * (templates/egon-vm.sh, disk). The bind is recursive by Docker's default, so the VM's own mounts
  * show below it. A line for the core's shell; the inner quotes and $ are awk's, past the
- * container's shell.
+ * container's shell. The work runs beside that shell, which waits: as PID 1 it gets no TERM without
+ * a handler, and one runs only between commands or in `wait`. So the TERM docker passes on at
+ * doctor's limit ends the container.
  */
-export const VM_PROBE = `run --rm --network none -v /:${PROBE_ROOT}:ro busybox sh -c 'cat /proc/mounts && df -Pk ${PROBE_ROOT}/home | awk "NR==2 { print \\"disk\\", \\$2, \\$4 }"'`;
+export const VM_PROBE = `run --rm --network none -v /:${PROBE_ROOT}:ro busybox sh -c 'trap "exit 143" TERM; { cat /proc/mounts && df -Pk ${PROBE_ROOT}/home | awk "NR==2 { print \\"disk\\", \\$2, \\$4 }"; } & wait $!'`;
 
 /** The types Lima's mounts of the Mac have in the VM: vz, qemu's 9p and reverse-sshfs. */
 const MAC_MOUNTS = ['virtiofs', '9p', 'fuse.sshfs'];
