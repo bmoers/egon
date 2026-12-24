@@ -159,12 +159,12 @@ test('R2.1, R2.2: the line says which tools stay, how long the job waited and wh
     assert.ok(news);
     return toolsLine(MESSAGES[lang], news, status, layout);
   };
-  assert.equal(line('en', ['o-r']), "the nightly update of egon's tools upgraded nothing and left claude, git to the next night: it waited 180 minutes, and this project was still busy");
+  assert.equal(line('en', ['o-r']), "the nightly update of egon's tools (2026-12-08 02:30 UTC) upgraded nothing and left claude, git to the next night: it waited 180 minutes, and this project was still busy");
   assert.match(line('en', ['x-y']), /: it waited 180 minutes, and another project on this Mac was still busy$/);
   assert.match(line('en', ['v-w', 'x-y']), /, and 2 other projects on this Mac were still busy$/);
   assert.match(line('en', ['o-r', 'x-y']), /, and this project and one other on this Mac were still busy$/);
   assert.match(line('en', ['o-r', 'v-w', 'x-y']), /, and this project and 2 others on this Mac were still busy$/);
-  assert.equal(line('de', ['o-r']), 'das nächtliche Update von egons Werkzeugen hat nichts aktualisiert und claude, git für die nächste Nacht gelassen: es wartete 180 Minuten, und dieses Projekt war noch beschäftigt');
+  assert.equal(line('de', ['o-r']), 'das nächtliche Update von egons Werkzeugen (2026-12-08 02:30 UTC) hat nichts aktualisiert und claude, git für die nächste Nacht gelassen: es wartete 180 Minuten, und dieses Projekt war noch beschäftigt');
   assert.match(line('de', ['x-y']), /, und ein anderes Projekt auf diesem Mac war noch beschäftigt$/);
   assert.match(line('de', ['v-w', 'x-y']), /, und 2 andere Projekte auf diesem Mac waren noch beschäftigt$/);
   assert.match(line('de', ['o-r', 'x-y']), /, und dieses Projekt und ein weiteres auf diesem Mac waren noch beschäftigt$/);
