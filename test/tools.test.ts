@@ -15,6 +15,9 @@ const REPORT = {
   major: {},
 };
 
+/** A night that upgraded nothing because projects stayed busy (FR 0048). */
+const WAITED = { minutes: 180, projects: ['o-r'], tools: ['git'] };
+
 const parsed = (raw: unknown): ToolsStatus => {
   const s = parseToolsStatus(raw);
   assert.ok(s);
@@ -48,6 +51,25 @@ test('a report is read strictly: a format, a version or a tool egon does not kno
     { ...REPORT, later: { failed: [{ tool: 'bun', step: 'install everything' }], held: [] } },
     { ...REPORT, later: 'none' },
     { ...REPORT, tools: { ...REPORT.tools, bun: { before: 'canary', after: '1.4.5' } } },
+    // FR 0048 R2.3
+    ...[
+      { ...WAITED, tools: ['python'] },
+      { ...WAITED, tools: [['git']] },
+      { ...WAITED, tools: ['git', 'git'] },
+      { ...WAITED, tools: [] },
+      { ...WAITED, tools: 'git' },
+      { ...WAITED, projects: ['x y; rm -rf /'] },
+      { ...WAITED, projects: ['O-R'] },
+      { ...WAITED, projects: ['o-r', 'o-r'] },
+      { ...WAITED, projects: [] },
+      { ...WAITED, projects: [1] },
+      { ...WAITED, minutes: '180' },
+      { ...WAITED, minutes: -1 },
+      { ...WAITED, minutes: 1.5 },
+      { minutes: 180 },
+      null,
+      'long',
+    ].map((waited) => ({ ...REPORT, waited })),
     [],
     'report',
   ]) {
@@ -114,4 +136,42 @@ test('what stands until a person acts: a waiting major and a failed last night, 
     "node 27.0.0 is available; egon's tools stay on node 26.14.0 until a person upgrades them. Once every project on this Mac supports it (engines in package.json, for example), run as mini: brew upgrade node",
     "the nightly update of egon's tools failed (2026-12-08 02:30 UTC): brew update; brew's output is in /var/egon/_tools/state/update.log, and it tries again the next night",
   ]);
+});
+
+// FR 0048: a night that upgraded nothing because a project stayed busy.
+const night = (waited: unknown) => parsed({ ...REPORT, tools: { ...REPORT.tools, claude: { before: '2.1.332', after: '2.1.332' } }, waited });
+
+test('R2.1, R2.2: a night that waited is news once, in the run\'s own terms, and never with another project\'s name', () => {
+  const own = night(WAITED);
+  assert.deepEqual(own.waited, WAITED);
+  assert.deepEqual(toolsNews(own, {}, 'o-r'), { updated: [], failed: [], waited: { tools: ['git'], minutes: 180, own: true, others: 0 } });
+  assert.equal(toolsNews(own, { report: REPORT.at }, 'o-r'), undefined, 'told');
+  assert.deepEqual(toolsNews(night({ ...WAITED, projects: ['x-y'] }), {}, 'o-r')?.waited, { tools: ['git'], minutes: 180, own: false, others: 1 });
+  assert.deepEqual(toolsNews(night({ ...WAITED, projects: ['a', 'o-r', 'x-y'] }), {}, 'o-r')?.waited, { tools: ['git'], minutes: 180, own: true, others: 2 });
+  assert.equal(parsed(REPORT).waited, undefined);
+});
+
+test('R2.1, R2.2: the line says which tools stay, how long the job waited and who was busy, in both languages', () => {
+  const layout = toolsLayout('/var/egon');
+  const line = (lang: 'en' | 'de', projects: string[]) => {
+    const status = night({ minutes: 180, projects, tools: ['claude', 'git'] });
+    const news = toolsNews(status, {}, 'o-r');
+    assert.ok(news);
+    return toolsLine(MESSAGES[lang], news, status, layout);
+  };
+  assert.equal(line('en', ['o-r']), "the nightly update of egon's tools upgraded nothing and left claude, git to the next night: it waited 180 minutes, and this project was still busy");
+  assert.match(line('en', ['x-y']), /: it waited 180 minutes, and another project on this Mac was still busy$/);
+  assert.match(line('en', ['v-w', 'x-y']), /, and 2 other projects on this Mac were still busy$/);
+  assert.match(line('en', ['o-r', 'x-y']), /, and this project and one other on this Mac were still busy$/);
+  assert.match(line('en', ['o-r', 'v-w', 'x-y']), /, and this project and 2 others on this Mac were still busy$/);
+  assert.equal(line('de', ['o-r']), 'das nächtliche Update von egons Werkzeugen hat nichts aktualisiert und claude, git für die nächste Nacht gelassen: es wartete 180 Minuten, und dieses Projekt war noch beschäftigt');
+  assert.match(line('de', ['x-y']), /, und ein anderes Projekt auf diesem Mac war noch beschäftigt$/);
+  assert.match(line('de', ['v-w', 'x-y']), /, und 2 andere Projekte auf diesem Mac waren noch beschäftigt$/);
+  assert.match(line('de', ['o-r', 'x-y']), /, und dieses Projekt und ein weiteres auf diesem Mac waren noch beschäftigt$/);
+  assert.match(line('de', ['o-r', 'v-w', 'x-y']), /, und dieses Projekt und 2 weitere auf diesem Mac waren noch beschäftigt$/);
+  for (const lang of ['en', 'de'] as const) assert.doesNotMatch(line(lang, ['o-r', 'x-y']), /x-y|o-r/);
+});
+
+test('R2.1: a night that waited is nothing a person has to act on: no start and no egon host command says it first', () => {
+  assert.deepEqual(toolsAttention(MESSAGES.en, night(WAITED), toolsLayout('/var/egon')), []);
 });
