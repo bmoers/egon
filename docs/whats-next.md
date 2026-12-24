@@ -194,7 +194,8 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   says why and names a kept branch `fr/<id>-blocked-<n>` the work may be on, instead of
   deciding (FR 0051; in a client project on 2026-12-22 it had offered origin's reservation
   commit for work that lay on the kept branch). `egon cleanup` lists what finished FRs left
-  behind and removes it with `--yes`, never the kept work of a blocked FR (FR 0011).
+  behind and removes it with `--yes` (FR 0011). It removes the kept work of a blocked attempt
+  only with `--kept` and only once its FR is done (FR 0052).
 - **Writing an FR:** `/egon:new` questions an idea in rounds into an FR in `draft/` (the ideas of
   grill-me: only what earlier answers make answerable, facts from the repository, done when a
   stranger could decide every requirement), with the ID from `egon id` and the template
