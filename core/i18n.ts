@@ -82,6 +82,8 @@ export interface Messages {
   readonly seeHostStatusDaemon: string;
   readonly unexpected: (error: string) => string;
   readonly unexpectedStill: (since: string, error: string) => string;
+  /** The line of a state said again, with since when: in brackets, so no mark follows a command in it. */
+  readonly unchangedSince: (line: string, since: string) => string;
   readonly conflictRoundLost: (reason: string, dropped: string | undefined) => string;
   readonly downRed: (ended: string) => string;
   readonly downNext: string;
@@ -170,7 +172,7 @@ export interface Messages {
     readonly notice: (event: NoticeEvent, fr?: string, status?: string, machine?: string) => string | undefined;
     /** The run on `machine` took an FR. */
     readonly started: (fr: string, title: string, machine: string) => string;
-    /** A reminder: the same failure since then (UTC). */
+    /** A reminder: the same failure, or the same state that waits for a person, since then (UTC). */
     readonly sameSince: (since: string) => string;
     /** A PR of the FR was closed without a merge, the FR in ready/: the queue waits for the person's decision. */
     readonly closedPr: (fr: string, pr: number, machine: string, autonomous: boolean) => string;
@@ -654,6 +656,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     seeHostStatusDaemon: 'see egon host do status; the daemon starts egon run again',
     unexpected: (error) => `the run ended with an unexpected error: ${error}`,
     unexpectedStill: (since, error) => `the run has ended with the same unexpected error since ${since}: ${error}`,
+    unchangedSince: (line, since) => `${line} (unchanged since ${since})`,
     conflictRoundLost: (reason, dropped) => `conflict round lost: ${reason}${dropped ? `; what the session tried: git show ${dropped}` : ''}`,
     downRed: (ended) => `down failed for the local instance (${ended}); the uat result stands`,
     downNext: 'the next down tries again; its log is in the run state',
@@ -870,6 +873,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     seeHostStatusDaemon: 'siehe egon host do status; der Daemon startet egon run wieder',
     unexpected: (error) => `der Lauf endete mit einem unerwarteten Fehler: ${error}`,
     unexpectedStill: (since, error) => `der Lauf endet seit ${since} mit demselben unerwarteten Fehler: ${error}`,
+    unchangedSince: (line, since) => `${line} (unverändert seit ${since})`,
     conflictRoundLost: (reason, dropped) => `Konflikt-Runde verloren: ${reason}${dropped ? `; was die Session versucht hat: git show ${dropped}` : ''}`,
     downRed: (ended) => `down der lokalen Instanz ist fehlgeschlagen (${ended}); das Ergebnis von uat gilt`,
     downNext: 'das nächste down versucht es wieder; sein Log liegt im Laufzustand',

@@ -10,7 +10,7 @@ import { agentExecGap, agentOf, hostProject, prepareAgent } from './agent.ts';
 import { localEnvProblem } from './local-env.ts';
 import { nextTryAt, triesOf, verifyBase } from './base-verify.ts';
 import { writeBrief, type ReviewBriefMode } from './brief.ts';
-import { notifyAll, awaitAnswer, type BaseThen, type Channel, type ChannelAnswer, type Notice, type Waiting } from './channels.ts';
+import { notifyAll, awaitAnswer, SAID_AGAIN, type BaseThen, type Channel, type ChannelAnswer, type Notice, type Waiting } from './channels.ts';
 import { hashFile } from './checks/agent-config.ts';
 import { MESSAGES, type Messages } from './i18n.ts';
 import { changedPaths, head, mergeBase } from './checks/range.ts';
@@ -37,7 +37,7 @@ import { prBody, readReview, reviewComment, saveReview } from './review-result.t
 import { catchUpMessage, dropRound, resolutionProblem, resolved, startMerge } from './steps/conflict.ts';
 import { specPathsOf } from './specs.ts';
 import { SpecsNotApplied } from './steps/specs.ts';
-import { appendEvent, clearLastFailure, clearWatch, readElsewhere, readHalt, readLastFailure, readLock, setElsewhere, setLastFailure, setWatch, type ElsewhereFr, type LastFailure } from './runstate.ts';
+import { appendEvent, clearLastFailure, clearWatch, readElsewhere, readHalt, readLastFailure, readLock, setElsewhere, setLastFailure, setWatch, type ElsewhereFr, type Halt, type LastFailure } from './runstate.ts';
 import type { BuildDone, ReviewDone, StopReport } from './schemas.ts';
 import { runSession, settingsLocalPath, type RunStart, type SessionOutcome, type SessionRequest } from './session-run.ts';
 import { oneLine } from './text.ts';
@@ -202,7 +202,7 @@ type Driven = { readonly next: true } | { readonly next: false; readonly end: Ru
 const NEXT: Driven = { next: true };
 
 interface Run {
-  /** Every notice of the run goes here; while watching, a repeat of the last look is left out. */
+  /** Every notice of the run goes here; while watching, one the last look sent is left out or, when due, a repeat. */
   readonly notify: (n: Notice) => Promise<void>;
   readonly ctx: Ctx;
   readonly repo: Repo;
@@ -338,40 +338,66 @@ const WATCHED: ReadonlySet<RunEnd> = new Set(['idle', 'waiting_approval', 'base_
 /**
  * Notices while watching: a look at GitHub every few minutes finds the same state again, and the
  * person hears about it once. A notice the look before sent is left out, until this look has
- * sent something new: then what follows is news again.
+ * sent something new: then what follows is news again. A state that waits for a person
+ * (SAID_AGAIN) is said again every `repeatMinutes` while the looks find it, as a repeat with
+ * since when (ADR-008 §2.3).
  */
 class QuietRepeats {
+  /** notify_repeat, once the local settings are read. */
+  repeatMinutes = Number.POSITIVE_INFINITY;
+  readonly #m: Messages;
   #before = new Set<string>();
   #now = new Set<string>();
   #changed = false;
+  /** The states that last, by the key of their notice: the first notice, and when it went out first and last. */
+  readonly #lasting = new Map<string, { readonly first: Notice; readonly since: string; sent: number }>();
 
-  repeated(n: Notice): boolean {
-    const key = `${n.event}|${n.fr ?? ''}|${n.line}`;
-    this.#now.add(key);
-    if (this.#changed || !this.#before.has(key)) {
-      this.#changed = true;
-      return false;
-    }
-    return true;
+  constructor(m: Messages) {
+    this.#m = m;
   }
 
-  /** A look ended in a pause: its notices are the ones not to repeat in the next. */
+  /** What goes out for this notice: itself, a repeat of the one before it, or nothing. */
+  next(n: Notice, at: Date): Notice | undefined {
+    const key = `${n.event}|${n.fr ?? ''}|${n.line}`;
+    this.#now.add(key);
+    const news = this.#changed || !this.#before.has(key);
+    const state = this.#lasting.get(key);
+    const due = state !== undefined && at.getTime() - state.sent >= this.repeatMinutes * 60_000;
+    if (!news && !due) return undefined;
+    // A repeat that is only due is no news: what follows it in this look stays quiet.
+    if (news) this.#changed = true;
+    if (state) {
+      state.sent = at.getTime();
+      return { ...state.first, line: this.#m.unchangedSince(state.first.line, state.since), since: state.since };
+    }
+    if (SAID_AGAIN.has(n.event)) this.#lasting.set(key, { first: n, since: at.toISOString(), sent: at.getTime() });
+    return n;
+  }
+
+  /** A look ended in a pause: its notices are the ones not to repeat in the next; a state it did not find is over. */
   pause(): void {
+    for (const key of this.#lasting.keys()) if (!this.#now.has(key)) this.#lasting.delete(key);
     this.#before = this.#now;
     this.#now = new Set();
     this.#changed = false;
   }
 }
 
+/** The notice of a halt: when the queue halts, and at each look of the run that lives on. */
+function haltNotice(m: Messages, halt: Halt): Notice {
+  return { event: 'halted', fr: halt.fr, line: halt.reason, next: halt.rerun?.length ? m.rerunThenResume(halt.rerun.join('; ')) : m.fixBaseThenResume };
+}
+
 async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, busy: BusyClaim | undefined, lockTakenOver?: string): Promise<RunResult> {
-  const quiet = new QuietRepeats();
+  const quiet = new QuietRepeats(deps.m);
   const notify = async (n: Notice) => {
     // An FR got somewhere (merged, waits for an approval, stopped, the queue halted after a
     // merge): the run is past an earlier unexpected end, which egon status no longer shows
     // (second Mac, 2026-12-06: FR 0002 merged, and status still named the end before it). Info,
     // failed and waiting say nothing of that; watching clears it as well.
     if (n.event !== 'failed' && n.event !== 'waiting' && n.event !== 'info' && n.event !== 'tools' && n.event !== 'started') clearLastFailure(repo);
-    if (!quiet.repeated(n)) await notifyAll(ctx, repo, deps.channels, n);
+    const said = quiet.next(n, ctx.now());
+    if (said) await notifyAll(ctx, repo, deps.channels, said);
   };
   const m = deps.m;
   clearWatch(repo);
@@ -379,6 +405,7 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, busy: BusyCl
 
   // egon.local.md is read once, here (ADR-004 §2.3).
   const local = loadLocal(repo);
+  quiet.repeatMinutes = local.settings.notifyRepeat;
   // Autonomous, launchd starts a run that ended again five minutes later, and each start would
   // say the same again: a refusal or an end is waited out instead, said once, and looked at
   // again like watching (ADR-010 §2.6). `egon host do resume` stops the daemon for the person.
@@ -484,6 +511,11 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, busy: BusyCl
     }
   };
   queue: for (;;) {
+    // Autonomous, the run that halted lives on: each look finds the halt until egon resume. First
+    // of all, so no other wait of the look hides that the state still lasts. The FR of the halt is
+    // Failed in the run state and says nothing of it below.
+    const halted = autonomous ? readHalt(repo) : undefined;
+    if (halted) await notify(haltNotice(m, halted));
     await fetchOrigin(ctx, repo, await run.gh.gitEnv());
     // As far as the pin needs it first: a release that cannot read a newer profile still follows
     // the pin to the release that can, and refuses the profile only when the pin is its own.
@@ -1827,8 +1859,7 @@ async function afterMerge(run: Run, frc: FrContext, mergeSha: string, unprotecte
     const post = await postMerge(ctx, frc, gh, mergeSha, { sleep: run.deps.sleep, pollSeconds: run.deps.pollSeconds });
     updateFrState(repo, id, (s) => ({ ...s, postMerged: { sha: mergeSha, ok: post.ok } }));
     if (!post.ok) {
-      const rerun = post.halt.rerun ?? [];
-      await run.notify({ event: 'halted', fr: id, line: post.halt.reason, next: rerun.length > 0 ? run.deps.m.rerunThenResume(rerun.join('; ')) : run.deps.m.fixBaseThenResume });
+      await run.notify(haltNotice(run.deps.m, post.halt));
       return { next: false, end: 'halted', message: post.halt.reason };
     }
   }
