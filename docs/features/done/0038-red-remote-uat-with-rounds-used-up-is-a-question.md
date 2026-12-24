@@ -307,3 +307,14 @@ red CI, say the same. The review decides this by reading them against R1 to R5.
 - After the release: in a sandbox with `test_env: [remote]` and `limits.fix_rounds: 0`, make
   `uat` fail for a reason outside the code, and answer the question once with each option, over
   the channel the project uses.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 38
+fix_rounds: 1
+tokens: 11311718
+cost_usd: 10.38
+session_seconds: 1647
+stopped: 0
+```

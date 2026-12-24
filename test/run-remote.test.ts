@@ -1,18 +1,21 @@
 // The stage remote in a run (FR 0015 R2.1, R3 to R6): the deployment of the head, its URL against
 // deploy_url, uat with the secrets of uat, a deployment that came between, the comment, the gate,
-// a deployment that is inactive before uat (FR 0035), and a red uat that egon resume runs again
-// (FR 0039).
+// a deployment that is inactive before uat (FR 0035), a red uat that egon resume runs again
+// (FR 0039), and a red uat with the fix rounds used up, which is a question to a person (FR 0038).
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { AskedQuestion } from '../core/channels.ts';
 import { main } from '../core/cli.ts';
 import { EXIT } from '../core/errors.ts';
+import { MESSAGES } from '../core/i18n.ts';
 import { frStateDir, readFrState, updateFrState } from '../core/state.ts';
 import { Gh } from '../core/wrap/gh.ts';
 import { Http } from '../core/wrap/http.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
 import { fakeRunner, result, tempDir } from './helpers/ctx.ts';
+import { readEvents } from './helpers/events.ts';
 import { profileText } from './helpers/fr.ts';
 import { makeWorld, REVIEW_CLEAN } from './helpers/run-world.ts';
 
@@ -31,7 +34,7 @@ function keychainWith(values: Record<string, string>): Keychain {
   return new Keychain({}, runner);
 }
 
-async function remoteWorld(t: TestContext, options: { uat?: string; answer?: () => number } = {}) {
+async function remoteWorld(t: TestContext, options: { uat?: string; answer?: () => number; limits?: string } = {}) {
   const q = JSON.stringify;
   const profile = profileText(
     [
@@ -42,6 +45,7 @@ async function remoteWorld(t: TestContext, options: { uat?: string; answer?: () 
       // The secrets of uat reach no other command: verify fails if it sees one (R2.1).
       '  verify: "test -z \\"${TEST_PASSWORD-}\\" && { test ! -e src/a.test.ts || test -f src/a.ts; }"',
       `  uat: ${q(`echo "against $EGON_ENV_URL with $TEST_PASSWORD"; ${options.uat ?? 'true'}`)}`,
+      ...(options.limits ? [`limits: { ${options.limits} }`] : []),
     ].join('\n'),
   );
   const w = await makeWorld(t, { profile });
@@ -143,7 +147,7 @@ test('remote: a failed deployment outside Actions is a fix round with its status
   assert.match(brief, /> the build of the image failed/);
 });
 
-// FR 0039 R1.1, R2.1
+// FR 0039 R1.1, R2.1; FR 0038 R1.1, R2.1
 test('remote: a red uat is a fix round with the end of its output, and the comment says failed', async (t) => {
   const { w, run } = await remoteWorld(t, { uat: 'grep -q 2 src/a.ts || { echo "expected 2 items"; exit 3; }' });
   let builds = 0;
@@ -159,6 +163,10 @@ test('remote: a red uat is a fix round with the end of its output, and the comme
   const brief = readFileSync(join(frStateDir(w.r, '0001'), 'briefs', 'build-1.md'), 'utf8');
   assert.match(brief, /uat \(stage remote\): exit code 3 against https:\/\/pr-1\.test\.example\.com/);
   assert.match(brief, /> expected 2 items/);
+  // The fix round's head got a deployment of its own, and uat ran against that one.
+  assert.equal(w.fake.deployments.length, 2);
+  assert.equal(readFrState(w.r, '0001')?.uatRemote?.deployment, w.fake.deployments[1]?.id);
+  assert.equal(readFrState(w.r, '0001')?.uatRemote?.sha, w.fake.deployments[1]?.sha);
 });
 
 /** uat fails while the returned file is there: a reason outside the code. */
@@ -181,7 +189,7 @@ async function failedAfterRedUat(t: TestContext) {
   return { ...world, r, head };
 }
 
-// FR 0039 R2.2
+// FR 0039 R2.2, FR 0038 R2.2
 test('remote: a round without a commit after a red uat is Failed, naming the URL, the commit and egon resume', async (t) => {
   const { w, r, head } = await failedAfterRedUat(t);
   const state = readFrState(w.r, '0001');
@@ -197,7 +205,7 @@ test('remote: a round without a commit after a red uat is Failed, naming the URL
   assert.doesNotMatch(r.message, /merge gate/);
 });
 
-// FR 0039 R1.2
+// FR 0039 R1.2, FR 0038 R1.2
 test('remote: a run without egon resume does not run a red uat again', async (t) => {
   const { w, run, repair } = await failedAfterRedUat(t);
   repair();
@@ -472,4 +480,333 @@ test('remote: after inactive before uat and a new deployment, egon resume runs u
   const r = await x.run();
   assert.equal(r.end, 'idle', r.message);
   assert.equal(readFrState(x.w.r, '0001')?.uatRemote?.url, URL7);
+});
+
+/** The options of the core's question about a red uat, as the person sees them. */
+const options = () => MESSAGES.en.uat.options;
+const OWN_LINE = 'expected 2 items in the basket';
+
+/**
+ * uat fails while the flag is there, and every fix round commits something: with one round allowed,
+ * uat is red after round 1. `answers` are the person's, in order; after them nobody answers.
+ */
+async function usedUpWorld(t: TestContext, answers: readonly (() => string)[], limits = 'fix_rounds: 1') {
+  const flag = join(tempDir(t), 'uat-is-red');
+  writeFileSync(flag, '');
+  const world = await remoteWorld(t, { uat: `test ! -e ${flag} || { echo "${OWN_LINE}"; exit 3; }`, limits });
+  const { w } = world;
+  let builds = 0;
+  w.script = async (s) => {
+    if (s.kind === 'review') return REVIEW_CLEAN;
+    builds += 1;
+    await w.build(s.cwd, { 'src/a.ts': `export const a = ${builds};\n` });
+    return { status: 'done', summary: 'a' };
+  };
+  let n = 0;
+  w.channel.answer = () => {
+    const answer = answers[n];
+    if (answer === undefined) return undefined;
+    n += 1;
+    // A person takes a while: the next question is asked at another time.
+    w.clock.t += 60_000;
+    return { text: answer(), sender: 'boris', by: 'Boris', at: new Date(w.clock.t).toISOString() };
+  };
+  return { ...world, repair: () => rmSync(flag, { force: true }), head: () => w.fake.deployments.at(-1)?.sha ?? '' };
+}
+
+type UsedUp = Awaited<ReturnType<typeof usedUpWorld>>;
+
+const uatLogs = (w: UsedUp['w']) => readdirSync(join(frStateDir(w.r, '0001'), 'logs')).filter((f) => f.startsWith('uat-')).length;
+const blockedFr = (w: UsedUp['w']) => w.fake.git.out(['show', 'main:docs/features/blocked/0001-a-small-feature.md'], { cwd: w.repo.origin });
+const briefOf = (w: UsedUp['w'], round: number) => readFileSync(join(frStateDir(w.r, '0001'), 'briefs', `build-${round}.md`), 'utf8');
+
+/** The run up to the question, stopped while it waits for the answer. */
+async function asked(t: TestContext): Promise<UsedUp & { q: AskedQuestion }> {
+  const world = await usedUpWorld(t, [
+    () => {
+      throw new Error('the run was stopped');
+    },
+  ]);
+  await assert.rejects(world.run(), /the run was stopped/);
+  assert.equal(world.w.channel.asked.length, 1, 'one question');
+  return { ...world, q: world.w.channel.asked[0] as AskedQuestion };
+}
+
+// FR 0038 R2.3, R5.4
+test('remote: red with the rounds used up starts no round and blocks nothing: a question is open', async (t) => {
+  const { w } = await asked(t);
+  const state = readFrState(w.r, '0001');
+  assert.equal(state?.fixRound, 1);
+  assert.equal(state?.status, 'waiting_input');
+  assert.equal(state?.questions.filter((q) => !q.answer && !q.ended).length, 1);
+  assert.ok(!w.channel.events().includes('stopped'));
+  assert.equal(w.fake.prs.length, 1, 'no blocking PR');
+});
+
+// FR 0038 R3.1
+test('remote: the question names the URL, the commit and the fix rounds, with three options, the PR open', async (t) => {
+  const { w, q, head } = await asked(t);
+  assert.ok(q.text.includes(URL1), q.text);
+  assert.ok(q.text.includes(head().slice(0, 7)), q.text);
+  assert.match(q.text, /after 1 fix round\(s\)/);
+  assert.ok(q.context.includes('/pull/1'), q.context);
+  assert.deepEqual(q.options, [options().again, options().round, options().block]);
+  assert.equal(w.fake.prs[0]?.state, 'OPEN');
+});
+
+// FR 0038 R3.2
+test('remote: no line of the output and no secret in the question', async (t) => {
+  const { w, q } = await asked(t);
+  // Both are in what uat printed: the comment has the line, and the secret's name for its value.
+  assert.ok(uatComments(w).at(-1)?.includes(OWN_LINE));
+  assert.ok(uatComments(w).at(-1)?.includes('[TEST_PASSWORD]'));
+  const sent = [q.text, q.context, ...q.options].join('\n');
+  assert.ok(!sent.includes(OWN_LINE), sent);
+  assert.ok(!sent.includes(PASSWORD), sent);
+  assert.doesNotMatch(sent, /TEST_PASSWORD/);
+});
+
+// FR 0038 R3.3
+test('remote: after the comment that says failed, one that says that egon asks and why', async (t) => {
+  const { w, head } = await asked(t);
+  const [result, ask] = (w.fake.prs[0]?.comments ?? []).slice(-2);
+  assert.match(result ?? '', /^## uat on the test system: failed/);
+  assert.match(ask ?? '', new RegExp(`^## Red uat on ${head()}: egon asks\n`));
+  assert.match(ask ?? '', /The fix rounds are used up \(1\)/);
+  assert.match(ask ?? '', /stays open until a person answers/);
+});
+
+/** GitHub refuses every comment whose body `refused` names, until `heal`. */
+function refusing(w: UsedUp['w'], refused: (body: string) => boolean): { tried: () => number; heal: () => void } {
+  const real = w.fake.runner;
+  const gh = w.ctx.gh;
+  let tried = 0;
+  Object.assign(w.ctx, {
+    gh: new Gh(w.ctx.config.bins.gh, w.ctx.config.env, async (command, args, o) => {
+      if (!args.some((x) => x.endsWith('/comments')) || !refused(String(o?.input ?? ''))) return real(command, args, o);
+      tried += 1;
+      return result('', 1, 'the network is down');
+    }),
+  });
+  return { tried: () => tried, heal: () => Object.assign(w.ctx, { gh }) };
+}
+
+const askComments = (w: UsedUp['w']) => (w.fake.prs[0]?.comments ?? []).filter((c) => c.startsWith('## Red uat on'));
+
+// FR 0038 R3.1, R3.3 (review): the question does not wait for the comment, and the comment comes later.
+test('remote: a comment GitHub refuses holds no question up, and it is written while egon waits', async (t) => {
+  const { w, run } = await usedUpWorld(t, []);
+  const github = refusing(w, (body) => body.includes('egon asks'));
+  let polls = 0;
+  let seen: { comments: number; results: number } | undefined;
+  w.channel.answer = () => {
+    polls += 1;
+    if (polls === 3) github.heal();
+    if (polls < 5) return undefined;
+    seen = { comments: askComments(w).length, results: uatComments(w).length };
+    return { text: options().block, sender: 'boris', at: new Date(w.clock.t).toISOString() };
+  };
+  await run();
+  assert.equal(w.channel.asked.length, 1, 'asked in the same run');
+  assert.ok(github.tried() >= 2, 'tried again while it waits');
+  assert.equal(seen?.comments, 1, 'written once, before the answer');
+  assert.equal(seen?.results, 2, 'uat ran once for each head');
+  assert.equal(readEvents(w.r).filter((e) => e.event === 'uat-comment-failed').length, 1, 'logged once for the row');
+  assert.match(await blockedFr(w), /Stop condition 12/);
+});
+
+// FR 0038 R3.3 (review): the run that waits ends before the comment came; the next one writes it.
+test('remote: a comment still missing when a run ends is written by the next run, and the question is not sent again', async (t) => {
+  const { w, run } = await usedUpWorld(t, []);
+  const github = refusing(w, (body) => body.includes('egon asks'));
+  w.channel.answer = () => {
+    throw new Error('the run was stopped');
+  };
+  await assert.rejects(run(), /the run was stopped/);
+  assert.equal(w.channel.asked.length, 1);
+  assert.equal(askComments(w).length, 0);
+  github.heal();
+  await assert.rejects(run(), /the run was stopped/);
+  await assert.rejects(run(), /the run was stopped/);
+  assert.equal(askComments(w).length, 1, 'written once');
+  assert.equal(w.channel.asked.length, 1);
+});
+
+// FR 0038 R4.6 (review): the person's answer holds, whatever GitHub does to the block.
+test('remote: a block GitHub refuses halfway is carried out by the next run, without a second question', async (t) => {
+  const { w, run } = await usedUpWorld(t, [() => options().block]);
+  const github = refusing(w, (body) => body.includes('Blocked.'));
+  await assert.rejects(run());
+  assert.equal(github.tried(), 1);
+  assert.equal(readFrState(w.r, '0001')?.questions[0]?.answer?.text, options().block);
+  // The run that broke said so; the next one only carries the answer out.
+  const before = w.channel.notices.length;
+  github.heal();
+  const r = await run();
+  assert.equal(r.end, 'idle', r.message);
+  const blocked = await blockedFr(w);
+  assert.match(blocked, /Stop condition 12/);
+  assert.ok(blocked.includes(URL1), blocked);
+  assert.equal(w.channel.asked.length, 1);
+  assert.equal(uatComments(w).length, 2, 'uat ran once for each head');
+  assert.deepEqual(w.channel.notices.slice(before).map((n) => n.event).filter((e) => e === 'failed' || e === 'stopped'), ['stopped']);
+});
+
+// FR 0038 R4.1
+test('remote: answered with running uat again, green: a second comment, the merge, nothing granted', async (t) => {
+  const world = await usedUpWorld(t, [
+    () => {
+      world.repair();
+      before = { probed: world.probed.length, logs: uatLogs(world.w) };
+      return options().again;
+    },
+  ]);
+  let before = { probed: 0, logs: 0 };
+  const { w, run, probed } = world;
+  const r = await run();
+  assert.equal(r.end, 'idle', r.message);
+  assert.equal(uatLogs(w), before.logs + 1);
+  assert.deepEqual(probed.slice(before.probed), [URL1]);
+  // Two results for the head: red, then green, the earlier comment still there.
+  const comments = uatComments(w).filter((c) => c.includes(world.head()));
+  assert.equal(comments.length, 2);
+  assert.match(comments[0] ?? '', /^## uat on the test system: failed/);
+  assert.match(comments[1] ?? '', /^## uat on the test system: passed/);
+  const state = readFrState(w.r, '0001');
+  assert.equal(state?.uatRemote?.ok, true);
+  assert.equal(state?.granted, undefined);
+  assert.equal(state?.fixRound, 1);
+  assert.equal(w.channel.asked.length, 1);
+  assert.equal(w.fake.prs[0]?.state, 'MERGED');
+});
+
+// FR 0038 R4.2
+test('remote: answered with running uat again, still red: a second comment and a second question', async (t) => {
+  const { w, run, head } = await usedUpWorld(t, [() => options().again, () => options().block]);
+  await run();
+  const comments = uatComments(w).filter((c) => c.includes(head()));
+  assert.equal(comments.length, 2);
+  assert.match(comments[1] ?? '', /^## uat on the test system: failed/);
+  assert.equal(w.channel.asked.length, 2);
+  assert.notEqual(w.channel.asked[0]?.id, w.channel.asked[1]?.id);
+  assert.deepEqual(w.channel.asked[1]?.options, w.channel.asked[0]?.options);
+});
+
+// FR 0038 R4.3
+test('remote: answered with running uat again, it takes the newest deployment of the head', async (t) => {
+  const world = await usedUpWorld(t, [
+    () => {
+      world.repair();
+      world.w.fake.deploy(world.head(), 'test', [{ state: 'success', environment_url: URL7, log_url: LOG }]);
+      return options().again;
+    },
+  ]);
+  const r = await world.run();
+  assert.equal(r.end, 'idle', r.message);
+  assert.equal(readFrState(world.w.r, '0001')?.uatRemote?.url, URL7);
+  assert.match(uatComments(world.w).at(-1) ?? '', /> against https:\/\/pr-7\.test\.example\.com with/);
+});
+
+// FR 0038 R4: a stage that ends without a result is Failed, as ever.
+test('remote: answered with running uat again, a newest deployment outside deploy_url is Failed', async (t) => {
+  const world = await usedUpWorld(t, [
+    () => {
+      world.w.fake.deploy(world.head(), 'test', [{ state: 'success', environment_url: 'https://www.example.com', log_url: LOG }]);
+      return options().again;
+    },
+  ]);
+  const r = await world.run();
+  assert.equal(r.end, 'failed');
+  assert.match(r.message, /names https:\/\/www\.example\.com, which deploy_url does not allow/);
+  assert.equal(readFrState(world.w.r, '0001')?.uatRemote, undefined, 'the red result is forgotten');
+});
+
+// FR 0038 R4.4
+test('remote: answered with one more round: round 2 beyond the limit, granted, with the output in its brief', async (t) => {
+  let brief = '';
+  let granted: number | undefined;
+  const { w, run } = await usedUpWorld(t, [
+    () => options().round,
+    () => {
+      // Round 2 is built, and uat is red again: read here, since a block moves the run state aside.
+      brief = briefOf(w, 2);
+      granted = readFrState(w.r, '0001')?.granted;
+      return options().block;
+    },
+  ]);
+  await run();
+  assert.equal(w.sessions.filter((s) => s.kind !== 'review').length, 3, 'the build and two rounds');
+  assert.equal(granted, 1);
+  assert.match(brief, /uat \(stage remote\): exit code 3 against https:\/\/pr-1\.test\.example\.com/);
+  assert.ok(brief.includes(`> ${OWN_LINE}`), brief);
+  assert.doesNotMatch(brief, /A hint from the person/);
+  // The granted round is used up too: the second question counts it.
+  assert.match(w.channel.asked[1]?.text ?? '', /after 2 fix round\(s\)/);
+});
+
+// FR 0038 R4.4, R4.5
+test('remote: a reply in words is a granted round with the reply as a quoted hint', async (t) => {
+  const hint = 'The basket is filled late: wait for the badge.';
+  const world = await usedUpWorld(t, [
+    () => {
+      world.repair();
+      return hint;
+    },
+  ]);
+  const r = await world.run();
+  assert.equal(r.end, 'idle', r.message);
+  const state = readFrState(world.w.r, '0001');
+  assert.equal(state?.granted, 1);
+  assert.equal(state?.fixRound, 2);
+  const brief = briefOf(world.w, 2);
+  assert.match(brief, /### A hint from the person who answered egon's question about the red uat \(fake, Boris\)\n\n> The basket is filled late: wait for the badge\./);
+  assert.ok(brief.includes(`> ${OWN_LINE}`), brief);
+  assert.equal(world.w.fake.prs[0]?.state, 'MERGED');
+});
+
+// FR 0038 R4.6
+test('remote: answered with block: stop 12, the evidence without a line of the output', async (t) => {
+  const { w, run, head } = await usedUpWorld(t, [() => options().block]);
+  await run();
+  const blocked = await blockedFr(w);
+  assert.match(blocked, /Stop condition 12/);
+  assert.match(blocked, /after 1 fix round\(s\)/);
+  assert.ok(blocked.includes(URL1), blocked);
+  assert.ok(blocked.includes(head()), blocked);
+  assert.match(blocked, /Deployment: 9001 in test/);
+  assert.match(blocked, /exit code 3/);
+  assert.ok(blocked.includes('/pull/1'), blocked);
+  assert.ok(!blocked.includes(OWN_LINE), blocked);
+  assert.ok(!blocked.includes('TEST_PASSWORD'), blocked);
+});
+
+// FR 0038 R4.7
+test('remote: nobody answers: stop 11 with the same evidence', async (t) => {
+  const { w, run, head } = await usedUpWorld(t, [], 'fix_rounds: 1, answer_hours: 1');
+  await run();
+  const blocked = await blockedFr(w);
+  assert.match(blocked, /Stop condition 11: a question stayed unanswered/);
+  assert.ok(blocked.includes(URL1), blocked);
+  assert.ok(blocked.includes(head()), blocked);
+  assert.match(blocked, /Deployment: 9001 in test/);
+  assert.ok(!blocked.includes(OWN_LINE), blocked);
+});
+
+// FR 0038 R5.1
+test('remote: findings after the last round are stop 7 as before, and nobody is asked', async (t) => {
+  const { w, run } = await usedUpWorld(t, [], 'fix_rounds: 2');
+  const build = w.script;
+  w.script = async (s) => (s.kind === 'review' ? { ...REVIEW_CLEAN, clean: false, evidence: [], tests: [], findings: [{ level: 'fix', source: 'code-review', where: 'src/a.ts', text: 'off by one' }] } : build(s));
+  await run();
+  assert.match(await blockedFr(w), /Stop condition 7: the fix loop is exhausted[\s\S]*After 2 fix round\(s\):\n> code-review, src\/a\.ts: off by one/);
+  assert.equal(w.channel.asked.length, 0);
+});
+
+// FR 0038, out of scope: a failed deployment with the rounds used up stays stop 7.
+test('remote: a failed deployment with the rounds used up is stop 7, not a question', async (t) => {
+  const { w, run } = await usedUpWorld(t, []);
+  w.fake.deployFor = () => [{ state: 'failure', description: 'the build of the image failed', log_url: LOG }];
+  await run();
+  assert.match(await blockedFr(w), /Stop condition 7/);
+  assert.equal(w.channel.asked.length, 0);
 });

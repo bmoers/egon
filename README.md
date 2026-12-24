@@ -66,7 +66,7 @@ prompt: you can talk a session out of an instruction, not out of a stop conditio
 | Unclear requirements          | Guessing             | The session asks you. If the answer does not settle it, or does not come in time, egon stops the FR.                                       |
 | A requirement needs to change | Moving the goalposts | egon stops: only you change the FR. The reviewer sees every edit to the tests after they were written.                                     |
 | Changes outside the scope     | Wandering off        | Each FR lists the files it may touch and the dependencies it may add. Anything beyond, or a change to the agent's configuration, stops it. |
-| Fix rounds used up            | Fixing forever       | Review findings go back to the builder, two rounds by default. Then egon stops; red CI it cannot fix or explain, it asks you about.        |
+| Fix rounds used up            | Fixing forever       | Review findings go back to the builder, two rounds by default. Then egon stops; about red CI or a red test system it asks you.             |
 | Security issues in the code   | Grading its own work | A fresh session reviews with `/code-review` and `/security-review`. A leaked secret, or an issue it cannot fix, stops the FR.              |
 | `main` goes red after a merge | Breaking `main`      | Only the core merges, through your branch protection, never with `--admin`. A red `main` halts the queue until it is fixed.                |
 
@@ -324,7 +324,9 @@ go to that `uat` alone, and every value is replaced by its name in what egon kee
 only after a green `uat`; you can always merge by hand. A red `uat` is a fix round, and egon
 never runs it a second time on a commit by itself. When the round finds nothing to change, because
 the code is fine and the test system was not, the FR is `Failed`: put the cause right, then
-`egon resume <id>` (autonomous `egon host do resume <id>`) runs `uat` again on that commit.
+`egon resume <id>` (autonomous `egon host do resume <id>`) runs `uat` again on that commit. With
+the fix rounds used up, a red `uat` does not block the FR: egon asks you, with the pull request
+open, whether to run `uat` again on the same commit, to grant one more fix round, or to block.
 
 A clone holds what git tracks, so the `.env` your local setup reads is not in it. Name it in the
 profile, `local_env: [.env]`, and egon copies it into every clone before a session, `setup` and

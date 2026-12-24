@@ -157,6 +157,15 @@ export interface Messages {
     readonly context: (runs: string, pr: string) => string;
     readonly options: { readonly rerun: string; readonly round: string; readonly block: string };
   };
+  /**
+   * The core's question about a red `uat` on the test system with the fix rounds used up (FR 0038):
+   * egon's own text, never a line of the output (ADR-008 §2.2).
+   */
+  readonly uat: {
+    readonly question: (url: string, sha: string, round: number) => string;
+    readonly context: (pr: string) => string;
+    readonly options: { readonly again: string; readonly round: string; readonly block: string };
+  };
   /** The run took an FR (started): the line on the terminal and the page, and how to follow it. */
   readonly started: (title: string) => string;
   readonly startedNext: (id: string) => string;
@@ -699,6 +708,11 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
       context: (runs, pr) => `Run: ${runs}. The log's lines and what egon tried: ${pr}. The PR stays open until you answer. If you reply instead of tapping a button, your reply is a hint for one more fix round.`,
       options: { rerun: 'Re-run: I start the job, egon waits', round: 'One more fix round', block: 'Block the FR' },
     },
+    uat: {
+      question: (url, sha, round) => `uat on the test system is still red against ${url} on ${sha} after ${round} fix round(s). How should egon continue?`,
+      context: (pr) => `The lines of its output are in the comments of the PR: ${pr} (it stays open until you answer). If the cause is not in the code, put it right first, then let uat run again. If you reply instead of tapping a button, your reply is a hint for one more fix round.`,
+      options: { again: 'Run uat again on the same commit', round: 'One more fix round', block: 'Block the FR' },
+    },
     toGoOn: (url, needed) => `${url}; to continue: ${needed}`,
     blockingCi: (n, v) => `CI on the blocking PR #${n} is ${v}`,
     personLooks: (url) => `${url}; a person needs to look at it`,
@@ -915,6 +929,11 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
             : `CI ist rot auf ${sha} (${checks}), und die Build-Sitzung der Fix-Runde ${round} hat nichts geändert${stop ? ` und Stoppbedingung ${stop} gemeldet` : ''}. Wie soll egon weitermachen?`,
       context: (runs, pr) => `Lauf: ${runs}. Die Zeilen des Logs und was egon versucht hat: ${pr}. Der PR bleibt offen, bis du antwortest. Eine Antwort statt eines Buttons ist ein Hinweis für eine weitere Fix-Runde.`,
       options: { rerun: 'Neu starten: ich starte den Job, egon wartet', round: 'Noch eine Fix-Runde', block: 'FR blockieren' },
+    },
+    uat: {
+      question: (url, sha, round) => `uat auf dem Testsystem ist nach ${round} Fix-Runde(n) noch rot gegen ${url} auf ${sha}. Wie soll egon weitermachen?`,
+      context: (pr) => `Die Zeilen der Ausgabe stehen in den Kommentaren des PR: ${pr} (er bleibt offen, bis du antwortest). Liegt die Ursache nicht im Code, behebe sie zuerst und lass uat dann noch einmal laufen. Eine Antwort statt eines Buttons ist ein Hinweis für eine weitere Fix-Runde.`,
+      options: { again: 'uat auf demselben Commit noch einmal laufen lassen', round: 'Noch eine Fix-Runde', block: 'FR blockieren' },
     },
     toGoOn: (url, needed) => `${url}; zum Weitermachen: ${needed}`,
     blockingCi: (n, v) => `CI auf dem Blockier-PR #${n} ist ${v}`,

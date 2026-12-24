@@ -29,7 +29,9 @@ and a session is counted once (§2.7; Boris; FR 0027);
 and 3; ADR-013, FR 0024);
 2026-12-19, `EGON_PR_AUTHOR` as the app is its bot's login (§2.1; Boris);
 2026-12-22, a red `uat` on the test system holds for its commit until `egon resume <id>`
-(§2.2; FR 0039)\
+(§2.2; FR 0039);
+2026-12-24, a red `uat` on the test system with the fix rounds used up is a question to a person
+(§2.2, §2.7; FR 0038)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -243,16 +245,17 @@ again the same day after an independent review of the draft; what it changed say
   fix round (§2.7). No deployment of the commit, or none with a URL, within the limit:
   `Failed`; that is the CI's matter, not the FR's.
 - The core writes the result as a comment on the PR, as it does the review's: green or red, the
-  URL, the commit, the end of the log. Red: a fix round. Green: the merge gate goes on
-  (ADR-006).
+  URL, the commit, the end of the log. Red: a fix round, and with the fix rounds used up a
+  question to a person (§2.7). Green: the merge gate goes on (ADR-006).
 - **The result is kept for its commit** (FR 0039). egon never runs `uat` a second time for a
   commit by itself; a new head, from a fix round or a catch-up, has a deployment and a `uat` of
   its own. A fix round that commits nothing (the code is fine, the test system was not) leaves
   the head as it was: the FR is then `Failed`, before the merge gate, naming the URL, the commit
-  and `egon resume <id>`. A red result holds until a person runs `egon resume <id>`, which
-  forgets it: the next run takes the commit's newest deployment, checks it as above, runs `uat`
-  and writes a new comment. A green result is never forgotten. With the fix rounds used up, a
-  red `uat` is stop condition 7 (§2.7) and no `Failed`.
+  and `egon resume <id>`. A red result holds until a person has it forgotten, with
+  `egon resume <id>` or by answering the core's question with running `uat` again (§2.7): the
+  stage then takes the commit's newest deployment, checks it as above, runs `uat` and writes a
+  new comment. A green result is never forgotten. With the fix rounds used up, a red `uat` is
+  that question, neither stop condition 7 nor `Failed`.
 - **Only a code PR waits for it, and only egon's merge** (review; Boris, 2026-12-11). A blocking
   PR and a PR with egon's own FRs have nothing to test. A person can always merge by hand: the
   test system may be down, or `uat` wrong. The core then goes on with `post_merge` and `finish`
@@ -489,8 +492,8 @@ The result goes to the PR as a comment and, when switched on, to `<reviews>/<id>
   - The reason: in a client project every fix round ran the whole review again, at 3 to 4 USD
     and 6 to 8 minutes, even for a fix of one line (2026-12-02).
 - At most `limits.fix_rounds` rounds per FR (default 2), counted in the run state, and those a
-  person granted (below). After that, the stop condition "fix loop exhausted", unless red CI is
-  what is left.
+  person granted (below). After that, the stop condition "fix loop exhausted", unless red CI or
+  a red `uat` on the test system is what is left.
 - **Red CI egon cannot explain or fix is a question** (Boris, 2026-12-14). In a client project two
   FRs were blocked by a red check no test failed in (an unhandled error between the tests,
   fixed in the project later): one by stop 7 five minutes after the result, with nothing but the
@@ -522,6 +525,27 @@ The result goes to the PR as a comment and, when switched on, to `<reviews>/<id>
   A red check with a log that could be read goes to a fix round as before, also when `verify`
   was green on the same commit; the brief says so. A real CI-only failure (a linter, another
   Node version) is the session's to fix.
+- **A red `uat` on the test system with the fix rounds used up is a question too** (FR 0038).
+  Until then it was stop 7 at once, with how `uat` ended as all its evidence: a test system that
+  was down for one run blocked an FR whose code was fine. The core asks over the channels, and
+  the PR stays open. The question names the URL, the commit and the number of fix rounds, its
+  context the PR; the output's lines are in the comment with the result (§2.2), a second comment
+  says that egon asks and why, and no line of the output goes over a channel (ADR-008 §2.2). A
+  comment GitHub refuses holds the question up as little as the answer: egon writes it later. An
+  answer holds until it is carried out, by the next run where one broke on the way. Its options:
+  - **Run `uat` again:** the red result is forgotten, and the stage runs anew for the same commit
+    (§2.2), against its newest deployment. The earlier comment stays. Green goes on to the merge,
+    red is judged anew: with no round left, the core asks again. This is egon's own step, unlike
+    the re-run of a CI job. egon never takes it without a person.
+  - **One more fix round**, granted and counted as for red CI, with how `uat` ended, the URL and
+    the output's lines in the brief; a reply in words is such a round with the reply as a hint.
+  - **Block**: stop condition 12. The evidence names the fix rounds, the commit, the URL, the
+    deployment, how `uat` ended and the PR whose comment holds the output, and no line of it.
+  - No answer within `limits.answer_hours`: stop condition 11, with the same evidence.
+
+  An FR built in conversation has no limit of rounds and is never asked (ADR-012 §2.6). A round
+  that ends without a commit stays `Failed` (§2.2); a failed deployment and a red `uat` of the
+  stage `local` with the rounds used up stay stop 7.
 - **Never in the fix loop:** anything that is a general stop condition or one named in the FR.
   Whether a red command is a stop condition is decided by the session that sees it, and it
   reports it with number and evidence. The core never decides it itself.

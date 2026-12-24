@@ -9,7 +9,9 @@ is let go, and a closed PR waits for `resume --rebuild` or `--block` (2.1, 2.2, 
  2026-12-18, the reservation `fr/<id>` stays until the blocking PR is merged (2.2; ADR-013 §2.7,
  FR 0025; Boris);
  2026-12-24, an FR whose PR a person merged is finished, not let go, and egon sees a merged or
- closed PR while it waits for an answer too (2.2; FR 0049)\
+ closed PR while it waits for an answer too (2.2; FR 0049);
+ 2026-12-24, a red `uat` on the test system with the fix rounds used up is a question first (2.1,
+ 2.3; ADR-004 §2.7, FR 0038)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -41,8 +43,8 @@ condition with its number and evidence; the core carries it out.
 5. A dependency, including an indirect one, has a license outside the project's allowed list.
 6. A path outside `touches` would have to change, or the branch has changed the agent's
    configuration (ADR-004 2.3).
-7. The fix loop is exhausted (ADR-004). Not when red CI is what is left: the core asks a
-   person first (2.3).
+7. The fix loop is exhausted (ADR-004). Not when red CI or a red `uat` on the test system is
+   what is left: the core asks a person first (2.3).
 8. A secret is in the diff that the FR does not require as test data, or the security review
    has a finding that survives triage against the FR and cannot be fixed within the FR
    (ADR-004 2.6).
@@ -52,8 +54,9 @@ condition with its number and evidence; the core carries it out.
     system (ADR-007).
 11. A question stays unanswered for `limits.answer_hours` (ADR-008).
 12. A person chose to block the FR: in answer to the core's question about a check that stays
-    red and that egon could neither explain nor fix, or with `egon resume <id> --block` after
-    closing its pull request without a merge (2.2, 2.3). Only the core sets it, like 7, 9 and 11.
+    red and that egon could neither explain nor fix, or about a `uat` on the test system that is
+    red with the fix rounds used up, or with `egon resume <id> --block` after closing its pull
+    request without a merge (2.2, 2.3). Only the core sets it, like 7, 9 and 11.
 
 ### 2.2 What a stop triggers
 
@@ -109,6 +112,7 @@ at this FR.
 | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
 | A session asks a question                                                                                          | Waiting for Input; the question goes over the channels, the answer resumes the session (ADR-008) |
 | Red CI egon cannot explain or fix: no log, the fix rounds used up, a CI round without a commit (ADR-004 §2.7)      | Waiting for Input; the core asks (re-run, one more round, block), the PR stays open              |
+| `remote`: `uat` is red on the test system with the fix rounds used up (ADR-004 §2.7)                               | Waiting for Input; the core asks (`uat` again, one more round, block), the PR stays open         |
 | The PR waits for a code owner's review                                                                             | Waiting for Approval; after the approval the merge gate again, then the merge                    |
 | `merge: manual`, or `main` without protection (ADR-006)                                                            | Waiting for Approval; the human merges                                                           |
 | `auto-unprotected*` on a base without protection: a path of the agent configuration, or of CODEOWNERS (ADR-006)    | Waiting for Approval; the human merges (CODEOWNERS paths not with `auto-unprotected-codeowners`) |
