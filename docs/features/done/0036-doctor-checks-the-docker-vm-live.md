@@ -285,3 +285,14 @@ it by reading both against R1 to R3.
   and see the error of R1.1; `sudo launchctl bootstrap system
   /Library/LaunchDaemons/works.egon.vm.plist` and see it pass once the VM is up.
 - After the merge: `sudo bash test/live/docker-agent-check.sh <project>` once, for the new A4.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 19
+fix_rounds: 0
+tokens: 2802113
+cost_usd: 3.15
+session_seconds: 847
+stopped: 0
+```

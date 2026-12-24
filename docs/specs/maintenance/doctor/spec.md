@@ -40,12 +40,21 @@ describes.
 
 `egon doctor` without `--fix` changes nothing on the machine, in the repository or on GitHub. It
 may run inside a session of egon. In an autonomous project it fetches origin first, so that its
-checks read what GitHub has now.
+checks read what GitHub has now. One thing it leaves behind, in an autonomous project with an
+instance: the image `busybox` in the project's own Docker daemon, pulled without a login when
+the daemon does not have it, for the one container that reads the VM; the container itself is
+gone when it ends.
 
 #### Scenario: A missing worktree, only named
 
 - **WHEN** an FR in progress has no worktree and a person runs `egon doctor`
 - **THEN** the error names the FR and `egon doctor --fix`, and the worktree is still missing
+
+#### Scenario: The container is removed
+
+- **WHEN** doctor asks the VM of an autonomous project with an instance
+- **THEN** it runs Docker once for it, as the agent, with `run --rm`, no network and the VM's
+  root read-only, and starts nothing else in the daemon
 
 ### Requirement: One check that cannot run does not hide the others
 
@@ -203,10 +212,12 @@ need:
 
 - with the stage `local`, attended: which Docker endpoint the commands get, from the person's
   current Docker context;
-- with the stage `local`, autonomous, and an instance in the profile: that the project's own
-  Docker daemon in egon's VM answers the agent (an error where it does not), and what the VM's
-  last nightly prune left (a warning under a tenth of the disk free, or where it failed for this
-  project);
+- with the stage `local`, autonomous, and an instance in the profile: that launchd runs the
+  service of egon's VM and that the project's own Docker daemon in it answers the agent (an
+  error where one does not), that the VM mounts no file of the Mac (an error where it does), how
+  much of the VM's disk is free now (a warning under a tenth; the last night's report with its
+  age where the VM cannot be asked), and whether the last nightly prune failed for this project
+  (a warning);
 - with the stage `remote`: that every secret the profile names for `uat` is stored (an error per
   missing one, with the command that stores it);
 - for a project with Bun's lockfile on the base: that `bun` is on the PATH (an error), and,

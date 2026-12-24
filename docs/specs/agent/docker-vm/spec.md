@@ -388,41 +388,103 @@ a daemon in the VM hears nothing of the night.
 
 `egon doctor` in an autonomous project with `local` reports, under the test stages:
 
-| What it finds                                         | Level   | What it says                                                             |
-| ----------------------------------------------------- | ------- | ------------------------------------------------------------------------ |
-| no `instance` in the profile                          | ok      | `up` runs as a plain process, without Docker                             |
-| the project's socket is not there                     | error   | the VM is stopped or was never set up; how to start it, and install      |
-| the daemon does not answer the agent                  | error   | Docker's last line; `egon host install --yes` sets it up again           |
-| the daemon answers the agent                          | ok      | the Docker version and the instance's CPUs, memory and disk              |
-| no night's report yet                                 | ok      | the nightly prune has not run yet                                        |
-| the last report: less than a tenth of the disk free   | warning | the free share; a larger `instance.disk`, then install                   |
-| the last report: the prune failed for this project    | warning | the failed steps, and the log that has the output                        |
-| the last report: neither                              | ok      | when the prune ran and the free share                                    |
+| What it finds                                                  | Level   | What it says                                                                          |
+| -------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------- |
+| no `instance` in the profile                                   | ok      | `up` runs as a plain process, without Docker                                          |
+| launchd does not have the VM's service                         | error   | how to load it, and `egon host install --yes` for a VM never set up                   |
+| launchd has the service, and it is not running                 | error   | its state as launchd names it, and the command that starts it                         |
+| the service runs, and the project's socket is not there        | error   | the VM still starts, or the project is not set up in it; `egon host install --yes`    |
+| the daemon does not answer the agent                           | error   | Docker's last line; `egon host install --yes` sets it up again                        |
+| the daemon answers the agent                                   | ok      | the Docker version and the instance's CPUs, memory and disk                           |
+| the VM mounts a file of the Mac                                | error   | each mount point with its type; the VM was changed outside egon, and how to go on     |
+| the VM mounts no file of the Mac                               | ok      | so, in one line together with the free share                                          |
+| now less than a tenth of the disk free                         | warning | the free share now; a larger `instance.disk`, then install                            |
+| the VM could not be asked                                      | warning | the first line of why; the mounts are not checked, the disk is the last report's      |
+| not asked, the last report: less than a tenth of the disk free | warning | the free share, when the prune ran and how many hours ago                             |
+| not asked, and no report or none with the disk                 | ok      | the free space is not known                                                           |
+| the last report: the prune failed for this project             | warning | the failed steps, and the log that has the output                                     |
+| no night's report yet                                          | ok      | the nightly prune has not run yet                                                     |
 
-It asks the daemon as the agent, through the project's socket. The free space is the one the
-last night's report names, not measured anew. A missing socket ends the Docker checks there.
+It asks launchd for the service `works.egon.vm` with `launchctl print`, as the user doctor runs
+as, without sudo. An end other than 0 means launchd does not have the service. A state other
+than `running` is an error; where the answer names no state, doctor reports nothing for the
+service and goes on to the socket. The service's errors end the Docker checks there, and so does
+a missing socket or a daemon that does not answer.
 
-#### Scenario: The socket is gone
+It asks the VM once, as the agent, through the project's socket: one container of the image
+`busybox`, without a network, removed when it ends, with the VM's root mounted read-only. The
+container prints the mounts it sees and the total and free space of the filesystem below `/home`
+of the VM, which the night measures too. A mount below the VM's root with the type `virtiofs`,
+`9p` or `fuse.sshfs` is a file of the Mac. Less than a tenth free is the same threshold as the
+night's. The VM could not be asked where the container does not end with 0 within a minute, or
+its output names no mount of the VM's root or no two numbers for the disk; doctor never takes
+such an answer as "no mount".
 
-- **WHEN** the profile has `instance` and the project's socket is not there
-- **THEN** `egon doctor` reports an error that names the socket, the command that starts the
-  VM's service, and `egon host install --yes` for a VM never set up
+A failed prune of the last night is reported on its own, whatever the disk says.
 
-#### Scenario: A full disk
+#### Scenario: launchd does not have the service
 
-- **WHEN** the last night's report says that less than a tenth of the VM's disk is free
-- **THEN** `egon doctor` reports a warning with the free share, and says that the prune already
-  removed unused images and the build cache
+- **WHEN** the profile has `instance` and `launchctl print system/works.egon.vm` ends with 113
+- **THEN** `egon doctor` reports an error whose fix names
+  `sudo launchctl bootstrap system /Library/LaunchDaemons/works.egon.vm.plist` and
+  `egon host install --yes`, and asks Docker nothing
 
-#### Scenario: A failed prune and a full disk
+#### Scenario: The service is not running
 
-- **WHEN** the last report names a failed step for this project and a low disk
-- **THEN** `egon doctor` reports two warnings, one for each
+- **WHEN** launchd answers for the service with a state other than `running`, and the
+  project's socket is there
+- **THEN** `egon doctor` reports an error that names the state and
+  `sudo launchctl kickstart system/works.egon.vm`, and asks Docker nothing
+
+#### Scenario: Running without the socket
+
+- **WHEN** launchd says the service is running and the project's socket is not there
+- **THEN** `egon doctor` reports an error that names the socket and `egon host install --yes`,
+  and does not say that the VM is stopped
+
+#### Scenario: launchd's answer names no state
+
+- **WHEN** `launchctl print` ends with 0 and its output has no line with a state, and the
+  daemon answers the agent
+- **THEN** `egon doctor` reports no finding for the service and goes on with the daemon
+
+#### Scenario: A mount of the Mac
+
+- **WHEN** the container's output lists a mount of the type `virtiofs` at `/Users/someone`
+  below the VM's root
+- **THEN** `egon doctor` reports an error that names `/Users/someone` and `virtiofs`
+
+#### Scenario: A disk that filled today
+
+- **WHEN** the container reports 5 % of the disk free, and the last night's report says 40 %
+- **THEN** `egon doctor` reports a warning with 5 %, which names a larger `instance.disk` and
+  install, and no line with 40 %
 
 #### Scenario: All well
 
-- **WHEN** the daemon answers the agent and the last report has nothing for this project
-- **THEN** `egon doctor` reports no error and no warning for Docker
+- **WHEN** the service runs, the daemon answers the agent, the container lists no mount of the
+  Mac and 40 % free, and the last report has nothing failed for this project
+- **THEN** `egon doctor` reports no error and no warning for Docker, and one line says that the
+  VM mounts no file of the Mac and has 40 % of its disk free
+
+#### Scenario: The VM cannot be asked, and the report is low
+
+- **WHEN** the container ends with 125 and "pull access denied", and a report written 30 hours
+  ago says 5 % free
+- **THEN** `egon doctor` reports no error; one warning has Docker's line and says that the
+  mounts are not checked, and one names 5 %, the time of the prune and 30 hours
+
+#### Scenario: An answer without the VM's root
+
+- **WHEN** the container ends with 0 and its output lists no mount of the VM's root
+- **THEN** `egon doctor` warns that the VM could not be asked, and does not say that it mounts
+  no file of the Mac
+
+#### Scenario: A failed prune beside a full disk
+
+- **WHEN** the container reports 5 % free and the last report names a failed step for this
+  project
+- **THEN** `egon doctor` reports two warnings, one for each
 
 ### Requirement: host list shows the VM and its night
 
