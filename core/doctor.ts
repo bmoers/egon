@@ -1146,12 +1146,13 @@ async function vmChecks(ctx: Ctx, p: Profile, agent: Agent): Promise<Check[]> {
   // With no config, docker takes a credential helper it finds on PATH, and its logins with it:
   // the pull of busybox goes with the system's PATH, where Homebrew's helpers are not.
   // `docker run` passes TERM on to the container and stays until that ends, and behind sudo the
-  // core's KILL does not reach it: at the limit the agent's own shell ends it, after 3 s.
+  // core's KILL does not reach it: at the limit the agent's own shell ends it, after 3 s, and
+  // waits until it is gone.
   const asked = await docker(
     `bin=$(command -v "$EGON_DOCKER_BIN") || exit 127
 PATH=/usr/bin:/bin
 "$bin" ${VM_PROBE} & run=$!
-trap 'kill -TERM $run; for i in 1 2 3; do sleep 1; kill -0 $run || exit 143; done; kill -KILL $run; exit 137' TERM
+trap 'kill -TERM $run; for i in 1 2 3; do sleep 1; kill -0 $run || exit 143; done; kill -KILL $run; wait $run; exit 137' TERM
 wait $run`,
     60_000,
   );
