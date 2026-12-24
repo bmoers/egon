@@ -586,9 +586,16 @@ test('remote: a comment GitHub refuses loses no question, and uat does not run a
   Object.assign(w.ctx, { gh });
   assert.equal(w.channel.asked.length, 0, 'the run ended before it asked');
   const ran = uatLogs(w);
+  // The answer comes while the run state is still there; a block moves it aside.
+  const answer = w.channel.answer;
+  let then = 0;
+  w.channel.answer = (q) => {
+    then = uatLogs(w);
+    return answer?.(q);
+  };
   await run();
   assert.equal(w.channel.asked.length, 1);
-  assert.equal(uatLogs(w), ran);
+  assert.equal(then, ran);
   assert.match(await blockedFr(w), /Stop condition 12/);
 });
 
@@ -663,10 +670,20 @@ test('remote: answered with running uat again, a newest deployment outside deplo
 
 // FR 0038 R4.4
 test('remote: answered with one more round: round 2 beyond the limit, granted, with the output in its brief', async (t) => {
-  const { w, run } = await usedUpWorld(t, [() => options().round, () => options().block]);
+  let brief = '';
+  let granted: number | undefined;
+  const { w, run } = await usedUpWorld(t, [
+    () => options().round,
+    () => {
+      // Round 2 is built, and uat is red again: read here, since a block moves the run state aside.
+      brief = briefOf(w, 2);
+      granted = readFrState(w.r, '0001')?.granted;
+      return options().block;
+    },
+  ]);
   await run();
   assert.equal(w.sessions.filter((s) => s.kind !== 'review').length, 3, 'the build and two rounds');
-  const brief = briefOf(w, 2);
+  assert.equal(granted, 1);
   assert.match(brief, /uat \(stage remote\): exit code 3 against https:\/\/pr-1\.test\.example\.com/);
   assert.ok(brief.includes(`> ${OWN_LINE}`), brief);
   assert.doesNotMatch(brief, /A hint from the person/);
