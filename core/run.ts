@@ -62,7 +62,7 @@ import { baseCloneProblem, followCore, openConflictMerge, resetWork, workMergeOp
 import { projectLevel, releaseHostLevel } from './host/level.ts';
 import { daemonLabel, defaultSystem } from './host/system.ts';
 import { liveSession } from './live-session.ts';
-import { CLAUDE_RETRY_MS, readToolsSeen, toldMajors, readToolsStatus, toolsAttention, toolsLayout, toolsLine, toolsNews, writeToolsSeen, type HostBehind, type ToolsNews, type ToolsSeen, type ToolsStatus } from './tools.ts';
+import { busyClaim, CLAUDE_RETRY_MS, readToolsSeen, toldMajors, readToolsStatus, toolsAttention, toolsLayout, toolsLine, toolsNews, writeToolsSeen, type BusyClaim, type HostBehind, type ToolsNews, type ToolsSeen, type ToolsStatus } from './tools.ts';
 import { readVmStatus, vmLayout, vmLow, type VmStatus } from './vm.ts';
 import { Keychain } from './wrap/keychain.ts';
 import { run as runProcess, Stopping } from './wrap/proc.ts';
@@ -215,6 +215,8 @@ interface Run {
   readonly downed: Set<string>;
   /** Driven by `egon implement finish` for one FR (ADR-012 §2.4): no queue goes on after it. */
   readonly conversation?: boolean;
+  /** What an autonomous run says to the Mac while it is busy with an FR (ADR-010 §2.10). */
+  readonly busy?: BusyClaim;
 }
 
 /** The FRs with run state, by status; ignores the archived states of blocked FRs. */
@@ -252,8 +254,11 @@ export async function runQueue(ctx: Ctx, repo: Repo, deps: RunDeps, lockTakenOve
   // Every unexpected error reaches the channels before the run ends: a stop nobody sees is a
   // stalled factory (Boris, 01.12.2026). The error itself still ends the run.
   const at: Where = {};
+  const busy = busyClaim(repo, ctx.config.hostRoot);
   try {
-    const result = await work(ctx, repo, deps, at, lockTakenOver);
+    // What a killed run left: this one holds the lock now, and is not busy yet.
+    busy?.clear();
+    const result = await work(ctx, repo, deps, at, busy, lockTakenOver);
     // An end of its own: an earlier unexpected one is over.
     clearLastFailure(repo);
     return result;
@@ -286,6 +291,9 @@ export async function runQueue(ctx: Ctx, repo: Repo, deps: RunDeps, lockTakenOve
       await notifyAll(ctx, repo, deps.channels, { event: 'failed', ...(at.fr ? { fr: at.fr } : {}), line, next: seeStatus(deps.m, repo, true), ...(next.still ? { since: next.still } : {}) });
     }
     throw error;
+  } finally {
+    // Whatever ended it; on a signal the cleanup of egon run does the same.
+    busy?.clear();
   }
 }
 
@@ -355,7 +363,7 @@ class QuietRepeats {
   }
 }
 
-async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOver?: string): Promise<RunResult> {
+async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, busy: BusyClaim | undefined, lockTakenOver?: string): Promise<RunResult> {
   const quiet = new QuietRepeats();
   const notify = async (n: Notice) => {
     // An FR got somewhere (merged, waits for an approval, stopped, the queue halted after a
@@ -379,6 +387,8 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
   // too, so it is not lost (ADR-010 §2.10).
   if (autonomous && deps.tools) for (const line of toolsAttention(m, deps.tools.report(), toolsLayout(ctx.config.hostRoot), behindOf(deps.tools))) ctx.out.print(line);
   const pause = async (end: RunEnd, message: string) => {
+    // Until the next look nothing is at work: the Mac may change its tools (ADR-010 §2.10).
+    busy?.clear();
     // As far as watching again: an earlier unexpected end is over.
     clearLastFailure(repo);
     const since = ctx.now();
@@ -428,7 +438,7 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
   // again; undefined means go on, a result means end.
   // Autonomous always watches: an end would only make launchd start it again.
   const watching = !deps.once && (start.local.watch || autonomous);
-  const run: Run = { notify, ctx, repo, deps, start, gh: await deps.connect(profile), watching, downed: new Set() };
+  const run: Run = { notify, ctx, repo, deps, start, gh: await deps.connect(profile), watching, downed: new Set(), ...(busy ? { busy } : {}) };
   const settle = async (end: RunEnd, message: string): Promise<RunResult | undefined> => {
     if (!watching || (!WATCHED.has(end) && !autonomous)) return { end, message };
     await pause(end, message);
@@ -582,6 +592,7 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
       setElsewhere(repo, { lookedAt: ctx.now().toISOString(), frs: seen });
     }
     if (open.size > 0) {
+      busy?.set(ctx.now());
       for (const id of [...open].sort()) {
         at.fr = id;
         const driven = await drive(run, id);
@@ -653,6 +664,8 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, lockTakenOve
       if (ended) return ended;
       continue;
     }
+    // Busy from here on, with choosing and reserving, until the next pause (ADR-010 §2.10).
+    busy?.set(ctx.now());
     const verified = await verifyBase(ctx, repo, base, baseSha);
     if (!verified.ok) {
       // Red, and tried again on the same commit until every try is used (ADR-004 §2.4). A run
@@ -1053,12 +1066,15 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   const question = state.questions.find((q) => !q.answer);
   if (question) {
     updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_input' }), ctx.now());
+    // A person may take hours: the run is not busy meanwhile (ADR-010 §2.10).
+    run.busy?.clear();
     const answered = await awaitAnswer(ctx, repo, run.deps.channels, { ...question, fr: id }, frc.profile.limits.answerHours, {
       sleep: run.deps.sleep,
       pollSeconds: run.deps.pollSeconds,
       repeatMinutes: run.start.local.notifyRepeat,
       m: run.deps.m,
     });
+    run.busy?.set(ctx.now());
     if (!answered.answered) {
       if (question.ci) {
         return stopFr(run, frc, {

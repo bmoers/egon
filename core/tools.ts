@@ -1,10 +1,13 @@
 // The tools of an autonomous Mac (ADR-010 §2.10): where the nightly job of templates/egon-tools.mjs
 // lies and reports, what its report says, what of it is news for the person, and what the run
 // has told already. The report is data written by Homebrew's owner: read strictly, and only
-// tool names and versions of it ever leave the machine (ADR-008).
-import { readFileSync } from 'node:fs';
+// tool names and versions of it ever leave the machine (ADR-008). Beside the reports lies what
+// each project's run says to the job: that it is busy with an FR.
+import { closeSync, constants, ftruncateSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
+import { hostProject } from './agent.ts';
 import type { Messages } from './i18n.ts';
+import { operationOf } from './local.ts';
 import type { Repo } from './repo.ts';
 import { stateDirOf, stateModes, writeAtomic } from './state.ts';
 
@@ -37,12 +40,73 @@ export interface ToolsLayout {
   readonly state: string;
   readonly status: string;
   readonly log: string;
+  /** Where each project's run says that it is busy: root's, with one file per project in it. */
+  readonly busy: string;
 }
 
 export function toolsLayout(hostRoot: string): ToolsLayout {
   const dir = join(hostRoot, '_tools');
   const state = join(dir, 'state');
-  return { dir, script: join(dir, 'egon-tools.mjs'), state, status: join(state, 'status.json'), log: join(state, 'update.log') };
+  return { dir, script: join(dir, 'egon-tools.mjs'), state, status: join(state, 'status.json'), log: join(state, 'update.log'), busy: join(dir, 'busy') };
+}
+
+/** The file of a project's claim, its core user's: `/var/egon/_tools/busy/<project>` (§2.10). */
+export function busyFile(hostRoot: string, project: string): string {
+  return join(toolsLayout(hostRoot).busy, project);
+}
+
+/**
+ * What the run of an autonomous project says while it is busy with an FR (ADR-010 §2.10): one JSON
+ * object, its process ID as `pid` and when it was set as `since`; an empty file is no claim. The
+ * process ID lets a reader that is another user tell a live claim from one a killed run left.
+ */
+export interface BusyClaim {
+  readonly set: (now: Date) => void;
+  readonly clear: () => void;
+  /** Clears it only where it is this process's: on a signal, which may reach a run without the lock. */
+  readonly clearOwn: () => void;
+}
+
+/** The claim of this repository's run; undefined for an attended one, which claims nothing. */
+export function busyClaim(repo: Pick<Repo, 'main'>, hostRoot: string): BusyClaim | undefined {
+  const project = operationOf(repo) === 'autonomous' ? hostProject(repo.main, hostRoot) : undefined;
+  if (project === undefined) return undefined;
+  const path = busyFile(hostRoot, project);
+  const own = (): boolean => {
+    try {
+      return (JSON.parse(readFileSync(path, 'utf8')) as { pid?: unknown } | null)?.pid === process.pid;
+    } catch {
+      return false;
+    }
+  };
+  return {
+    set: (now) => writeInPlace(path, `${JSON.stringify({ pid: process.pid, since: now.toISOString() })}\n`),
+    clear: () => writeInPlace(path, ''),
+    clearOwn: () => {
+      if (own()) writeInPlace(path, '');
+    },
+  };
+}
+
+/**
+ * Writes the file as it lies there: the folder is root's, so the run can neither make nor rename a
+ * file in it. The text goes over the old one before the rest is cut off, so a claim set again is
+ * never empty in between. A Mac whose install made no file yet, or a file that cannot be written,
+ * is no reason for the run to stop: it then claims nothing.
+ */
+function writeInPlace(path: string, text: string): void {
+  try {
+    const fd = openSync(path, constants.O_WRONLY | constants.O_NOFOLLOW);
+    try {
+      const bytes = Buffer.from(text);
+      if (bytes.length > 0) writeSync(fd, bytes, 0, bytes.length, 0);
+      ftruncateSync(fd, bytes.length);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    // As above: nothing depends on the claim for the run itself.
+  }
 }
 
 export type ToolsStep = 'update' | 'outdated' | 'upgrade';
