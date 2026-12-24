@@ -8,7 +8,7 @@ import type { Ctx } from '../context.ts';
 import { Failure } from '../errors.ts';
 import type { InstallItem } from './install.ts';
 import { loaded, markedAccounts, sh, shRun, stopped, type HostSystem, type Project } from './system.ts';
-import { toolsAbsentItems } from './tools.ts';
+import { claimAbsentItems, toolsAbsentItems } from './tools.ts';
 import { vmAbsentItems } from './vm.ts';
 
 export interface AbsentPlan {
@@ -51,8 +51,10 @@ export async function absentPlan(ctx: Ctx, sys: HostSystem, p: Project): Promise
     if (inside !== p.project) throw new Failure(`${p.root} is not a project folder of ${ctx.config.hostRoot}`);
     items.push({ title: "the project's folder", path: p.root, about: "with the core's repository, the clones, the secrets and the logs", state: 'make', apply: async () => rmSync(p.root, { recursive: true, force: true }) });
   }
-  // The last project of the Mac takes the nightly job of the tools with it (ADR-010 §2.10).
-  if (!all.some((m) => m.role === 'core' && m.repoName !== p.repoName)) items.push(...(await toolsAbsentItems(ctx, sys)));
+  // The last project of the Mac takes the nightly job of the tools with it, its folder and all the
+  // claims in it; one of several takes only its own claim file (ADR-010 §2.10).
+  const last = !all.some((m) => m.role === 'core' && m.repoName !== p.repoName);
+  items.push(...(last ? await toolsAbsentItems(ctx, sys) : claimAbsentItems(ctx, p)));
   if (items.length > 0) items.push({ title: 'the directory cache', about: 'flushed after the accounts', state: 'make', apply: async () => void (await sh(sys, 'dscacheutil', ['-flushcache'])) });
 
   const work: string[] = [];
