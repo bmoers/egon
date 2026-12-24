@@ -308,8 +308,24 @@ question over in the same chat before one of them answers.
 | `report`           | output of the project's `report`                                                                              |
 
 Every notice carries FR, event, repository, one line on how to go on (answer in the channel,
-link to the PR, `egon resume`), and the path to the report or the blocking reason. As long as
-the state lasts, the core repeats the notice every `notify_repeat` minutes.
+link to the PR, `egon resume`), and the path to the report or the blocking reason.
+
+**What is said again** (FR 0034): every `notify_repeat` minutes, while the state lasts, the core
+repeats three things: the reminder of an open question, `waiting_approval` and `halted`.
+
+- **Only a run that lives on can say something again.** For an approval or a merge that is a
+  watching run, attended or autonomous; for a halt an autonomous one, since a halt ends an
+  attended run. A run that ended (`--once`, `watch: false`, a halt) repeats nothing; the next
+  `egon run` says the state once.
+- **A repeat of `waiting_approval` or `halted` names since when:** the time this run first said
+  it, in its line and as data (`since`), also in the run's events. It goes to every channel; the
+  local page shows it in the place of the notice it repeats. Another reason to wait is a new
+  notice, and the minutes count from it.
+- **A stop is said once.** While its blocking PR waits for a person, that is said again as
+  `waiting_approval`; an FR in `blocked/` is not said again.
+- **`info` is never repeated**, a reservation left behind among them (ADR-013 §2.7), nor are
+  `started`, `merged`, `waiting`, `updated` and `tools`. The daily reminder of an unexpected end
+  in an autonomous run (`failed`) has a rule of its own.
 
 **`started` and the Mac's name** (Boris, 2026-12-10): until then, the first sign of an FR was its
 pull request, after the build and the review. Now the run says when it has reserved an FR: on

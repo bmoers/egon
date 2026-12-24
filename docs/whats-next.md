@@ -108,7 +108,10 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
 - **Watching** (ADR-002 §2.3, v0.1.3): where nothing is left to do, or an FR waits for an
   approval or a merge, `run` waits and looks at GitHub every two minutes instead of ending; it
   ends on a halt, on `Failed` and with Ctrl-C. `watch: false` or `egon run --once` end it. An
-  FR in `ready/` that egon does not take is named with why.
+  FR in `ready/` that egon does not take is named with why. An FR that waits for a person, and
+  autonomous a halted queue, is said again every `notify_repeat` minutes as a repeat with since
+  when, until the state is over; the page shows it once (ADR-008 §2.3, FR 0034). Not run live
+  yet: the owner checklist of FR 0034.
 - **Following a run:** the local page shows each FR with a link to its file on GitHub, the
   session that runs now (model, effort, last action) and whether the run watches, and reloads
   when the run state changes; sessions write their log while they run, and `egon watch`

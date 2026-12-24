@@ -10,7 +10,7 @@ operation: attended            # attended here; autonomous only in the core's se
 # permission_mode: dontAsk     # only stricter than the profile
 # app_id: "123456"             # the GitHub App, with identity: app (ADR-006)
 # app_key: keychain            # its key: egon app-key import <file>; or file:<absolute path> of the PEM
-notify_repeat: 60              # minutes between reminders while a question is open
+notify_repeat: 60              # minutes between reminders: an open question, an FR that waits for you, a halted queue
 watch: true                    # run waits for the next thing to do; false: it ends (egon run --once too)
 channels:
   local: {}                    # the page on 127.0.0.1; notify: auto | terminal-notifier | terminal | osascript | off
