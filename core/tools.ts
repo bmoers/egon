@@ -121,6 +121,18 @@ export interface ToolsStatus {
   readonly held: readonly ToolName[];
   /** A new major of node or bun, which waits for a person. */
   readonly major: Partial<Readonly<Record<MajorTool, ToolMajor>>>;
+  /** The night upgraded nothing: these projects were busy at the job's last look (FR 0048). */
+  readonly waited?: { readonly minutes: number; readonly projects: readonly string[]; readonly tools: readonly ToolName[] };
+}
+
+/** A night that upgraded nothing, in this project's terms: it names no other project. */
+export interface WaitedNews {
+  /** What the night left as it was. */
+  readonly tools: readonly ToolName[];
+  readonly minutes: number;
+  /** Whether this project was among the busy ones, and how many others were. */
+  readonly own: boolean;
+  readonly others: number;
 }
 
 /** What the run tells its person of the tools (a Notice's `tools`). */
@@ -129,6 +141,8 @@ export interface ToolsNews {
   readonly failed: ToolsStatus['failed'];
   /** New majors not told yet. */
   readonly majors?: readonly ({ readonly tool: MajorTool } & ToolMajor)[];
+  /** The night upgraded nothing because a project stayed busy. */
+  readonly waited?: WaitedNews;
   /** A new claude that failed egon's check. */
   readonly check?: { readonly version: string };
   /** This Mac is set up below the level this egon needs (§2.11). */
@@ -145,10 +159,16 @@ export interface HostBehind {
 
 const VERSION = /^[0-9]{1,5}(\.[0-9]{1,6}){0,3}(_[0-9]{1,4})?$/;
 const OWNER = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
+/** A project's name as `egon host install` gives it (ADR-010 §2.1). */
+const PROJECT = /^[a-z0-9][a-z0-9-]{0,19}$/;
 const STEPS: readonly string[] = ['update', 'outdated', 'upgrade'];
 
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const version = (v: unknown): v is string => typeof v === 'string' && VERSION.test(v);
+
+/** A list with something in it, nothing twice, and every entry a text that passes. */
+const listOf = (v: unknown, passes: (text: string) => boolean): v is string[] =>
+  Array.isArray(v) && v.length > 0 && new Set(v).size === v.length && v.every((e) => typeof e === 'string' && passes(e));
 
 /** A report egon knows, every field checked; anything else is no report. */
 export function parseToolsStatus(raw: unknown): ToolsStatus | undefined {
@@ -191,6 +211,11 @@ export function parseToolsStatus(raw: unknown): ToolsStatus | undefined {
     if (!(record(m) && version(m['version']) && version(m['running']))) return undefined;
     majors[tool] = { version: m['version'] as string, running: m['running'] as string };
   }
+  const waited = raw['waited'];
+  if (waited !== undefined) {
+    if (!record(waited) || !Number.isSafeInteger(waited['minutes']) || (waited['minutes'] as number) < 0) return undefined;
+    if (!listOf(waited['projects'], (p) => PROJECT.test(p)) || !listOf(waited['tools'], (t) => names.includes(t))) return undefined;
+  }
   return {
     at,
     owner,
@@ -198,6 +223,7 @@ export function parseToolsStatus(raw: unknown): ToolsStatus | undefined {
     failed: failed.map((f) => ({ tool: f['tool'], step: f['step'] }) as ToolsStatus['failed'][number]),
     held: held as ToolName[],
     major: majors,
+    ...(waited === undefined ? {} : { waited: { minutes: waited['minutes'], projects: waited['projects'], tools: waited['tools'] } as NonNullable<ToolsStatus['waited']> }),
   };
 }
 
@@ -245,8 +271,8 @@ export function writeToolsSeen(repo: Repo, seen: ToolsSeen): void {
   writeAtomic(seenPath(repo), `${JSON.stringify(seen, null, 2)}\n`, stateModes(repo).file);
 }
 
-/** What a report has that the run has not told: undefined when nothing. */
-export function toolsNews(status: ToolsStatus, seen: ToolsSeen): ToolsNews | undefined {
+/** What a report has that the run of this project has not told: undefined when nothing. */
+export function toolsNews(status: ToolsStatus, seen: ToolsSeen, project?: string): ToolsNews | undefined {
   if (seen.report === status.at) return undefined;
   const updated = TOOL_NAMES.flatMap((tool) => {
     const { before, after } = status.tools[tool];
@@ -257,8 +283,10 @@ export function toolsNews(status: ToolsStatus, seen: ToolsSeen): ToolsNews | und
     const told = seen.majors?.[tool] ?? (tool === 'node' ? seen.major : undefined);
     return m && m.version !== told ? [{ tool, ...m }] : [];
   });
-  if (updated.length === 0 && status.failed.length === 0 && majors.length === 0) return undefined;
-  return { updated, failed: status.failed, ...(majors.length > 0 ? { majors } : {}) };
+  const others = status.waited?.projects.filter((p) => p !== project).length ?? 0;
+  const waited = status.waited && { tools: status.waited.tools, minutes: status.waited.minutes, own: others < status.waited.projects.length, others };
+  if (updated.length === 0 && status.failed.length === 0 && majors.length === 0 && !waited) return undefined;
+  return { updated, failed: status.failed, ...(majors.length > 0 ? { majors } : {}), ...(waited ? { waited } : {}) };
 }
 
 /**
@@ -286,6 +314,7 @@ export function toolsLine(m: Messages, news: ToolsNews, status: ToolsStatus, lay
   const parts = [
     ...(news.updated.length > 0 ? [m.toolsUpdated(updatedList(news))] : []),
     ...(news.failed.length > 0 ? [m.toolsFailed(failedList(news.failed), layout.log)] : []),
+    ...(news.waited ? [m.toolsWaited(news.waited)] : []),
     ...(news.majors ?? []).map((mj) => m.toolsMajor(mj.tool, mj.version, mj.running, status.owner)),
   ];
   return parts.join('; ');

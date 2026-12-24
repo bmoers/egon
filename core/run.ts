@@ -779,13 +779,14 @@ function behindOf(tools: ToolsDeps): HostBehind | undefined {
 async function tellTools(run: Run, tools: ToolsDeps): Promise<void> {
   const seen = readToolsSeen(run.repo);
   const status = tools.report();
-  const news = status && seen.report !== status.at ? toolsNews(status, seen) : undefined;
+  const project = hostProject(run.repo.main, run.ctx.config.hostRoot);
+  const news = status && seen.report !== status.at ? toolsNews(status, seen, project) : undefined;
   const behind = behindOf(tools);
   const behindKey = behind ? `${behind.level}<${behind.need}` : undefined;
   const host = behind && seen.host !== behindKey ? behind : undefined;
   // egon's Docker VM (§2.12): what failed for this project in its night, and a disk that ran low.
   const night = tools.vmReport?.();
-  const vm = night && seen.vm !== night.at ? vmNews(night, hostProject(run.repo.main, run.ctx.config.hostRoot)) : undefined;
+  const vm = night && seen.vm !== night.at ? vmNews(night, project) : undefined;
   // `major` is node's as runs before FR 0022 recorded it: carried into `majors`.
   const { host: _told, major: _legacy, ...rest } = seen;
   const majors = toldMajors(seen, status);
