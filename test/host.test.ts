@@ -88,6 +88,8 @@ class FakeMac {
   setupDrops = 0;
   /** The same for check, right after setup. */
   checkDrops = 0;
+  /** setup in the VM ends with an error of its own. */
+  setupFails = false;
   /** Runs before each command: a step takes time, or the test looks at the output so far. */
   during: ((command: string, args: readonly string[]) => void) | undefined;
 
@@ -208,6 +210,7 @@ class FakeMac {
       assert.match(options.input?.toString() ?? '', /^# egon-vm [0-9]+$/m);
       const [mode, user, uid] = args.slice(args.indexOf('-s') + 2);
       if (mode === 'setup' && this.setupDrops > 0) return (this.setupDrops--, result('', 255));
+      if (mode === 'setup' && this.setupFails) return result('', 1, 'egon-vm: no space left');
       if (mode === 'check' && this.checkDrops > 0) return (this.checkDrops--, result('', 255));
       // Lima forwards the daemon's socket once it is up: a stand-in file where the forward points.
       const forwards = (read()['portForwards'] ?? []) as { guestSocket: string; hostSocket: string }[];
@@ -741,8 +744,8 @@ test('the secrets from stdin, then install again: doctor as the core passes, the
 });
 
 /** A project of o/r installed with its secrets and its daemon loaded. */
-async function running(t: TestContext) {
-  const w = await world(t);
+async function running(t: TestContext, profile?: string) {
+  const w = await world(t, MINE, profile);
   w.setUid(0);
   assert.equal((await w.host('install', '--yes')).code, EXIT.ok);
   const pem = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
@@ -1694,4 +1697,123 @@ test('R6.3: a core\'s doctor without checks that can be read: what it printed as
     assert.ok(r.out.includes(`\negon doctor as _egon_o-r\n${text}\n  TypeError: it crashed\n    at doctor.ts:1\n\n── Your turn`), r.out);
     assert.ok(!w.mac.loaded.has('system/works.egon.o-r'));
   }
+});
+
+// FR 0047: what install does for a kept thing, and the core's doctor, show from one second on.
+const DOCKER = "the project's Docker daemon";
+const DOCKER_WHY = 'it answers; set up again, which changes nothing that is right';
+
+/** A project with the Docker VM that is all in place, and a clock the test moves: `slow` seconds for setup in the VM, `doctor` for the core's. */
+async function inPlace(t: TestContext) {
+  const w = await running(t, DOCKER_PROFILE);
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'] });
+  const takes = { setup: 0, doctor: 0 };
+  w.mac.during = (command, args) => {
+    if (command.endsWith('/limactl') && args.includes('setup')) t.mock.timers.tick(takes.setup * 1000);
+    if (command.endsWith('/bin/egon') && args[0] === 'doctor') t.mock.timers.tick(takes.doctor * 1000);
+  };
+  return { ...w, takes, tick: (seconds: number) => t.mock.timers.tick(seconds * 1000) };
+}
+
+/** Takes a LaunchDaemon away, so install makes it again. */
+function unmake(w: Awaited<ReturnType<typeof world>>, label: string): void {
+  rmSync(join(w.system.launchDaemons, `${label}.plist`));
+  w.mac.loaded.delete(`system/${label}`);
+}
+
+test('FR 0047 R1.1: while the second of three steps runs, the output holds the first line, the checks so far and the first step', async (t) => {
+  const w = await inPlace(t);
+  w.takes.setup = 12;
+  for (const label of ['works.egon.o-r', 'works.egon.tools', 'works.egon.vm-night']) unmake(w, label);
+  const during = w.mac.during;
+  let meanwhile = '';
+  w.mac.during = (command, args) => {
+    during?.(command, args);
+    if (command === 'launchctl' && args[0] === 'bootstrap' && args[2]?.includes('works.egon.tools')) meanwhile = w.written();
+  };
+  const r = await w.host('install', '--yes');
+  assert.equal(r.code, EXIT.ok, r.out);
+  assert.match(meanwhile, /^egon host install · o-r · 3 to make, \d+ kept\n\n\[1\/3\] ✓ the project's LaunchDaemon\n/);
+  assert.equal(stepLines(meanwhile).length, 1);
+  // The check stands in its place between the steps, without a counter.
+  const lines = r.out.split('\n').filter((l) => /✓/.test(l)).slice(0, 4);
+  assert.match(lines[1] ?? '', /^\[2\/3\] ✓ /);
+  assert.deepEqual([lines[2], lines[3]], [`  ✓ ${DOCKER} (12 s)`, '[3/3] ✓ the nightly prune of the VM']);
+});
+
+test('FR 0047 R1.3, R2.1: nothing to make: no counter; the kept Docker daemon that takes 12 seconds shows with why, and counts as kept', async (t) => {
+  const w = await inPlace(t);
+  const quick = await w.host('install', '--yes');
+  assert.match(quick.out, /^egon host install · o-r · 0 to make, \d+ kept\n\nDaemon\n/, 'R2.2: a quick check has no line');
+  w.takes.setup = 12;
+  const r = await w.host('install', '--yes');
+  assert.equal(r.code, EXIT.ok, r.out);
+  assert.equal(r.out.split('\n')[0], quick.out.split('\n')[0]);
+  assert.ok(r.out.includes(`kept\n\n  ✓ ${DOCKER} (12 s)\n    ${DOCKER_WHY}\n\nDaemon\n`), r.out);
+  assert.deepEqual(stepLines(r.out), []);
+});
+
+test('FR 0047 R2.3: the core\'s doctor of 72 seconds says so as a step does, before the heading Daemon', async (t) => {
+  const w = await inPlace(t);
+  w.takes.doctor = 72;
+  const r = await w.host('install', '--yes');
+  assert.ok(r.out.includes('kept\n\n  egon doctor as _egon_o-r\n  running, 30 s\n  running, 1 min\n  ✓ done, 1 min 12 s\n\nDaemon\n  ✓ works.egon.o-r is loaded'), r.out);
+});
+
+test('FR 0047 R2.4, R2.5: on a terminal the check carries the indicator while it runs, and its lines are those of a run without one', async (t) => {
+  const w = await inPlace(t);
+  w.takes.doctor = 12;
+  const during = w.mac.during;
+  w.setTerminal(120);
+  let looked = 0;
+  w.mac.during = (command, args) => {
+    if (!command.endsWith('/limactl') || !args.includes('setup')) return during?.(command, args);
+    const before = w.written();
+    w.tick(0.5);
+    assert.equal(w.written(), before, 'nothing after half a second');
+    w.tick(1.5);
+    assert.match(w.written().slice(before.length), new RegExp(`\\r\\x1b\\[K  ${DOCKER} [^\\s\\w]$`));
+    w.tick(10);
+    looked += 1;
+  };
+  assert.equal((await w.host('install', '--yes')).code, EXIT.ok);
+  assert.equal(looked, 1);
+  const on = w.written();
+  w.setTerminal(undefined);
+  w.mac.during = during;
+  w.takes.setup = 12;
+  await w.host('install', '--yes');
+  const off = w.written();
+  assert.ok(off.includes(`  ✓ ${DOCKER} (12 s)\n    ${DOCKER_WHY}\n  ✓ egon doctor as _egon_o-r (12 s)\n\nDaemon\n`), off);
+  assert.deepEqual(screen(on), screen(off));
+});
+
+test('FR 0047 R3.1: a kept thing that fails shows with ✗, no later step, then what stopped install', async (t) => {
+  const w = await inPlace(t);
+  unmake(w, 'works.egon.vm-night');
+  w.mac.setupFails = true;
+  const r = await w.host('install', '--yes');
+  assert.equal(r.code, EXIT.failed);
+  assert.match(r.out, new RegExp(`· 1 to make, \\d+ kept\\n\\n  ✗ ${DOCKER}\\n    ${DOCKER_WHY}\\n\\ninstall stopped: .*no space left.*\\n\\n── Your turn`));
+  assert.deepEqual(stepLines(r.out), []);
+});
+
+test('FR 0047 R3.2: the core\'s doctor that finds errors shows with ✗ however quick; from Daemon on all is as before', async (t) => {
+  const w = await inPlace(t);
+  w.mac.doctorCode = 1;
+  const r = await w.host('install', '--yes');
+  assert.equal(r.code, EXIT.refused);
+  assert.ok(r.out.includes('kept\n\n  ✗ egon doctor as _egon_o-r\n\nDaemon\n  ✗ egon doctor as _egon_o-r found errors; the daemon keeps running as before; install loads nothing\n\negon doctor as _egon_o-r\negon doctor --json as _egon_o-r\n\n── Your turn'), r.out);
+});
+
+test('FR 0047: no doctor runs, and no check of it shows, while a secret is missing or a person stopped the daemon', async (t) => {
+  const w = await inPlace(t);
+  w.takes.doctor = 12;
+  await w.host('stop');
+  const doctors = () => w.mac.ran('egon').filter((c) => c.args[0] === 'doctor').length;
+  const before = doctors();
+  assert.match((await w.host('install', '--yes')).out, /kept\n\nDaemon\n  ! works\.egon\.o-r is stopped/);
+  rmSync(join(w.p, 'secrets', 'claude-token'));
+  assert.match((await w.host('install', '--yes')).out, /kept\n\nSecrets\n/);
+  assert.equal(doctors(), before);
 });
