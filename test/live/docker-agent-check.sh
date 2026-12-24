@@ -49,9 +49,17 @@ v=$(as "$AGENT" compose version --short 2>&1) && result A2 ok "docker compose $v
 if [ -n "$PERSON" ]; then
   v=$(as "$PERSON" info 2>&1) && result A3 FAIL "the person $PERSON reaches the project's daemon" || result A3 ok "the person $PERSON does not: $(printf '%s' "$v" | tail -1)"
 fi
-# R3.2: no file of the Mac.
-v=$(as "$AGENT" run --rm alpine sh -c 'for d in /Users /var/egon /Volumes; do [ -e "$d" ] && echo "found $d"; done; echo listed' 2>&1)
-printf '%s' "$v" | grep -q found && result A4 FAIL "a container finds: $v" || result A4 ok "a container finds no /Users, /var/egon or /Volumes"
+# R3.2: no file of the Mac. Asked as egon doctor does (core/vm.ts, VM_PROBE): the VM's root bound
+# read-only, its mounts by their type; without the VM's root in the answer, nothing is proven.
+v=$(as "$AGENT" run --rm --network none -v /:/vm:ro busybox cat /proc/mounts 2>&1)
+mac=$(printf '%s\n' "$v" | awk '($2 == "/vm" || index($2, "/vm/") == 1) && ($3 == "virtiofs" || $3 == "9p" || $3 == "fuse.sshfs") { print $2 " (" $3 ")" }' | tr '\n' ' ')
+if ! printf '%s\n' "$v" | awk '$2 == "/vm" { found = 1 } END { exit !found }'; then
+  result A4 FAIL "the VM's mounts could not be read: $(printf '%s' "$v" | tail -3 | tr '\n' ' ')"
+elif [ -n "$mac" ]; then
+  result A4 FAIL "the VM mounts files of the Mac: $mac"
+else
+  result A4 ok "the VM mounts no file of the Mac (no virtiofs, 9p or fuse.sshfs below its root)"
+fi
 # R3.3: a port published without a host address answers on 127.0.0.1 of the Mac, on no other.
 as "$AGENT" run -d --name egon-check-web -p 18472:8080 busybox sh -c 'mkdir -p /w && echo port-ok > /w/index.html && exec httpd -f -p 8080 -h /w' >/dev/null 2>&1
 sleep 3
