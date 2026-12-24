@@ -321,7 +321,10 @@ request to. Your deploy job references a GitHub environment with the URL
 runs `uat` against it only when its URL matches `deploy_url`, and posts the result on the pull
 request. The accounts `uat` logs in with (`uat_secrets`, stored with `egon secret uat <NAME>`)
 go to that `uat` alone, and every value is replaced by its name in what egon keeps. egon merges
-only after a green `uat`; you can always merge by hand.
+only after a green `uat`; you can always merge by hand. A red `uat` is a fix round, and egon
+never runs it a second time on a commit by itself. When the round finds nothing to change, because
+the code is fine and the test system was not, the FR is `Failed`: put the cause right, then
+`egon resume <id>` (autonomous `egon host do resume <id>`) runs `uat` again on that commit.
 
 A clone holds what git tracks, so the `.env` your local setup reads is not in it. Name it in the
 profile, `local_env: [.env]`, and egon copies it into every clone before a session, `setup` and

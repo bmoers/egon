@@ -2,7 +2,8 @@
 //
 // Without an ID: lifts the halt of the queue after stop condition 9 (ADR-005 §2.2); after red
 // checks only once the merge commit is green again, or with --accept-red. With an ID:
-// lifts Failed of that FR after a person fixed the cause; its counters stay (ADR-001). With an
+// lifts Failed of that FR after a person fixed the cause; its counters stay (ADR-001), and a red
+// uat on the test system is forgotten, so that the next run runs it again (ADR-004 §2.2). With an
 // ID and --rebuild or --block: the person's decision about an FR in ready/ whose PR or blocking
 // PR they closed without a merge (Boris, 2026-12-14): --rebuild lets it go, so that the next run
 // takes it anew from the base, counters at zero; --block opens a blocking PR. With --verify-base:
@@ -51,29 +52,37 @@ export const resume: Command = {
         ctx.out.print(await withLock(repo, 'resume', ctx.now(), () => decideClosed(ctx, repo, id, decision)));
         return EXIT.ok;
       }
-      const failure = await withLock(repo, 'resume', ctx.now(), async () => {
+      const { failure, redUat } = await withLock(repo, 'resume', ctx.now(), async () => {
         const state = readFrState(repo, id);
         if (state?.status !== 'failed') {
           const closed = state || readBlockState(repo, id) ? ` If its PR or blocking PR was closed without a merge: egon resume ${id} --rebuild or --block` : '';
           throw new Refused(`FR ${id} is not Failed${state ? ` (it is ${state.status})` : ''}; nothing to lift.${closed}`);
         }
         const now = ctx.now();
+        // egon never runs uat on the test system twice for a commit by itself: lifting Failed is
+        // the person's word to run a red one again. A green one stays.
+        const redUat = state.uatRemote?.ok === false ? state.uatRemote : undefined;
         updateFrState(
           repo,
           id,
           (s) => {
-            const { failure: _lifted, ...rest } = s;
-            return { ...rest, status: 'running' };
+            const { failure: _lifted, uatRemote, ...rest } = s;
+            return { ...rest, ...(uatRemote?.ok ? { uatRemote } : {}), status: 'running' };
           },
           now,
         );
         appendEvent(repo, now, { event: 'resumed', fr: id, detail: state.failure?.message ?? '' });
-        return state.failure;
+        return { failure: state.failure, redUat };
       });
       // Autonomous, the daemon picks it up; attended, a person starts the run.
       const next = operationOf(repo) === 'autonomous' ? "egon's daemon picks it up within a few minutes." : 'Start egon run to continue.';
       ctx.out.print(
-        [`FR ${id} is no longer failed and continues where it left off; its attempt counters are unchanged.`, ...(failure?.message ? [`  It had failed with: "${failure.message}"`] : []), next].join('\n'),
+        [
+          `FR ${id} is no longer failed and continues where it left off; its attempt counters are unchanged.`,
+          ...(failure?.message ? [`  It had failed with: "${failure.message}"`] : []),
+          ...(redUat ? [`uat runs again on the test system: its red result for ${redUat.sha.slice(0, 7)} is forgotten.`] : []),
+          next,
+        ].join('\n'),
       );
       return EXIT.ok;
     }
