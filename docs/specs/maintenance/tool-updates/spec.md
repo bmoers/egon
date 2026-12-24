@@ -103,3 +103,121 @@ projects' files; with the Mac's last project the folder goes with the job's.
 - **WHEN** `egon host absent --yes` runs for one of two projects of the Mac
 - **THEN** that project's file is gone, and the folder `busy` and the other project's file are
   there
+
+### Requirement: The night's job upgrades nothing while a project is busy
+
+The job first asks Homebrew what is new (`brew update`, `brew outdated`), which changes no tool
+egon runs on, and works out what it would upgrade this night, by the rules it has: every tool
+that is outdated and not pinned, `node` and `bun` only within their major. With nothing to
+upgrade it ends as before and looks at no claim.
+
+With something to upgrade, it looks at the claims before its first upgrade: the plain files
+whose name is a project's name, in the folder `busy` beside the folder of its reports. A file is
+a claim when it is at most 1024 bytes and holds one JSON object with a whole number above 0 as
+`pid` and a date as `since`. A claim counts while its process exists, whichever user that
+process belongs to. An empty file, a file that is no claim, a claim whose process is gone, and a
+project without a file do not count; a missing folder is no claim at all.
+
+While at least one claim counts, the job upgrades nothing, waits 5 minutes and looks again.
+Once none counts, it upgrades everything it found, one tool after the other as before, without
+another look in between. Where a claim still counts 3 hours after the first look, the job
+upgrades nothing this night, and its report says so in one more key, `waited`: the whole minutes
+it waited, the projects whose claim counted at its last look, and the tools it left as they
+were, by egon's names for them. Such a report keeps `format: 1` and holds nothing else for it:
+each tool's version before and after is the same, and `failed`, `held`, `later` and `major` are
+as on any night. A night that did not give up has no `waited`. The job ends with 0 for it: a
+night that waited did not fail.
+
+The log says at every look which projects were busy, with the process ID and the date of each
+claim, and names a file it could not take as a claim by its path. Neither the log nor the report
+repeats anything else of a file's content.
+
+#### Scenario: No claim
+
+- **WHEN** `git` is outdated and there is no folder `busy`
+- **THEN** the job upgrades `git` without a pause, and the report has no `waited`
+
+#### Scenario: Busy, then free
+
+- **WHEN** `git` is outdated, a project's file holds a claim of a live process at the job's
+  first look and is empty at its second
+- **THEN** `brew upgrade` runs after the second look, the report names `git`'s version before
+  and after, and it has no `waited`
+
+#### Scenario: Busy until the limit
+
+- **WHEN** `claude` and `git` are outdated and the file of the project `a-b` holds a claim of a
+  live process at every look until the limit
+- **THEN** `brew upgrade` is never called, the report has `format: 1`, the same version before
+  and after for every tool, nothing in `failed`, `held` and `later`, and `waited` with the
+  minutes, `a-b`, `claude` and `git`, and the job ends with 0
+
+#### Scenario: A claim whose process is gone
+
+- **WHEN** `git` is outdated and a project's file holds a claim with the ID of a process that
+  has ended
+- **THEN** the job upgrades `git` without a pause
+
+#### Scenario: A process of another user
+
+- **WHEN** `git` is outdated and a project's file holds a claim with the ID of a process the job
+  may not signal (process 1)
+- **THEN** the claim counts: nothing is upgraded while it stands
+
+#### Scenario: A file that is no claim
+
+- **WHEN** `git` is outdated and a project's file holds the text `do-not-repeat-me`
+- **THEN** the job upgrades `git` without a pause, the log names the file's path, and neither
+  the log nor the report holds that text
+
+#### Scenario: Nothing to upgrade
+
+- **WHEN** nothing is outdated but a new major of `node`, and a project's file holds a claim of
+  a live process
+- **THEN** the job ends without a pause, and the report names the major and has no `waited`
+
+### Requirement: The run tells its person of a night that upgraded nothing
+
+A report with `waited` is news, like an update or a failure: each project's run on the Mac tells
+it once, as a notice of the kind `tools`, and never again for the same report. The notice's line
+names the tools the night left as they were and the minutes the job waited, and says who was
+busy in the run's own terms: this project, another project on this Mac, or this project and how
+many others. It names no other project. The notice's news hold the same and no more: the tools,
+the minutes, whether this project was among the busy ones, and the number of the others. Its
+next step is the one of every report of the night. The words are in both catalogs.
+
+The run reads `waited` as strictly as the rest of the report: with a `waited` that is not as R1
+describes it, the report is no report. A night that waited is nothing a person has to act on, so
+it is not among what every start of the run and every `egon host` command say first.
+
+#### Scenario: Told once
+
+- **WHEN** the report's `waited` names 180 minutes, this project and `git`
+- **THEN** the run sends one notice of the kind `tools` whose line names `git`, 180 minutes and
+  that this project was busy, and at its next start none for the same report
+
+#### Scenario: Another project was busy
+
+- **WHEN** the report's `waited` names the project `x-y` only, and this run is of another
+  project
+- **THEN** this run sends the notice too, its line says that another project on this Mac was
+  busy, and neither the line nor the news hold `x-y`
+
+#### Scenario: A field that is not as described
+
+- **WHEN** `waited` names a tool egon does not know, or, as a project, a text that is no
+  project's name
+- **THEN** the report is no report: nothing of it is told
+
+### Requirement: egon host list shows a night that upgraded nothing
+
+`egon host list` says of a last night whose report has `waited`, where it says `ok` of a quiet
+one, that nothing was upgraded, which projects were busy, how long the job waited and which
+tools wait. It names the projects, as it names every project of the Mac.
+
+#### Scenario: The list
+
+- **WHEN** the last report has `waited` with 180 minutes, the projects `o-r` and `x-y`, and
+  `git`
+- **THEN** the tools' part of `egon host list` names `o-r`, `x-y`, 180 minutes and `git`, and
+  does not say `ok` of that night
