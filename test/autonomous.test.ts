@@ -4,7 +4,7 @@
 // after each; the core's own worktree and run state stay the core's.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ToolsDeps } from '../core/run.ts';
 import { main } from '../core/cli.ts';
@@ -16,7 +16,7 @@ import { readFrState, updateFrState } from '../core/state.ts';
 import { parseToolsStatus } from '../core/tools.ts';
 import { readEvents } from './helpers/events.ts';
 import { makeWorld, REVIEW_CLEAN, VERIFY, type World, type WorldOptions } from './helpers/run-world.ts';
-import { profileText } from './helpers/fr.ts';
+import { frText, profileText } from './helpers/fr.ts';
 import { fakeSudo } from './helpers/sudo.ts';
 import { agentKeepNames } from '../core/env.ts';
 import { agentExecText } from '../core/host/install.ts';
@@ -582,4 +582,25 @@ test('FR 0034 R2.3: within the time, the halt is said once', async (t) => {
   setHalt(w.r, { fr: '0001', reason: 'stop condition 9: red on main', at: '2026-12-01T08:00:00.000Z', cause: 'post_merge' });
   await looksFor(w, 6);
   assert.equal(halts(w).length, 1);
+});
+
+test('FR 0034 R1: a look that ends before the open FR does not end its state: it is said again with the time of the first', async (t) => {
+  const { w, host } = await autonomousWorld(t, {
+    profile: profileText(`local_env: [.env]\n${VERIFY}\nmerge: manual`),
+    frs: { 'docs/features/ready/0001-a-small-feature.md': frText(), '.gitignore': '.env\n' },
+  });
+  writeFileSync(join(w.r.main, '.claude', 'egon.local.md'), '---\noperation: autonomous\nnotify_repeat: 4\n---\n');
+  const env = join(host, 'env', '.env');
+  mkdirSync(join(host, 'env'), { recursive: true });
+  writeFileSync(env, 'GREETING=hello\n');
+  await looksFor(w, 14, (minute) => {
+    // Gone for the one look at minute 6, which ends before the FR that waits.
+    if (minute === 6) rmSync(env);
+    if (minute === 8) writeFileSync(env, 'GREETING=hello\n');
+  });
+  assert.equal(w.channel.notices.filter((n) => n.waiting?.for === 'local_env').length, 1, 'the hold was there');
+  const said = w.channel.notices.filter((n) => n.event === 'waiting_approval');
+  const first = readEvents(w.r).find((e) => e.event === 'notice:waiting_approval')?.at;
+  assert.ok(first && said.length >= 3);
+  assert.deepEqual(said.map((n) => n.since), [undefined, ...said.slice(1).map(() => first)]);
 });
