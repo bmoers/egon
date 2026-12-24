@@ -3,8 +3,11 @@
 // installs, logs in or changes a file. /egon:setup fixes, with the person's consent.
 //
 // egon doctor --fix (FR 0012) repairs two things that keep `egon run` from running and need no
-// decision: the missing worktree of an FR in progress, recreated on fr/<id> from the local
-// branch or origin's, and the missing entries in <git common dir>/info/exclude. It never lifts a
+// decision: the missing worktree of an FR in progress, recreated on fr/<id>, and the missing
+// entries in <git common dir>/info/exclude. The worktree comes from the local branch, or from
+// origin's only where the run state shows no work that branch lacks (FR 0051); where it does, or
+// no branch is left, doctor says why, names a kept branch fr/<id>-blocked-<n> the work may be on
+// and leaves the choice to a person: --fix never renames a branch. It never lifts a
 // halt or Failed (that is `egon resume`, a person's decision), never installs, logs in or
 // touches GitHub, the profile or the agent configuration, and never deletes work: leftovers of
 // finished FRs are `egon cleanup`'s, which doctor only names.
@@ -44,8 +47,8 @@ import { headBlob, movedDraftState, settleMovedDrafts } from './drafts.ts';
 import { describeSecret } from './secret.ts';
 import { readHalt, readLock } from './runstate.ts';
 import { findShortcut, shimNumber, shimTemplate } from './shortcut.ts';
-import type { FrState, Status } from './state.ts';
-import { isWorktree, strayFiles } from './worktree.ts';
+import type { FrState } from './state.ts';
+import { IN_PROGRESS, isWorktree, strayFiles, worktreeSource } from './worktree.ts';
 import { parseSpec, purposeWritten } from './specs.ts';
 import { loadFrSet, loadTree, type FrSet } from './store.ts';
 import { botApi, migratedLine, telegramAccount, TelegramError, type BotApi, type TgChat } from './telegram.ts';
@@ -933,9 +936,6 @@ export function codeownersGaps(text: string): string[] {
 /** What `.git/info/exclude` must name: the core's folder and the local settings. */
 const EXCLUDED = ['.egon/', LOCAL_PATH] as const;
 
-/** FRs whose worktree `egon run` needs; a Failed or finished FR is not doctor's to repair. */
-const IN_PROGRESS: readonly Status[] = ['running', 'waiting_input', 'waiting_approval'];
-
 interface WorktreeTrouble {
   /** For the check, after "FR <id> (<status>)". */
   readonly detail: string;
@@ -971,20 +971,20 @@ async function worktreeTrouble(ctx: Ctx, repo: Repo, state: FrState): Promise<Wo
       return { detail: `: ${why}`, fix: 'move the files away, then egon doctor --fix', why };
     }
   }
-  // finish removes the worktree first, then the branches: cut off anywhere in between, the next
-  // run ends it, whatever branch is left (never a worktree recreated for a merged FR).
-  if (state.postMerged?.ok === true) {
+  const source = await worktreeSource(ctx, repo, state);
+  if (source.from === 'finishing') {
     return { detail: ` is merged and post_merge is green; its worktree is already gone, as finish removes it: the next run finishes it`, fix: '', finishing: true };
   }
-  const local = await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: repo.main });
-  const remote = !local && (await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`], { cwd: repo.main }));
-  if (!local && !remote) {
+  if (source.from === 'none') {
+    const decides = "a person decides which branch holds the FR's work";
+    const none = source.branchless ? ` and no branch ${branch}, here or on origin${source.kept ? `; the FR's work may be on ${source.kept}` : ''}` : `: ${source.why}`;
     return {
-      detail: ` has no worktree at ${path} and no branch ${branch}, here or on origin`,
-      fix: 'nothing to recreate it from: a person decides (egon status shows the FR)',
-      why: `no branch ${branch}, here or on origin, to recreate the worktree from`,
+      detail: ` has no worktree at ${path}${none}`,
+      fix: source.kept ? `${decides}; where it is ${source.kept}: git branch -m ${source.kept} ${branch}, then egon doctor --fix` : `${decides} (egon status shows the FR)`,
+      why: source.why,
     };
   }
+  const local = source.from === 'local';
   return {
     detail: ` has no worktree at ${path}`,
     fix: `egon doctor --fix recreates it from ${local ? branch : `origin/${branch}`}`,

@@ -188,9 +188,13 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   session's tokens and cost are counted once: Claude Code's totals run on over a session's
   history, and until then a session resumed after a question counted its first run twice.
 - **Repairs:** `egon doctor --fix` recreates the missing worktree of an FR in progress and the
-  entries of `info/exclude`, and touches nothing that needs a decision (FR 0012); `egon cleanup`
-  lists what finished FRs left behind and removes it with `--yes`, never the kept work of a
-  blocked FR (FR 0011).
+  entries of `info/exclude`, and touches nothing that needs a decision (FR 0012). It takes
+  origin's branch for a missing worktree only where the run state shows no work that branch
+  lacks, neither a commit it names nor a build session that ended since the last verify; else it
+  says why and names a kept branch `fr/<id>-blocked-<n>` the work may be on, instead of
+  deciding (FR 0051; in a client project on 2026-12-22 it had offered origin's reservation
+  commit for work that lay on the kept branch). `egon cleanup` lists what finished FRs left
+  behind and removes it with `--yes`, never the kept work of a blocked FR (FR 0011).
 - **Writing an FR:** `/egon:new` questions an idea in rounds into an FR in `draft/` (the ideas of
   grill-me: only what earlier answers make answerable, facts from the repository, done when a
   stranger could decide every requirement), with the ID from `egon id` and the template

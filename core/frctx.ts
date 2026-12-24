@@ -4,14 +4,14 @@ import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { agentOf, type Agent } from './agent.ts';
 import type { Ctx } from './context.ts';
-import { Failure, runIt, UsageError } from './errors.ts';
+import { Failure, runIt, UsageError, type ErrorTurn } from './errors.ts';
 import { readFr, type Fr } from './fr.ts';
 import { parseProfile, PROFILE_PATH, type Profile } from './profile.ts';
 import { loadBaseProfile, locateRepo, readAtRef, type Repo } from './repo.ts';
 import { readFrSnapshot, readFrState, readProfileSnapshot, type Conversation, type FrState } from './state.ts';
 import { listFrPaths } from './store.ts';
 import { workPath } from './work.ts';
-import { isWorktree } from './worktree.ts';
+import { IN_PROGRESS, isWorktree, worktreeSource } from './worktree.ts';
 
 export interface FrContext {
   readonly repo: Repo;
@@ -101,12 +101,20 @@ export async function openFr(
       throw new Failure(`worktree ${worktree} is on '${branch}', not on fr/${id}`);
     }
   } else if (options.worktree !== 'optional') {
-    // doctor --fix recreates it only for an FR in progress (FR 0012).
-    const repairable = state !== undefined && ['running', 'waiting_input', 'waiting_approval'].includes(state.status);
-    throw new UsageError(`FR ${id} has no worktree at ${worktree}`, repairable ? runIt(`Recreate it from fr/${id}:`, 'egon doctor --fix') : undefined);
+    throw new UsageError(`FR ${id} has no worktree at ${worktree}`, state && IN_PROGRESS.includes(state.status) ? await repairStep(ctx, repo, state) : undefined);
   }
   const fr = await frOf();
   return { repo, id, worktree, agent, work: workPath(agent, id), profile, baseRef, fr, ...(state ? { state } : {}) };
+}
+
+/**
+ * The step for a missing worktree of an FR in progress: `egon doctor --fix` only where it would
+ * recreate it (FR 0051), else `egon doctor`, which says why and how to go on.
+ */
+async function repairStep(ctx: Ctx, repo: Repo, state: FrState): Promise<ErrorTurn> {
+  const source = await worktreeSource(ctx, repo, state);
+  if (source.from === 'local' || source.from === 'origin') return runIt(`Recreate it from fr/${state.id}:`, 'egon doctor --fix');
+  return runIt('See why, and how to go on:', 'egon doctor');
 }
 
 /** The FR whose clone the session works in, the current directory; for commands sessions call. */
