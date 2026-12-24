@@ -78,7 +78,9 @@ at this FR.
   its `## Blocked`, and the human merges it (ADR-003 §2.3).
   Back in `ready/`, the FR starts anew from `main`: a new reservation, a new tests commit,
   counters at zero. The old local branch stays as `fr/<id>-blocked-<n>` until a human deletes
-  it.
+  it. `egon cleanup --kept` does so for a person once the FR lies in `done/` on the base
+  (with `--yes`; without it the branches are only listed), and nothing else of egon's
+  deletes it (Boris, 2026-12-22).
 - Only a human lifts the halt after no. 9: `egon resume`. The merged FR that triggered it is
   then completed with `finish`, without repeating `post_merge`. After red checks, the halt and
   its notice name the commands that re-run the failed GitHub Actions jobs
