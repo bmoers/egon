@@ -363,10 +363,10 @@ What's next records the change. The review decides this by reading them against 
 ## Implementation notes
 
 ```metrics
-duration_minutes: 48
+duration_minutes: 61
 fix_rounds: 1
-tokens: 9926828
-cost_usd: 9.47
-session_seconds: 1952
+tokens: 10734992
+cost_usd: 11.31
+session_seconds: 2086
 stopped: 0
 ```
