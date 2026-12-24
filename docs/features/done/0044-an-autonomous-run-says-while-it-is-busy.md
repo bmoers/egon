@@ -307,10 +307,10 @@ reads the claim yet. The review decides this by reading the ADR against R1 and R
 ## Implementation notes
 
 ```metrics
-duration_minutes: 51
+duration_minutes: 68
 fix_rounds: 1
-tokens: 5773105
-cost_usd: 4.71
-session_seconds: 1963
+tokens: 9840758
+cost_usd: 9.64
+session_seconds: 2290
 stopped: 0
 ```
