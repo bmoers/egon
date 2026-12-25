@@ -76,19 +76,21 @@ session fixes them along. They are not part of the evidence when the rounds are 
 ### Requirement: The fix rounds of an FR are limited
 
 An FR gets at most `limits.fix_rounds` fix rounds (default 2), and those a person granted in
-answer to a question about red CI or about a red `uat` on the test system. Where another round
-would be needed after that, egon blocks the FR with stop condition 7. The evidence says after
-how many rounds, and names what was left: the findings, the paths outside `touches`, each red
-check with its link and the last 20 lines of its log, the files of a conflict. Red CI with the
-rounds used up is not stop 7 but a question to a person, and so is a red `uat` on the test
-system. An FR that comes back from `blocked/`, or that a person has built anew, starts with its
-counter at zero.
+answer to a question about red CI, about a red `uat` on the test system or about findings of
+the review. Where another round would be needed after that, egon blocks the FR with stop
+condition 7. The evidence says after how many rounds, and names what was left: the findings, the
+paths outside `touches`, each red check with its link and the last 20 lines of its log, the
+files of a conflict. Three things are not stop 7 with the rounds used up but a question to a
+person: findings of the review, red CI, and a red `uat` on the test system. Findings of the
+review come first: for a commit of `fr/<id>` whose review has open findings, egon looks neither
+at the CI's checks nor at the test system. For findings of the review, stop 7 follows when the
+person answers that question with block. An FR that comes back from `blocked/`, or that a
+person has built anew, starts with its counter at zero.
 
 #### Scenario: Findings after the last round
 
 - **WHEN** `limits.fix_rounds` is 2 and the review after round 2 still has a `fix` finding
-- **THEN** the FR is blocked with stop condition 7, and the evidence starts "After 2 fix
-  round(s):" and names the finding
+- **THEN** the FR is not blocked: the core asks a person
 
 #### Scenario: A conflict after the last round
 
@@ -478,3 +480,156 @@ the deadline ends it.
 - **WHEN** GitHub does not answer one look at the pull request, and the person's answer comes
   at the next poll
 - **THEN** the run does not end: it takes the answer and does what it says
+
+### Requirement: Findings of the review with the fix rounds used up are a question to a person
+
+Where the review of the head commit is not clean and the FR has no fix round left, of
+`limits.fix_rounds` and of those a person granted, the core starts no round and does not block
+the FR at once: it publishes the commit and asks a person over the channels.
+
+It publishes as it does after a clean review: the profile's `pr` command with the review's
+title, the push of `fr/<id>`, the pull request opened or brought up to date with that title and
+the description egon writes for every pull request of an FR, and the review's result as a
+comment, which holds every finding. A second comment says that egon asks, that the fix rounds
+are used up, how many findings are left, that the pull request stays open until a person
+answers, and that egon does not merge it while its review has open findings. Only for this
+question does egon push a commit whose review is not clean. Where `pr` is red, nothing is
+pushed and nobody is asked: the FR is blocked with stop condition 7, and the evidence names the
+findings and how `pr` ended.
+
+The question is egon's own text, in both catalogs, `en` and `de`. It says how many findings are
+left and after how many fix rounds, and names the commit by its first seven characters. The
+findings counted are those of the level `fix` and the weakened tests the review does not
+justify; `polish` and `note` findings are not counted. Its context names the pull request as the
+place of the findings and says that the pull request stays open until the answer, that egon
+does not merge it with open findings, that a person who accepts the findings merges it
+themselves, and that a reply in words is a hint for one more fix round. Nothing of a finding
+goes over a channel: not its text, not its place, not its source. The question offers two
+answers, in this order: one more fix round, block.
+
+With the pull request open for the question, egon does nothing further with that commit: it
+waits for none of its checks, reads no log, starts no round and asks nothing for a red check,
+runs no `uat` on the test system, asks no merge gate and merges nothing. What GitHub and the
+project's CI/CD start for the pushed commit by themselves runs there; egon reads no result of
+it. The merge gate is as it was: it refuses a pull request whose review has open findings for
+its head, and no answer changes that. An FR built in a person's conversation is never asked:
+its findings go back to the person, without a limit.
+
+#### Scenario: The question
+
+- **WHEN** `limits.fix_rounds` is 1 and the review after fix round 1 has one `fix` finding, in
+  `src/a.ts` with the text "off by one"
+- **THEN** the FR is not blocked, and one question is asked whose text names 1 finding, 1 fix
+  round and the first seven characters of the head commit, whose context names the pull
+  request's link, and which has two options
+- **AND** neither the question's text nor its context nor its options hold "off by one" or
+  `src/a.ts`
+
+#### Scenario: The pull request
+
+- **WHEN** the question is asked
+- **THEN** `fr/0001` on origin is at the reviewed commit, the pull request is open with the
+  review's title, its first comment is the review's result with the finding, and its second
+  says that egon asks and that the fix rounds are used up
+
+#### Scenario: What counts as a finding
+
+- **WHEN** the review after the last round has one `fix` finding, one weakened test it does not
+  justify and one `polish` finding
+- **THEN** the question names 2 findings
+
+#### Scenario: Fix rounds left
+
+- **WHEN** `limits.fix_rounds` is 2 and the review after fix round 1 has a `fix` finding
+- **THEN** fix round 2 starts, nobody is asked, and nothing was pushed for that commit
+
+#### Scenario: A red pr
+
+- **WHEN** the fix rounds are used up, the review has a `fix` finding, and the profile's `pr`
+  command is red
+- **THEN** nothing is pushed, nobody is asked, and the FR is blocked with stop condition 7, the
+  evidence naming the finding and how `pr` ended
+
+#### Scenario: A red check meanwhile
+
+- **WHEN** the question is open and a check of the pushed commit is red
+- **THEN** egon starts no fix round and asks nothing about red CI: the one open question is the
+  one about the findings
+
+#### Scenario: The gate
+
+- **WHEN** the question is open and `egon merge-gate 0001` judges the pull request
+- **THEN** it does not pass, and a reason says that there is no review result without open
+  findings for the head
+
+### Requirement: The person's answer about the findings decides how it goes on
+
+The core does what the answer says:
+
+| Answer             | What follows                                                                                        |
+| ------------------ | --------------------------------------------------------------------------------------------------- |
+| One more fix round | a fix round beyond `limits.fix_rounds`, counted as granted, with the review's findings in its brief |
+| A reply in words   | the same round, with the reply as a quoted hint from the person in the brief                        |
+| Block              | stop condition 7                                                                                    |
+
+The brief of a granted round lists the findings as every round's brief after a review does, the
+`polish` ones too. The round is built, checked and reviewed as every fix round. Where its
+review is clean, the FR goes on as after every clean review: the new commit is pushed, the pull
+request gets the new review as a comment, and the checks, with `remote` the stage, and the
+merge gate follow. Where findings are left again, egon pushes that commit to the pull request
+with its review as a comment and asks again; so it does where the round's build session
+committed nothing, for the commit as it is and without a new review.
+
+The evidence of a block starts "After <n> fix round(s):" and names each finding of the level
+`fix` and each weakened test the review does not justify, with its source and its place;
+`polish` findings are not part of it. A question that stays without an answer for
+`limits.answer_hours` blocks the FR with stop condition 11; its evidence says how long the
+question stayed open and holds the same lines. In both cases the open pull request is closed
+with the reason as a comment, and the FR goes to `blocked/` as after every stop. No answer
+accepts the findings, and none makes egon merge the pull request. A person who accepts them
+merges it themselves; the question then ends as the requirement "A question ends when the pull
+request of its FR is merged or closed" has it for every question.
+
+#### Scenario: One more round beyond the limit
+
+- **WHEN** `limits.fix_rounds` is 1, the review after fix round 1 has a `fix` finding and a
+  `polish` finding, and the person answers "One more fix round"
+- **THEN** fix round 2 starts, it is counted as granted, and its brief names both findings
+
+#### Scenario: A hint
+
+- **WHEN** the person replies with a sentence of their own
+- **THEN** a fix round starts, counted as granted, whose brief names the finding and quotes the
+  sentence as a hint from the person
+
+#### Scenario: Clean after the granted round
+
+- **WHEN** the review after the granted round is clean and the checks of the new commit are
+  green
+- **THEN** the pull request has the new commit and a second review comment that says that no
+  finding needs a fix, and egon merges it
+
+#### Scenario: Findings again
+
+- **WHEN** the review after the granted round still has a `fix` finding
+- **THEN** the new commit is pushed to the same pull request with its review as a comment, and
+  a second question is asked that names 2 fix rounds
+
+#### Scenario: Block
+
+- **WHEN** `limits.fix_rounds` is 1 and the person answers with block
+- **THEN** the FR is blocked with stop condition 7, the evidence starts "After 1 fix round(s):"
+  and names the finding, and the pull request is closed with a comment that holds that reason
+
+#### Scenario: No answer
+
+- **WHEN** nobody answers within `limits.answer_hours`
+- **THEN** the FR is blocked with stop condition 11, the evidence names the finding, and the
+  pull request is closed
+
+#### Scenario: Accepted by a merge
+
+- **WHEN** the question is open, no channel has an answer, and a person merges the pull
+  request, with the base green after it
+- **THEN** the run goes on with the check after the merge and the finish: the FR is complete,
+  no round was granted and nothing is blocked

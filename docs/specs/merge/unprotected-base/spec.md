@@ -90,11 +90,13 @@ branch GitHub calls protected, the same refusal is an error with GitHub's messag
 ### Requirement: The named checks are waited for on the head
 
 The checks egon expects on a head are the base's required checks and those of `required_checks`
-together. After its push, and again after catching up with the base, egon waits until each of
-them has come and every check of the head has finished, at most `limits.ci_minutes`. A named
-check that never comes is a timeout: the FR is `Failed`, the message names the checks that gave
-no result, and nothing is merged. The checks of a blocking pull request are waited for in the
-same way.
+together. After its push of a commit whose review is clean, and again after catching up with
+the base, egon waits until each of them has come and every check of the head has finished, at
+most `limits.ci_minutes`. A named check that never comes is a timeout: the FR is `Failed`, the
+message names the checks that gave no result, and nothing is merged. The checks of a blocking
+pull request are waited for in the same way. A commit egon pushed with open findings of its
+review, to ask a person about them (the capability `review/fix-rounds`), is the exception: egon
+waits for none of its checks, and a check that never comes there makes nothing `Failed`.
 
 #### Scenario: The named check is green
 
@@ -113,6 +115,13 @@ same way.
 
 - **WHEN** `required_checks` is `[ci]` and the head never gets a check
 - **THEN** the head does not pass as green: the wait ends as a timeout
+
+#### Scenario: A commit pushed with open findings
+
+- **WHEN** the base has no protection, `required_checks` is `[ci]`, egon pushed the head with
+  open findings of its review, and the head never gets a check
+- **THEN** the FR is not `Failed` after `limits.ci_minutes` and nothing is merged: the question
+  about the findings is open
 
 ### Requirement: The gate wants each named check green on the head
 
