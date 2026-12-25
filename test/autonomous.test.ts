@@ -886,6 +886,26 @@ test('FR 0045 R2.1: a git that does not answer now and then does not say the sam
   assert.deepEqual(toolsTold(w).map((n) => n.tools?.check?.version), ['2.98.0', 'unknown']);
 });
 
+test('FR 0045 R2: a git that stops answering again, after the version that passed was back, is said again', async (t) => {
+  const { w } = await autonomousWorld(t);
+  const ends: string[] = [];
+  // No time passes: the second silence is a check of its own, not the line of the first.
+  for (const version of ['2.98.0', undefined, '2.98.0', undefined]) {
+    ends.push((await w.run(undefined, { tools: tools({ gitVersion: async () => version }) })).end);
+  }
+  assert.deepEqual(ends, ['idle', 'refused', 'idle', 'refused']);
+  assert.deepEqual(toolsTold(w).map((n) => n.tools?.check?.version), ['unknown', 'unknown']);
+});
+
+test('FR 0045 R2: a version that fails again after the one that passed was back stays said', async (t) => {
+  const { w } = await autonomousWorld(t);
+  for (const version of ['2.56.1', '2.98.0', '2.56.1', '2.98.0']) {
+    await w.run(undefined, { tools: tools({ gitVersion: async () => version, gitCheck: version === '2.98.0' ? fetchFailed : async () => undefined }) });
+    w.clock.t += 31 * 60_000;
+  }
+  assert.deepEqual(toolsTold(w).map((n) => n.tools?.check?.version), ['2.98.0']);
+});
+
 test('FR 0045 R2: for a fetch ended at its time limit the reason says so with the seconds, beside what git said', async (t) => {
   const { w } = await autonomousWorld(t);
   const { runner } = fakeRunner(async () => ({ ...result('', 0, 'remote: Enumerating objects\n'), code: null, signal: 'SIGTERM' as const, timedOut: true }));
