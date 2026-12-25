@@ -43,7 +43,10 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   commit) is a question to a person, with the PR open: re-run by the person, one more round, or
   block (stop 12; ADR-004 §2.7, Boris, 2026-12-14). So is a red `uat` on the test system with the
   rounds used up: run `uat` again on the same commit, one more round, or block (ADR-004 §2.7,
-  FR 0038; not run live). A person may settle it on GitHub instead: a
+  FR 0038; not run live). And so are findings of the review with the rounds used up: egon opens
+  the PR with the review as a comment and asks for one more round or block (stop 7), and never
+  merges it with open findings; a person who accepts them merges it (ADR-004 §2.7, FR 0046; not
+  run live). A person may settle it on GitHub instead: a
   question about an FR, the core's or a session's, ends when a person merges or closes the FR's
   PR, and the run goes on from there (ADR-008 §2.1, FR 0049; not run live). An FR whose work a
   person brought to `done/` on the base another way than by its PR is let go; one whose PR a
@@ -324,8 +327,8 @@ question, a scope stop, a path under CODEOWNERS); details and dates in CLAUDE.md
   2026-12-20 they ran in the system domain, where it cannot, and a client project's FR blocked
   on it. Not yet run in an autonomous FR: it needs the release pinned and `egon host install
   --yes` (level 8) on the Mac.
-- The questions about red CI and about a red `uat` on the test system (ADR-004 §2.7) have not run
-  live; their answers are covered by tests.
+- The questions about red CI, about a red `uat` on the test system and about findings of the
+  review (ADR-004 §2.7) have not run live; their answers are covered by tests.
   That a re-run comes as a new check run, with a new ID under the same name, is not checked
   live: the core keeps waiting while the list (GitHub's default `filter=latest`, "the most
   recent check runs") still shows the old one, either way.
