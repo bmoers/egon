@@ -8,6 +8,7 @@ import { main } from '../core/cli.ts';
 import { EXIT, UsageError } from '../core/errors.ts';
 import type { Notice } from '../core/channels.ts';
 import { openFr } from '../core/frctx.ts';
+import { MESSAGES } from '../core/i18n.ts';
 import { LookAgain } from '../core/look.ts';
 import { reservationMessage } from '../core/reservation.ts';
 import { staleLock } from '../core/run.ts';
@@ -205,8 +206,9 @@ test('polish: never a fix round of its own; it rides along when a round comes an
   assert.match(brief, /- \[fix\] tests, src\/a\.test\.ts:\n\n> T2 is missing\n\n- \[polish\] code-review, README\.md:3:\n\n> a missing space in the table/);
 });
 
-test('fix rounds used up: stop 7', async (t) => {
+test('fix rounds used up with findings, and the person answers block: stop 7', async (t) => {
   const w = await makeWorld(t, { profile: profileText(`${VERIFY}\nlimits:\n  fix_rounds: 1`) });
+  w.channel.answer = () => ({ text: MESSAGES.en.findings.options.block, sender: 'boris', at: '2026-12-01T10:00:00Z' });
   let n = 0;
   w.script = async (s) => {
     if (s.kind === 'review') return { ...REVIEW_CLEAN, clean: false, evidence: [], tests: [], findings: [{ level: 'fix', source: 'code-review', where: 'src/a.ts', text: 'off by one' }] };
@@ -217,6 +219,22 @@ test('fix rounds used up: stop 7', async (t) => {
   assert.equal((await w.run()).end, 'idle');
   const blocked = await w.fake.git.out(['show', 'main:docs/features/blocked/0001-a-small-feature.md'], { cwd: w.repo.origin });
   assert.match(blocked, /Stop condition 7: the fix loop is exhausted[\s\S]*After 1 fix round\(s\):\n> code-review, src\/a\.ts: off by one/);
+  assert.equal(w.channel.asked.length, 1);
+});
+
+test('fix rounds used up with a finding of the core\'s checks: stop 7, and nobody is asked', async (t) => {
+  const w = await makeWorld(t, { profile: profileText(`${VERIFY}\nlimits:\n  fix_rounds: 1`) });
+  let n = 0;
+  w.script = async (s) => {
+    if (s.kind === 'review') return REVIEW_CLEAN;
+    n += 1;
+    await w.build(s.cwd, { 'src/a.ts': `export const a = ${n};\n`, 'elsewhere.txt': `${n}\n` });
+    return { status: 'done', summary: 'built a' };
+  };
+  assert.equal((await w.run()).end, 'idle');
+  const blocked = await w.fake.git.out(['show', 'main:docs/features/blocked/0001-a-small-feature.md'], { cwd: w.repo.origin });
+  assert.match(blocked, /Stop condition 7: the fix loop is exhausted[\s\S]*After 1 fix round\(s\):\n> .*elsewhere\.txt/);
+  assert.equal(w.channel.asked.length, 0);
 });
 
 test('a full review that ends done without running /code-review is Failed; twice, the FR fails and nothing is published', async (t) => {

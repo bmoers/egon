@@ -17,7 +17,7 @@ import { testCtx } from './helpers/ctx.ts';
 import { FakeGitHub } from './helpers/fake-github.ts';
 import { frText, profileText } from './helpers/fr.ts';
 import { makeRepo } from './helpers/repo.ts';
-import { makeWorld, VERIFY } from './helpers/run-world.ts';
+import { makeWorld, REVIEW_CLEAN, VERIFY } from './helpers/run-world.ts';
 
 const UNPROTECTED = 'merge: auto-unprotected\nrequired_checks: [ci]';
 const CODEOWNERS_MODE = 'merge: auto-unprotected-codeowners\nrequired_checks: [ci]';
@@ -269,6 +269,29 @@ test('run: the named check never comes; Failed after ci_minutes, it is named, no
   assert.match(out.message, /ended without a result \(timeout\): ci gave no result within limits\.ci_minutes/);
   assert.equal(readFrState(w.r, '0001')?.status, 'failed');
   assert.equal(w.fake.prs[0]?.state, 'OPEN');
+});
+
+// FR 0046 R5.4
+test('run: a commit pushed with open findings: a check that never comes makes nothing Failed', async (t) => {
+  const w = await makeWorld(t, { profile: profileText(`${UNPROTECTED}\n${VERIFY}\nlimits:\n  fix_rounds: 0\n  ci_minutes: 5`) });
+  w.fake.protection = { protected: false, requiredChecks: [] };
+  w.fake.defaultChecks = [];
+  w.script = async (s) => {
+    if (s.kind === 'review') return { ...REVIEW_CLEAN, clean: false, evidence: [], tests: [], findings: [{ level: 'fix', source: 'code-review', where: 'src/a.ts', text: 'off by one' }] };
+    await w.build(s.cwd);
+    return { status: 'done', summary: 'a' };
+  };
+  const start = w.clock.t;
+  w.channel.answer = () => {
+    if (w.clock.t - start > 30 * 60_000) throw new Error('the run was stopped');
+    return undefined;
+  };
+  await assert.rejects(w.run(), /the run was stopped/);
+  const state = readFrState(w.r, '0001');
+  assert.equal(state?.status, 'waiting_input');
+  assert.equal(state?.questions.filter((q) => !q.answer && !q.ended).length, 1);
+  assert.equal(w.fake.prs[0]?.state, 'OPEN');
+  assert.ok(!w.channel.events().includes('failed'));
 });
 
 test('run: merge auto on a protected base keeps its notice and PR body as they were', async (t) => {

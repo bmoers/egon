@@ -85,3 +85,17 @@ test("the core's question about a red uat: the URL, the commit and the rounds; t
     assert.equal(new Set([m.options.again, m.options.round, m.options.block]).size, 3);
   }
 });
+
+test("the core's question about findings of the review: how many, the rounds and the commit; the PR and what a person may do in its context; two answers (FR 0046)", () => {
+  for (const lang of ['en', 'de'] as const) {
+    const m = MESSAGES[lang].findings;
+    const text = m.question(3, 'abcdef0', 2);
+    for (const part of ['3', 'abcdef0', '2']) assert.ok(text.includes(part), text);
+    const context = m.context(URL);
+    assert.ok(context.includes(URL));
+    // Open until the answer, no merge by egon, a merge by hand accepts, a reply is a hint.
+    for (const part of lang === 'en' ? [/stays open until you answer/, /egon does not merge it/, /merge the PR yourself/, /hint for one more fix round/] : [/bleibt offen, bis du antwortest/, /egon merged ihn/, /merge den PR selbst/, /Hinweis für eine weitere Fix-Runde/]) assert.match(context, part);
+    assert.deepEqual(Object.keys(m.options), ['round', 'block']);
+    assert.notEqual(m.options.round, m.options.block);
+  }
+});

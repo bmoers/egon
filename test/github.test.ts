@@ -131,6 +131,31 @@ test('publish: only the reviewed commit; push, PR, review comment; a second publ
   assert.ok(w.fake.restCalls().includes('PATCH repos/o/r/pulls/1'));
 });
 
+test('publish: a commit whose review has open findings only once no fix round is left, never one built in conversation (FR 0046)', async (t) => {
+  const w = await world(t, profileText('limits:\n  fix_rounds: 1'));
+  const r = await reserve(w.ctx, w.r, w.gh, w.profile, '0001');
+  assert.ok(r.reserved);
+  const wt = r.frc.worktree;
+  await w.repo.git.out(['commit', '--quiet', '--allow-empty', '-m', 'test: add tests'], { cwd: wt });
+  const sha = await w.repo.git.out(['rev-parse', 'HEAD'], { cwd: wt });
+  const input = { title: 'feat: a small feature', body: 'x', comment: 'Review: findings.' };
+  const refused = () => assert.rejects(publish(w.ctx, r.frc, w.gh, input), (e: unknown) => e instanceof Refused && /no clean review result/.test(e.message));
+  updateFrState(w.r, '0001', (s) => ({ ...s, reviewed: { sha, at: 'x', file: 'r.json', clean: false } }));
+  await refused();
+  updateFrState(w.r, '0001', (s) => ({ ...s, fixRound: 1, granted: 1 }));
+  await refused();
+  updateFrState(w.r, '0001', (s) => ({ ...s, fixRound: 2, conversation: { by: 'boris', at: 'x', path: 'p' } }));
+  await refused();
+  // Another commit than the reviewed one is never published.
+  updateFrState(w.r, '0001', ({ conversation: _c, ...s }) => ({ ...s, reviewed: { sha: 'f'.repeat(40), at: 'x', file: 'r.json', clean: false } }));
+  await refused();
+  assert.equal(w.fake.prs.length, 0);
+  updateFrState(w.r, '0001', (s) => ({ ...s, reviewed: { sha, at: 'x', file: 'r.json', clean: false } }));
+  await publish(w.ctx, r.frc, w.gh, input);
+  assert.equal(await w.fake.refSha('refs/heads/fr/0001'), sha);
+  assert.deepEqual(w.fake.prs[0]?.comments, ['Review: findings.']);
+});
+
 test('PR titles', () => {
   assert.equal(titleProblem('feat(model): add tables'), undefined);
   assert.match(titleProblem('feat: a\nb') ?? '', /one line/);
