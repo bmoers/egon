@@ -316,10 +316,10 @@ None.
 ## Implementation notes
 
 ```metrics
-duration_minutes: 19
-fix_rounds: 0
-tokens: 4987996
-cost_usd: 2.70
-session_seconds: 833
+duration_minutes: 38
+fix_rounds: 1
+tokens: 10958207
+cost_usd: 8.09
+session_seconds: 1649
 stopped: 0
 ```
