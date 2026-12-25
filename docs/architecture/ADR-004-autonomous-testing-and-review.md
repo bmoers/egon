@@ -347,7 +347,8 @@ the run. A change is `Failed` (ADR-005 2.3); no further session starts (Boris, 2
 6. Findings: fix round, continue at 2. None: core, `pr` with the title from the review. Red:
    fix round; the output of `pr` also goes to the next review session, because the title
    comes from it. Green: core, `publish`: push, PR, result as a comment. The core checks the
-   title's form and passes it as an argument. Findings left with the fix rounds used up: the core
+   title's form and passes it as an argument; a title that is no Conventional Commit header, or
+   holds a CI skip marker, counts as a red `pr`. Findings left with the fix rounds used up: the core
    runs `pr` and `publish` for the reviewed commit in the same way and asks a person (§2.7).
    `publish` takes no other commit without a clean review.
 7. CI; with `remote` in `test_env` also the deployment and `uat` against its URL, the result
@@ -411,10 +412,10 @@ of the built-ins to one of three levels of its own:
 
 What cannot be fixed within the FR is not a level but a stop with its number (ADR-005). With
 `fix` findings left after `limits.fix_rounds` rounds, the core asks a person before it determines
-stop condition 7 (§2.7; FR 0046). The schema allows no other level; if one comes anyway, the status is invalid and the run `Failed`.
-The core also checks the review's word `clean` against the same status: clean with a `fix`
-finding or an unjustified weakening, or not clean without either, is an invalid status as well,
-and no fix round starts from it.
+stop condition 7 (§2.7; FR 0046). The schema allows no other level; if one comes anyway, the
+status is invalid and the run `Failed`. The core also checks the review's word `clean` against the
+same status: clean with a `fix` finding or an unjustified weakening, or not clean without either,
+is an invalid status as well, and no fix round starts from it.
 Why `polish` exists: a review of a client project found a missing space in a table, and that
 alone cost a fix round and a whole review (2026-12-02).
 
