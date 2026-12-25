@@ -411,6 +411,17 @@ how it went, a failure too.
   30 minutes. An FR the run is driving between two looks goes on with the new `claude`. The check does not probe
   the deny rules (`test/live/probes.ts` stays a person's); autonomous, the users of 2.1 are the
   first barrier.
+- **A new `git` is checked before egon goes on with it** (2026-12-22, FR 0045: on a project's Mac
+  the night's job had upgraded `git`, the first fetch with the new one hung, and every start of
+  the run ended at it for ten and a half hours). When `git --version` at a start of the run or at
+  a look is not the last version that passed, the run takes up no FR, a new one or an open one,
+  until one fetch of origin passes, made as the run makes every fetch of origin: through the
+  core's git wrapper, in the core's repository, with the app's token and the same time limit. A
+  failure is said once and tried again every 30 minutes; a `git` that does not answer for its
+  version has failed without a fetch. An FR the run is driving between two looks goes on with the
+  new `git`. The check comes before the look's own fetch, and so before the pin and the night's
+  report, which need origin; the check of `claude` comes after it. It needs no session and no
+  token of Claude, and it does not find out why a fetch fails.
 - Not chosen: a job that finds out by itself whether a project is busy, so the run says it (the job
   cannot read the projects' run state, and the process table gives no rule: helper processes of
   the projects' users live for days, and a profile command can be any program); taking a new major

@@ -102,8 +102,10 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   (FR 0048, Boris, 2026-12-22; host level 10; not run live yet). Every daemon tells its person
   what was updated or failed, and a night that waited in vain; a waiting major
   and a failed night come first at every `egon host` command and every start of the run. A new
-  `claude` passes one real session before the run takes up an FR with it, and a run on an older
-  `node` than Homebrew's ends once no FR is open, so launchd starts it on the new one. What
+  `claude` passes one real session before the run takes up an FR with it, and a new `git` one
+  fetch of origin, before the run calls origin with it (FR 0045, 2026-12-22; not run live yet).
+  A run on an older `node` than Homebrew's ends once no FR is open, so launchd starts it on the
+  new one. What
   `install` sets up as root has a level (ADR-010 §2.11, Boris, 2026-12-08): a release that changes
   it raises the level, and `egon update`, the daemon and every `egon host` command tell the
   person to run `egon host install --yes` once; a test keeps the level honest. `install` runs
