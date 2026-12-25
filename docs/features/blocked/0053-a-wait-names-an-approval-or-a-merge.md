@@ -251,3 +251,35 @@ reading them against R1 to R4.
 ## Owner checklist
 
 None.
+
+## Blocked
+
+Stop condition 2: a requirement or scenario of the FR would have to change (a test or acceptance requirement in the earlier form).
+
+Evidence:
+
+> R3 of this FR would have to change: merged as it is, it deletes from docs/specs/channels/notices/spec.md what FR 0048 added there and what the code still does.
+>
+> How it came about: R3 is `Spec: channels/notices, changed`, so finalize replaces the whole requirement "Telegram sends a message for the kinds a person acts on or waits for", scenarios included. FR 0053 went to ready/ in ee536f6 (#138, 2026-12-24 12:41). FR 0048 changed the same requirement later, in 340773f (#148, 2026-12-24 21:08). The text of R3 is the one from before FR 0048.
+>
+> What the diff of the spec removes against the merge base 7b02744:
+> 1. In the row `tools`: "what a busy night left".
+> 2. The last sentence of the paragraph: "For a night that upgraded nothing because a project stayed busy, the message of the kind `tools` names the tools the night left as they were and the minutes the job waited, and says whether this project was busy, another project on this Mac, or both; it names no other project."
+> 3. The scenario "A night that waited" (R3.6 of FR 0048).
+>
+> The code still does all of it: core/i18n.ts lines 809 and 1037 (`news.waited`, `busyEn`, `busyDe`), and test/telegram.test.ts tests it ("R3.6: a night that waited goes out in the person's language ..."). After the merge no spec would describe it.
+>
+> Why no fix round can solve it: the core writes the spec word for word from the FR, from the base's spec each time (ADR-011 §2.5), so a session's change to the spec is overwritten, and a session may not change the FR's requirements. FR 0048 names this same case for the same requirement as a stop: "another FR changed it since, and R3 or R5 would undo that. Stop and name the difference."
+>
+> The rest of the review: scenarios R1.1 to R1.7, R2.2, R3.4, R3.6, R4.1 and R4.2 have their tests in test/waits.test.ts and test/telegram.test.ts, R2.1 too. No weakening hit, no new dependency, no security finding, no secret. /code-review (high) reported the spec loss above and one more finding, which I confirmed and which a fix round could solve:
+> - core/state.ts:500 (level fix): `updateFrState` keeps `needs` when the status goes from `waiting_approval` directly to `blocked`. That happens when `block()` runs outside a run, with `egon resume <id> --block` after the person closed the pull request, or with `egon block <id>`. The need of the closed pull request is then read as the blocking one's. I ran the same state change that block() makes on a state with `needs: merge`: `waitStep` gave "merge the blocking pull request (…/pull/8); egon run goes on after it". But `egon resume --block` says that egon run merges that pull request after its checks, and an owner checklist never holds back a blocking pull request. `egon status` and `egon watch` say the wrong thing until the next run has looked. No test covers it.
+
+To continue:
+
+> A person brings R3 of FR 0053 up to the requirement as it is on main since FR 0048, then moves the FR back to ready/:
+> 1. Row `tools`: "which tools were updated, what failed, what waits for a person, what a busy night left; nothing without news".
+> 2. At the end of the paragraph after the table, the sentence of FR 0048 that begins "For a night that upgraded nothing because a project stayed busy".
+> 3. The scenario "A night that waited" of FR 0048 (its R3.6), with a free number, for example R3.7. Its test exists already in test/telegram.test.ts, so the FR can say so in its Context.
+> Only the row `waiting_approval`, R3.4 and the scenario "A merge" should then differ from main. R2 needs no change: it takes nothing from the spec.
+>
+> For the next build: the work of this one is on the kept local branch fr/0053-blocked-<n>. It also needs the fix for core/state.ts:500, with a test: drop `needs` when the FR becomes `blocked`, for example in the update block() makes in core/steps/block.ts, so that only the run's look at the blocking pull request sets it.
