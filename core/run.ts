@@ -62,10 +62,10 @@ import { baseCloneProblem, followCore, openConflictMerge, resetWork, workMergeOp
 import { projectLevel, releaseHostLevel } from './host/level.ts';
 import { daemonLabel, defaultSystem } from './host/system.ts';
 import { liveSession } from './live-session.ts';
-import { busyClaim, CLAUDE_RETRY_MS, readToolsSeen, toldMajors, readToolsStatus, toolsAttention, toolsLayout, toolsLine, toolsNews, writeToolsSeen, type BusyClaim, type HostBehind, type ToolsNews, type ToolsSeen, type ToolsStatus } from './tools.ts';
+import { busyClaim, CHECK_RETRY_MS, readToolsSeen, toldMajors, readToolsStatus, toolsAttention, toolsLayout, toolsLine, toolsNews, writeToolsSeen, type BusyClaim, type HostBehind, type ToolsNews, type ToolsSeen, type ToolsStatus } from './tools.ts';
 import { readVmStatus, vmLayout, vmLow, type VmStatus } from './vm.ts';
 import { Keychain } from './wrap/keychain.ts';
-import { run as runProcess, Stopping } from './wrap/proc.ts';
+import { run as runProcess, Stopping, throwIfStopping } from './wrap/proc.ts';
 
 /** What a run needs from outside; tests replace each. */
 export interface RunDeps {
@@ -115,6 +115,10 @@ export interface ToolsDeps {
   readonly hostLevel: () => { readonly level: number; readonly need: number } | undefined;
   /** The last night of egon's Docker VM (§2.12); absent where the run never reads it. */
   readonly vmReport?: () => VmStatus | undefined;
+  /** The version of the git the core calls; undefined when it does not answer. */
+  readonly gitVersion: () => Promise<string | undefined>;
+  /** One fetch of origin as the run makes every one (§2.10); throws when it does not pass. */
+  readonly gitCheck: () => Promise<void>;
 }
 
 /** The first version in a tool's answer to --version: 2.1.332 of "2.1.332 (Claude Code)". */
@@ -171,6 +175,13 @@ export function defaultDeps(ctx: Ctx, repo: Repo, channels: readonly Channel[], 
         const l = vmLayout(ctx.config.hostRoot);
         return name !== undefined && existsSync(join(l.projects, `${name}.json`)) ? readVmStatus(l.status) : undefined;
       },
+      gitVersion: async () => {
+        // A git that cannot be started does not answer either.
+        const r = await ctx.git.run(['--version'], { cwd: repo.main, timeoutMs: 60_000 }).catch(() => undefined);
+        return r?.code === 0 ? versionIn(r.stdout) : undefined;
+      },
+      // The app's token comes with it, as with every call of the run's that reaches origin.
+      gitCheck: () => fetchOrigin(ctx, repo),
       hostLevel: () => {
         const name = hostProject(repo.main, ctx.config.hostRoot);
         return name === undefined ? undefined : { level: projectLevel(defaultSystem().launchDaemons, daemonLabel(name)), need: releaseHostLevel(ctx.config.pluginRoot) };
@@ -477,6 +488,18 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, busy: BusyCl
   // Autonomous, the agent's group reads the run state (§2.4), also what a version before left.
   if (start.local.operation === 'autonomous') shareRunState(repo);
 
+  // A new git passes one fetch before the run calls origin with it (ADR-010 §2.10). Every look
+  // below asks again; a start has no run yet to wait with, so it waits here.
+  if (autonomous && deps.tools) {
+    for (;;) {
+      const unchecked = await gitGate({ ctx, repo, deps, notify }, deps.tools);
+      if (!unchecked) break;
+      if (deps.once) return { end: 'refused', message: unchecked };
+      await pause('refused', unchecked);
+      if (deps.stopWatching?.()) return { end: 'refused', message: unchecked };
+    }
+  }
+
   await fetchOrigin(ctx, repo);
   // As far as the pin needs it: a release that cannot read a newer profile must still follow the
   // pin to the release that can (below); it refuses the profile only after that.
@@ -536,6 +559,16 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, busy: BusyCl
     // Failed in the run state and says nothing of it below.
     const halted = autonomous ? readHalt(repo) : undefined;
     if (halted) await notify(haltNotice(m, halted));
+    // A new git is checked before the look's own fetch: the pin and the night's report need
+    // origin too (ADR-010 §2.10).
+    if (autonomous && deps.tools) {
+      const unchecked = await gitGate(run, deps.tools);
+      if (unchecked) {
+        const ended = await settle('refused', unchecked);
+        if (ended) return ended;
+        continue;
+      }
+    }
     await fetchOrigin(ctx, repo, await run.gh.gitEnv());
     // As far as the pin needs it first: a release that cannot read a newer profile still follows
     // the pin to the release that can, and refuses the profile only when the pin is its own.
@@ -813,7 +846,7 @@ async function tellTools(run: Run, tools: ToolsDeps): Promise<void> {
 /**
  * A claude the run has not seen pass gets one real session, as egon's sessions run, before the run
  * takes up an FR with it (ADR-010 §2.10). The line while it has not passed; a failure is said once
- * per version and tried again after CLAUDE_RETRY_MS.
+ * per version and tried again after CHECK_RETRY_MS.
  */
 async function claudeGate(run: Run, tools: ToolsDeps, profile: Profile): Promise<string | undefined> {
   const { ctx, repo, deps } = run;
@@ -822,7 +855,7 @@ async function claudeGate(run: Run, tools: ToolsDeps, profile: Profile): Promise
   const last = readToolsSeen(repo).claude;
   if (last?.version === version) {
     if (last.ok) return undefined;
-    if (ctx.now().getTime() - Date.parse(last.at) < CLAUDE_RETRY_MS) return last.line;
+    if (ctx.now().getTime() - Date.parse(last.at) < CHECK_RETRY_MS) return last.line;
   }
   let result: { readonly ok: boolean; readonly detail: string };
   try {
@@ -837,6 +870,54 @@ async function claudeGate(run: Run, tools: ToolsDeps, profile: Profile): Promise
     return undefined;
   }
   if (last?.version !== version) await run.notify({ event: 'tools', line, next: m.claudeCheckNext, tools: { updated: [], failed: [], check: { version } } });
+  return line;
+}
+
+/**
+ * A git the run has not seen pass gets one fetch of origin, made as every fetch of origin, before
+ * the run calls origin with it (ADR-010 §2.10, FR 0045). The line while it has not passed; a
+ * failure is said once per version and tried again after CHECK_RETRY_MS. A git that does not
+ * answer for its version has failed without a fetch.
+ */
+async function gitGate(run: Pick<Run, 'ctx' | 'repo' | 'deps' | 'notify'>, tools: ToolsDeps): Promise<string | undefined> {
+  const { ctx, repo, deps } = run;
+  const m = deps.m;
+  const answered = await tools.gitVersion();
+  // A signal ends the version and the fetch too: that is no result (shutdown.ts).
+  throwIfStopping('the check of git');
+  const version = answered ?? 'unknown';
+  const last = readToolsSeen(repo).git;
+  if (last?.passed === version) {
+    // 'unknown' is no version that was said once: a git that stops answering again is said again.
+    if (last.told?.includes('unknown')) {
+      const { failed, told = [], ...rest } = last;
+      writeToolsSeen(repo, { ...readToolsSeen(repo), git: { ...rest, ...(failed && failed.version !== 'unknown' ? { failed } : {}), told: told.filter((v) => v !== 'unknown') } });
+    }
+    return undefined;
+  }
+  if (last?.failed?.version === version && ctx.now().getTime() - Date.parse(last.failed.at) < CHECK_RETRY_MS) return last.failed.line;
+  let problem: string | undefined;
+  try {
+    if (answered === undefined) problem = 'git --version does not answer';
+    else await tools.gitCheck();
+  } catch (error) {
+    if (error instanceof Stopping) throw error;
+    throwIfStopping('the check of git');
+    // All of it in one line: the words for a time limit stand beside what git said.
+    problem = errorText(error).split('\n').map((l) => l.trim()).filter((l) => l !== '').join('; ').slice(0, 600);
+  }
+  if (problem === undefined) {
+    writeToolsSeen(repo, { ...readToolsSeen(repo), git: { passed: version } });
+    ctx.out.print(m.gitChecked(version));
+    return undefined;
+  }
+  const line = m.gitCheckFailed(version, problem);
+  const told = last?.told ?? [];
+  writeToolsSeen(repo, {
+    ...readToolsSeen(repo),
+    git: { ...(last?.passed === undefined ? {} : { passed: last.passed }), failed: { version, at: ctx.now().toISOString(), line }, told: told.includes(version) ? told : [...told, version] },
+  });
+  if (!told.includes(version)) await run.notify({ event: 'tools', line, next: m.gitCheckNext, tools: { updated: [], failed: [], check: { tool: 'git', version } } });
   return line;
 }
 

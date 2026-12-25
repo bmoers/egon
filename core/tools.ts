@@ -15,8 +15,8 @@ import { stateDirOf, stateModes, writeAtomic } from './state.ts';
 export const TOOLS_LABEL = 'works.egon.tools';
 /** When it runs, local time. */
 export const TOOLS_AT = { hour: 3, minute: 30 } as const;
-/** How long a failed check of a new claude stands before the run tries it again (§2.10). */
-export const CLAUDE_RETRY_MS = 30 * 60 * 1000;
+/** How long a failed check of a new claude or git stands before the run tries it again (§2.10). */
+export const CHECK_RETRY_MS = 30 * 60 * 1000;
 
 export const TOOL_NAMES = ['claude', 'git', 'node', 'bun'] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
@@ -143,8 +143,8 @@ export interface ToolsNews {
   readonly majors?: readonly ({ readonly tool: MajorTool } & ToolMajor)[];
   /** The night upgraded nothing because a project stayed busy. */
   readonly waited?: WaitedNews;
-  /** A new claude that failed egon's check. */
-  readonly check?: { readonly version: string };
+  /** A new claude, or with `tool` a new git, that failed egon's check. */
+  readonly check?: { readonly version: string; readonly tool?: 'git' };
   /** This Mac is set up below the level this egon needs (§2.11). */
   readonly host?: HostBehind;
   /** egon's Docker VM after its night (§2.12): the steps that failed for this project, the share of its disk free when low. */
@@ -246,6 +246,15 @@ export interface ToolsSeen {
   readonly majors?: Partial<Readonly<Record<MajorTool, string>>>;
   /** The last check of a new claude. */
   readonly claude?: { readonly version: string; readonly ok: boolean; readonly at: string; readonly line: string };
+  /**
+   * The check of a new git (FR 0045): the last version that passed, the last check that failed
+   * since, and the versions said to have failed since.
+   */
+  readonly git?: {
+    readonly passed?: string;
+    readonly failed?: { readonly version: string; readonly at: string; readonly line: string };
+    readonly told?: readonly string[];
+  };
   /** The node the run last ended for, so that it never ends for the same one twice. */
   readonly restartFor?: string;
   /** The level the run last told this Mac to be behind, as `1<2`. */

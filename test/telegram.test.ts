@@ -452,6 +452,20 @@ test('R3.6: a night that waited goes out in the person\'s language, without the 
   assert.equal(en, "The nightly update of egon's tools upgraded nothing and left claude, git to the next night: it waited 180 minutes, and this project and one other on this Mac were still busy. Details on the machine: egon host list");
 });
 
+// FR 0045
+test('FR 0045 R2.2: a git that failed its check goes out in the person\'s language, without the reason', async (t) => {
+  const s = await setup(t);
+  const tools = { updated: [], failed: [], check: { tool: 'git' as const, version: '2.98.0' } };
+  await s.channel().notify({
+    event: 'tools',
+    line: 'git 2.98.0 failed: git fetch origin failed: egon ended the call after 120 seconds, its time limit',
+    next: 'x',
+    tools,
+  });
+  assert.deepEqual(s.bot.messages(), ['git 2.98.0 hat egons Prüfung eines neuen git nicht bestanden; kein FR geht weiter, bis sie besteht. Details auf test-mac: egon host list']);
+  assert.equal(MESSAGES.en.tg.tools(tools), "git 2.98.0 failed egon's check for a new git; no FR continues until it passes. Details on the machine: egon host list");
+});
+
 test('a network error or a second poller never ends the run: logged without the token, then a growing pause; 409 is said once', async (t) => {
   const s = await setup(t);
   const channel = s.channel();

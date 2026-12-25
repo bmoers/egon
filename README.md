@@ -435,7 +435,7 @@ three hours, and then leaves the updates to the next night. A new major of `node
 for you, because a project may not accept it yet. Each project's daemon tells you over Telegram
 what was updated, what failed and what a busy night left; a waiting major and a failed night come
 first at every `egon host` command, and `egon host list` shows the last night. A new Claude Code
-passes one real session before egon goes on with it.
+passes one real session before egon goes on with it, and a new `git` one fetch of origin.
 
 **Docker for the agent.** For a project whose profile has `instance`, `install` also sets up
 egon's own Docker VM, one per Mac (Lima, Homebrew's `lima`; your own Docker Desktop or Colima stays

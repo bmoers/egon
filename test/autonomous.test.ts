@@ -6,16 +6,19 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ToolsDeps } from '../core/run.ts';
+import { defaultDeps, type ToolsDeps } from '../core/run.ts';
 import { main } from '../core/cli.ts';
 import { EXIT } from '../core/errors.ts';
-import { clearHalt, setHalt } from '../core/runstate.ts';
+import { fetchOrigin, type Repo } from '../core/repo.ts';
+import { clearHalt, readLastFailure, setHalt } from '../core/runstate.ts';
 import { stopOn } from '../core/shutdown.ts';
-import { stopStarting } from '../core/wrap/proc.ts';
+import { Git } from '../core/wrap/git.ts';
+import { Stopping, stopStarting } from '../core/wrap/proc.ts';
 import { readFrState, updateFrState } from '../core/state.ts';
 import { parseToolsStatus } from '../core/tools.ts';
 import { readEvents } from './helpers/events.ts';
-import { makeWorld, REVIEW_CLEAN, VERIFY, type World, type WorldOptions } from './helpers/run-world.ts';
+import { fakeRunner, result, testCtx } from './helpers/ctx.ts';
+import { defaultScript, makeWorld, REVIEW_CLEAN, VERIFY, type World, type WorldOptions } from './helpers/run-world.ts';
 import { frText, profileText } from './helpers/fr.ts';
 import { fakeSudo } from './helpers/sudo.ts';
 import { agentKeepNames } from '../core/env.ts';
@@ -258,6 +261,8 @@ const tools = (over: Partial<ToolsDeps> = {}): ToolsDeps => ({
   liveCheck: async () => ({ ok: true, detail: 'answered' }),
   nodeVersion: async () => process.versions.node,
   hostLevel: () => ({ level: 2, need: 2 }),
+  gitVersion: async () => '2.56.1',
+  gitCheck: async () => undefined,
   ...over,
 });
 
@@ -378,7 +383,7 @@ test('attended, the tools of autonomous operation play no part', async (t) => {
   const untouched = (): never => {
     throw new Error('the tools were asked');
   };
-  const r = await w.run(undefined, { tools: { report: untouched, claudeVersion: untouched, liveCheck: untouched, nodeVersion: untouched, hostLevel: untouched } });
+  const r = await w.run(undefined, { tools: { report: untouched, claudeVersion: untouched, liveCheck: untouched, nodeVersion: untouched, hostLevel: untouched, gitVersion: untouched, gitCheck: untouched } });
   assert.equal(r.end, 'idle');
   assert.equal(w.channel.notices.filter((n) => n.event === 'tools').length, 0);
 });
@@ -654,4 +659,284 @@ test('FR 0034 R1: a look that ends before the open FR does not end its state: it
   const first = readEvents(w.r).find((e) => e.event === 'notice:waiting_approval')?.at;
   assert.ok(first && said.length >= 3);
   assert.deepEqual(said.map((n) => n.since), [undefined, ...said.slice(1).map(() => first)]);
+});
+
+// FR 0045: a new git is checked before the run's first call to origin (ADR-010 §2.10).
+
+/** Every call to origin the run makes with its own git, in order. */
+function originCalls(w: World): string[] {
+  const calls: string[] = [];
+  const git = w.ctx.git;
+  const real = git.run.bind(git);
+  git.run = async (args, options) => {
+    if (['fetch', 'ls-remote', 'push'].includes(args[0] ?? '') && args.includes('origin')) calls.push(args.join(' '));
+    return real(args, options);
+  };
+  return calls;
+}
+
+const toolsTold = (w: World) => w.channel.notices.filter((n) => n.event === 'tools');
+const fetchFailed = async (): Promise<never> => {
+  throw new Error('git fetch origin failed: fatal: unable to access');
+};
+
+test('FR 0045 R1.1: a git that passes is checked once, before any session; the FR is merged and the version is not checked again', async (t) => {
+  const { w } = await autonomousWorld(t);
+  const origin = originCalls(w);
+  const checks: [number, number][] = [];
+  const deps = {
+    tools: tools({
+      gitVersion: async () => '2.98.0',
+      gitCheck: async () => {
+        checks.push([w.sessions.length, origin.length]);
+      },
+    }),
+  };
+  assert.equal((await w.run(undefined, deps)).end, 'idle');
+  assert.deepEqual(checks, [[0, 0]], 'once, before any session and any call to origin');
+  assert.equal(w.fake.prs[0]?.state, 'MERGED');
+  assert.equal((await w.run(undefined, deps)).end, 'idle');
+  assert.equal(checks.length, 1, 'not again for the same version, at a later start either');
+});
+
+test('FR 0045 R1.2: a git whose fetch fails: no session, no error, no failed notice, one tools notice', async (t) => {
+  const { w } = await autonomousWorld(t);
+  const origin = originCalls(w);
+  const r = await w.run(undefined, { tools: tools({ gitVersion: async () => '2.98.0', gitCheck: fetchFailed }) });
+  assert.equal(r.end, 'refused');
+  assert.deepEqual(w.sessions, []);
+  assert.deepEqual(origin, [], 'the run calls origin for nothing else');
+  assert.equal(w.channel.notices.filter((n) => n.event === 'failed').length, 0);
+  assert.equal(toolsTold(w).length, 1);
+  assert.match(toolsTold(w)[0]?.line ?? '', /failed egon's check/);
+  assert.equal(readLastFailure(w.r), undefined, 'no unexpected end');
+});
+
+test('FR 0045 R1.3: tried again after 30 minutes, however often the run looks, and the FR is built after the second', async (t) => {
+  const { w } = await autonomousWorld(t);
+  const checks: [number, number][] = [];
+  const deps = tools({
+    gitVersion: async () => '2.98.0',
+    gitCheck: async () => {
+      checks.push([w.clock.t, w.sessions.length]);
+      if (checks.length === 1) await fetchFailed();
+    },
+  });
+  let looks = 0;
+  await w.run(undefined, { once: false, stopWatching: () => ++looks >= 25, tools: deps });
+  assert.deepEqual(checks.map(([, sessions]) => sessions), [0, 0], 'twice, both before any session');
+  const [first, second] = checks;
+  assert.ok(first && second && second[0] - first[0] >= 30 * 60_000, 'at least 30 minutes apart');
+  assert.equal(w.fake.prs[0]?.state, 'MERGED');
+});
+
+test('FR 0045 R1.4: an open FR: no session and no command of it while the check has not passed', async (t) => {
+  const { w, sudo } = await autonomousWorld(t);
+  let version = '2.56.1';
+  let failing = false;
+  const deps = {
+    tools: tools({
+      gitVersion: async () => version,
+      gitCheck: async () => {
+        if (failing) await fetchFailed();
+      },
+    }),
+  };
+  w.script = () => {
+    throw new Error('the disk is full');
+  };
+  await assert.rejects(w.run(undefined, deps), /the disk is full/);
+  assert.notEqual(readFrState(w.r, '0001')?.status, 'complete', 'the FR is open');
+  w.script = (s) => defaultScript(w, s);
+  version = '2.98.0';
+  failing = true;
+  const commands = () => sudo.calls().filter((c) => c.command === '/bin/sh' && (c.args[1] ?? '').startsWith('exec 2>&1')).length;
+  const before = [w.sessions.length, commands()];
+  let looks = 0;
+  await w.run(undefined, { ...deps, once: false, stopWatching: () => ++looks >= 3 });
+  assert.deepEqual([w.sessions.length, commands()], before, 'nothing of the FR started');
+  // It goes on once the check passes.
+  failing = false;
+  w.clock.t += 31 * 60_000;
+  await w.run(undefined, deps);
+  assert.ok(w.sessions.length > (before[0] ?? 0));
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+});
+
+test('FR 0045 R1.5: a git that does not answer for its version has failed, without a fetch', async (t) => {
+  const { w } = await autonomousWorld(t);
+  let fetches = 0;
+  const r = await w.run(undefined, {
+    tools: tools({
+      gitVersion: async () => undefined,
+      gitCheck: async () => {
+        fetches += 1;
+      },
+    }),
+  });
+  assert.equal(r.end, 'refused');
+  assert.equal(fetches, 0);
+  assert.deepEqual(w.sessions, []);
+  assert.match(toolsTold(w)[0]?.line ?? '', /git --version does not answer/);
+});
+
+test('FR 0045 R1.6: the check is the run\'s own fetch of origin: the core\'s git, the app\'s token, 120 seconds', async () => {
+  const { runner, calls } = fakeRunner(async (call) => result(call.args[0] === '--version' ? 'git version 2.98.0\n' : ''));
+  const git = new Git('git', { PATH: '/bin' }, runner);
+  git.useToken(async () => 'ghs_app');
+  const ctx = testCtx();
+  Object.assign(ctx, { git });
+  const deps = defaultDeps(ctx, { main: '/core' } as Repo, [], async () => {
+    throw new Error('not asked');
+  });
+  assert.equal(await deps.tools?.gitVersion(), '2.98.0');
+  assert.equal(calls.at(-1)?.options.cwd, '/core');
+  await deps.tools?.gitCheck();
+  const fetch = calls.at(-1);
+  assert.deepEqual(fetch?.args, ['fetch', '--quiet', '--prune', '--no-tags', 'origin']);
+  assert.equal(fetch?.options.cwd, '/core');
+  assert.equal(fetch?.options.env?.['GH_TOKEN'], 'ghs_app');
+  assert.equal(fetch?.options.timeoutMs, 120_000);
+});
+
+test('FR 0045 R1.7: an attended run makes no check of git and sends no tools notice', async (t) => {
+  const w = await makeWorld(t);
+  let asked = 0;
+  const r = await w.run(undefined, {
+    tools: tools({
+      gitVersion: async () => {
+        asked += 1;
+        return undefined;
+      },
+      gitCheck: async () => {
+        asked += 1;
+      },
+    }),
+  });
+  assert.equal(r.end, 'idle');
+  assert.equal(asked, 0);
+  assert.equal(toolsTold(w).length, 0);
+});
+
+test('FR 0045 R1: a git that changes while the run watches is checked before the look\'s own fetch, the pin and the report', async (t) => {
+  const { w } = await autonomousWorld(t);
+  const origin = originCalls(w);
+  let version = '2.56.1';
+  let calls = -1;
+  let reports = 0;
+  let asked = -1;
+  let looks = 0;
+  await w.run(undefined, {
+    once: false,
+    stopWatching: () => {
+      if (++looks === 1) {
+        version = '2.98.0';
+        calls = origin.length;
+        asked = reports;
+      }
+      return looks >= 4;
+    },
+    tools: tools({
+      report: () => {
+        reports += 1;
+        return undefined;
+      },
+      gitVersion: async () => version,
+      gitCheck: async () => {
+        if (version === '2.98.0') await fetchFailed();
+      },
+    }),
+  });
+  assert.ok(calls > 0);
+  assert.equal(origin.length, calls, 'no call to origin after the check failed');
+  assert.equal(reports, asked, 'the night\'s report is not looked at');
+  assert.equal(toolsTold(w).length, 1);
+});
+
+test('FR 0045 R2.1: a check that fails twice is said once, with git, the version and the reason', async (t) => {
+  const { w } = await autonomousWorld(t);
+  let checks = 0;
+  let looks = 0;
+  await w.run(undefined, {
+    once: false,
+    stopWatching: () => ++looks >= 20,
+    tools: tools({
+      gitVersion: async () => '2.98.0',
+      gitCheck: async () => {
+        checks += 1;
+        await fetchFailed();
+      },
+    }),
+  });
+  assert.equal(checks, 2);
+  const told = toolsTold(w);
+  assert.equal(told.length, 1);
+  assert.equal(told[0]?.line, "git 2.98.0 failed egon's check for a new git, so no FR continues: git fetch origin failed: fatal: unable to access");
+  assert.equal(told[0]?.next, "egon checks again every 30 minutes; egon host do doctor tries the same fetch as the project's core user");
+  assert.deepEqual(told[0]?.tools, { updated: [], failed: [], check: { tool: 'git', version: '2.98.0' } });
+});
+
+test('FR 0045 R2.1: a git that does not answer now and then does not say the same failed version again', async (t) => {
+  const { w } = await autonomousWorld(t);
+  const versions = ['2.98.0', undefined, '2.98.0'];
+  for (const version of versions) {
+    await w.run(undefined, { tools: tools({ gitVersion: async () => version, gitCheck: fetchFailed }) });
+    w.clock.t += 31 * 60_000;
+  }
+  assert.deepEqual(toolsTold(w).map((n) => n.tools?.check?.version), ['2.98.0', 'unknown']);
+});
+
+test('FR 0045 R2: a git that stops answering again, after the version that passed was back, is said again', async (t) => {
+  const { w } = await autonomousWorld(t);
+  const ends: string[] = [];
+  // No time passes: the second silence is a check of its own, not the line of the first.
+  for (const version of ['2.98.0', undefined, '2.98.0', undefined]) {
+    ends.push((await w.run(undefined, { tools: tools({ gitVersion: async () => version }) })).end);
+  }
+  assert.deepEqual(ends, ['idle', 'refused', 'idle', 'refused']);
+  assert.deepEqual(toolsTold(w).map((n) => n.tools?.check?.version), ['unknown', 'unknown']);
+});
+
+test('FR 0045 R2: a version that fails again after the one that passed was back stays said', async (t) => {
+  const { w } = await autonomousWorld(t);
+  for (const version of ['2.56.1', '2.98.0', '2.56.1', '2.98.0']) {
+    await w.run(undefined, { tools: tools({ gitVersion: async () => version, gitCheck: version === '2.98.0' ? fetchFailed : async () => undefined }) });
+    w.clock.t += 31 * 60_000;
+  }
+  assert.deepEqual(toolsTold(w).map((n) => n.tools?.check?.version), ['2.98.0']);
+});
+
+test('FR 0045 R2: for a fetch ended at its time limit the reason says so with the seconds, beside what git said', async (t) => {
+  const { w } = await autonomousWorld(t);
+  const { runner } = fakeRunner(async () => ({ ...result('', 0, 'remote: Enumerating objects\n'), code: null, signal: 'SIGTERM' as const, timedOut: true }));
+  const cut = { ...w.ctx, git: new Git('git', { PATH: '/bin' }, runner) };
+  await w.run(undefined, { tools: tools({ gitVersion: async () => '2.98.0', gitCheck: () => fetchOrigin(cut, w.r) }) });
+  const line = toolsTold(w)[0]?.line ?? '';
+  assert.match(line, /120 seconds/);
+  assert.match(line, /remote: Enumerating objects/);
+  assert.ok(!line.includes('\n'), 'one line');
+});
+
+test('FR 0045 R2.3: a pass sends no notice; a line of the output names git and the version', async (t) => {
+  const { w } = await autonomousWorld(t);
+  await w.run(undefined, { tools: tools({ gitVersion: async () => '2.98.0' }) });
+  assert.equal(toolsTold(w).length, 0);
+  assert.ok(w.ctx.captured.stdout.includes("git 2.98.0 passed egon's check for a new git"));
+});
+
+test('FR 0045 R1: a check a signal cut off is no result', async (t) => {
+  const { w } = await autonomousWorld(t);
+  t.after(() => stopStarting(undefined));
+  await assert.rejects(
+    w.run(undefined, {
+      tools: tools({
+        gitCheck: async () => {
+          stopStarting('SIGTERM');
+          await fetchFailed();
+        },
+      }),
+    }),
+    Stopping,
+  );
+  assert.equal(toolsTold(w).length, 0);
 });
