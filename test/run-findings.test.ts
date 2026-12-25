@@ -5,10 +5,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AskedQuestion } from '../core/channels.ts';
-import { main } from '../core/cli.ts';
-import { EXIT } from '../core/errors.ts';
+import { readyFrAt } from '../core/frctx.ts';
+import { GitHub } from '../core/github/client.ts';
 import { MESSAGES } from '../core/i18n.ts';
+import { loadBaseProfile } from '../core/repo.ts';
 import { frStateDir, readFrState } from '../core/state.ts';
+import { mergeGate } from '../core/steps/gate.ts';
+import { merge } from '../core/steps/merge.ts';
 import { Gh } from '../core/wrap/gh.ts';
 import { result } from './helpers/ctx.ts';
 import { readEvents } from './helpers/events.ts';
@@ -177,9 +180,17 @@ test('R2.6: a red check of the pushed commit starts no round and is no question 
 
 test('R2.7: the merge gate refuses the pull request, and egon merge merges nothing', async (t) => {
   const { w, head } = await asked(t);
-  assert.equal(await main(['merge-gate', '0001'], w.ctx), EXIT.refused);
-  assert.ok(w.ctx.captured.stdout.join('\n').includes(`no review result without open findings for ${head.slice(0, 7)}`));
-  assert.equal(await main(['merge', '0001'], w.ctx), EXIT.refused);
+  // What the two commands take from the run state (core/commands/github.ts); they need a remote on
+  // GitHub to be called here.
+  const state = readFrState(w.r, '0001');
+  assert.ok(state?.pr);
+  const { profile } = await loadBaseProfile(w.ctx, w.r);
+  const gh = new GitHub(w.ctx, { owner: 'o', name: 'r' }, async () => undefined);
+  const input = { kind: 'code' as const, number: state.pr.number, head, fr: await readyFrAt(w.ctx, w.r, 'origin/main', profile, '0001'), profile, state };
+  const gate = await mergeGate(w.ctx, w.r, gh, { ...input, requiredChecks: ['quality'] });
+  assert.deepEqual(gate.reasons, [{ verdict: 'refused', message: `no review result without open findings for ${head.slice(0, 7)}` }]);
+  const outcome = await merge(w.ctx, w.r, gh, input, 'body');
+  assert.equal(outcome.merged, false);
   assert.equal(w.fake.prs[0]?.state, 'OPEN');
 });
 
