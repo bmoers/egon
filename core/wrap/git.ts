@@ -58,6 +58,19 @@ export interface GitIdentity {
   readonly email: string;
 }
 
+/**
+ * A call the core ended at its time limit says so in front of what git said, with the seconds:
+ * git says nothing of it, and every caller words its error from stderr (FR 0045).
+ */
+function saidLimit(result: RunResult, timeoutMs: number | undefined): RunResult {
+  if (!result.timedOut || timeoutMs === undefined) return result;
+  const words = `egon ended the call after ${timeoutMs / 1000} seconds, its time limit`;
+  return { ...result, stderr: result.stderr.trim() === '' ? words : `${words}\n${result.stderr}` };
+}
+
+/** Why a call failed, for its error. One ended at its limit says so in its stderr already. */
+const why = (result: RunResult): string => (result.timedOut ? result.stderr.trim() : `${describeEnd(result)}: ${result.stderr.trim()}`);
+
 export class Git {
   readonly #bin: string;
   /** The machine's environment, for reading the person's own settings (user.name). */
@@ -114,7 +127,7 @@ export class Git {
    * the agent wrote and which would otherwise decide what `git status` says. `env` adds the
    * agent's HOME; `asUser` runs it through sudo.
    */
-  runAs(args: readonly string[], options: AgentGitOptions): Promise<RunResult> {
+  async runAs(args: readonly string[], options: AgentGitOptions): Promise<RunResult> {
     const env = withConfig(
       {
         PATH: this.#machine['PATH'] ?? '/usr/bin:/bin',
@@ -128,13 +141,14 @@ export class Git {
       },
       [['core.fsmonitor', 'false'], ['core.hooksPath', '/dev/null'], ...this.#extra],
     );
-    return this.#run(this.#bin, args, {
+    const result = await this.#run(this.#bin, args, {
       cwd: options.cwd,
       env,
       ...(options.input === undefined ? {} : { input: options.input }),
       ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
       ...(options.asUser ? { asUser: options.asUser } : {}),
     });
+    return saidLimit(result, options.timeoutMs);
   }
 
   /** A value of the person's own git config (global included); '' when unset. */
@@ -151,19 +165,20 @@ export class Git {
       const token = await this.#token();
       if (token !== undefined) env['GH_TOKEN'] = token;
     }
-    return this.#run(this.#bin, args, {
+    const result = await this.#run(this.#bin, args, {
       cwd: options.cwd,
       env,
       ...(options.input === undefined ? {} : { input: options.input }),
       ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
     });
+    return saidLimit(result, options.timeoutMs);
   }
 
   /** Runs git, fails on a non-zero exit, returns stdout without the final newline. */
   async out(args: readonly string[], options: GitOptions): Promise<string> {
     const result = await this.run(args, options);
     if (result.code !== 0) {
-      throw new Failure(`git ${args.join(' ')}: ${describeEnd(result)}: ${result.stderr.trim()}`);
+      throw new Failure(`git ${args.join(' ')}: ${why(result)}`);
     }
     return result.stdout.endsWith('\n') ? result.stdout.slice(0, -1) : result.stdout;
   }
@@ -172,7 +187,7 @@ export class Git {
   async bytes(args: readonly string[], options: GitOptions): Promise<Buffer> {
     const result = await this.run(args, options);
     if (result.code !== 0) {
-      throw new Failure(`git ${args.join(' ')}: ${describeEnd(result)}: ${result.stderr.trim()}`);
+      throw new Failure(`git ${args.join(' ')}: ${why(result)}`);
     }
     return result.stdoutBytes;
   }
@@ -181,7 +196,7 @@ export class Git {
   async ok(args: readonly string[], options: GitOptions): Promise<boolean> {
     const result = await this.run(args, options);
     if (result.timedOut || result.signal) {
-      throw new Failure(`git ${args.join(' ')}: ${describeEnd(result)}`);
+      throw new Failure(`git ${args.join(' ')}: ${result.timedOut ? why(result) : describeEnd(result)}`);
     }
     return result.code === 0;
   }
