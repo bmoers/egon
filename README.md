@@ -411,8 +411,9 @@ place already it checks again, and such a check shows too, without a number, whe
 second or more or fails; so does `egon doctor` as the project's user. Then it names the commands
 for your terminal: one per secret, which puts it into its file through stdin
 (`egon host secret <name>`), and a second `install --yes`, which loads the daemon once
-`egon doctor` passes as the project's user. The shortcut `egon` runs every `egon host` command through sudo itself, with Homebrew's `node`
-first, the one the daemon runs; sudo asks for your password.
+`egon doctor` passes as the project's user. The shortcut `egon` runs every `egon host` command
+through sudo itself, with Homebrew's `node` first, the one the daemon runs; sudo asks for your
+password.
 
 - `egon host list` shows each project with its daemon, the nightly job of the tools and the
   Docker VM; `egon host do status` (or `watch`, `resume`, `update`) runs a command as the
