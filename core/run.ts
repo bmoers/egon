@@ -887,7 +887,14 @@ async function gitGate(run: Pick<Run, 'ctx' | 'repo' | 'deps' | 'notify'>, tools
   throwIfStopping('the check of git');
   const version = answered ?? 'unknown';
   const last = readToolsSeen(repo).git;
-  if (last?.passed === version) return undefined;
+  if (last?.passed === version) {
+    // 'unknown' is no version that was said once: a git that stops answering again is said again.
+    if (last.told?.includes('unknown')) {
+      const { failed, told = [], ...rest } = last;
+      writeToolsSeen(repo, { ...readToolsSeen(repo), git: { ...rest, ...(failed && failed.version !== 'unknown' ? { failed } : {}), told: told.filter((v) => v !== 'unknown') } });
+    }
+    return undefined;
+  }
   if (last?.failed?.version === version && ctx.now().getTime() - Date.parse(last.failed.at) < CHECK_RETRY_MS) return last.failed.line;
   let problem: string | undefined;
   try {
