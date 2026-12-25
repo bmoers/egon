@@ -152,6 +152,25 @@ test('R2.5: a red pr: nothing pushed, nobody asked, stop 7 with the finding and 
   assert.ok(blocked.includes(`> After 1 fix round(s):\n> ${LINE}\n> pr: exit code 3`), blocked);
 });
 
+test('R2.5: a title that is no PR title counts as a red pr: stop 7 with the finding and the problem, nobody asked', async (t) => {
+  const w = await findingsWorld(t, { reviews: [open({ title: 'Add a small feature' })] });
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(w.channel.asked.length, 0);
+  assert.deepEqual(w.fake.prs.map((p) => p.head), ['fr/0001-block'], 'the blocking PR alone');
+  const blocked = await blockedFr(w);
+  assert.match(blocked, /Stop condition 7/);
+  assert.ok(blocked.includes(`> After 1 fix round(s):\n> ${LINE}\n> pr: not run, the PR title 'Add a small feature' is not a Conventional Commit header`), blocked);
+});
+
+test('a clean review with such a title is a fix round, and the next review hears of it', async (t) => {
+  const w = await findingsWorld(t, { reviews: [{ ...REVIEW_CLEAN, title: 'Add a small feature' }, REVIEW_CLEAN] });
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(readFrState(w.r, '0001')?.fixRound, 1);
+  assert.match(readFileSync(join(frStateDir(w.r, '0001'), 'briefs', 'review-1.md'), 'utf8'), /the PR title 'Add a small feature' is not a Conventional Commit header/);
+  assert.equal(w.fake.prs[0]?.state, 'MERGED');
+  assert.equal(w.fake.prs[0]?.title, REVIEW_CLEAN.title);
+});
+
 test('R2.6: a red check of the pushed commit starts no round and is no question of its own', async (t) => {
   const w = await findingsWorld(t);
   w.fake.defaultChecks = [{ name: 'quality', conclusion: 'failure', id: 7, run: 4711 }];

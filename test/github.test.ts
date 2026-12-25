@@ -160,6 +160,8 @@ test('PR titles', () => {
   assert.equal(titleProblem('feat(model): add tables'), undefined);
   assert.match(titleProblem('feat: a\nb') ?? '', /one line/);
   assert.match(titleProblem('feat: x [ci skip]') ?? '', /skip marker/);
+  // The problem goes into a block's evidence: it never quotes a title with a skip marker.
+  assert.equal(titleProblem('Add x [ci skip]'), 'the PR title contains a CI skip marker');
 });
 
 const check = (name: string, result: CheckInfo['result']): CheckInfo => ({ name, kind: 'check_run', result, detail: '', url: '' });
