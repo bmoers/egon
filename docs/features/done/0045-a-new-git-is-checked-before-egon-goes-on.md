@@ -312,3 +312,14 @@ documents against R1 and R2.
 ## Owner checklist
 
 None.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 19
+fix_rounds: 0
+tokens: 4987996
+cost_usd: 2.70
+session_seconds: 833
+stopped: 0
+```

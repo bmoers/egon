@@ -221,3 +221,98 @@ tools wait. It names the projects, as it names every project of the Mac.
   `git`
 - **THEN** the tools' part of `egon host list` names `o-r`, `x-y`, 180 minutes and `git`, and
   does not say `ok` of that night
+
+### Requirement: A new git is checked before egon goes on with it
+
+Autonomous, the run asks `git` for its version at every start and at every look, before its
+first call to origin there. Where the version is not the last one that passed, the run makes one
+fetch of origin as it makes every fetch of origin: through the core's git wrapper, in the core's
+repository, with the app's token and the same time limit.
+
+If the fetch passes, the version is recorded as passed in the run state, and the run goes on;
+the same version is not checked again, at a later start either. If the fetch fails or is ended
+at its time limit, the run takes up no FR, neither a new one nor an open one, and that is no
+unexpected end of the run: it waits as it waits for a `claude` that failed its check, and checks
+again once 30 minutes have passed since the last check, however often it looks in between. A
+`git` that does not answer for its version has failed the check without a fetch. An FR the run
+is driving between two looks goes on with the new `git`.
+
+It differs from the check of a new `claude` in three things. It comes before the look's own
+fetch, and so before the pin and the night's report are looked at, since each of them needs
+origin. It comes at a start of the run too, before the run's first fetch. And it starts no
+session and needs no token of Claude. Attended, nothing of it runs.
+
+#### Scenario: A git that passes
+
+- **WHEN** an autonomous run with an FR in `ready/` finds a version of `git` that has not
+  passed, and the fetch of the check passes
+- **THEN** the check is made once and before any session, the FR is built and merged, and a
+  second run with the same version makes no check
+
+#### Scenario: A git whose fetch fails
+
+- **WHEN** the fetch of the check fails at the start of a run that has an FR in `ready/`
+- **THEN** no session starts, the run does not end with an error, no notice of the kind `failed`
+  goes out, and one notice of the kind `tools` says that the check failed
+
+#### Scenario: Tried again after 30 minutes
+
+- **WHEN** the check fails at first and passes at the next try, in a run that looks every two
+  minutes
+- **THEN** exactly two checks are made, at least 30 minutes apart and both before any session,
+  and the FR is built after the second
+
+#### Scenario: An open FR
+
+- **WHEN** an FR is open, with its branch on origin and its run state not complete, and the
+  check fails
+- **THEN** no session and no command of that FR starts while the check has not passed
+
+#### Scenario: No answer
+
+- **WHEN** `git --version` does not answer
+- **THEN** the check has failed, no fetch is made for it, and its reason says that `git` did not
+  answer
+
+#### Scenario: The same fetch
+
+- **WHEN** the check is made with the run's own wiring
+- **THEN** git is called with `fetch --quiet --prune --no-tags origin` in the core's repository,
+  with the app's token in its environment as for the run's own fetch, and with a limit of 120
+  seconds
+
+#### Scenario: Attended
+
+- **WHEN** an attended run starts
+- **THEN** no check of `git` is made, and no notice of the kind `tools` goes out
+
+### Requirement: The person hears once of a git that failed its check
+
+A failed check is said once per version, as a notice of the kind `tools`. Its line names `git`,
+the version, that no FR continues, and the reason; for a fetch ended at its time limit the
+reason says so with the seconds (R3). Its next step says that egon checks again every 30
+minutes, and names `egon host do doctor` as the way to try the same fetch as the project's core
+user. A further failure of the same version sends nothing. A pass sends nothing either: it is a
+line of the run's output that names `git` and the version.
+
+Telegram's message for it is egon's own text in the person's language: it names `git`, the
+version, and that no FR continues until the check passes, and holds nothing of the reason. The
+words are in both catalogs.
+
+#### Scenario: Once
+
+- **WHEN** the check of `git` 2.98.0 fails twice, 30 minutes apart
+- **THEN** one notice of the kind `tools` goes out, and its line names `git`, 2.98.0 and the
+  reason
+
+#### Scenario: Telegram
+
+- **WHEN** the notice of a failed check of `git` 2.98.0 goes out with a reason that names a
+  number of seconds
+- **THEN** Telegram's message names `git`, 2.98.0 and that no FR continues until the check
+  passes, in German where that is the person's language, and holds nothing of the reason
+
+#### Scenario: A pass
+
+- **WHEN** the check of `git` 2.98.0 passes
+- **THEN** no notice goes out, and the run's output has a line that names `git` and 2.98.0
