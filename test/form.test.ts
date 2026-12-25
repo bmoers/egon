@@ -201,3 +201,75 @@ test('FR 0042 R4, R5: a command that removes may count what it keeps; a step tha
     assert.ok(lines.includes('[3/3] ✓ thing 3'));
   }
 });
+
+// FR 0047: what a run does for a kept thing is a check; it shows only from one second on, or when it fails.
+const kept = (title: string, apply: () => Promise<void> | void, why = 'it answers'): Step => ({ title, about: 'what it is', why, state: 'keep', apply: async () => apply() });
+
+test('FR 0047 R1.2, R1.4: the steps keep their counter, its width and their duration beside a check, which has none', async (t) => {
+  const tick = clock(t);
+  const { ctx, text } = output();
+  await runSteps(ctx, [kept('a kept one', () => tick(3)), ...steps(12, 2, () => tick(12))]);
+  const lines = text().split('\n');
+  assert.deepEqual(lines.slice(0, 3), ['  ✓ a kept one (3 s)', '    it answers', '[ 1/12] ✓ thing 1']);
+  assert.ok(lines.includes('[ 2/12] ✓ the slow one (12 s)'));
+  assert.ok(lines.includes('[12/12] ✓ thing 12'));
+});
+
+test('FR 0047 R2.2: a check below a second shows nothing, with a terminal and without one, and no empty line comes of it', async (t) => {
+  const tick = clock(t);
+  for (const columns of [undefined, 80]) {
+    const { ctx, text } = output(columns);
+    await runSteps(ctx, [kept('a kept one', () => tick(0.9)), { title: 'without anything to do', state: 'keep' }]);
+    assert.equal(text(), '');
+  }
+});
+
+test('FR 0047 R2: a check of 72 seconds: its lines and why it is kept, all indented by two spaces, then one empty line', async (t) => {
+  const tick = clock(t);
+  for (const columns of [undefined, 120]) {
+    const { ctx, text } = output(columns);
+    await runSteps(ctx, [kept('a kept one', () => tick(72)), kept('a quick one', () => {})]);
+    assert.deepEqual(screen(text()), ['  a kept one', '  running, 30 s', '  running, 1 min', '  ✓ done, 1 min 12 s', '  it answers', '']);
+  }
+});
+
+test('FR 0047 R2.4: on a terminal a check\'s line appears one second after it began, with the indicator', async (t) => {
+  const tick = clock(t);
+  const { ctx, text } = output(80);
+  await runSteps(ctx, [kept('a kept one', () => {
+    tick(0.5);
+    assert.equal(text(), '', 'nothing after half a second');
+    tick(1.5);
+    assert.match(text(), /\r\x1b\[K {2}a kept one [^\s\w]$/);
+    tick(30);
+    assert.match(screen(text()).at(-1) ?? '', /^ {2}running, 30 s \S$/);
+  })]);
+});
+
+test('FR 0047 R2.5: on a terminal the lines of a run with checks are those of a run without one', async (t) => {
+  const tick = clock(t);
+  const run = async (columns?: number) => {
+    const { ctx, text } = output(columns);
+    await runSteps(ctx, [kept('a kept one', () => tick(12)), ...steps(2, 1, () => tick(5)), kept('a quick one', () => tick(0.5)), kept('a long one', () => tick(40))]);
+    return text();
+  };
+  const [on, off] = [await run(120), await run()];
+  assert.ok(off.includes('  ✓ a kept one (12 s)\n    it answers\n[1/2] ✓ the slow one (5 s)\n'), off);
+  assert.doesNotMatch(off, /[\x1b\r]/);
+  assert.deepEqual(screen(on), screen(off));
+});
+
+test('FR 0047 R3: a check that fails shows, however short; nothing after it, one empty line, and the error goes on', async (t) => {
+  const tick = clock(t);
+  for (const [seconds, columns] of [[0, undefined], [0, 80], [40, undefined], [40, 80]] as const) {
+    const { ctx, text } = output(columns);
+    await assert.rejects(runSteps(ctx, [kept('a kept one', () => {
+      tick(seconds);
+      throw new Error('no');
+    }), ...steps(2, 0, () => {})]), /^Error: no$/);
+    assert.deepEqual(screen(text()), seconds === 0 ? ['  ✗ a kept one', '    it answers', ''] : ['  a kept one', '  running, 30 s', '  ✗ failed, 40 s', '  it answers', '']);
+    const after = text();
+    tick(60);
+    assert.equal(text(), after, 'nothing is drawn after the end');
+  }
+});

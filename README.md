@@ -406,12 +406,14 @@ egon host install
 It lists what it would make: two hidden users for the project, `/var/egon/<project>/`, a sudo
 rule and a LaunchDaemon, and, where needed, `chmod o-rx` on your home and `node`, `git` and
 `claude` from Homebrew, and `bun` for a project with Bun's lockfile. `--yes` makes it and shows
-each step as it ends, with `✓` or `✗`; a step that runs long says so every 30 seconds. Then it
-names the commands for your terminal: one per secret, which puts it into its file through stdin
+each step as it ends, with `✓` or `✗`; a step that runs long says so every 30 seconds. What is in
+place already it checks again, and such a check shows too, without a number, when it takes a
+second or more or fails; so does `egon doctor` as the project's user. Then it names the commands
+for your terminal: one per secret, which puts it into its file through stdin
 (`egon host secret <name>`), and a second `install --yes`, which loads the daemon once
-`egon doctor` passes as the project's user. The
-shortcut `egon` runs every `egon host` command through sudo itself, with Homebrew's `node`
-first, the one the daemon runs; sudo asks for your password.
+`egon doctor` passes as the project's user. The shortcut `egon` runs every `egon host` command
+through sudo itself, with Homebrew's `node` first, the one the daemon runs; sudo asks for your
+password.
 
 - `egon host list` shows each project with its daemon, the nightly job of the tools and the
   Docker VM; `egon host do status` (or `watch`, `resume`, `update`) runs a command as the

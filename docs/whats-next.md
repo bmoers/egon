@@ -113,6 +113,9 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   the same form (`core/form.ts`, FR 0041): a title of at most 48 characters, the path alone below
   it, `✓`, `!` and `✗`, and on a terminal colour and an indicator at the running step. Homebrew's
   own output is no longer passed on. Not run live yet: the owner checklist of FR 0041.
+  What `install` does for a thing it keeps, and the core's doctor, show as checks (FR 0047): without
+  a counter, and only when they take a second or more or fail. Not run live yet: its owner checklist,
+  which says where the minutes of a run with the Docker VM go.
   The other commands of `egon host` and `egon cleanup` follow the same form (FR 0042): `list` has a
   block per project, the tools and the Docker VM, and `egon cleanup` shows what it removes as
   steps and what stays under `Kept`; one item that cannot go gets its `✗` and the rest is still
