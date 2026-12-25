@@ -184,6 +184,15 @@ export interface Messages {
     readonly context: (pr: string) => string;
     readonly options: { readonly again: string; readonly round: string; readonly block: string };
   };
+  /**
+   * The core's question about findings of the review with the fix rounds used up (FR 0046): egon's
+   * own text, nothing of a finding (ADR-008 §2.2); the context names the PR, where they are.
+   */
+  readonly findings: {
+    readonly question: (count: number, sha: string, round: number) => string;
+    readonly context: (pr: string) => string;
+    readonly options: { readonly round: string; readonly block: string };
+  };
   /** The run took an FR (started): the line on the terminal and the page, and how to follow it. */
   readonly started: (title: string) => string;
   readonly startedNext: (id: string) => string;
@@ -735,6 +744,11 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
       context: (pr) => `The lines of its output are in the comments of the PR: ${pr} (it stays open until you answer). If the cause is not in the code, put it right first, then let uat run again. If you reply instead of tapping a button, your reply is a hint for one more fix round.`,
       options: { again: 'Run uat again on the same commit', round: 'One more fix round', block: 'Block the FR' },
     },
+    findings: {
+      question: (count, sha, round) => `The review of ${sha} still has ${count} finding(s) that need a fix after ${round} fix round(s). How should egon continue?`,
+      context: (pr) => `The findings are in the comments of the PR: ${pr} (it stays open until you answer, and egon does not merge it with open findings). If you accept the findings, merge the PR yourself. If you reply instead of tapping a button, your reply is a hint for one more fix round.`,
+      options: { round: 'One more fix round', block: 'Block the FR' },
+    },
     toGoOn: (url, needed) => `${url}; to continue: ${needed}`,
     blockingCi: (n, v) => `CI on the blocking PR #${n} is ${v}`,
     personLooks: (url) => `${url}; a person needs to look at it`,
@@ -961,6 +975,11 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
       question: (url, sha, round) => `uat auf dem Testsystem ist nach ${round} Fix-Runde(n) noch rot gegen ${url} auf ${sha}. Wie soll egon weitermachen?`,
       context: (pr) => `Die Zeilen der Ausgabe stehen in den Kommentaren des PR: ${pr} (er bleibt offen, bis du antwortest). Liegt die Ursache nicht im Code, behebe sie zuerst und lass uat dann noch einmal laufen. Eine Antwort statt eines Buttons ist ein Hinweis für eine weitere Fix-Runde.`,
       options: { again: 'uat auf demselben Commit noch einmal laufen lassen', round: 'Noch eine Fix-Runde', block: 'FR blockieren' },
+    },
+    findings: {
+      question: (count, sha, round) => `Das Review von ${sha} hat nach ${round} Fix-Runde(n) noch ${count} Befund(e), die einen Fix brauchen. Wie soll egon weitermachen?`,
+      context: (pr) => `Die Befunde stehen in den Kommentaren des PR: ${pr} (er bleibt offen, bis du antwortest, und egon merged ihn mit offenen Befunden nicht). Akzeptierst du die Befunde, merge den PR selbst. Eine Antwort statt eines Buttons ist ein Hinweis für eine weitere Fix-Runde.`,
+      options: { round: 'Noch eine Fix-Runde', block: 'FR blockieren' },
     },
     toGoOn: (url, needed) => `${url}; zum Weitermachen: ${needed}`,
     blockingCi: (n, v) => `CI auf dem Blockier-PR #${n} ist ${v}`,

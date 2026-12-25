@@ -33,7 +33,7 @@ import { fetchOrigin, loadBaseProfile, remoteFrBranches, type Repo } from './rep
 import { settleMovedDrafts } from './drafts.ts';
 import { claudeConfigDir, installPinned, otherPin, runningRelease } from './steps/update.ts';
 import { changedLines, reviewLevel, reviewMode, securityReview, type ReviewMode } from './review-level.ts';
-import { prBody, readReview, reviewComment, saveReview } from './review-result.ts';
+import { findingLines, findingsComment, findingsEvidence, openFindings, prBody, readReview, reviewComment, roundFindings, saveReview } from './review-result.ts';
 import { catchUpMessage, dropRound, resolutionProblem, resolved, startMerge } from './steps/conflict.ts';
 import { specPathsOf } from './specs.ts';
 import { SpecsNotApplied } from './steps/specs.ts';
@@ -41,7 +41,7 @@ import { appendEvent, clearLastFailure, clearWatch, readElsewhere, readHalt, rea
 import type { BuildDone, ReviewDone, StopReport } from './schemas.ts';
 import { runSession, settingsLocalPath, type RunStart, type SessionOutcome, type SessionRequest } from './session-run.ts';
 import { oneLine } from './text.ts';
-import { CORE_QUESTION, handedIn, openQuestion, readFrState, shareRunState, unappliedUat, updateFrState, type CiAction, type CiQuestion, type FrState, type NextRound, type PendingConflict, type QuestionEnd, type QuotedRecord, type QuestionRecord, type SessionKind, type SessionRecord, type UatAction, type UatQuestion } from './state.ts';
+import { CORE_QUESTION, handedIn, openQuestion, readFrState, roundsAllowed, shareRunState, unappliedFindings, unappliedUat, updateFrState, type CiAction, type CiQuestion, type FindingsAction, type FindingsQuestion, type FrState, type NextRound, type PendingConflict, type QuestionEnd, type QuotedRecord, type QuestionRecord, type SessionKind, type SessionRecord, type UatAction, type UatQuestion } from './state.ts';
 import { ciComment, ciEvidence, quotedEvidence, redChecks, type RedChecks } from './steps/red-ci.ts';
 import { block, finishBlock, readBlockState } from './steps/block.ts';
 import { finalize } from './steps/finalize.ts';
@@ -1242,9 +1242,9 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   // 2. An open question: wait for the answer, then resume the session that asked.
   const question = openQuestion(state);
   if (question) {
-    // The comment about a red uat comes before the question, but never holds it up: refused, it
-    // is tried again at every look, by the next run too, and once more with the answer.
-    const comment = question.uat && !question.uat.commented && state.pr ? uatCommenter(run, id, question.uat, state.pr.number) : undefined;
+    // The comment that says that egon asks comes before the question, but never holds it up:
+    // refused, it is tried again at every look, by the next run too, and once more with the answer.
+    const comment = state.pr ? askCommenter(run, id, question, state.pr.number) : undefined;
     await comment?.();
     const look = state.pr ? lookAtPr(run, id, state.pr.number) : undefined;
     updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_input' }), ctx.now());
@@ -1283,23 +1283,37 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
           needed: UAT_NEEDED,
         });
       }
+      if (question.findings) {
+        return stopFr(run, frc, {
+          condition: '11',
+          evidence: `The question about findings of the review stayed open for ${frc.profile.limits.answerHours} hours:\n${question.text}\n\n${findingsEvidence(question.findings)}`,
+          needed: FINDINGS_NEEDED,
+        });
+      }
       return stopFr(run, frc, { condition: '11', evidence: `The question stayed open for ${frc.profile.limits.answerHours} hours:\n${question.text}`, needed: 'Answer the question in the FR, then move it back to ready/.' });
     }
     updateFrState(repo, id, (s) => ({ ...s, status: 'running' }), ctx.now());
-    // The core's own question about a red check or a red remote uat: egon does what the answer
-    // says (Boris, 2026-12-14).
+    // The core's own question about a red check, a red remote uat or findings of the review: egon
+    // does what the answer says (Boris, 2026-12-14).
     if (question.ci) return answerCi(run, frc, question.ci, question.options, answered.answer, answered.channel);
     if (question.uat) return answerUat(run, frc, question.uat, question.options, answered.answer, answered.channel);
+    if (question.findings) return answerFindings(run, frc, question.findings, question.options, answered.answer, answered.channel);
     const record = state.sessions.find((s) => s.id === question.session);
     const kind = record?.kind ?? 'build';
     return handle(run, frc, kind, record?.round ?? state.fixRound, await session(run, frc, kind, record?.round ?? state.fixRound, { kind: 'resume', sessionId: question.session, answer: answered.answer.text }));
   }
 
-  // 2b. An answer about a red uat that a run broke on before it was carried out: it still holds.
+  // 2b. An answer about a red uat or findings of the review that a run broke on before it was
+  // carried out: it still holds.
   const left = unappliedUat(state);
   if (left) {
     updateFrState(repo, id, (s) => ({ ...s, status: 'running' }), ctx.now());
     return answerUat(run, frc, left.uat, left.options, left.answer, left.answer.channel);
+  }
+  const leftFindings = unappliedFindings(state);
+  if (leftFindings) {
+    updateFrState(repo, id, (s) => ({ ...s, status: 'running' }), ctx.now());
+    return answerFindings(run, frc, leftFindings.findings, leftFindings.options, leftFindings.answer, leftFindings.answer.channel);
   }
 
   // 3. A build session the run lost while it worked: resume it with a fixed text.
@@ -1404,45 +1418,25 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   }
   const review = readReview(state.reviewed.file);
   if (!review.clean) {
-    const weak = review.weakening.filter((w) => !w.justified).map((w) => ({ level: 'fix' as const, source: 'weakening', where: w.hit, text: w.reason }));
-    // polish never sends the FR back on its own, but rides along when a round comes anyway (ADR-004 §2.6).
-    const polish = review.findings.filter((f) => f.level === 'polish');
-    return fixRound(run, frc, state, { findings: [...review.findings.filter((f) => f.level === 'fix'), ...weak, ...polish], scope: [], quoted: [] });
+    const findings = roundFindings(review);
+    if (state.fixRound < roundsAllowed(state, frc.profile.limits.fixRounds)) return fixRound(run, frc, state, { findings, scope: [], quoted: [] });
+    // No round left: the commit goes to the PR with its review, and a person decides (ADR-004
+    // §2.7, FR 0046). Nothing below runs for it: the question is open before the next look.
+    const red = await prCommand(run, frc, state, review.title, sha);
+    if (red) return fixRound(run, frc, state, { findings, scope: [], quoted: [red] });
+    const lost = await publishReviewed(run, frc, state, review, sha);
+    if (lost) return lost;
+    return askFindings(run, frc, { sha, findings, actions: ['round', 'block'], round: state.fixRound });
   }
 
   // 9. pr, with the title from the review.
   if (state.prCheck?.sha !== sha || state.prCheck.title !== review.title) {
-    if (frc.profile.commands.pr !== '') {
-      const r = await execProfileCommand(ctx, frc, 'pr', {
-        EGON_PR_TITLE: review.title,
-        EGON_BASE_SHA: await mergeBase(ctx, frc.worktree, frc.baseRef),
-        EGON_PR_AUTHOR: await gh.login(),
-      });
-      if (!r.ok) {
-        const red = { title: `pr: ${r.ended}`, text: tail(r.output, 200) };
-        updateFrState(repo, id, (s) => ({ ...s, prRed: red }));
-        return fixRound(run, frc, state, { findings: [], scope: [], quoted: [red] });
-      }
-    }
-    updateFrState(repo, id, (s) => {
-      const { prRed: _gone, ...rest } = s;
-      return { ...rest, prCheck: { sha, title: review.title } };
-    });
-    return 'again';
+    const red = await prCommand(run, frc, state, review.title, sha);
+    return red ? fixRound(run, frc, state, { findings: [], scope: [], quoted: [red] }) : 'again';
   }
 
   // 10. Push and PR, unless origin and the PR have this commit already.
-  if (remoteSha !== sha || !state.pr) {
-    // Merged by its own gate alone, the description says so (ADR-006 §2.1).
-    const protection = isUnprotectedMerge(frc.profile.merge) ? await baseProtection(gh, frc.profile.base) : undefined;
-    const unprotected = protection && !isProtectedForMerge(protection) ? { base: frc.profile.base, rules: protection.protected, checks: requiredChecksOf(protection, frc.profile) } : undefined;
-    // Only onto this instance's own reservation (ADR-013 §2.4); the sessions took their time
-    // since the look at the start. Failed here, not an unexpected end of the run: a person decides.
-    const notMine = await reservationProblem(ctx, repo, gh, state);
-    if (notMine) return failLost(run, state, notMine);
-    await publish(ctx, frc, gh, { title: review.title, body: prBody(frc.fr, state, review, unprotected), comment: reviewComment(review, sha) });
-    return 'again';
-  }
+  if (remoteSha !== sha || !state.pr) return (await publishReviewed(run, frc, state, review, sha)) ?? 'again';
 
   // 11. CI on exactly this commit.
   // The protection's required checks and the profile's (ADR-006 §2.1): each must come.
@@ -1473,7 +1467,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
     // with the rounds used up a person decides, not a stop.
     // In conversation the person is there: the red check goes back to them as it is (ADR-012 §2.6).
     if (red.unread && !state.conversation) return askCi(run, frc, { why: 'unread', sha, red, round: state.fixRound });
-    if (state.fixRound >= roundsAllowed(frc, state)) return askCi(run, frc, { why: 'rounds', sha, red, round: state.fixRound });
+    if (state.fixRound >= roundsAllowed(state, frc.profile.limits.fixRounds)) return askCi(run, frc, { why: 'rounds', sha, red, round: state.fixRound });
     return fixRound(run, frc, state, { findings: [], scope: [], quoted: red.quoted, ci: { sha } });
   }
   if (ci.verdict === 'no_result' || ci.verdict === 'timeout') {
@@ -1493,7 +1487,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
       if (r.kind === 'failed') return fail(run, id, r.message);
       if (r.kind === 'deploy-red') return fixRound(run, frc, state, { findings: [], scope: [], quoted: [r.quoted] });
       const uatRemote = { sha, ok: r.ok, url: r.url, deployment: r.deployment.id, at: ctx.now().toISOString() };
-      if (!r.ok && r.quoted && state.fixRound >= roundsAllowed(frc, state)) {
+      if (!r.ok && r.quoted && state.fixRound >= roundsAllowed(state, frc.profile.limits.fixRounds)) {
         return askUat(run, frc, uatRemote, { sha, url: r.url, deployment: r.deployment.id, environment: frc.profile.deployEnvironment, ended: r.ended, quoted: r.quoted, pr: state.pr.url, actions: ['again', 'round', 'block'], round: state.fixRound });
       }
       updateFrState(repo, id, (s) => ({ ...s, uatRemote }));
@@ -1552,6 +1546,43 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
     default:
       return fail(run, id, `the merge gate refused (${gate.verdict}): ${gate.reasons.map((r) => r.message).join('; ')}`);
   }
+}
+
+/** The profile's `pr` with the review's title, once per commit and title; what was red, or undefined when it passed. */
+async function prCommand(run: Run, frc: FrContext, state: FrState, title: string, sha: string): Promise<QuotedRecord | undefined> {
+  const { ctx, repo, gh } = run;
+  if (state.prCheck?.sha === sha && state.prCheck.title === title) return undefined;
+  if (frc.profile.commands.pr !== '') {
+    const r = await execProfileCommand(ctx, frc, 'pr', {
+      EGON_PR_TITLE: title,
+      EGON_BASE_SHA: await mergeBase(ctx, frc.worktree, frc.baseRef),
+      EGON_PR_AUTHOR: await gh.login(),
+    });
+    if (!r.ok) {
+      const red = { title: `pr: ${r.ended}`, text: tail(r.output, 200) };
+      updateFrState(repo, frc.id, (s) => ({ ...s, prRed: red }));
+      return red;
+    }
+  }
+  updateFrState(repo, frc.id, (s) => {
+    const { prRed: _gone, ...rest } = s;
+    return { ...rest, prCheck: { sha, title } };
+  });
+  return undefined;
+}
+
+/** Push and PR for the reviewed commit, with the review as a comment; an end only when the reservation is lost. */
+async function publishReviewed(run: Run, frc: FrContext, state: FrState, review: ReviewDone, sha: string): Promise<Driven | undefined> {
+  const { ctx, repo, gh } = run;
+  // Merged by its own gate alone, the description says so (ADR-006 §2.1).
+  const protection = isUnprotectedMerge(frc.profile.merge) ? await baseProtection(gh, frc.profile.base) : undefined;
+  const unprotected = protection && !isProtectedForMerge(protection) ? { base: frc.profile.base, rules: protection.protected, checks: requiredChecksOf(protection, frc.profile) } : undefined;
+  // Only onto this instance's own reservation (ADR-013 §2.4); the sessions took their time
+  // since the look at the start. Failed here, not an unexpected end of the run: a person decides.
+  const notMine = await reservationProblem(ctx, repo, gh, state);
+  if (notMine) return failLost(run, state, notMine);
+  await publish(ctx, frc, gh, { title: review.title, body: prBody(frc.fr, state, review, unprotected), comment: reviewComment(review, sha) });
+  return undefined;
 }
 
 /**
@@ -1764,13 +1795,6 @@ async function handle(run: Run, frc: FrContext, kind: SessionKind, round: number
   return 'again';
 }
 
-/** Fix rounds allowed: the profile's, and those a person granted by answering about red CI or a red remote uat. */
-function roundsAllowed(frc: FrContext, state: FrState): number {
-  // In conversation the person is present and decides when to stop (ADR-012 §2.6).
-  if (state.conversation) return Number.POSITIVE_INFINITY;
-  return frc.profile.limits.fixRounds + (state.granted ?? 0);
-}
-
 /** After a CI round without a commit: the checks of that commit again, with their logs, then the question. */
 async function askCiAgain(run: Run, frc: FrContext, sha: string, round: number, session: NonNullable<CiQuestion['session']>): Promise<'again'> {
   const { ctx, repo, gh } = run;
@@ -1811,7 +1835,7 @@ async function askCi(run: Run, frc: FrContext, ask: { why: CiQuestion['why']; sh
 }
 
 /** Opens a question of the core's own in the run state, with `also` in the same write; the next step sends it. */
-function openCoreQuestion(run: Run, id: string, question: Pick<QuestionRecord, 'text' | 'context' | 'options' | 'ci' | 'uat'>, also: Pick<FrState, 'uatRemote'> = {}): void {
+function openCoreQuestion(run: Run, id: string, question: Pick<QuestionRecord, 'text' | 'context' | 'options' | 'ci' | 'uat' | 'findings'>, also: Pick<FrState, 'uatRemote'> = {}): void {
   const now = run.ctx.now();
   updateFrState(
     run.repo,
@@ -1842,8 +1866,8 @@ function coreAnswer<A extends string>(options: readonly string[], actions: reado
  * One more round in answer to a question of the core's, beyond limits.fix_rounds when they are
  * used up: the person granted it. `about` names what the question was about, for the hint's title.
  */
-function answeredRound(run: Run, frc: FrContext, about: string, quoted: readonly QuotedRecord[], hint: string | undefined, answer: ChannelAnswer, channel: string, also: Pick<NextRound, 'ci'> = {}): Promise<Driven | 'again'> {
-  const state = updateFrState(run.repo, frc.id, (s) => (s.fixRound >= roundsAllowed(frc, s) ? { ...s, granted: (s.granted ?? 0) + 1 } : s));
+function answeredRound(run: Run, frc: FrContext, about: string, quoted: readonly QuotedRecord[], hint: string | undefined, answer: ChannelAnswer, channel: string, also: Partial<Pick<NextRound, 'ci' | 'findings'>> = {}): Promise<Driven | 'again'> {
+  const state = updateFrState(run.repo, frc.id, (s) => (s.fixRound >= roundsAllowed(s, frc.profile.limits.fixRounds) ? { ...s, granted: (s.granted ?? 0) + 1 } : s));
   const by = answer.by ? `${channel}, ${answer.by}` : channel;
   const hinted = hint ? [{ title: `A hint from the person who answered egon's question about ${about} (${by})`, text: hint }] : [];
   return fixRound(run, frc, state, { findings: [], scope: [], quoted: [...quoted, ...hinted], ...also });
@@ -1890,26 +1914,66 @@ function askUat(run: Run, frc: FrContext, uatRemote: NonNullable<FrState['uatRem
   return 'again';
 }
 
+/** What a person does about an FR blocked with findings left. */
+const FINDINGS_NEEDED = 'A person looks at the findings and changes the FR or the code.';
+
 /**
- * Writes the comment that says that egon asks, once; each call tries again until GitHub takes it.
- * A comment GitHub refuses is no reason not to ask. Only the first failure of a row is logged.
+ * Puts findings of the review to a person when no fix round is left (ADR-004 §2.7, FR 0046): the
+ * work is built and reviewed, and one decision may let it go on. The commit is published by now;
+ * the question names how many findings there are and the PR that holds them, nothing of a finding
+ * (ADR-008 §2.2). No answer accepts them: a person who does merges the PR by hand.
  */
-function uatCommenter(run: Run, id: string, uat: UatQuestion, pr: number): () => Promise<void> {
+function askFindings(run: Run, frc: FrContext, findings: FindingsQuestion): 'again' {
+  const m = run.deps.m.findings;
+  const count = openFindings(findings.findings).length;
+  const short = findings.sha.slice(0, 7);
+  openCoreQuestion(run, frc.id, {
+    text: m.question(count, short, findings.round),
+    context: m.context(readFrState(run.repo, frc.id)?.pr?.url ?? '-'),
+    options: findings.actions.map((a) => m.options[a]),
+    findings,
+  });
+  appendEvent(run.repo, run.ctx.now(), { event: 'findings-question', fr: frc.id, detail: `${count} on ${short} after ${findings.round} fix round(s)` });
+  return 'again';
+}
+
+/** Does what the person's answer about findings says, as answerCi does for a red check. */
+async function answerFindings(run: Run, frc: FrContext, q: FindingsQuestion, options: readonly string[], answer: ChannelAnswer, channel: string): Promise<Driven | 'again'> {
+  const { action, hint } = coreAnswer<FindingsAction>(options, q.actions, answer);
+  appendEvent(run.repo, run.ctx.now(), { event: 'findings-answer', fr: frc.id, detail: `${action}${hint ? ' with a hint' : ''}` });
+  if (action === 'block') return stopFr(run, frc, { condition: '7', evidence: findingsEvidence(q), needed: FINDINGS_NEEDED });
+  return answeredRound(run, frc, 'the findings of the review', [], hint, answer, channel, { findings: q.findings });
+}
+
+/**
+ * For a question whose comment on the PR is still missing (a red remote uat, findings of the
+ * review): writes the comment that says that egon asks, once; each call tries again until GitHub
+ * takes it. A comment GitHub refuses is no reason not to ask. Only the first failure of a row is
+ * logged.
+ */
+function askCommenter(run: Run, id: string, question: QuestionRecord, pr: number): (() => Promise<void>) | undefined {
+  const { uat, findings } = question;
+  if (uat && !uat.commented) return commenter(run, id, pr, 'uat-comment-failed', uatComment(uat), (q) => (q.uat ? { ...q, uat: { ...q.uat, commented: true } } : q));
+  if (findings && !findings.commented) return commenter(run, id, pr, 'findings-comment-failed', findingsComment(findings), (q) => (q.findings ? { ...q, findings: { ...q.findings, commented: true } } : q));
+  return undefined;
+}
+
+function commenter(run: Run, id: string, pr: number, failed: string, body: string, mark: (q: QuestionRecord) => QuestionRecord): () => Promise<void> {
   const { ctx, repo, gh } = run;
   let written = false;
   let failing = false;
   return async () => {
     if (written) return;
     try {
-      await gh.call('POST', gh.path(`issues/${pr}/comments`), { body: uatComment(uat) }, [201]);
+      await gh.call('POST', gh.path(`issues/${pr}/comments`), { body }, [201]);
     } catch (error) {
       if (error instanceof Stopping) throw error;
-      if (!failing) appendEvent(repo, ctx.now(), { event: 'uat-comment-failed', fr: id, detail: `PR #${pr}: ${errorText(error)}` });
+      if (!failing) appendEvent(repo, ctx.now(), { event: failed, fr: id, detail: `PR #${pr}: ${errorText(error)}` });
       failing = true;
       return;
     }
     written = true;
-    updateFrState(repo, id, (s) => ({ ...s, questions: s.questions.map((q) => (q.uat && !q.answer && !q.ended ? { ...q, uat: { ...q.uat, commented: true as const } } : q)) }));
+    updateFrState(repo, id, (s) => ({ ...s, questions: s.questions.map((q) => (!q.answer && !q.ended ? mark(q) : q)) }));
   };
 }
 
@@ -1932,10 +1996,10 @@ async function answerUat(run: Run, frc: FrContext, uat: UatQuestion, options: re
 
 /** Findings send the FR back to build, unless the fix rounds are used up (stop 7). */
 async function fixRound(run: Run, frc: FrContext, state: FrState, next: NextRound): Promise<Driven | 'again'> {
-  if (state.fixRound >= roundsAllowed(frc, state)) {
+  if (state.fixRound >= roundsAllowed(state, frc.profile.limits.fixRounds)) {
     const evidence =
       [
-        ...next.findings.filter((f) => f.level !== 'polish').map((f) => `${f.source}, ${f.where}: ${f.text}`),
+        ...findingLines(next.findings),
         ...next.scope,
         // A red check with its link and last lines, not the title alone (2026-12-14). Only what
         // has a link: a CI log is on GitHub already, a local command's output goes into no file
@@ -1943,7 +2007,7 @@ async function fixRound(run: Run, frc: FrContext, state: FrState, next: NextRoun
         ...next.quoted.map((q) => (q.link ? quotedEvidence(q) : q.title)),
         ...(next.conflict ? [`merging the base at ${next.conflict.base.slice(0, 7)} conflicts in ${next.conflict.files.join(', ')}${next.conflict.lost ? ` (last round lost: ${next.conflict.lost})` : ''}`] : []),
       ].join('\n') || 'findings remain';
-    return stopFr(run, frc, { condition: '7', evidence: `After ${state.fixRound} fix round(s):\n${evidence}`, needed: 'A person looks at the findings and changes the FR or the code.' });
+    return stopFr(run, frc, { condition: '7', evidence: `After ${state.fixRound} fix round(s):\n${evidence}`, needed: FINDINGS_NEEDED });
   }
   updateFrState(run.repo, frc.id, (s) => ({ ...s, fixRound: s.fixRound + 1, stage: 'build', status: 'running', next }), run.ctx.now());
   appendEvent(run.repo, run.ctx.now(), { event: 'fix-round', fr: frc.id, detail: String(state.fixRound + 1) });
@@ -1992,7 +2056,7 @@ async function catchUp(run: Run, frc: FrContext): Promise<Driven | 'again'> {
   }
   const lockfiles = merged.files.filter((f) => frc.profile.lockfiles.includes(f));
   const round = { findings: [], scope: [], quoted: [], conflict: { base, files: merged.files, lockfiles, ...(state.conflictLost ? { lost: state.conflictLost } : {}) } };
-  if (state.fixRound >= roundsAllowed(frc, state)) return fixRound(run, frc, state, round);
+  if (state.fixRound >= roundsAllowed(state, frc.profile.limits.fixRounds)) return fixRound(run, frc, state, round);
   updateFrState(repo, frc.id, (s) => {
     const { conflictLost: _told, ...rest } = s;
     const rules = merged.directoryRenames ? {} : { directoryRenames: false as const };
