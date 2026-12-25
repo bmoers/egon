@@ -175,3 +175,14 @@ follows as it does today: the line with `✗` below `Daemon`, the doctor's repor
 After the merge: once a release with this FR is pinned on an autonomous Mac with the Docker VM, run
 `egon host install --yes` there in a terminal. Note which check takes how long; that decides
 whether an FR to make the run faster is worth it.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 19
+fix_rounds: 0
+tokens: 2658088
+cost_usd: 2.98
+session_seconds: 851
+stopped: 0
+```

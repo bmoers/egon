@@ -73,8 +73,9 @@ A command that makes or removes things in steps prints a first line `<command> �
 each step when it ends: `[<i>/<n>] ✓ <title>`, followed by ` (<duration>)` when the step took a
 second or more, and below it the step's details. `<i>` is padded with spaces to the width of
 `<n>`. A step is a thing the command makes or removes; what it keeps is counted in the first
-line and not shown. Each step's lines are written when the step ends, not when the command
-ends. A duration reads `42 s`, `1 min` or `1 min 12 s`.
+line and is no step: it shows only as a check that takes a second or more, or that fails. Each
+step's lines are written when the step ends, not when the command ends. A duration reads `42 s`,
+`1 min` or `1 min 12 s`.
 
 #### Scenario: Steps show while the command runs
 
@@ -90,7 +91,8 @@ ends. A duration reads `42 s`, `1 min` or `1 min 12 s`.
 #### Scenario: Nothing to make
 
 - **WHEN** `egon host install --yes` runs for a project where everything is in place
-- **THEN** the first line says `0 to make, <m> kept` and no step line follows
+- **THEN** the first line says `0 to make, <m> kept` and no line with a counter `[<i>/<n>]`
+  follows
 
 #### Scenario: The counter keeps its width
 
@@ -349,3 +351,65 @@ core's doctor found.
 - **WHEN** the core's doctor ends without checks that can be read (it crashed, or an older
   release runs as the core)
 - **THEN** what it printed is shown as it came, and the command refuses as today
+
+### Requirement: A check that takes a second or more shows
+
+A check is what a run does for a thing it keeps, and `egon doctor` as the core user. A check
+that ends well within a second shows nothing. One that takes a second or more shows when it
+ends, in its place between the steps, as `  ✓ <title> (<duration>)`: indented by two spaces and
+without a counter. The title is the kept thing's, with why it is kept as the detail below it,
+where the item says why; for the doctor it is `egon doctor as <core user>`, without a detail.
+
+A check that still runs after 30 seconds says so as a step does: its title without a mark, a line
+`running, <duration>` every 30 seconds, then `✓ done, <duration>`, all indented by two spaces. On
+a terminal its line appears one second after the check began and carries the indicator from then
+on. After the last step or check that showed comes one empty line.
+
+#### Scenario: A kept thing that takes 12 seconds
+
+- **WHEN** `egon host install --yes` keeps the project's Docker daemon and setting it up again
+  takes 12 seconds
+- **THEN** the output holds the line `  ✓ the project's Docker daemon (12 s)`, below it why it is
+  kept, and the first line still counts it as kept
+
+#### Scenario: A quick check
+
+- **WHEN** a kept thing is applied in less than a second
+- **THEN** no line names it, with a terminal and without one
+
+#### Scenario: The doctor takes 72 seconds
+
+- **WHEN** the secrets are there and `egon doctor` as the core user takes 72 seconds
+- **THEN** the output holds, in this order, `  egon doctor as <core user>`, `  running, 30 s`,
+  `  running, 1 min`, `  ✓ done, 1 min 12 s`, an empty line and the heading `Daemon`
+
+#### Scenario: On a terminal, while it runs
+
+- **WHEN** a check has run for two seconds on a terminal
+- **THEN** what was written last is its title and one character of the indicator, with no line
+  break after it; half a second after the check began, nothing of it was written
+
+#### Scenario: The same lines stay
+
+- **WHEN** a run with a check of 12 seconds has ended on a terminal of 120 columns, read as a
+  terminal reads it and with the colours taken out
+- **THEN** the lines are those of the same run without a terminal
+
+### Requirement: A check that fails shows, however short it was
+
+A check that fails shows with `✗` in place of `✓`, also when it took less than a second. When it
+is a kept thing, no later step or check shows, and what stopped the command and "Your turn"
+follow as for a step that fails. When it is the doctor that found errors, the end of the run
+follows as it does today: the line with `✗` below `Daemon`, the doctor's report and "Your turn".
+
+#### Scenario: A kept thing fails
+
+- **WHEN** setting up the kept Docker daemon again ends with an error
+- **THEN** the output holds `  ✗ the project's Docker daemon`, no later step, then `install
+  stopped: ` with the reason and "Your turn", and the exit code is the one that error has today
+
+#### Scenario: The doctor finds errors
+
+- **WHEN** `egon doctor` as the core user ends with an error in less than a second
+- **THEN** the output holds `  ✗ egon doctor as <core user>` before the heading `Daemon`, and what
+  follows from that heading on is what it is today
