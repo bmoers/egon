@@ -27,8 +27,9 @@ export interface PrRef {
 /** A PR title the core accepts: a Conventional Commit header without skip marker, one line. */
 export function titleProblem(title: string): string | undefined {
   if (title.includes('\n') || title.length > 200) return 'the PR title must be one line of at most 200 characters';
-  if (!isConventionalHeader(title)) return `the PR title '${title}' is not a Conventional Commit header`;
+  // Before the message that quotes the title: it goes into a block's evidence and its PR.
   if (hasSkipMarker(title)) return 'the PR title contains a CI skip marker';
+  if (!isConventionalHeader(title)) return `the PR title '${title}' is not a Conventional Commit header`;
   return undefined;
 }
 

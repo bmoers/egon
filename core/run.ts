@@ -49,7 +49,7 @@ import { handIn, rememberHandedFile, type HandedIn } from './steps/implement.ts'
 import { finish } from './steps/finish.ts';
 import { merge } from './steps/merge.ts';
 import { postMerge } from './steps/post-merge.ts';
-import { publish } from './steps/publish.ts';
+import { publish, titleProblem } from './steps/publish.ts';
 import { remoteUat, uatComment, uatEvidence } from './steps/remote-uat.ts';
 import { doneAt, releaseFr } from './steps/release.ts';
 import { branchesElsewhere, leftBehind, oldReservation } from './elsewhere.ts';
@@ -1548,21 +1548,27 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   }
 }
 
-/** The profile's `pr` with the review's title, once per commit and title; what was red, or undefined when it passed. */
+/**
+ * The profile's `pr` with the review's title, once per commit and title; what was red, or undefined
+ * when it passed. A title `publish` would refuse is red here, whatever `pr` says of it or whether
+ * the profile has one: refused only there, it would end every run on this FR the same way.
+ */
 async function prCommand(run: Run, frc: FrContext, state: FrState, title: string, sha: string): Promise<QuotedRecord | undefined> {
   const { ctx, repo, gh } = run;
   if (state.prCheck?.sha === sha && state.prCheck.title === title) return undefined;
+  const failed = (red: QuotedRecord): QuotedRecord => {
+    updateFrState(repo, frc.id, (s) => ({ ...s, prRed: red }));
+    return red;
+  };
+  const problem = titleProblem(title);
+  if (problem) return failed({ title: `pr: not run, ${problem}`, text: problem });
   if (frc.profile.commands.pr !== '') {
     const r = await execProfileCommand(ctx, frc, 'pr', {
       EGON_PR_TITLE: title,
       EGON_BASE_SHA: await mergeBase(ctx, frc.worktree, frc.baseRef),
       EGON_PR_AUTHOR: await gh.login(),
     });
-    if (!r.ok) {
-      const red = { title: `pr: ${r.ended}`, text: tail(r.output, 200) };
-      updateFrState(repo, frc.id, (s) => ({ ...s, prRed: red }));
-      return red;
-    }
+    if (!r.ok) return failed({ title: `pr: ${r.ended}`, text: tail(r.output, 200) });
   }
   updateFrState(repo, frc.id, (s) => {
     const { prRed: _gone, ...rest } = s;
