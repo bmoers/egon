@@ -43,6 +43,12 @@ the merge takes the FR on.
   `afterMerge`. `core/commands/status.ts` says "approve or merge the PR, then egon run".
 - FR 0034 repeats notices of the kind `waiting_approval` and changes the same table of the spec;
   this FR builds on it. Its rules go by the kind, which therefore stays as it is.
+- FR 0048 changed the requirement that R3 replaces: the row `tools`, the last sentence of the
+  paragraph and the scenario "A night that waited", here R3.7. R3 carries them unchanged from
+  `main`; the code does it already, and `test/telegram.test.ts` tests it.
+- A first build of this FR kept what was needed when a waiting FR was blocked outside a run
+  (`block()` in `core/steps/block.ts`, called by `egon resume <id> --block`): `egon status` then
+  asked for the merge of the blocking pull request, which egon merges itself. R1.8 is that case.
 - ADR-006 §2.1 decides who merges. This FR changes no decision, only what is said.
 - It serves `docs/mission-vision.md`: a step by a person has to be short and plain.
 
@@ -89,6 +95,10 @@ The page, the desktop notification and Telegram name a needed merge a merge and 
 approval an approval, each in the language it speaks. A wait recorded by an earlier release,
 without this data, is shown in the words for an approval.
 
+What is needed belongs to the pull request that waits. An FR that is blocked while it waits
+drops it from its run state, however it is blocked; the blocking pull request gets its own once
+a run has looked at it. Until then no command says that it needs an approval or a merge.
+
 #### R1.1: An owner checklist
 
 - **WHEN** the FR has an owner checklist, no review is pending and a watching run reaches the
@@ -132,6 +142,13 @@ without this data, is shown in the words for an approval.
 - **WHEN** the run state of an FR on `waiting_approval` does not say what is needed
 - **THEN** the page shows its card with "Waiting for approval", and no command fails
 
+#### R1.8: Blocked outside a run
+
+- **WHEN** FR 0004 waits for a merge, a person closes its pull request and runs
+  `egon resume 0004 --block`, and no run has looked at the blocking pull request yet
+- **THEN** the run state of FR 0004 does not say what is needed, and neither `egon status` nor
+  `egon watch 0004` says to approve or merge the blocking pull request
+
 ### R2: The terminal prints every notice in full, in English
 
 Spec: channels/notices, changed
@@ -157,26 +174,29 @@ The terminal takes no answer.
 
 Spec: channels/notices, changed
 
-| Kind               | The message says                                                                       |
-| ------------------ | -------------------------------------------------------------------------------------- |
-| `started`          | that egon works on the FR, on which Mac, and the FR's title; the FR's file as the link |
-| `stopped`          | that the FR stopped, and where the details are                                         |
-| `waiting_approval` | that the FR waits for an approval, or that it waits for a person's merge               |
-| `failed`           | that the FR, or the run, is Failed, and where the details are                          |
-| `merged`           | that the FR is merged                                                                  |
-| `halted`           | that the queue is halted, and where the details are                                    |
-| `question`         | that the question about the FR is still open                                           |
-| `waiting`          | what the run waits for, until when no FR starts, and where the details are             |
-| `updated`          | that egon follows the pin and which release runs from now on                           |
-| `tools`            | which tools were updated, what failed, what waits for a person; nothing without news   |
-| `info`             | nothing, but for the two cases below                                                   |
+| Kind               | The message says                                                                                             |
+| ------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `started`          | that egon works on the FR, on which Mac, and the FR's title; the FR's file as the link                       |
+| `stopped`          | that the FR stopped, and where the details are                                                               |
+| `waiting_approval` | that the FR waits for an approval, or that it waits for a person's merge                                     |
+| `failed`           | that the FR, or the run, is Failed, and where the details are                                                |
+| `merged`           | that the FR is merged                                                                                        |
+| `halted`           | that the queue is halted, and where the details are                                                          |
+| `question`         | that the question about the FR is still open                                                                 |
+| `waiting`          | what the run waits for, until when no FR starts, and where the details are                                   |
+| `updated`          | that egon follows the pin and which release runs from now on                                                 |
+| `tools`            | which tools were updated, what failed, what waits for a person, what a busy night left; nothing without news |
+| `info`             | nothing, but for the two cases below                                                                         |
 
 A notice of the kind `info` goes to Telegram in two cases only: a pull request of an FR was
 closed without a merge (the pull request's number, the FR, the Mac, and the two commands that
 rebuild or block the FR), and reservations left behind. A repeat of a state that waits for a
 person, and a reminder of a failure that still lasts, is the message of its kind and adds, in
 egon's own words, since when it is unchanged: a time, nothing of the notice's line. The title of
-a started FR is one line of the FR's front matter.
+a started FR is one line of the FR's front matter. For a night that upgraded nothing because a
+project stayed busy, the message of the kind `tools` names the tools the night left as they were
+and the minutes the job waited, and says whether this project was busy, another project on this
+Mac, or both; it names no other project.
 
 #### R3.1: Nothing to take
 
@@ -215,6 +235,14 @@ a started FR is one line of the FR's front matter.
 - **THEN** the message says that it is waiting for a merge, with the pull request's link below,
   and does not name an approval, in English and in German
 
+#### R3.7: A night that waited
+
+- **WHEN** a notice of the kind `tools` says that the night waited 180 minutes while this
+  project and one other were busy, and left `claude` and `git` as they were
+- **THEN** the message names `claude`, `git` and 180 minutes, says that this project and one
+  other on this Mac were busy, in German where that is the person's language, and holds nothing
+  of the notice's line
+
 ### R4: The commands say what is needed
 
 Spec: channels/notices, added
@@ -247,39 +275,9 @@ reading them against R1 to R4.
 
 - What is needed cannot be told without changing a verdict of the merge gate or who merges: stop
   and name the case.
+- The requirements R2 and R3 replace say on the base something else than R2 and R3 take over or
+  change here, because another FR changed them since: stop and name the difference.
 
 ## Owner checklist
 
 None.
-
-## Blocked
-
-Stop condition 2: a requirement or scenario of the FR would have to change (a test or acceptance requirement in the earlier form).
-
-Evidence:
-
-> R3 of this FR would have to change: merged as it is, it deletes from docs/specs/channels/notices/spec.md what FR 0048 added there and what the code still does.
->
-> How it came about: R3 is `Spec: channels/notices, changed`, so finalize replaces the whole requirement "Telegram sends a message for the kinds a person acts on or waits for", scenarios included. FR 0053 went to ready/ in ee536f6 (#138, 2026-12-24 12:41). FR 0048 changed the same requirement later, in 340773f (#148, 2026-12-24 21:08). The text of R3 is the one from before FR 0048.
->
-> What the diff of the spec removes against the merge base 7b02744:
-> 1. In the row `tools`: "what a busy night left".
-> 2. The last sentence of the paragraph: "For a night that upgraded nothing because a project stayed busy, the message of the kind `tools` names the tools the night left as they were and the minutes the job waited, and says whether this project was busy, another project on this Mac, or both; it names no other project."
-> 3. The scenario "A night that waited" (R3.6 of FR 0048).
->
-> The code still does all of it: core/i18n.ts lines 809 and 1037 (`news.waited`, `busyEn`, `busyDe`), and test/telegram.test.ts tests it ("R3.6: a night that waited goes out in the person's language ..."). After the merge no spec would describe it.
->
-> Why no fix round can solve it: the core writes the spec word for word from the FR, from the base's spec each time (ADR-011 §2.5), so a session's change to the spec is overwritten, and a session may not change the FR's requirements. FR 0048 names this same case for the same requirement as a stop: "another FR changed it since, and R3 or R5 would undo that. Stop and name the difference."
->
-> The rest of the review: scenarios R1.1 to R1.7, R2.2, R3.4, R3.6, R4.1 and R4.2 have their tests in test/waits.test.ts and test/telegram.test.ts, R2.1 too. No weakening hit, no new dependency, no security finding, no secret. /code-review (high) reported the spec loss above and one more finding, which I confirmed and which a fix round could solve:
-> - core/state.ts:500 (level fix): `updateFrState` keeps `needs` when the status goes from `waiting_approval` directly to `blocked`. That happens when `block()` runs outside a run, with `egon resume <id> --block` after the person closed the pull request, or with `egon block <id>`. The need of the closed pull request is then read as the blocking one's. I ran the same state change that block() makes on a state with `needs: merge`: `waitStep` gave "merge the blocking pull request (…/pull/8); egon run goes on after it". But `egon resume --block` says that egon run merges that pull request after its checks, and an owner checklist never holds back a blocking pull request. `egon status` and `egon watch` say the wrong thing until the next run has looked. No test covers it.
-
-To continue:
-
-> A person brings R3 of FR 0053 up to the requirement as it is on main since FR 0048, then moves the FR back to ready/:
-> 1. Row `tools`: "which tools were updated, what failed, what waits for a person, what a busy night left; nothing without news".
-> 2. At the end of the paragraph after the table, the sentence of FR 0048 that begins "For a night that upgraded nothing because a project stayed busy".
-> 3. The scenario "A night that waited" of FR 0048 (its R3.6), with a free number, for example R3.7. Its test exists already in test/telegram.test.ts, so the FR can say so in its Context.
-> Only the row `waiting_approval`, R3.4 and the scenario "A merge" should then differ from main. R2 needs no change: it takes nothing from the spec.
->
-> For the next build: the work of this one is on the kept local branch fr/0053-blocked-<n>. It also needs the fix for core/state.ts:500, with a test: drop `needs` when the FR becomes `blocked`, for example in the update block() makes in core/steps/block.ts, so that only the run's look at the blocking pull request sets it.
