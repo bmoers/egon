@@ -472,10 +472,10 @@ against R1 to R5.
 ## Implementation notes
 
 ```metrics
-duration_minutes: 46
+duration_minutes: 60
 fix_rounds: 1
-tokens: 11922187
-cost_usd: 10.04
-session_seconds: 1726
+tokens: 13081485
+cost_usd: 11.97
+session_seconds: 1789
 stopped: 0
 ```
