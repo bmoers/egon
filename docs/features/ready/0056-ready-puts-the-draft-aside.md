@@ -42,6 +42,12 @@ merge or when the person asks for it.
   origin. A draft put aside whose branch is deleted would be in none of them.
 - `egon implement start <id>` (`core/steps/implement.ts`) finds a draft in the checkout, also while
   its ready pull request is open.
+- `egon implement start <id>` takes an FR from `blocked/` too, after a person changed what its
+  `## Blocked` names (ADR-012 §2.2). A person may do that by moving it to `draft/` in the checkout
+  and correcting it there; `egon ready` then puts that draft aside, and the base still has the
+  text from before the correction in `blocked/`.
+- A first build of this FR was blocked after two fix rounds with three cases open. They are
+  R3.3, R3.4 and R4.3 now.
 - The state directory lies in the repository's `.git`, so git never shows or cleans what is in it.
 
 ## Scope
@@ -163,8 +169,14 @@ Spec: project/drafts, added
 While its pull request is open it names that pull request, and says that a change is not in it: to
 propose the changed draft, close it and run `egon ready <id>` again. It changes nothing on GitHub.
 From then on the draft is an ordinary file of the checkout; while it is unchanged, egon removes it
-once the base has its text, and does not put it aside before. Without a draft put aside for that
-ID, or with a file at its path, the command is refused and names why.
+once its pull request was merged with the text egon proposed, also where the FR was changed on the
+base after that merge, and does not put it aside before. Without a draft put aside for that ID, or
+with a file at its path, the command is refused and names why.
+
+When `egon ready` names an open pull request instead of opening one, it also names each of the
+FRs it was called with whose file in `draft/` is not what that pull request carries, and says that
+the change is not in it. This holds for each FR by itself, whether or not another FR of the same
+pull request is aside.
 
 #### R3.1: With an open pull request
 
@@ -177,13 +189,30 @@ ID, or with a file at its path, the command is refused and names why.
 - **WHEN** a person runs `egon ready --back 0009` and no such draft is aside
 - **THEN** the command is refused and says so
 
+#### R3.3: Changed on the base after the merge
+
+- **WHEN** a person brought the draft of FR 0004 back and left it unchanged, its pull request was
+  merged by squash with exactly the text egon proposed, a later commit on the base changed the FR
+  in `ready/`, and the person runs `egon sync`
+- **THEN** the draft is gone from `draft/`, and neither `egon sync` nor `egon doctor` says that it
+  waits or that the base does not have it, with the pull request's branch deleted or not
+
+#### R3.4: One aside, one brought back and changed
+
+- **WHEN** the pull request for FR 0004 and FR 0005 is open, the draft of 0004 is aside, a person
+  brought that of 0005 back and changed it, and runs `egon ready 0004 0005`
+- **THEN** egon names the open pull request, says that the file of FR 0005 is not what it carries,
+  and changes nothing
+
 ### R4: A draft put aside still counts
 
 Spec: project/drafts, added
 
 `egon id` never gives an ID that a draft put aside has. `egon implement start <id>` for such an FR
 is refused while it is not on the base in a folder it can be built from, and names the open pull
-request and `egon ready --back <id>`.
+request and `egon ready --back <id>`. It is refused in the same way while the base has the FR only
+in `blocked/` and this checkout has no changed text of it: a build never starts from the text that
+the draft put aside corrects.
 
 #### R4.1: The next ID
 
@@ -195,6 +224,14 @@ request and `egon ready --back <id>`.
 
 - **WHEN** a person runs `egon implement start 0056` in that state
 - **THEN** it is refused, reserves nothing, and names `egon ready --back 0056`
+
+#### R4.3: A corrected FR that was blocked
+
+- **WHEN** the base has FR 0004 in `blocked/`, a person moved it to `draft/` in the checkout,
+  corrected it and ran `egon ready 0004`, and runs `egon implement start 0004` while that pull
+  request is open
+- **THEN** it is refused, reserves nothing, and names the open pull request and
+  `egon ready --back 0004`
 
 ### R5: egon sync puts back what egon's merged pull requests proposed from this checkout
 
@@ -262,18 +299,3 @@ text. The review decides this by reading them.
 ## Owner checklist
 
 None.
-
-## Blocked
-
-Stop condition 7: the fix loop is exhausted.
-
-Evidence:
-
-> After 2 fix round(s):
-> code-review, core/steps/implement.ts:62: egon implement start silently builds the old text of a blocked FR whose corrected draft is aside. handOverText looks for a draft put aside only when it finds no source at all, and the file in blocked/ on the base counts as one. Reproduced: FR 0004 in blocked/ on the base, moved to draft/ and corrected, egon ready 0004 (the draft goes aside); handOverText then returns blocked/0004-… without the correction, and no refusal. R4 refuses such an FR while it is not on the base in a folder it can be built from, and ADR-012 §2.2 allows one in blocked/ only after a person changed it. Before this change start took the corrected draft from draft/. Look for the draft put aside also when the checkout has no text of its own and the base has the FR only in blocked/, and refuse the same way; add a test.
-> code-review, core/drafts.ts:177 (brought): A draft brought back with --back stays in draft/ for good after its pull request was merged as proposed, if the FR was edited in ready/ before this checkout settled. Reproduced: egon ready 0004, --back 0004, squash merge of exactly egon's text, then a commit that hands ready_by to another login; egon sync says the file waits in an open pull request, and once the branch is gone egon doctor says main does not have it as proposed. Both are wrong, and R3 says egon removes the unchanged draft once the base has its text. For a copy put aside, asideStandings settles the same case through the pull request's merge commit; a record in moved-drafts.json keeps no pull request number, so nothing does. Settle it the same way, or in another way git can tell; add a test.
-> code-review, core/steps/ready.ts, namePulls (called from moveToReady): egon ready can tell the person to merge a pull request without saying that a draft in the checkout differs from it. Reproduced: egon ready 0004 0005, --back 0005, edit 0005, egon ready 0004 0005 prints only "the PR for FRs 0004, 0005 is open: …; merge it, and egon run takes the FRs". Because 0004 is still aside, namePulls returns before the check whose line says that a file is not what the open pull request carries. The edited text is not lost, but the person is led to merge the old one. Run that check for the named FRs that are not aside before returning; add a test.
-
-To continue:
-
-> A person looks at the findings and changes the FR or the code.

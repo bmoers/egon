@@ -7,6 +7,7 @@ touches:
   - templates/egon-vm-night.mjs
   - templates/host-level
   - test/vm.test.ts
+  - test/host.test.ts
   - test/host-level.test.ts
 new_dependencies: []
 build: { model: sonnet, effort: high }
@@ -51,8 +52,10 @@ report says so as a failure, so the project's run sends its notice and `egon doc
 - A record's file is named after its project: `vmRecords` takes a record only where
   `<project>.json` is the file's name.
 - The job's file is part of what install writes as root: `test/host-level.test.ts` hashes its
-  text into `FINGERPRINT` (level 8 today, `templates/host-level`), and fails until the level is
-  raised by one and the new sha256 recorded (ADR-010 §2.11). The copy carries a number in its
+  text into `FINGERPRINT` (level 10 today, `templates/host-level`), and fails until the level is
+  raised by one and the new sha256 recorded (ADR-010 §2.11). `test/host.test.ts` writes the level
+  out too ("the level (ADR-010 §2.11): install writes it into both LaunchDaemons"), so its three
+  places with the base's level go up with it; what the test asserts stays. The copy carries a number in its
   first line (`// egon-vm-night 1`); install keeps a copy whose number is higher than the
   release's and replaces any other that differs (`scriptItem`, `core/host/vm.ts`, lines 286 to
   293). With an unchanged number, an older release's install would put the old job back.
@@ -67,7 +70,7 @@ report says so as a failure, so the project's run sends its notice and `egon doc
   and why, in the job's own words. The other projects are pruned as today, the report is written
   as today, and the job ends with 1 as for any failure.
 - The copy's number goes to 2, the host level up by one, with the new fingerprint.
-- The tests of the job in `test/vm.test.ts`.
+- The tests of the job in `test/vm.test.ts`, and the level's number in `test/host.test.ts`.
 
 ## Out of scope
 
@@ -156,7 +159,7 @@ Spec: none
 
 The copy of the job that install writes carries the number 2 in its first line, so the install
 of a release from before does not put the old job back, and the level of what install sets up as
-root is one higher than on the base (8 when this FR was written), with the fingerprint of that
+root is one higher than on the base (10 on 2026-12-27), with the fingerprint of that
 level recorded in `test/host-level.test.ts`. A Mac set up before is then told to run
 `egon host install --yes` once, by the rules that exist.
 
@@ -180,21 +183,3 @@ level recorded in `test/host-level.test.ts`. A Mac set up before is then told to
 
 - After the merge and the release: run `egon host install --yes` once on each autonomous Mac
   (in the checkout of one of its projects with `instance`, after `egon update` there).
-
-## Blocked
-
-Stop condition 6: a path outside touches would have to change, or the branch changed the agent configuration.
-
-Evidence:
-
-> R2 says "the level of what install sets up as root is one higher than on the base". The base has 10, so templates/host-level is now 11. test/host.test.ts hard-codes the base's number, and the FR's `touches` does not name that file (it names templates/egon-vm-night.mjs, templates/host-level, test/vm.test.ts and test/host-level.test.ts).
->
-> test/host.test.ts:1151 asserts /^<!-- egon:\S+ \(egon host install, level 10; /m. Line 1155 replaces 'egon host install, level 10;'. Line 1157 expects 'this egon needs level 10'.
->
-> `egon exec verify` at aa9f968: FAILED, 1093 of 1094 tests pass. The one failure is "the level (ADR-010 §2.11): install writes it into both LaunchDaemons; a Mac below it is told first at every egon host command but install" (test/host.test.ts:1146). It got "level 11" and expected "level 10".
->
-> No change inside `touches` can make it green, because R2.2 requires the raise. The earlier raise in 340773f changed test/host.test.ts too.
-
-To continue:
-
-> Add test/host.test.ts to the FR's `touches`. The change needed there is level 10 to 11 in lines 1151, 1155 and 1157 (the 'level 1,' on line 1157 stays). Nothing else is known to be missing.
