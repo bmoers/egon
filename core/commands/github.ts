@@ -170,7 +170,7 @@ export const merge: Command = {
         return EXIT.ok;
       }
       if (outcome.waitingApproval) {
-        ctx.out.print(`waiting for approval: ${outcome.reason}`);
+        ctx.out.print(`waiting for a person's merge: ${outcome.reason}`);
         return EXIT.refused;
       }
       for (const reason of outcome.gate.reasons) ctx.out.print(`[${reason.verdict}] ${reason.message}`);

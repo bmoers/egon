@@ -4,7 +4,7 @@
 // own frame is translated; technical detail (git and GitHub messages) and what sessions wrote
 // stay as they are. Headings and keys in FR files are read by the core and stay English.
 
-import type { BaseThen, NoticeEvent, Waiting } from './channels.ts';
+import type { BaseThen, NoticeLabel, Waiting } from './channels.ts';
 import { GITHUB_LOGIN } from './fr.ts';
 import type { Overlap } from './queue.ts';
 import type { ElsewhereFr } from './runstate.ts';
@@ -133,12 +133,14 @@ export interface Messages {
   readonly decideClosed: (id: string, autonomous: boolean) => string;
   /** The FR lies in done/ on the base, merged by a person: egon lets it go. */
   readonly releasedDone: (id: string, base: string, archive: string) => string;
-  /** `watching`: run waits and looks again by itself; else the person starts it again. */
-  readonly afterApprovalOrMerge: (url: string, watching: boolean) => string;
-  readonly afterApproval: (url: string, watching: boolean) => string;
-  /** An FR built in conversation that waits for a person on GitHub, outside a watching run (ADR-012 §2.7). */
-  readonly conversationAfterApproval: (url: string, id: string) => string;
-  readonly afterMerge: (url: string, watching: boolean) => string;
+  /**
+   * A pull request that waits (FR 0053): for an approval, after which egon merges; for a person's
+   * merge; for both. `watching`: run waits and looks again by itself; else the person starts it
+   * again. `finish`: the ID of an FR built in conversation, outside a watching run (ADR-012 §2.7).
+   */
+  readonly afterApproval: (url: string, watching: boolean, finish?: string) => string;
+  readonly afterMerge: (url: string, watching: boolean, finish?: string) => string;
+  readonly afterApprovalAndMerge: (url: string, watching: boolean, finish?: string) => string;
   readonly stopped: (condition: string, pr: number) => string;
   readonly toGoOn: (url: string, needed: string) => string;
   readonly blockingCi: (n: number, verdict: string) => string;
@@ -205,7 +207,7 @@ export interface Messages {
    */
   readonly tg: {
     /** `status`: the command that shows the details on the machine; `machine`: its name. */
-    readonly notice: (event: NoticeEvent, fr?: string, status?: string, machine?: string) => string | undefined;
+    readonly notice: (event: NoticeLabel, fr?: string, status?: string, machine?: string) => string | undefined;
     /** The run on `machine` took an FR. */
     readonly started: (fr: string, title: string, machine: string) => string;
     /** A reminder: the same failure, or the same state that waits for a person, since then (UTC). */
@@ -260,7 +262,7 @@ export interface Messages {
 }
 
 /** A label for every status the page shows; never a status without one (docs/design/README.md). */
-export type PageStatus = Status | 'halted' | 'idle' | 'passing' | 'failing' | 'answered' | 'expired';
+export type PageStatus = Status | 'waiting_merge' | 'halted' | 'idle' | 'passing' | 'failing' | 'answered' | 'expired';
 
 export interface PageMessages {
   readonly title: (open: number, repo: string) => string;
@@ -271,7 +273,7 @@ export interface PageMessages {
   readonly stepDone: string;
   readonly stepCurrent: string;
   readonly stepFailed: string;
-  readonly kind: Readonly<Record<NoticeEvent, string>>;
+  readonly kind: Readonly<Record<NoticeLabel, string>>;
   readonly openQuestions: string;
   readonly openCount: (n: number) => string;
   readonly inProgress: string;
@@ -430,6 +432,7 @@ const PAGE_EN: PageMessages = {
     idle: 'Watching',
     waiting_input: 'Waiting for input',
     waiting_approval: 'Waiting for approval',
+    waiting_merge: 'Waiting for merge',
     failed: 'Failed',
     blocked: 'Blocked',
     complete: 'Complete',
@@ -444,7 +447,7 @@ const PAGE_EN: PageMessages = {
   stepDone: ' (done)',
   stepCurrent: ' (current)',
   stepFailed: ' (failed)',
-  kind: { question: 'Question', started: 'Started', waiting_approval: 'Needs approval', waiting: 'Waiting', failed: 'Failed', merged: 'Merged', halted: 'Halted', stopped: 'Stopped', report: 'Report', info: 'Info', updated: 'Updated', tools: 'Tools' },
+  kind: { question: 'Question', started: 'Started', waiting_approval: 'Needs approval', waiting_merge: 'Needs merge', waiting: 'Waiting', failed: 'Failed', merged: 'Merged', halted: 'Halted', stopped: 'Stopped', report: 'Report', info: 'Info', updated: 'Updated', tools: 'Tools' },
   openQuestions: 'Open questions',
   openCount: (n) => `${n} open, soonest deadline first`,
   inProgress: 'In progress',
@@ -531,6 +534,7 @@ const PAGE_DE: PageMessages = {
     idle: 'Wartet',
     waiting_input: 'Wartet auf Eingabe',
     waiting_approval: 'Wartet auf Freigabe',
+    waiting_merge: 'Wartet auf Merge',
     failed: 'Fehlgeschlagen',
     blocked: 'Blockiert',
     complete: 'Abgeschlossen',
@@ -545,7 +549,7 @@ const PAGE_DE: PageMessages = {
   stepDone: ' (erledigt)',
   stepCurrent: ' (aktuell)',
   stepFailed: ' (fehlgeschlagen)',
-  kind: { question: 'Frage', started: 'Gestartet', waiting_approval: 'Braucht Freigabe', waiting: 'Wartet', failed: 'Fehlgeschlagen', merged: 'Gemergt', halted: 'Angehalten', stopped: 'Gestoppt', report: 'Bericht', info: 'Info', updated: 'Aktualisiert', tools: 'Werkzeuge' },
+  kind: { question: 'Frage', started: 'Gestartet', waiting_approval: 'Braucht Freigabe', waiting_merge: 'Braucht Merge', waiting: 'Wartet', failed: 'Fehlgeschlagen', merged: 'Gemergt', halted: 'Angehalten', stopped: 'Gestoppt', report: 'Bericht', info: 'Info', updated: 'Aktualisiert', tools: 'Werkzeuge' },
   openQuestions: 'Offene Fragen',
   openCount: (n) => `${n} offen, früheste Frist zuerst`,
   inProgress: 'In Arbeit',
@@ -624,12 +628,20 @@ const PAGE_DE: PageMessages = {
   backToDashboard: 'Zurück zum Dashboard',
 };
 
+/** How egon goes on once the person has done `what`: by itself, by `egon run`, or by `finish` of this FR. */
+const goesOnEn = (what: string, watching: boolean, finish?: string) =>
+  finish ? `after the ${what}, in the conversation: egon implement finish ${finish}` : watching ? `egon is watching and continues after the ${what}` : `after the ${what}, start egon run again`;
+/** `what` with its article, in the dative. */
+const goesOnDe = (what: string, watching: boolean, finish?: string) =>
+  finish ? `nach ${what}, in der Konversation: egon implement finish ${finish}` : watching ? `egon wartet und macht nach ${what} weiter` : `nach ${what} egon run neu starten`;
+
 const EVENTS_DE: Record<string, string> = {
   started: 'gestartet',
   stopped: 'gestoppt',
   failed: 'fehlgeschlagen',
   halted: 'Warteschlange angehalten',
   waiting_approval: 'wartet auf Freigabe',
+  waiting_merge: 'wartet auf Merge',
   waiting: 'wartet',
   merged: 'gemergt',
 };
@@ -724,10 +736,9 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
       return `the queue is waiting for a person: ${egon} ${id} --rebuild rebuilds it from the base; ${egon} ${id} --block blocks it`;
     },
     releasedDone: (id, base, archive) => `FR ${id} is in done/ on ${base}: egon releases it (worktree and branches removed, run state kept as ${archive})`,
-    afterApprovalOrMerge: (url, w) => `${url}; ${w ? 'egon is watching and continues after the approval or the merge' : 'after the approval or the merge, start egon run again'}`,
-    afterApproval: (url, w) => `${url}; ${w ? 'egon is watching and continues after the approval' : 'after the approval, start egon run again'}`,
-    conversationAfterApproval: (url, id) => `${url}; after the approval or the merge, in the conversation: egon implement finish ${id}`,
-    afterMerge: (url, w) => `${url}; ${w ? 'egon is watching and continues after the merge' : 'after the merge, start egon run again'}`,
+    afterApproval: (url, w, finish) => `${url}; ${goesOnEn('approval', w, finish)}`,
+    afterMerge: (url, w, finish) => `${url}; a person merges it; ${goesOnEn('merge', w, finish)}`,
+    afterApprovalAndMerge: (url, w, finish) => `${url}; approve it, then merge it; ${goesOnEn('merge', w, finish)}`,
     stopped: (c, pr) => `stop condition ${c}; the FR goes to blocked/ with PR #${pr}`,
     ci: {
       question: (why, checks, sha, round, stop) =>
@@ -830,6 +841,8 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
             return `${of} stopped. Details on ${machine}: ${status}`;
           case 'waiting_approval':
             return `${of} is waiting for approval.`;
+          case 'waiting_merge':
+            return `${of} is waiting for a merge.`;
           case 'failed':
             return `${of} is Failed. Details on ${machine}: ${status}`;
           case 'merged':
@@ -861,7 +874,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     },
     answerInChannelBefore: (d) => `answer in a channel before ${deadlineAt(d, PAGE_EN.locale)}`,
     questionOpen: (id) => `a question about FR ${id} is open`,
-    event: (e, id) => `${id ? `FR ${id}: ` : ''}${e.replace('_', ' ')}`,
+    event: (e, id) => `${id ? `FR ${id}: ` : ''}${e === 'waiting_merge' ? 'waiting for merge' : e.replace('_', ' ')}`,
     testNotification: 'test notification from egon',
     notifyFailed: (reason) => `notifications are failing (${reason}); the page and this terminal still show everything; egon notify-test shows how to fix it`,
     localPage: 'local page',
@@ -956,10 +969,9 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
       return `die Warteschlange wartet auf einen Menschen: ${egon} ${id} --rebuild baut ihn neu von der Basis, ${egon} ${id} --block blockiert ihn`;
     },
     releasedDone: (id, base, archive) => `FR ${id} liegt auf ${base} in done/: egon lässt ihn los (Worktree und Branches entfernt, Laufzustand aufbewahrt als ${archive})`,
-    afterApprovalOrMerge: (url, w) => `${url}; ${w ? 'egon wartet und macht nach der Freigabe oder dem Merge weiter' : 'nach der Freigabe oder dem Merge egon run neu starten'}`,
-    afterApproval: (url, w) => `${url}; ${w ? 'egon wartet und macht nach der Freigabe weiter' : 'nach der Freigabe egon run neu starten'}`,
-    conversationAfterApproval: (url, id) => `${url}; nach der Freigabe oder dem Merge, in der Konversation: egon implement finish ${id}`,
-    afterMerge: (url, w) => `${url}; ${w ? 'egon wartet und macht nach dem Merge weiter' : 'nach dem Merge egon run neu starten'}`,
+    afterApproval: (url, w, finish) => `${url}; ${goesOnDe('der Freigabe', w, finish)}`,
+    afterMerge: (url, w, finish) => `${url}; ein Mensch mergt ihn; ${goesOnDe('dem Merge', w, finish)}`,
+    afterApprovalAndMerge: (url, w, finish) => `${url}; erst freigeben, dann mergen; ${goesOnDe('dem Merge', w, finish)}`,
     stopped: (c, pr) => `Stoppbedingung ${c}; der FR geht mit PR #${pr} nach blocked/`,
     ci: {
       question: (why, checks, sha, round, stop) =>
@@ -1062,6 +1074,8 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
             return `${of} ist gestoppt. Details auf ${machine}: ${status}`;
           case 'waiting_approval':
             return `${of} wartet auf eine Freigabe.`;
+          case 'waiting_merge':
+            return `${of} wartet auf einen Merge.`;
           case 'failed':
             return `${of} ist Failed. Details auf ${machine}: ${status}`;
           case 'merged':

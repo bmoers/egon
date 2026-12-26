@@ -6,7 +6,7 @@ import type { Ctx } from './context.ts';
 import { MESSAGES, type Messages } from './i18n.ts';
 import type { Repo } from './repo.ts';
 import { appendEvent, type ElsewhereFr } from './runstate.ts';
-import { readFrState, updateFrState, type QuestionEnd, type QuestionRecord, type Stage } from './state.ts';
+import { readFrState, updateFrState, type Need, type QuestionEnd, type QuestionRecord, type Stage } from './state.ts';
 import type { ToolsNews } from './tools.ts';
 
 /** ADR-008 §2.3. */
@@ -15,6 +15,13 @@ import type { ToolsNews } from './tools.ts';
  * has not failed (Boris, 2026-12-16: the local page titled these "Failed").
  */
 export type NoticeEvent = 'question' | 'started' | 'stopped' | 'waiting_approval' | 'waiting' | 'failed' | 'merged' | 'halted' | 'report' | 'info' | 'updated' | 'tools';
+
+/** The word a kind is shown by: a wait for a merge has its own, though its kind is `waiting_approval` (FR 0053). */
+export type NoticeLabel = NoticeEvent | 'waiting_merge';
+
+export function labelOf<K extends string>(kind: K, needs: Need | undefined): K | 'waiting_merge' {
+  return kind === 'waiting_approval' && needs === 'merge' ? 'waiting_merge' : kind;
+}
 
 /**
  * How a red base goes on: `again`, the run watches and tries the same commit again by itself;
@@ -52,6 +59,8 @@ export const SAID_AGAIN: ReadonlySet<NoticeEvent> = new Set(['waiting_approval',
 export interface Notice {
   readonly event: NoticeEvent;
   readonly fr?: string;
+  /** With the event `waiting_approval`: what the pull request needs; absent, an approval (FR 0053). */
+  readonly needs?: Need;
   /** One line: what happened. */
   readonly line: string;
   /** One line: how to continue (answer in the channel, a link, `egon resume`). */
@@ -165,7 +174,7 @@ export class ConsoleChannel implements Channel {
   async notify(n: Notice): Promise<void> {
     const m = this.#m;
     this.#ctx.out.print(
-      [`[${n.event}]${n.fr ? ` FR ${n.fr}:` : ''} ${n.line}`, `  ${m.next}: ${n.next}`, ...(n.path ? [`  ${m.see}: ${n.path}`] : []), ...(n.detail ? [n.detail] : [])].join('\n'),
+      [`[${labelOf(n.event, n.needs)}]${n.fr ? ` FR ${n.fr}:` : ''} ${n.line}`, `  ${m.next}: ${n.next}`, ...(n.path ? [`  ${m.see}: ${n.path}`] : []), ...(n.detail ? [n.detail] : [])].join('\n'),
     );
   }
 
@@ -201,6 +210,7 @@ export async function notifyAll(ctx: Ctx, repo: Repo, channels: readonly Channel
     ...(notice.link ? { link: notice.link } : {}),
     // And shows a state said again once (ADR-008 §2.3).
     ...(notice.since ? { since: notice.since } : {}),
+    ...(notice.needs ? { needs: notice.needs } : {}),
   });
   for (const channel of channels) {
     try {

@@ -13,7 +13,7 @@ import { letGoCommand } from '../i18n.ts';
 import { locateRepo } from '../repo.ts';
 import { frStates } from '../run.ts';
 import { processAlive, readElsewhere, readHalt, readLastFailure, readLock, readWatch, type LastFailure } from '../runstate.ts';
-import { handedIn, openQuestion, type FrState } from '../state.ts';
+import { handedIn, openQuestion, personWait, waitStep, type FrState } from '../state.ts';
 
 function frLines(s: FrState): string[] {
   const lines = [`FR ${s.id}${s.area ? ` (${s.area})` : ''}: ${s.stage} / ${s.status}, fix round ${s.fixRound}${s.pr ? `, PR #${s.pr.number} ${s.pr.url}` : ''}`];
@@ -21,7 +21,8 @@ function frLines(s: FrState): string[] {
   if (s.status === 'failed') lines.push(`  failed: ${s.failure?.message ?? ''}`, s.failure?.lost ? `  next: ${letGoCommand(s.id, s.conversation !== undefined)} lets the FR go here and keeps its commits on a branch` : `  next: fix the cause, then egon resume ${s.id}`);
   const open = openQuestion(s);
   if (open) lines.push(`  question since ${open.askedAt}: ${open.text}`, '  next: answer in a channel; egon run waits for it');
-  if (s.status === 'waiting_approval') lines.push('  next: approve or merge the PR, then egon run');
+  const wait = personWait(s);
+  if (wait) lines.push(`  next: ${waitStep(s, wait)}`);
   // Built in a person's conversation (ADR-012): who, and whether the round waits for their hand-over.
   if (s.conversation) {
     lines.push(`  built in conversation by ${s.conversation.by}, from ${s.conversation.local ?? s.conversation.path}`);

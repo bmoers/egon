@@ -6,7 +6,7 @@
 // The channels come from .claude/egon.local.md; the terminal always gets every notice,
 // in the language of the person (egon.local.md, else the profile).
 import { parse } from '../args.ts';
-import { ConsoleChannel, type Channel } from '../channels.ts';
+import { ConsoleChannel, labelOf, type Channel } from '../channels.ts';
 import type { Command } from '../cli.ts';
 import type { Ctx } from '../context.ts';
 import { EXIT } from '../errors.ts';
@@ -79,7 +79,7 @@ export const run: Command = {
         const deps = { ...defaultDeps(ctx, repo, channels, (profile) => connect(ctx, repo, profile), m), ...(look ? { look } : {}) };
         return runQueue(ctx, repo, flags['once'] === true ? { ...deps, once: true } : deps, stale);
       });
-      ctx.out.print(`run ended: ${result.end}: ${result.message}`);
+      ctx.out.print(`run ended: ${labelOf(result.end, result.needs)}: ${result.message}`);
       return result.end === 'idle' || result.end === 'waiting_approval' || result.end === 'updated' || result.end === 'conversation' ? EXIT.ok : result.end === 'refused' ? EXIT.refused : EXIT.failed;
     } finally {
       await local?.close();

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { Failure, Refused } from './errors.ts';
 import { INSTANCE_NAME } from './local.ts';
 import type { Repo } from './repo.ts';
-import { stateDirOf, stateModes, writeAtomic } from './state.ts';
+import { stateDirOf, stateModes, writeAtomic, type Need } from './state.ts';
 
 export interface LockInfo {
   readonly pid: number;
@@ -246,6 +246,8 @@ export interface EventEntry {
   readonly link?: string;
   /** A notice said again: since when its state lasts, the time of the first one (ADR-008 §2.3). */
   readonly since?: string;
+  /** What a pull request that waits needs from a person (FR 0053). */
+  readonly needs?: Need;
 }
 
 /** How far back the page looks in events.jsonl for the notices of earlier runs (FR 0003). */

@@ -41,13 +41,13 @@ import { appendEvent, clearLastFailure, clearWatch, readElsewhere, readHalt, rea
 import type { BuildDone, ReviewDone, StopReport } from './schemas.ts';
 import { runSession, settingsLocalPath, type RunStart, type SessionOutcome, type SessionRequest } from './session-run.ts';
 import { oneLine } from './text.ts';
-import { CORE_QUESTION, handedIn, openQuestion, readFrState, roundsAllowed, shareRunState, unappliedFindings, unappliedUat, updateFrState, type CiAction, type CiQuestion, type FindingsAction, type FindingsQuestion, type FrState, type NextRound, type PendingConflict, type QuestionEnd, type QuotedRecord, type QuestionRecord, type SessionKind, type SessionRecord, type UatAction, type UatQuestion } from './state.ts';
+import { CORE_QUESTION, handedIn, openQuestion, readFrState, roundsAllowed, shareRunState, unappliedFindings, unappliedUat, updateFrState, type CiAction, type CiQuestion, type FindingsAction, type FindingsQuestion, type FrState, type Need, type NextRound, type PendingConflict, type QuestionEnd, type QuotedRecord, type QuestionRecord, type SessionKind, type SessionRecord, type UatAction, type UatQuestion } from './state.ts';
 import { ciComment, ciEvidence, quotedEvidence, redChecks, type RedChecks } from './steps/red-ci.ts';
 import { block, finishBlock, readBlockState } from './steps/block.ts';
 import { finalize } from './steps/finalize.ts';
 import { handIn, rememberHandedFile, type HandedIn } from './steps/implement.ts';
 import { finish } from './steps/finish.ts';
-import { merge } from './steps/merge.ts';
+import { merge, type PersonNeed } from './steps/merge.ts';
 import { postMerge } from './steps/post-merge.ts';
 import { publish, titleProblem } from './steps/publish.ts';
 import { remoteUat, uatComment, uatEvidence } from './steps/remote-uat.ts';
@@ -205,10 +205,12 @@ export type RunEnd =
 export interface RunResult {
   readonly end: RunEnd;
   readonly message: string;
+  /** With `waiting_approval`: what the pull request needs from a person (FR 0053). */
+  readonly needs?: Need;
 }
 
 /** What one FR came to: on to the next, or the run ends. */
-type Driven = { readonly next: true } | { readonly next: false; readonly end: RunEnd; readonly message: string };
+type Driven = { readonly next: true } | ({ readonly next: false } & RunResult);
 
 const NEXT: Driven = { next: true };
 
@@ -509,10 +511,11 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, busy: BusyCl
   // Autonomous always watches: an end would only make launchd start it again.
   const watching = !deps.once && (start.local.watch || autonomous);
   const run: Run = { notify, ctx, repo, deps, start, gh: await deps.connect(profile), watching, downed: new Set(), ...(busy ? { busy } : {}) };
-  const settle = async (end: RunEnd, message: string): Promise<RunResult | undefined> => {
-    if (!watching || (!WATCHED.has(end) && !autonomous)) return { end, message };
+  const settle = async (end: RunEnd, message: string, needs?: Need): Promise<RunResult | undefined> => {
+    const result: RunResult = { end, message, ...(needs ? { needs } : {}) };
+    if (!watching || (!WATCHED.has(end) && !autonomous)) return result;
     await pause(end, message);
-    return deps.stopWatching?.() ? { end, message } : undefined;
+    return deps.stopWatching?.() ? result : undefined;
   };
 
   // The refused FRs last named while others were taken, so each set is said once.
@@ -685,7 +688,7 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, busy: BusyCl
         const driven = await drive(run, id);
         delete at.fr;
         if (!driven.next) {
-          const ended = await settle(driven.end, driven.message);
+          const ended = await settle(driven.end, driven.message, driven.needs);
           if (ended) return ended;
           continue queue;
         }
@@ -1511,11 +1514,16 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   // the merge must reach them before they merge (ADR-003 §2.3 no. 9).
   const checklist = ownerChecklist(fr);
   const waitingFor = (next: string) => ({ next: checklist ? `${run.deps.m.checklistBeforeMerge}; ${next}` : next, ...(checklist ? { detail: checklist } : {}) });
-  if (outcome.waitingApproval) {
-    updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_approval' }), ctx.now());
-    await notify({ event: 'waiting_approval', fr: id, line: outcome.reason, ...waitingFor(afterPerson(run, state, state.pr.url, run.deps.m.afterApprovalOrMerge)) });
-    return { next: false, end: 'waiting_approval', message: outcome.reason };
-  }
+  const { need } = outcome;
+  const url = state.pr.url;
+  const waits = async (): Promise<Driven> => {
+    updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_approval', needs: need.needs }), ctx.now());
+    // Outside a watching run, an FR built in conversation goes on with `egon implement finish` (ADR-012 §2.7).
+    const next = nextAfter(run, need, url, state.conversation && !run.watching ? id : undefined);
+    await notify({ event: 'waiting_approval', needs: need.needs, fr: id, line: need.line, ...waitingFor(next) });
+    return { next: false, end: 'waiting_approval', message: need.line, needs: need.needs };
+  };
+  if (outcome.waitingApproval) return waits();
   const gate = outcome.gate;
   // Behind the base: merge it in first and check again; that may resolve other reasons too
   // (the base changed the running FR's text, which the branch does not have yet).
@@ -1526,7 +1534,6 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
     case 'wait_checks':
       return 'again';
     case 'wait_approval': {
-      const line = gate.reasons.map((r) => r.message).join('; ');
       // A push of egon dismissed an approval and GitHub asked nobody again: egon asks.
       if (gate.rerequest && gate.rerequest.length > 0) {
         try {
@@ -1537,9 +1544,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
           appendEvent(repo, ctx.now(), { event: 'review-request-failed', fr: id, detail: errorText(error) });
         }
       }
-      updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_approval' }), ctx.now());
-      await notify({ event: 'waiting_approval', fr: id, line, ...waitingFor(afterPerson(run, state, state.pr.url, run.deps.m.afterApproval)) });
-      return { next: false, end: 'waiting_approval', message: line };
+      return waits();
     }
     case 'red':
       return 'again';
@@ -1591,12 +1596,11 @@ async function publishReviewed(run: Run, frc: FrContext, state: FrState, review:
   return undefined;
 }
 
-/**
- * How an FR that waits for a person on GitHub goes on: a watching run by itself; an FR built in
- * conversation, outside one, by `egon implement finish` (ADR-012 §2.7); else by the next run.
- */
-function afterPerson(run: Run, state: FrState, url: string, next: (url: string, watching: boolean) => string): string {
-  return state.conversation && !run.watching ? run.deps.m.conversationAfterApproval(url, state.id) : next(url, run.watching);
+/** The next step of a pull request that waits for a person: what they do, and how egon goes on (FR 0053). */
+function nextAfter(run: Run, need: PersonNeed, url: string, finish?: string): string {
+  const { m } = run.deps;
+  const text = need.needs === 'approval' ? m.afterApproval : need.review ? m.afterApprovalAndMerge : m.afterMerge;
+  return text(url, run.watching, finish);
 }
 
 /** Whether only files under the features path changed between two commits. */
@@ -2151,6 +2155,7 @@ async function driveBlock(run: Run, id: string): Promise<Driven> {
     return NEXT;
   }
   if (pr.state === 'CLOSED') {
+    keepBlockNeed(run, id, undefined);
     const line = run.deps.m.blockingPrClosed(b.pr.number);
     await run.notify({ event: 'info', fr: id, line, next: run.deps.m.decideClosed(id, operationOf(repo) === 'autonomous'), closedPr: b.pr.number });
     return { next: false, end: 'closed', message: line };
@@ -2159,6 +2164,7 @@ async function driveBlock(run: Run, id: string): Promise<Driven> {
   const expected = requiredChecksOf(await baseProtection(gh, profile.base), profile);
   const ci = await waitForChecks(ctx, gh, b.sha, { minutes: profile.limits.ciMinutes, expected, expectChecks: expected.length > 0, sleep: run.deps.sleep, pollSeconds: run.deps.pollSeconds });
   if (ci.verdict === 'red' || ci.verdict === 'no_result' || ci.verdict === 'timeout') {
+    keepBlockNeed(run, id, undefined);
     const message = run.deps.m.blockingCi(b.pr.number, ci.verdict);
     await run.notify({ event: 'failed', fr: id, line: message, next: run.deps.m.personLooks(b.pr.url) });
     return { next: false, end: 'failed', message };
@@ -2169,9 +2175,19 @@ async function driveBlock(run: Run, id: string): Promise<Driven> {
     await finishBlock(ctx, repo, gh, id);
     return NEXT;
   }
-  const line = outcome.waitingApproval ? outcome.reason : `the gate of the blocking PR says ${outcome.gate.verdict}: ${outcome.gate.reasons.map((r) => r.message).join('; ')}`;
-  await run.notify({ event: 'waiting_approval', fr: id, line, next: run.deps.m.afterMerge(b.pr.url, run.watching) });
-  return { next: false, end: 'waiting_approval', message: line };
+  const { need } = outcome;
+  const line = outcome.waitingApproval ? need.line : `the gate of the blocking PR says ${outcome.gate.verdict}: ${need.line}`;
+  keepBlockNeed(run, id, need.needs);
+  // The link is the blocking PR's: the FR's own PR, where it had one, is closed.
+  await run.notify({ event: 'waiting_approval', needs: need.needs, fr: id, line, next: nextAfter(run, need, b.pr.url), link: b.pr.url });
+  return { next: false, end: 'waiting_approval', message: line, needs: need.needs };
+}
+
+/** What the blocking PR of an FR needs, in its run state while it waits; written only when it changed. */
+function keepBlockNeed(run: Run, id: string, needs: Need | undefined): void {
+  const state = readFrState(run.repo, id);
+  if (!state || state.status !== 'blocked' || state.needs === needs) return;
+  updateFrState(run.repo, id, ({ needs: _before, ...s }) => ({ ...s, ...(needs ? { needs } : {}) }));
 }
 
 /** After the merge, by the core or by hand: post_merge, finish, report, notice. */
