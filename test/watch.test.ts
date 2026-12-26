@@ -96,7 +96,10 @@ const TEXT = 'I look at how the parser reads a list, '.repeat(8).trim();
 async function ended(t: TestContext, args: readonly string[], columns?: number): Promise<string[]> {
   const repo = await makeRepo(t);
   const base = testCtx({ cwd: repo.work, env: repo.env });
-  const ctx = { ...base, out: { ...base.out, ...(columns === undefined ? {} : { columns }) } };
+  // The session ends once watch has named it, so the next look ends the following.
+  let end = () => {};
+  const print = (text: string) => (base.out.print(text), end());
+  const ctx = { ...base, out: { ...base.out, print, ...(columns === undefined ? {} : { columns }) } };
   const r = await locateRepo(ctx);
   mkdirSync(logDir(r, '0001'), { recursive: true });
   const log = join(logDir(r, '0001'), 'session-build-abc.jsonl');
@@ -109,11 +112,11 @@ async function ended(t: TestContext, args: readonly string[], columns?: number):
   const state = initialFrState({ id: '0001', base: 'main', baseSha: 'abc', worktree: '/w', startedAt: '2026-12-02T00:00:00Z' });
   // No run holds the lock: watch shows what the log has and ends.
   writeFrState(r, { ...state, sessions: [{ kind: 'build', id: 'abcdef1234', round: 0, startedAt: '2026-12-02T00:00:01Z', log }] } as FrState);
-  setTimeout(() => {
+  end = () => {
     const s = readFrState(r, '0001') as FrState;
     writeFrState(r, { ...s, sessions: s.sessions.map((x) => ({ ...x, endedAt: '2026-12-02T00:00:05Z' })) } as FrState);
-  }, 50);
-  assert.equal(await watch.run(ctx, args), 0);
+  };
+  assert.equal(await watch.run(ctx, [...args]), 0);
   return base.captured.stdout.slice(1, -2);
 }
 

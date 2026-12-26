@@ -130,7 +130,7 @@ test('FR 0055 R1.7: files, searches, skills, subagents and other tools', () => {
   assert.equal(call('Agent', { description: 'Security review', prompt: 'x' }), '→ Start a subagent: Security review');
   assert.equal(call('WebFetch', { url: 'https://example.invalid', prompt: 'x' }), '→ WebFetch: https://example.invalid');
   assert.equal(call('StructuredOutput', { status: 'done', summary: 'x' }), '→ StructuredOutput: status, summary');
-  assert.equal(call('Read', {}), '→ Read: ');
+  assert.equal(call('Read', {}), '→ Read:');
 });
 
 test('FR 0055 R1.8: one line of at most 160 characters without control characters', () => {
