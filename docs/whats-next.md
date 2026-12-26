@@ -132,7 +132,9 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   FR in `ready/` that egon does not take is named with why. An FR that waits for a person, and
   autonomous a halted queue, is said again every `notify_repeat` minutes as a repeat with since
   when, until the state is over; the page shows it once (ADR-008 §2.3, FR 0034). Not run live
-  yet: the owner checklist of FR 0034.
+  yet: the owner checklist of FR 0034. A pull request that waits says whether it needs an
+  approval, after which egon merges, or a person's merge, in every channel, `egon status`,
+  `egon watch <id>` and `egon implement finish` (FR 0053; not run live yet).
 - **Following a run:** the local page shows each FR with a link to its file on GitHub, the
   session that runs now (model, effort, last action) and whether the run watches, and reloads
   when the run state changes; sessions write their log while they run, and `egon watch`

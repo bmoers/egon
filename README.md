@@ -453,6 +453,21 @@ shortcut, the job of the tools, the Docker VM) raises its level; `egon update`, 
 Telegram and every `egon host` command then tell you to run `egon host install --yes` once in the
 project's checkout. It keeps everything else.
 
+### An approval or a merge
+
+A pull request that waits for you says which of the two it needs, on the terminal
+(`[waiting_approval]` or `[waiting_merge]`), on the page, over Telegram and in `egon status`:
+
+- **An approval:** a code owner's review is all that is missing. Once you approve, egon merges by
+  itself.
+- **A merge:** egon leaves the merge to you, and an approval alone changes nothing. So it is with
+  `merge: manual`, an FR with an owner checklist, a base without the protection `merge` asks for or
+  one that keeps approvals after a push, and, on a base without protection, the paths named below.
+  Where a review is pending as well, you approve first and then merge.
+
+After either, a watching run goes on by itself; otherwise start `egon run` again, or, for an FR
+built in conversation, call `egon implement finish <id>`.
+
 ### Approvals by code owners
 
 When an FR changes a path under CODEOWNERS, its pull request waits for a code owner's approval

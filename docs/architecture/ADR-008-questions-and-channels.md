@@ -324,20 +324,35 @@ question over in the same chat before one of them answers.
 
 ### 2.3 Events and notices
 
-| Event              | When                                                                                                          |
-| ------------------ | ------------------------------------------------------------------------------------------------------------- |
-| `question`         | a session asks, or the core about red CI, a red remote `uat` or findings (through `ask`, not `notify`)        |
-| `started`          | the run reserved an FR and begins on it, once per FR; with its title and its file on GitHub                   |
-| `stopped`          | stop condition carried out                                                                                    |
-| `waiting_approval` | a code owner's review, `merge: manual`, `main` without protection; with `## Owner checklist`, if there is one |
-| `waiting`          | the run takes no FR and waits: a red base, a pin, a local env file, FRs on `Failed` (§2.2); never a failure   |
-| `failed`           | `Failed` per ADR-005 2.3                                                                                      |
-| `merged`           | an FR is merged; with what `## Owner checklist` names for after the merge, if anything                        |
-| `halted`           | halt of the queue after stop condition 9; after red checks, with the commands that re-run them                |
-| `report`           | output of the project's `report`                                                                              |
+| Event              | When                                                                                                                         |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `question`         | a session asks, or the core about red CI, a red remote `uat` or findings (through `ask`, not `notify`)                       |
+| `started`          | the run reserved an FR and begins on it, once per FR; with its title and its file on GitHub                                  |
+| `stopped`          | stop condition carried out                                                                                                   |
+| `waiting_approval` | a PR waits for a person: for an approval (a code owner's review) or for the merge (below); with `## Owner checklist`, if any |
+| `waiting`          | the run takes no FR and waits: a red base, a pin, a local env file, FRs on `Failed` (§2.2); never a failure                  |
+| `failed`           | `Failed` per ADR-005 2.3                                                                                                     |
+| `merged`           | an FR is merged; with what `## Owner checklist` names for after the merge, if anything                                       |
+| `halted`           | halt of the queue after stop condition 9; after red checks, with the commands that re-run them                               |
+| `report`           | output of the project's `report`                                                                                             |
 
 Every notice carries FR, event, repository, one line on how to go on (answer in the channel,
 link to the PR, `egon resume`), and the path to the report or the blocking reason.
+
+**An approval or a merge** (FR 0053): a notice `waiting_approval` names, as data and in its words,
+what the pull request needs from the person. The kind stays one; the terminal prints a wait for a
+merge as `[waiting_merge]`.
+
+- **`approval`:** a pending review is all that keeps egon from merging. After the approval egon
+  merges by itself.
+- **`merge`:** egon would not merge even with the approval (ADR-006 §2.1): `merge: manual`, an
+  owner checklist, a base without the protection `merge` asks for or one that keeps approvals
+  after a push, agent configuration or a code owner's path on a base without protection. With a
+  review pending too, the next step says to approve and then merge.
+- A blocking PR follows the same rule; one the gate holds for another reason than a review needs
+  the merge. The run state keeps what is needed while the PR waits; a wait recorded without it is
+  shown as one for an approval. An FR blocked while it waits drops what its own PR needed; its
+  blocking PR gets its own at the run's first look.
 
 **What is said again** (FR 0034): every `notify_repeat` minutes, while the state lasts, the core
 repeats three things: the reminder of an open question, `waiting_approval` and `halted`.
