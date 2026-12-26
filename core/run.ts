@@ -1514,16 +1514,15 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   // the merge must reach them before they merge (ADR-003 §2.3 no. 9).
   const checklist = ownerChecklist(fr);
   const waitingFor = (next: string) => ({ next: checklist ? `${run.deps.m.checklistBeforeMerge}; ${next}` : next, ...(checklist ? { detail: checklist } : {}) });
-  const { need } = outcome;
   const url = state.pr.url;
-  const waits = async (): Promise<Driven> => {
+  const waits = async (need: PersonNeed): Promise<Driven> => {
     updateFrState(repo, id, (s) => ({ ...s, status: 'waiting_approval', needs: need.needs }), ctx.now());
     // Outside a watching run, an FR built in conversation goes on with `egon implement finish` (ADR-012 §2.7).
     const next = nextAfter(run, need, url, state.conversation && !run.watching ? id : undefined);
     await notify({ event: 'waiting_approval', needs: need.needs, fr: id, line: need.line, ...waitingFor(next) });
     return { next: false, end: 'waiting_approval', message: need.line, needs: need.needs };
   };
-  if (outcome.waitingApproval) return waits();
+  if (outcome.waitingApproval) return waits(outcome.need);
   const gate = outcome.gate;
   // Behind the base: merge it in first and check again; that may resolve other reasons too
   // (the base changed the running FR's text, which the branch does not have yet).
@@ -1544,7 +1543,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
           appendEvent(repo, ctx.now(), { event: 'review-request-failed', fr: id, detail: errorText(error) });
         }
       }
-      return waits();
+      return outcome.need ? waits(outcome.need) : 'again';
     }
     case 'red':
       return 'again';
@@ -2144,8 +2143,21 @@ async function stopFr(run: Run, frc: FrContext, stop: StopReport): Promise<Drive
   return driveBlock(run, frc.id);
 }
 
-/** The blocking PR: CI, gate of kind blocking, merge, clean-up. */
+/**
+ * The blocking PR, looked at again while its gate only waits for checks or for GitHub: egon merges
+ * it by itself after that, so nobody is told to (FR 0053). At most limits.ci_minutes long.
+ */
 async function driveBlock(run: Run, id: string): Promise<Driven> {
+  const start = run.ctx.now().getTime();
+  for (;;) {
+    const looked = await lookAtBlock(run, id, start);
+    if (looked !== 'again') return looked;
+    await run.deps.sleep(run.deps.pollSeconds * 1000);
+  }
+}
+
+/** One look at the blocking PR: CI, gate of kind blocking, merge, clean-up. */
+async function lookAtBlock(run: Run, id: string, start: number): Promise<Driven | 'again'> {
   const { ctx, repo, gh } = run;
   const b = readBlockState(repo, id);
   if (!b) return NEXT;
@@ -2176,8 +2188,14 @@ async function driveBlock(run: Run, id: string): Promise<Driven> {
     return NEXT;
   }
   const { need } = outcome;
-  const line = outcome.waitingApproval ? need.line : `the gate of the blocking PR says ${outcome.gate.verdict}: ${need.line}`;
-  keepBlockNeed(run, id, need.needs);
+  const said = `the gate of the blocking PR says ${outcome.gate.verdict}: ${outcome.gate.reasons.map((r) => r.message).join('; ')}`;
+  keepBlockNeed(run, id, need?.needs);
+  if (!need) {
+    if (ctx.now().getTime() - start < profile.limits.ciMinutes * 60_000) return 'again';
+    await run.notify({ event: 'failed', fr: id, line: said, next: run.deps.m.personLooks(b.pr.url) });
+    return { next: false, end: 'failed', message: said };
+  }
+  const line = outcome.waitingApproval ? need.line : said;
   // The link is the blocking PR's: the FR's own PR, where it had one, is closed.
   await run.notify({ event: 'waiting_approval', needs: need.needs, fr: id, line, next: nextAfter(run, need, b.pr.url), link: b.pr.url });
   return { next: false, end: 'waiting_approval', message: line, needs: need.needs };

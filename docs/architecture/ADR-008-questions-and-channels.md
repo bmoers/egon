@@ -349,10 +349,12 @@ merge as `[waiting_merge]`.
   owner checklist, a base without the protection `merge` asks for or one that keeps approvals
   after a push, agent configuration or a code owner's path on a base without protection. With a
   review pending too, the next step says to approve and then merge.
-- A blocking PR follows the same rule; one the gate holds for another reason than a review needs
-  the merge. The run state keeps what is needed while the PR waits; a wait recorded without it is
-  shown as one for an approval. An FR blocked while it waits drops what its own PR needed; its
-  blocking PR gets its own at the run's first look.
+- A blocking PR follows the same rule; one the gate refuses, or that is behind the base, needs
+  the merge. While its gate only waits for checks or for GitHub, it needs nobody: the run looks
+  again, at most `limits.ci_minutes` long, then sends `failed`.
+- The run state keeps what is needed while the PR waits; a wait recorded without it is shown as
+  one for an approval. An FR blocked while it waits drops what its own PR needed; its blocking PR
+  gets its own once a run has looked at it.
 
 **What is said again** (FR 0034): every `notify_repeat` minutes, while the state lasts, the core
 repeats three things: the reminder of an open question, `waiting_approval` and `halted`.

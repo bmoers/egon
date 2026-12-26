@@ -13,7 +13,7 @@ import type { GitHub } from '../github/client.ts';
 import type { Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
 import type { Need } from '../state.ts';
-import { mergeGate, type GateInput, type GateResult } from './gate.ts';
+import { mergeGate, type GateInput, type GateResult, type GateVerdict } from './gate.ts';
 
 export type MergeOutcome =
   /**
@@ -22,7 +22,7 @@ export type MergeOutcome =
    */
   | { readonly merged: true; readonly sha: string; readonly gate: GateResult; readonly unprotected?: { readonly rules: boolean } }
   | { readonly merged: false; readonly waitingApproval: true; readonly reason: string; readonly gate: GateResult; readonly need: PersonNeed }
-  | { readonly merged: false; readonly waitingApproval: false; readonly gate: GateResult; readonly need: PersonNeed };
+  | { readonly merged: false; readonly waitingApproval: false; readonly gate: GateResult; readonly need?: PersonNeed };
 
 /** What a PR egon did not merge needs from a person, where it is left to one (FR 0053). */
 export interface PersonNeed {
@@ -33,9 +33,13 @@ export interface PersonNeed {
   readonly line: string;
 }
 
+/** Verdicts about checks: the next look decides, and nothing is needed from a person yet. */
+const LOOK_AGAIN: ReadonlySet<GateVerdict> = new Set(['wait_checks', 'red', 'no_result']);
+
 /**
  * An approval is enough only where a pending review is all that keeps egon from merging; with a
- * refusal of selfMergeRefusal, or any other verdict of the gate, it would change nothing.
+ * refusal of selfMergeRefusal, or a gate that refuses, it would change nothing. Not asked
+ * while the gate only speaks of checks (LOOK_AGAIN).
  */
 function needOf(gate: GateResult, refusal: string | undefined): PersonNeed {
   const enough = gate.verdict === 'wait_approval' && refusal === undefined;
@@ -103,9 +107,8 @@ export async function merge(
   // diff without protection needs. With a review pending it is asked too: whether the approval
   // will be enough is said at once, not at the look after it.
   const refusal = gate.verdict === 'ok' || gate.verdict === 'wait_approval' ? await selfMergeRefusal(ctx, repo, gh, input) : undefined;
-  const need = needOf(gate, refusal);
-  if (gate.verdict !== 'ok') return { merged: false, waitingApproval: false, gate, need };
-  if (refusal) return { merged: false, waitingApproval: true, reason: refusal, gate, need };
+  if (gate.verdict !== 'ok') return { merged: false, waitingApproval: false, gate, ...(LOOK_AGAIN.has(gate.verdict) ? {} : { need: needOf(gate, refusal) }) };
+  if (refusal) return { merged: false, waitingApproval: true, reason: refusal, gate, need: needOf(gate, refusal) };
 
   await gh.squashMerge(input.number, input.head, `${gate.pr.title} (#${input.number})`, body);
   const after = await gh.pr(input.number);
