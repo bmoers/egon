@@ -855,3 +855,17 @@ test('FR 0034 R4.5: a repeat of a halt in German: the halt, where the details ar
   await s.channel().notify({ event: 'halted', line: 'red on main', next: 'x', since: '2026-12-02T09:00:00.000Z' });
   assert.deepEqual(s.bot.messages(), ['Die Warteschlange ist angehalten. Details auf test-mac: egon status Gleich seit 2026-12-02 09:00 UTC.']);
 });
+
+test('FR 0053 R3.4: a repeat that needs an approval says approval', async (t) => {
+  const s = await setup(t, MESSAGES.en);
+  await s.channel().notify({ event: 'waiting_approval', needs: 'approval', fr: '0004', line: 'contracts/api.md has a code owner', next: 'approve it', since: '2026-12-02T09:00:00.000Z', link: 'https://github.com/o/r/pull/7' });
+  assert.deepEqual(s.bot.messages(), ['FR 0004 is waiting for approval. Unchanged since 2026-12-02 09:00 UTC.\nhttps://github.com/o/r/pull/7']);
+});
+
+test('FR 0053 R3.6: a wait for a merge says merge, with the link below, and no approval, in both languages', async (t) => {
+  for (const [m, text] of [[MESSAGES.en, 'FR 0004 is waiting for a merge.'], [MESSAGES.de, 'FR 0004 wartet auf einen Merge.']] as const) {
+    const s = await setup(t, m);
+    await s.channel().notify({ event: 'waiting_approval', needs: 'merge', fr: '0004', line: 'merge: manual', next: 'x', link: 'https://github.com/o/r/pull/7' });
+    assert.deepEqual(s.bot.messages(), [`${text}\nhttps://github.com/o/r/pull/7`]);
+  }
+});
