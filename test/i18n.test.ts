@@ -35,7 +35,7 @@ test('catalogs: no mark after a command or a URL at the end of a line, in both l
     const all = texts(m, lang, []);
     assert.ok(all.length > 150, `${lang}: ${all.length} texts`);
     // The two that take an event or an object: every event, and news with every part.
-    for (const event of ['question', 'stopped', 'waiting_approval', 'failed', 'merged', 'halted', 'report']) all.push([`${lang}.tg.notice(${event})`, m.tg.notice(event as Parameters<typeof m.tg.notice>[0], '0001') ?? '']);
+    for (const event of ['question', 'stopped', 'waiting_approval', 'waiting_merge', 'failed', 'merged', 'halted', 'report']) all.push([`${lang}.tg.notice(${event})`, m.tg.notice(event as Parameters<typeof m.tg.notice>[0], '0001') ?? '']);
     const news = {
       updated: [{ tool: 'claude', from: '2.1.1', to: '2.1.2' }],
       failed: [{ tool: 'git', step: 'upgrade' }],

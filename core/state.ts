@@ -28,6 +28,9 @@ export type AgentConfigBaseline = Readonly<Record<string, string>>;
 
 /** Stages and statuses of ADR-001 §2.3. Failed and Waiting… exist only here, never as folders. */
 export type Stage = 'build' | 'review' | 'deploy';
+/** What a pull request that waits needs from a person: an approval, after which egon merges, or the merge itself (ADR-006 §2.1). */
+export type Need = 'approval' | 'merge';
+
 export type Status = 'running' | 'waiting_input' | 'waiting_approval' | 'failed' | 'blocked' | 'complete';
 
 export type SessionKind = 'pick' | 'build' | 'review';
@@ -313,6 +316,11 @@ export interface FrState {
   readonly startedAt: string;
   readonly stage: Stage;
   readonly status: Status;
+  /**
+   * What the open pull request needs from a person, while the FR is `waiting_approval`, or
+   * `blocked` and its blocking PR waits. Absent in run states from before (FR 0053).
+   */
+  readonly needs?: Need;
   /** When the status last changed (updateFrState); absent in states from before v0.1.5. */
   readonly statusSince?: string;
   /** Time spent in PAUSES before the current status, in ms; the duration leaves it out. */
@@ -527,8 +535,36 @@ export function updateFrState(repo: Repo, id: string, change: (state: FrState) =
     const paused = PAUSES.includes(current.status) && since ? Math.max(0, now.getTime() - Date.parse(since)) : 0;
     next = { ...next, statusSince: now.toISOString(), pausedMs: (current.pausedMs ?? 0) + paused };
   }
+  // What a wait needs ends with the wait.
+  if (next.needs !== undefined && next.status !== 'waiting_approval' && next.status !== 'blocked') {
+    const { needs: _over, ...rest } = next;
+    next = rest;
+  }
   writeFrState(repo, next);
   return next;
+}
+
+/** The pull request a person has to act on, and how; undefined while the FR waits for nobody there. */
+export interface PersonWait {
+  readonly needs: Need;
+  readonly blocking: boolean;
+  readonly url?: string;
+}
+
+export function personWait(s: FrState): PersonWait | undefined {
+  // A wait an earlier release recorded says nothing of it: an approval, as it was shown then.
+  if (s.status === 'waiting_approval') return { needs: s.needs === 'merge' ? 'merge' : 'approval', blocking: false, ...(s.pr ? { url: s.pr.url } : {}) };
+  if (s.status === 'blocked' && s.needs && s.stop) return { needs: s.needs, blocking: true, url: s.stop.pr.url };
+  return undefined;
+}
+
+/**
+ * What the person does, and what goes on after it: for `egon status` and `egon watch`. A blocked
+ * FR has no hand-over left: `egon implement finish` does not go on with it, only `egon run`.
+ */
+export function waitStep(s: FrState, wait: PersonWait): string {
+  const what = `${wait.needs === 'merge' ? 'merge' : 'approve'} the ${wait.blocking ? 'blocking ' : ''}pull request${wait.url ? ` (${wait.url})` : ''}`;
+  return `${what}; egon run goes on after it${s.conversation && !wait.blocking ? `, or in the conversation egon implement finish ${s.id}` : ''}`;
 }
 
 /**

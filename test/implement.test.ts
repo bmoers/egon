@@ -240,7 +240,7 @@ test('a PR a person merged: finish makes no hand-over and does what follows the 
   const first = await finish(w);
   assert.equal(first.end, 'waiting_approval');
   const waiting = w.channel.notices.find((n) => n.event === 'waiting_approval');
-  assert.match(waiting?.next ?? '', /after the approval or the merge, in the conversation: egon implement finish 0002$/);
+  assert.match(waiting?.next ?? '', /after the merge, in the conversation: egon implement finish 0002$/);
   await w.mergeByHand(1);
   const second = await finish(w);
   assert.equal(second.handed, undefined);

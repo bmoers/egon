@@ -18,7 +18,7 @@
 //   that names the person; their reply to it is the answer. Only from someone in `people`, never
 //   on behalf of the group (sender_chat). Anyone else's press gets a short message only they see.
 // - A reply to the question itself is talk, never an answer. /open sends the question again.
-import type { AskedQuestion, Channel, ChannelAnswer, Notice } from './channels.ts';
+import { labelOf, type AskedQuestion, type Channel, type ChannelAnswer, type Notice } from './channels.ts';
 import type { Ctx } from './context.ts';
 import { Failure, runIt, step, UsageError } from './errors.ts';
 import { originRepoName, type RepoName } from './github/client.ts';
@@ -312,7 +312,7 @@ export class TelegramChannel implements Channel {
                   : undefined
               : n.event === 'waiting' && n.waiting !== undefined
                 ? this.#m.tg.waiting(n.waiting, status, machine)
-                : this.#m.tg.notice(n.event, n.fr, status, machine);
+                : this.#m.tg.notice(labelOf(n.event, n.needs), n.fr, status, machine);
     if (line === undefined) return;
     const text = n.since ? `${line} ${this.#m.tg.sameSince(n.since)}` : line;
     await this.#api.sendMessage(this.#chat, n.link ? `${text}\n${n.link}` : text);

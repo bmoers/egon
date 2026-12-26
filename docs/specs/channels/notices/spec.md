@@ -81,14 +81,20 @@ shows of earlier runs.
 
 The terminal of `egon run` prints every notice: `[<kind>] FR <id>: <line>`, below it
 `next: <next step>`, then `see: <path>` where the notice has a path, then the notice's further
-text where it has some. The labels, the line and the next step are English, whatever `language`
-says. The terminal takes no answer.
+text where it has some. A notice of the kind `waiting_approval` that needs a merge is printed as
+`[waiting_merge]`. The labels, the line and the next step are English, whatever `language` says.
+The terminal takes no answer.
 
 #### Scenario: A person with German as their language
 
 - **WHEN** the local settings say `language: de` and an FR waits for approval
 - **THEN** the terminal prints `[waiting_approval] FR <id>:` with an English line and an English
   `next:` below it
+
+#### Scenario: A merge
+
+- **WHEN** an FR waits for a person's merge
+- **THEN** the terminal prints `[waiting_merge] FR <id>:` with the reason
 
 ### Requirement: The local page lists every notice, in English
 
@@ -194,7 +200,7 @@ autonomously.
 | ------------------ | ------------------------------------------------------------------------------------------------------------ |
 | `started`          | that egon works on the FR, on which Mac, and the FR's title; the FR's file as the link                       |
 | `stopped`          | that the FR stopped, and where the details are                                                               |
-| `waiting_approval` | that the FR waits for approval                                                                               |
+| `waiting_approval` | that the FR waits for an approval, or that it waits for a person's merge                                     |
 | `failed`           | that the FR, or the run, is Failed, and where the details are                                                |
 | `merged`           | that the FR is merged                                                                                        |
 | `halted`           | that the queue is halted, and where the details are                                                          |
@@ -209,10 +215,10 @@ closed without a merge (the pull request's number, the FR, the Mac, and the two 
 rebuild or block the FR), and reservations left behind. A repeat of a state that waits for a
 person, and a reminder of a failure that still lasts, is the message of its kind and adds, in
 egon's own words, since when it is unchanged: a time, nothing of the notice's line. The title of
-a started FR is one line of the FR's front matter. For a night that upgraded nothing because a project stayed busy, the message of the
-kind `tools` names the tools the night left as they were and the minutes the job waited, and
-says whether this project was busy, another project on this Mac, or both; it names no other
-project.
+a started FR is one line of the FR's front matter. For a night that upgraded nothing because a
+project stayed busy, the message of the kind `tools` names the tools the night left as they were
+and the minutes the job waited, and says whether this project was busy, another project on this
+Mac, or both; it names no other project.
 
 #### Scenario: Nothing to take
 
@@ -233,8 +239,8 @@ project.
 
 #### Scenario: A repeat of an approval
 
-- **WHEN** a repeat of the kind `waiting_approval` for FR 0004 goes out, first said at 09:00
-  UTC, with a line that names a file, and the FR has a pull request
+- **WHEN** a repeat of the kind `waiting_approval` that needs an approval goes out for FR 0004,
+  first said at 09:00 UTC, with a line that names a file, and the FR has a pull request
 - **THEN** the message says that FR 0004 is waiting for approval and that this is unchanged
   since 09:00 UTC, with the pull request's link on a line of its own
 - **AND** nothing of the line is in it
@@ -244,6 +250,12 @@ project.
 - **WHEN** a repeat of the kind `halted` goes out and the person's language is German
 - **THEN** the message is the German text of a halt with where the details are, and the German
   words for unchanged since that time
+
+#### Scenario: A merge
+
+- **WHEN** FR 0004 waits for a person's merge
+- **THEN** the message says that it is waiting for a merge, with the pull request's link below,
+  and does not name an approval, in English and in German
 
 #### Scenario: A night that waited
 
@@ -478,3 +490,91 @@ of an open question and the daily reminder of an unexpected end keep their own r
 - **WHEN** `verify` is red on the base, every try is used, and a watching run has looked for
   another 62 minutes
 - **THEN** no further notice of the kind `waiting` goes out
+
+### Requirement: A wait for a person names what it needs
+
+A notice of the kind `waiting_approval` carries, as data, what the pull request needs: `merge`
+where egon would not merge it by itself even when it is approved, else `approval`. The FR's run
+state keeps the same while it waits. A blocking pull request follows the same rule.
+
+Its next step says exactly that. For `approval`: that egon goes on after the approval. For
+`merge`: that a person merges, and that egon goes on after the merge; it does not say that an
+approval is enough. Where a review is pending and egon would not merge by itself, the need is
+`merge`, and the next step says to approve and then merge. Each next step has the pull request's
+link and says whether the run watches, whether `egon run` has to be started again, or, for an
+FR built in conversation, that `egon implement finish <id>` comes next.
+
+The page, the desktop notification and Telegram name a needed merge a merge and a needed
+approval an approval, each in the language it speaks. A wait recorded by an earlier release,
+without this data, is shown in the words for an approval.
+
+What is needed belongs to the pull request that waits. An FR that is blocked while it waits
+drops it from its run state, however it is blocked; the blocking pull request gets its own once
+a run has looked at it. Until then no command says that it needs an approval or a merge.
+
+#### Scenario: An owner checklist
+
+- **WHEN** the FR has an owner checklist, no review is pending and a watching run reaches the
+  merge
+- **THEN** the notice carries `merge`, and its next step says that egon continues after the merge
+  and does not contain the word "approval"
+
+#### Scenario: merge: manual
+
+- **WHEN** the profile says `merge: manual` and `egon run --once` reaches the merge
+- **THEN** the notice carries `merge`, and its next step says to start `egon run` again after the
+  merge
+
+#### Scenario: A code owner's review
+
+- **WHEN** a code owner's review is pending and egon would merge the pull request by itself once
+  it is approved
+- **THEN** the notice carries `approval`, and its next step says that egon continues after the
+  approval
+
+#### Scenario: Both
+
+- **WHEN** a code owner's review is pending and the FR has an owner checklist
+- **THEN** the notice carries `merge`, and its next step says to approve and then merge
+
+#### Scenario: A blocking pull request
+
+- **WHEN** a blocking pull request waits for a code owner's review only, and another one waits
+  with `merge: manual`
+- **THEN** the first notice carries `approval` and the second `merge`
+
+#### Scenario: The page and the desktop
+
+- **WHEN** FR 0004 waits for a merge
+- **THEN** the page's notice says "Needs merge", the FR's card says "Waiting for merge" and has
+  the button "Look again now" where a card waiting for approval has it, and the desktop
+  notification names a merge, in German for a person with German
+
+#### Scenario: An earlier release
+
+- **WHEN** the run state of an FR on `waiting_approval` does not say what is needed
+- **THEN** the page shows its card with "Waiting for approval", and no command fails
+
+#### Scenario: Blocked outside a run
+
+- **WHEN** FR 0004 waits for a merge, a person closes its pull request and runs
+  `egon resume 0004 --block`, and no run has looked at the blocking pull request yet
+- **THEN** the run state of FR 0004 does not say what is needed, and neither `egon status` nor
+  `egon watch 0004` says to approve or merge the blocking pull request
+
+### Requirement: The commands say what is needed
+
+`egon status` says for an FR that waits which of the two it needs, and that `egon run` goes on
+after it. `egon watch <id>` of an FR that waits, and `egon implement finish <id>` that ends
+there, say the same with the pull request's link.
+
+#### Scenario: status
+
+- **WHEN** one FR waits for a merge and another for an approval
+- **THEN** `egon status` says for the first to merge the pull request, and for the second to
+  approve it
+
+#### Scenario: watch
+
+- **WHEN** a person runs `egon watch 0004` while FR 0004 waits for a merge
+- **THEN** it ends with a line that names FR 0004, the merge and the pull request's link

@@ -7,7 +7,7 @@
 // when reserve kept it, no run phase beyond halted, no option hints. Status always with label and icon, never colour
 // alone; no inline style, no inline script, no data URI (CSP `default-src 'self'`).
 import type { BaseVerify } from './base-verify.ts';
-import { SAID_AGAIN, type AskedQuestion, type ChannelAnswer, type Notice, type NoticeEvent } from './channels.ts';
+import { labelOf, SAID_AGAIN, type AskedQuestion, type ChannelAnswer, type Notice, type NoticeEvent } from './channels.ts';
 import type { Messages, PageStatus } from './i18n.ts';
 import type { Elsewhere, Halt, Watch } from './runstate.ts';
 import { metricsOf } from './steps/finalize.ts';
@@ -118,6 +118,7 @@ const BADGES: Readonly<Record<PageStatus, { readonly tone: string; readonly icon
   running: { tone: 'running', icon: 'running', extra: 'is-running' },
   waiting_input: { tone: 'waiting-input', icon: 'waiting-input', extra: 'badge--solid' },
   waiting_approval: { tone: 'waiting-approval', icon: 'waiting-approval', extra: 'badge--solid' },
+  waiting_merge: { tone: 'waiting-approval', icon: 'waiting-approval', extra: 'badge--solid' },
   blocked: { tone: 'blocked', icon: 'blocked' },
   halted: { tone: 'blocked', icon: 'halted' },
   idle: { tone: 'neutral', icon: 'idle' },
@@ -320,7 +321,7 @@ function frCard(p: PageFr, data: DashboardData, m: Messages): string {
   const fmt = new Intl.NumberFormat(m.page.locale === 'de-CH' ? 'de-CH' : 'en-US');
   return [
     `<article class="card fr" id="${e(id)}" aria-labelledby="${e(id)}-${s.title ? 't' : 'id'}">`,
-    `<header class="card__head">${frId(s.id, p.frUrl, m, `${id}-id`)}${s.area ? `<code><span class="sr-only">${e(m.page.area)}: </span>${e(s.area)}</code>` : ''}${badge(s.status, m)}${s.title ? `<h3 class="card__title" id="${e(id)}-t">${e(s.title)}</h3>` : ''}</header>`,
+    `<header class="card__head">${frId(s.id, p.frUrl, m, `${id}-id`)}${s.area ? `<code><span class="sr-only">${e(m.page.area)}: </span>${e(s.area)}</code>` : ''}${badge(labelOf(s.status, s.needs), m)}${s.title ? `<h3 class="card__title" id="${e(id)}-t">${e(s.title)}</h3>` : ''}</header>`,
     '<div class="card__meta">',
     stepper(s.stage, s.status, m, { round: s.fixRound, of: p.fixRounds }),
     `<span>${e(s.fixRound > 0 ? m.page.fixRound(s.fixRound, p.fixRounds) : m.page.noFixRound)}</span>`,
@@ -469,7 +470,7 @@ function noticeItem(p: PageNotice, data: DashboardData, m: Messages, loud = true
     `<li class="notice tone-${look.tone}${look.loud && loud ? ' notice--loud' : ''}">`,
     `<span class="notice__icon">${icon(look.icon)}</span>`,
     '<div class="notice__body">',
-    `<span><span class="notice__kind">${e(m.page.kind[n.event] ?? n.event)}</span>${n.fr ? ` <span class="id">FR ${e(n.fr)}</span>` : ''} ${noticeText(n.line, m)}</span>`,
+    `<span><span class="notice__kind">${e(m.page.kind[labelOf(n.event, n.needs)] ?? n.event)}</span>${n.fr ? ` <span class="id">FR ${e(n.fr)}</span>` : ''} ${noticeText(n.line, m)}</span>`,
     // Label and text are rows of the body's grid, not a `.next` (a flex row): the label would take
     // a third of a notice's width beside the text.
     ...(n.next.trim() !== '' ? [`<span class="next__label">${e(m.page.nextStep)}</span>`, `<span>${noticeText(n.next, m)}</span>`] : []),

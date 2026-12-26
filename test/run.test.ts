@@ -298,7 +298,7 @@ test('merge: manual waits for approval and ends; merged by hand, the next run do
   assert.equal(first.end, 'waiting_approval');
   assert.match(first.message, /merge: manual/);
   // One pass (--once): the person starts the run again.
-  assert.match(w.channel.notices.find((n) => n.event === 'waiting_approval')?.next ?? '', /after the approval or the merge, start egon run again$/);
+  assert.match(w.channel.notices.find((n) => n.event === 'waiting_approval')?.next ?? '', /after the merge, start egon run again$/);
   assert.equal(readFrState(w.r, '0001')?.status, 'waiting_approval');
   await w.mergeByHand(1);
   assert.equal((await w.run()).end, 'idle');
@@ -780,7 +780,7 @@ test('status: lock, halt, verify on the base, and what an FR waits for', async (
   const out = ctx.captured.stdout.join('\n');
   // The local page shows the branch verify ran on.
   assert.equal(readBaseVerify(w.r)?.base, 'main');
-  assert.match(out, /^lock: free\nhalt: none\nverify on the base: [0-9a-f]{7} green\nFR 0001: review \/ waiting_approval, fix round 0, PR #1 https:\/\/github\.test\/o\/r\/pull\/1\n {2}next: approve or merge the PR, then egon run\n {2}last session: review /);
+  assert.match(out, /^lock: free\nhalt: none\nverify on the base: [0-9a-f]{7} green\nFR 0001: review \/ waiting_approval, fix round 0, PR #1 https:\/\/github\.test\/o\/r\/pull\/1\n {2}next: approve the pull request \(https:\/\/github\.test\/o\/r\/pull\/1\); egon run goes on after it\n {2}last session: review /);
 });
 
 test('the run command: refused while halted, and never from inside a session', async (t) => {
@@ -836,7 +836,7 @@ test('watch: merge manual waits for the merge, says so once, then finishes and w
   assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'review']);
   // Watching, nobody restarts the run (egon.works, 2026-12-02).
   const waiting = w.channel.notices.find((n) => n.event === 'waiting_approval')?.next ?? '';
-  assert.match(waiting, /egon is watching and continues after the approval or the merge$/);
+  assert.match(waiting, /egon is watching and continues after the merge$/);
   assert.doesNotMatch(waiting, /start egon run again/);
 });
 

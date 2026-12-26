@@ -23,7 +23,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { basename, join } from 'node:path';
 import { readBaseVerify } from './base-verify.ts';
-import type { AskedQuestion, Channel, ChannelAnswer, Notice, NoticeEvent } from './channels.ts';
+import { labelOf, type AskedQuestion, type Channel, type ChannelAnswer, type Notice, type NoticeEvent } from './channels.ts';
 import type { Ctx } from './context.ts';
 import { dashboardPage, foldRepeats, frFileUrl, hintPage, notFoundPage, openQuestions, type PageFr, type PageNotice, type PageQuestion, type PageSession } from './dashboard.ts';
 import { Failure } from './errors.ts';
@@ -268,6 +268,7 @@ export class LocalChannel implements Channel {
           next: entry.next ?? '',
           ...(entry.link ? { link: entry.link } : {}),
           ...(entry.since ? { since: entry.since } : {}),
+          ...(entry.needs ? { needs: entry.needs } : {}),
         },
       }));
     this.#earlier = foldRepeats(recorded).slice(0, MAX_NOTICES);
@@ -331,7 +332,7 @@ export class LocalChannel implements Channel {
     if (notice.event === 'started' && notice.fr) {
       await this.#signal(this.#notifyM.startedEvent(notice.fr, notice.title ?? ''));
     } else if (['stopped', 'failed', 'waiting', 'halted', 'waiting_approval', 'merged'].includes(notice.event)) {
-      await this.#signal(this.#notifyM.event(notice.event, notice.fr));
+      await this.#signal(this.#notifyM.event(labelOf(notice.event, notice.needs), notice.fr));
     }
   }
 

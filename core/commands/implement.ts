@@ -20,7 +20,7 @@ import { loadLocal } from '../local.ts';
 import { loadBaseProfile, locateRepo, type Repo } from '../repo.ts';
 import { defaultDeps, finishConversation, type ConversationResult } from '../run.ts';
 import { withLock } from '../runstate.ts';
-import { readFrState, type FrState, type NextRound } from '../state.ts';
+import { personWait, readFrState, type FrState, type NextRound } from '../state.ts';
 import { cancelConversation, startConversation } from '../steps/implement.ts';
 import { followCore } from '../work.ts';
 import { execFor, executable } from './exec.ts';
@@ -101,7 +101,7 @@ async function finish(ctx: Ctx, repo: Repo, id: string, summary: string | undefi
 }
 
 /** Where the FR stands after `finish`, for the person and the conversation. */
-function report(ctx: Ctx, id: string, state: FrState | undefined, r: ConversationResult): ExitCode {
+export function report(ctx: Ctx, id: string, state: FrState | undefined, r: ConversationResult): ExitCode {
   const say = (line: string) => ctx.out.print(line);
   if (!state || state.status === 'complete') {
     say(`FR ${id} is merged and finished.`);
@@ -125,9 +125,11 @@ function report(ctx: Ctx, id: string, state: FrState | undefined, r: Conversatio
       say(`Fix it in the clone, commit, then: egon implement finish ${id}`);
       return EXIT.refused;
     }
-    case 'waiting_approval':
-      say(`FR ${id} waits for a person on GitHub: ${r.message}${state.pr ? ` (${state.pr.url})` : ''}. Call egon implement finish ${id} again after that.`);
+    case 'waiting_approval': {
+      const merge = personWait(state)?.needs === 'merge';
+      say(`FR ${id} waits for ${merge ? "a person's merge" : 'an approval'}: ${r.message}${state.pr ? ` (${state.pr.url})` : ''}. Call egon implement finish ${id} again after the ${merge ? 'merge' : 'approval'}.`);
       return EXIT.ok;
+    }
     case 'idle':
       say(`FR ${id} goes on with the next step; call egon implement finish ${id} again.`);
       return EXIT.ok;

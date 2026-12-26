@@ -15,7 +15,7 @@ import { locateRepo, type Repo } from '../repo.ts';
 import { frStates } from '../run.ts';
 import { readLock, readWatch } from '../runstate.ts';
 import { describeEvent, runningSession } from '../session-log.ts';
-import { readFrState, readProfileSnapshot, type SessionRecord } from '../state.ts';
+import { personWait, readFrState, readProfileSnapshot, waitStep, type FrState, type SessionRecord } from '../state.ts';
 
 export interface FollowOptions {
   readonly sleep: (ms: number) => Promise<void>;
@@ -48,6 +48,12 @@ function header(repo: Repo, id: string, s: SessionRecord): string {
   return `FR ${id}: ${s.kind} session ${s.id.slice(0, 8)}, round ${s.round}${effort}`;
 }
 
+/** Where an FR that no longer runs stands; one that waits for a person on GitHub says for what (FR 0053). */
+function standing(s: FrState): string {
+  const wait = personWait(s);
+  return wait ? `FR ${s.id} ${wait.blocking ? 'is blocked' : 'waits'}: ${waitStep(s, wait)}` : `FR ${s.id}: ${s.stage} / ${s.status}`;
+}
+
 /** Prints what the sessions of FR `id` do until the FR no longer runs. */
 export async function follow(ctx: Ctx, repo: Repo, id: string, o: FollowOptions): Promise<void> {
   let current: string | undefined;
@@ -75,7 +81,7 @@ export async function follow(ctx: Ctx, repo: Repo, id: string, o: FollowOptions)
       ctx.out.print('  — session ended');
     }
     if (!running && (state?.status !== 'running' || !readLock(repo))) {
-      ctx.out.print(state ? `FR ${id}: ${state.stage} / ${state.status}` : `FR ${id}: no run state`);
+      ctx.out.print(state ? standing(state) : `FR ${id}: no run state`);
       return;
     }
     if (o.stop?.()) return;

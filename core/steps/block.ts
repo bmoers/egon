@@ -142,7 +142,9 @@ export async function block(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, 
     updateFrState(
       repo,
       id,
-      (s) => ({
+      // What the FR's own PR needed goes with it; the blocking PR gets its own once a run has
+      // looked at it (FR 0053). Dropped here, for an FR that is blocked again too.
+      ({ needs: _before, ...s }) => ({
         ...s,
         status: 'blocked',
         failure: { at: now.toISOString(), message: `stop condition ${reason.condition}` },

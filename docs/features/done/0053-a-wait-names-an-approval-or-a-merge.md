@@ -281,3 +281,14 @@ reading them against R1 to R4.
 ## Owner checklist
 
 None.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 33
+fix_rounds: 1
+tokens: 9734227
+cost_usd: 8.45
+session_seconds: 1330
+stopped: 0
+```
