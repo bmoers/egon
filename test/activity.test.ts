@@ -17,7 +17,7 @@ import { LocalChannel } from '../core/local-channel.ts';
 import { locateRepo, type Repo } from '../core/repo.ts';
 import type { RunDeps } from '../core/run.ts';
 import { acquireLock, clearActivity, clearHalt, readActivity, setActivity, setHalt, setWatch, type Activity } from '../core/runstate.ts';
-import { initialFrState, readFrState, writeFrState, type FrState } from '../core/state.ts';
+import { initialFrState, readFrState, updateFrState, writeFrState, type FrState } from '../core/state.ts';
 import { Http } from '../core/wrap/http.ts';
 import { Keychain } from '../core/wrap/keychain.ts';
 import { fakeRunner, result, testCtx } from './helpers/ctx.ts';
@@ -450,6 +450,66 @@ test('FR 0054 R3.3: egon status has a line now: with the pull request and since 
   clearActivity(r);
   assert.equal(await main(['status'], ctx), EXIT.ok);
   assert.doesNotMatch(ctx.captured.stdout.at(-1) ?? '', /now:/);
+});
+
+/** What egon watch 0001 prints at one look. */
+async function lookAt(w: World): Promise<string[]> {
+  const ctx = testCtx({ cwd: w.repo.work, env: w.repo.env });
+  await follow(ctx, w.r, '0001', { sleep: async () => {}, stop: () => true });
+  return ctx.captured.stdout.map(plain);
+}
+
+test('FR 0054 R3.1: a review the last run was stopped in hides nothing of what the next run does', async (t) => {
+  const { w, run } = await watched(t);
+  const script = w.script;
+  w.script = (s) => {
+    if (s.kind === 'review') throw new Error('stopped');
+    return script(s);
+  };
+  await assert.rejects(run(), /stopped/);
+  w.script = script;
+  pendingFor(w, 1);
+  const looks: string[][] = [];
+  const sleep = async (ms: number) => {
+    looks.push(await lookAt(w));
+    w.clock.t += ms;
+  };
+  assert.equal((await run({ sleep })).end, 'idle');
+  assert.deepEqual(looks, [
+    [`now: FR 0001: wait for the checks of #1 at <sha>, open: quality, at most 60 min, since ${SINCE}`],
+    ['now: FR 0001: wait for the checks on main at <sha> after the merge, open: quality, at most 30 min, since 2026-12-01T09:01:00.000Z'],
+  ]);
+  assert.deepEqual(await lookAt(w), ['FR 0001: deploy / complete']);
+  // Lost, not failed: it does not count against the next one.
+  const reviews = readFrState(w.r, '0001')?.sessions.filter((s) => s.kind === 'review');
+  assert.deepEqual(reviews?.map((s) => s.outcome), [undefined, 'done']);
+});
+
+test('FR 0054 R3.1: nor does a lost build of an FR whose pull request a person merged meanwhile', async (t) => {
+  const { w, run } = await watched(t, { profile: profileText(`${VERIFY}\nmerge: manual`) });
+  assert.equal((await run()).end, 'waiting_approval');
+  updateFrState(w.r, '0001', (s) => ({ ...s, sessions: [...s.sessions, { kind: 'build', id: 'abcdef1234', round: 1, startedAt: SINCE }] }));
+  await w.mergeByHand(1);
+  pendingFor(w, 1);
+  const looks: string[][] = [];
+  assert.equal((await run({ sleep: async (ms) => { looks.push(await lookAt(w)); w.clock.t += ms; } })).end, 'idle');
+  assert.equal(looks.length, 1);
+  assert.match(looks[0]?.join('\n') ?? '', /^now: FR 0001: wait for the checks on main at <sha> after the merge/);
+  assert.deepEqual(await lookAt(w), ['FR 0001: deploy / complete']);
+});
+
+test('FR 0054 R3.2: egon watch says that no run is active once the run was killed, between two FRs and during one', async (t) => {
+  const { ctx, r } = await checkout(t, {}, GONE);
+  let looks = 0;
+  const o = { sleep: async () => void (looks += 1), stop: () => looks > 2 };
+  await followAll(ctx, r, o);
+  assert.deepEqual(ctx.captured.stdout, ['no run is active; waiting for one']);
+  writeFrState(r, running());
+  looks = 0;
+  await followAll(ctx, r, o);
+  assert.deepEqual(ctx.captured.stdout.slice(1), ['no run is active; waiting for one']);
+  await follow(ctx, r, '0001', o);
+  assert.deepEqual(ctx.captured.stdout.slice(2), ['FR 0001: build / running']);
 });
 
 // --- R4: the local page ----------------------------------------------------------------------
