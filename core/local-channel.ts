@@ -36,6 +36,7 @@ import { frStates } from './run.ts';
 import { parseProfile } from './profile.ts';
 import { readElsewhere, readHalt, readNoticeEvents, readWatch } from './runstate.ts';
 import { lastSteps, runningSession } from './session-log.ts';
+import { shownRoot } from './work.ts';
 import { readFrState, readProfileSnapshot, type FrState } from './state.ts';
 import { run as defaultRun, type RunResult, type Runner } from './wrap/proc.ts';
 
@@ -498,11 +499,16 @@ export class LocalChannel implements Channel {
   #stateVersion(): string {
     const frs = frStates(this.#repo).map((s) => {
       const running = runningSession(s);
-      return [s.id, s.stage, s.status, s.fixRound, s.sessions.length, s.pr?.number, running?.id, running?.log ? lastSteps(running.log).join('\n') : undefined];
+      return [s.id, s.stage, s.status, s.fixRound, s.sessions.length, s.pr?.number, running?.id, running?.log ? this.#steps(s.id, running.log).join('\n') : undefined];
     });
     const base = readBaseVerify(this.#repo);
     const text = JSON.stringify([frs, readHalt(this.#repo)?.at, readWatch(this.#repo)?.next, base?.sha, base?.ok, readElsewhere(this.#repo)?.frs]);
     return createHash('sha256').update(text).digest('hex').slice(0, 16);
+  }
+
+  /** The last steps of an FR's session, its paths from the clone it works in. */
+  #steps(id: string, log: string): string[] {
+    return lastSteps(log, { root: shownRoot(this.#ctx, this.#repo, id) });
   }
 
   /** The running session of an FR for its card: model and effort from the frozen profile. */
@@ -522,7 +528,7 @@ export class LocalChannel implements Channel {
     } catch {
       // Without the frozen profile the card shows the session without model and effort.
     }
-    const steps = running.log ? lastSteps(running.log) : [];
+    const steps = running.log ? this.#steps(state.id, running.log) : [];
     return { kind: running.kind, startedAt: running.startedAt, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(steps.length > 0 ? { steps } : {}) };
   }
 

@@ -233,3 +233,14 @@ records the change. The review decides this by reading them.
 ## Owner checklist
 
 None.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 41
+fix_rounds: 1
+tokens: 7339379
+cost_usd: 8.05
+session_seconds: 1807
+stopped: 0
+```

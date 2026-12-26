@@ -10,7 +10,7 @@
 // itself, only as the agent, through Git.runAs, without the clone's fsmonitor or hooks.
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { agentGit, agentGitOut, removeAgentFolder, type Agent } from './agent.ts';
+import { agentGit, agentGitOut, agentOf, removeAgentFolder, type Agent } from './agent.ts';
 import { head } from './checks/range.ts';
 import type { Ctx } from './context.ts';
 import { Failure } from './errors.ts';
@@ -25,6 +25,15 @@ import type { Profile } from './profile.ts';
 /** The FR's clone. */
 export function workPath(agent: Agent, id: string): string {
   return join(agent.workDir, id);
+}
+
+/** The FR's clone for showing paths from it; undefined where this machine's settings name no agent. */
+export function shownRoot(ctx: Ctx, repo: Repo, id: string): string | undefined {
+  try {
+    return workPath(agentOf(ctx, repo), id);
+  } catch {
+    return undefined;
+  }
 }
 
 /** The clone of the base: verify on the base, and the pick session. */
