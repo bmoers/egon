@@ -117,6 +117,32 @@ test('FR 0053 R1.5: a blocking pull request needs an approval or a merge by the 
   assert.match(ctx.captured.stdout.join('\n'), /next: merge the blocking pull request \(https:\/\/github\.test\/o\/r\/pull\/1\); egon run goes on after it$/m);
 });
 
+test('FR 0053 R1.5: a blocking pull request GitHub still computes needs nobody: the run looks again and merges it', async (t) => {
+  const w = await makeWorld(t);
+  w.script = STOP;
+  // More views than one gate asks for: its first answer is wait_checks.
+  w.fake.newPr = { unknownViews: 8 };
+  await w.run();
+  assert.equal(w.fake.prs[0]?.unknownViews, 0);
+  assert.equal(w.fake.prs[0]?.state, 'MERGED');
+  assert.deepEqual(w.channel.notices.filter((n) => n.event === 'waiting_approval'), []);
+});
+
+test('FR 0053 R1.5: a blocking pull request GitHub never computes ends the looks after ci_minutes, without a need', async (t) => {
+  const w = await makeWorld(t);
+  w.script = STOP;
+  w.fake.newPr = { unknownViews: 1_000_000 };
+  const before = w.clock.t;
+  const r = await w.run();
+  assert.equal(r.end, 'failed');
+  assert.match(r.message, /wait_checks: GitHub has not computed mergeability yet/);
+  assert.ok(w.clock.t - before < 2 * 60 * 60_000, 'bounded by limits.ci_minutes');
+  assert.deepEqual(w.channel.notices.filter((n) => n.event === 'waiting_approval'), []);
+  assert.equal(w.channel.notices.at(-1)?.event, 'failed');
+  assert.equal(readFrState(w.r, '0001')?.status, 'blocked');
+  assert.equal(readFrState(w.r, '0001')?.needs, undefined);
+});
+
 test('FR 0053 R1: in conversation, finish comes next, after the approval or after the merge', () => {
   for (const [lang, approval, merge] of [['en', 'after the approval', 'after the merge'], ['de', 'nach der Freigabe', 'nach dem Merge']] as const) {
     const m = MESSAGES[lang];
