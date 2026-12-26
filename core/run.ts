@@ -1015,9 +1015,22 @@ async function failLost(run: Run, state: FrState, message: string): Promise<Driv
   return driven;
 }
 
+/**
+ * Closes the sessions a run was stopped or killed in: none runs when a run comes to the FR, and an
+ * open record would show as running for as long as the FR lasts (FR 0054). It gets an end without an
+ * outcome: lost, not failed. Without `builds`, a build stays open: it is resumed.
+ */
+function closeLost(run: Run, id: string, builds = false): void {
+  const lost = (s: SessionRecord) => s.endedAt === undefined && (builds || s.kind !== 'build');
+  if (!readFrState(run.repo, id)?.sessions.some(lost)) return;
+  const endedAt = run.ctx.now().toISOString();
+  updateFrState(run.repo, id, (s) => ({ ...s, sessions: s.sessions.map((x) => (lost(x) ? { ...x, endedAt } : x)) }));
+}
+
 /** Drives one FR until it is merged or blocked (next) or something waits for a person. */
 export async function drive(run: Run, id: string): Promise<Driven> {
   const { ctx, repo } = run;
+  closeLost(run, id);
   const state = readFrState(repo, id);
   let unguard = (): void => undefined;
   // Only an FR in progress may have an instance; one that is complete, failed or blocked is
@@ -1205,6 +1218,8 @@ async function driveSteps(run: Run, id: string): Promise<Driven> {
       const pr = await run.gh.pr(state.pr.number);
       if (pr.state === 'MERGED') {
         await settleQuestion(run, state, 'merged');
+        // Merged, nothing resumes a build any more.
+        closeLost(run, id, true);
         const mergeSha = pr.mergeCommit?.oid ?? '';
         // post_merge done: what is left is finish, which needs no worktree.
         const worktree = state.postMerged?.sha === mergeSha ? 'optional' : 'required';

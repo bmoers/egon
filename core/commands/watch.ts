@@ -17,7 +17,7 @@ import { EXIT, UsageError } from '../errors.ts';
 import { parseProfile } from '../profile.ts';
 import { locateRepo, type Repo } from '../repo.ts';
 import { frStates } from '../run.ts';
-import { readActivity, readLock, readWatch } from '../runstate.ts';
+import { readActivity, readLiveLock, readWatch } from '../runstate.ts';
 import { describeEvent, runningSession, stepLine, type Step } from '../session-log.ts';
 import { personWait, readFrState, readProfileSnapshot, waitStep, type FrState, type SessionRecord } from '../state.ts';
 import { wrap } from '../text.ts';
@@ -107,7 +107,7 @@ export async function follow(ctx: Ctx, repo: Repo, id: string, o: FollowOptions)
       if (now !== saidNow) ctx.out.print(now);
       saidNow = now;
     }
-    if (!running && (state?.status !== 'running' || !readLock(repo))) {
+    if (!running && (state?.status !== 'running' || !readLiveLock(repo))) {
       ctx.out.print(state ? standing(state) : `FR ${id}: no run state`);
       return;
     }
@@ -121,7 +121,7 @@ export async function follow(ctx: Ctx, repo: Repo, id: string, o: FollowOptions)
  * not name (a fetch, a choice): it waits for the next FR only while it pauses.
  */
 function between(repo: Repo): string | undefined {
-  if (!readLock(repo)) return 'no run is active; waiting for one';
+  if (!readLiveLock(repo)) return 'no run is active; waiting for one';
   const activity = readActivity(repo);
   if (activity) return nowSince(activity);
   const waits = readWatch(repo)?.message;
@@ -135,8 +135,8 @@ function between(repo: Repo): string | undefined {
 export async function followAll(ctx: Ctx, repo: Repo, o: FollowOptions): Promise<void> {
   let said: string | undefined;
   for (;;) {
-    // Without a run that holds the lock, an FR left on `running` is followed by nobody.
-    const id = readLock(repo) ? frStates(repo).find((s) => s.status === 'running')?.id : undefined;
+    // Without a living run that holds the lock, an FR left on `running` is followed by nobody.
+    const id = readLiveLock(repo) ? frStates(repo).find((s) => s.status === 'running')?.id : undefined;
     if (id) {
       said = undefined;
       await follow(ctx, repo, id, o);

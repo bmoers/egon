@@ -39,6 +39,12 @@ export function readLock(repo: Repo): LockInfo | undefined {
   }
 }
 
+/** The lock while its process lives; one a killed run left holds nothing. */
+export function readLiveLock(repo: Repo): LockInfo | undefined {
+  const lock = readLock(repo);
+  return lock && processAlive(lock.pid) ? lock : undefined;
+}
+
 /**
  * Takes the lock of the repository for `command`; returns the function that releases it. A
  * lock whose process is gone is taken over and logged. Refused while another process lives.
@@ -222,7 +228,7 @@ export function readActivity(repo: Repo): Activity | undefined {
   const activity = storedActivity(repo);
   if (!activity) return undefined;
   try {
-    return readLock(repo)?.pid === activity.pid && processAlive(activity.pid) ? activity : undefined;
+    return readLiveLock(repo)?.pid === activity.pid ? activity : undefined;
   } catch {
     return undefined;
   }
