@@ -159,6 +159,13 @@ test('build and review name a way to list tags that no deny rule blocks', () => 
   }
 });
 
+test('FR 0055 R5: pick, build and review ask for a description of every command', () => {
+  for (const skill of ['pick', 'build', 'review']) {
+    const text = readFileSync(new URL(`../skills/${skill}/SKILL.md`, import.meta.url), 'utf8').replace(/\s+/g, ' ');
+    assert.match(text, /every Bash command a `description`/, skill);
+  }
+});
+
 const lines = (...events: unknown[]) => events.map((e) => JSON.stringify(e)).join('\n');
 
 test('stream: init, tool calls and the result', () => {

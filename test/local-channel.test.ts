@@ -11,7 +11,7 @@ import { parseLocal } from '../core/local.ts';
 import { LookAgain } from '../core/look.ts';
 import { locateRepo } from '../core/repo.ts';
 import { setHalt, setWatch } from '../core/runstate.ts';
-import { initialFrState, readFrState, saveProfileSnapshot, writeFrState } from '../core/state.ts';
+import { initialFrState, readFrState, saveProfileSnapshot, writeFrState, type FrState } from '../core/state.ts';
 import { fakeRunner, result, tempDir, testCtx, type Call } from './helpers/ctx.ts';
 import { profileText } from './helpers/fr.ts';
 import { makeRepo } from './helpers/repo.ts';
@@ -257,6 +257,21 @@ test('without watching: no Look again now, and POST /look answers 409 (FR 0007)'
   assert.ok(!page.includes('action="/look"'));
   const formKey = /name="key" value="([^"]+)"/.exec(page)?.[1] ?? '';
   assert.equal((await call(`${c.origin}/look`, { method: 'POST', origin: 'null', cookie, body: `key=${formKey}` })).status, 409);
+});
+
+test('FR 0055 R4.5: the card shows a description, not its command, and paths from the clone', async (t) => {
+  const c = await channel(t);
+  const { cookie } = await login(c.keyUrl);
+  const log = join(c.r.stateDir, 'session.jsonl');
+  const tool = (name: string, input: unknown) => ({ type: 'tool_use', name, input });
+  const content = [tool('Edit', { file_path: join(c.r.main, '.egon', 'work', '0001', 'src/a.ts') }), tool('Bash', { command: 'npm test', description: 'Run the tests of the parser' })];
+  mkdirSync(c.r.stateDir, { recursive: true });
+  writeFileSync(log, `${JSON.stringify({ type: 'assistant', message: { content } })}\n`);
+  const state = initialFrState({ id: '0001', base: 'main', baseSha: 'abc', worktree: '/w', startedAt: '2026-12-01T08:00:00Z' });
+  writeFrState(c.r, { ...state, sessions: [{ kind: 'build', id: 'a', round: 0, startedAt: '2026-12-01T08:00:01Z', log }] } as FrState);
+  const page = (await call(c.page, { cookie })).body;
+  assert.match(page, /<pre class="pre"[^>]*>Edit src\/a\.ts\nRun the tests of the parser<\/pre>/);
+  assert.ok(!page.includes('npm test'));
 });
 
 /** A channel started on a repository whose events.jsonl holds `lines` (FR 0003). */
