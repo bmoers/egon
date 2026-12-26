@@ -6,10 +6,11 @@
 // nothing is shown that the run state does not hold (Boris, 01.12.2026): the FR title only
 // when reserve kept it, no run phase beyond halted, no option hints. Status always with label and icon, never colour
 // alone; no inline style, no inline script, no data URI (CSP `default-src 'self'`).
+import { activityWords } from './activity.ts';
 import type { BaseVerify } from './base-verify.ts';
 import { labelOf, SAID_AGAIN, type AskedQuestion, type ChannelAnswer, type Notice, type NoticeEvent } from './channels.ts';
 import type { Messages, PageStatus } from './i18n.ts';
-import type { Elsewhere, Halt, Watch } from './runstate.ts';
+import type { Activity, Elsewhere, Halt, Watch } from './runstate.ts';
 import { metricsOf } from './steps/finalize.ts';
 import { activeSeconds, type FrState, type Stage } from './state.ts';
 
@@ -95,6 +96,8 @@ export interface DashboardData {
   readonly halt?: Halt;
   /** While run watches for the next thing to do (ADR-002 §2.3). */
   readonly watch?: Watch;
+  /** What the run is doing now (FR 0054); shown neither while it watches nor while it is halted. */
+  readonly activity?: Activity;
   /** The run watches, and "Look again now" can end its pause (FR 0007). */
   readonly look?: boolean;
   readonly base?: BaseVerify;
@@ -203,6 +206,11 @@ function stepper(stage: Stage, status: FrState['status'], m: Messages, fix?: { r
 /** While the run pauses between two looks, and nothing halted it (FR 0007). */
 function canLook(data: DashboardData): boolean {
   return data.look === true && data.watch !== undefined && data.halt === undefined;
+}
+
+/** What the run is doing now: nothing while it pauses, and nothing beside a halt (FR 0054). */
+function activityOf(data: DashboardData): Activity | undefined {
+  return data.halt || data.watch ? undefined : data.activity;
 }
 
 /** "Look again now": a form like the answer's, guarded the same way; it ends the pause only. */
@@ -318,6 +326,7 @@ function frCard(p: PageFr, data: DashboardData, m: Messages): string {
   const metrics = metricsOf(s, data.now);
   const tokens = tokenSplit(s);
   const seconds = activeSeconds(s, data.now);
+  const activity = p.session ? undefined : activityOf(data);
   const fmt = new Intl.NumberFormat(m.page.locale === 'de-CH' ? 'de-CH' : 'en-US');
   return [
     `<article class="card fr" id="${e(id)}" aria-labelledby="${e(id)}-${s.title ? 't' : 'id'}">`,
@@ -329,6 +338,7 @@ function frCard(p: PageFr, data: DashboardData, m: Messages): string {
     '</div>',
     ...(s.status === 'waiting_approval' && canLook(data) ? [lookForm(data, m)] : []),
     ...(p.session ? sessionLines(s.id, p.session, data, m) : []),
+    ...(activity?.fr === s.id ? [activityLine(activity, data, m)] : []),
     ...(s.status === 'failed' && s.failure
       ? [
           `<div class="alert tone-failed" role="group" aria-label="${e(m.page.status.failed)}">`,
@@ -356,6 +366,12 @@ function frCard(p: PageFr, data: DashboardData, m: Messages): string {
     '</dl>',
     '</article>',
   ].join('\n');
+}
+
+/** What the run does for this FR where no session of it runs: a row as the session's. */
+function activityLine({ fr: _here, ...activity }: Activity, data: DashboardData, m: Messages): string {
+  // One span after the icon, for the text and its breaks: each would be an item of the flex row.
+  return `<div class="card__meta"><span>${icon('running')}<span>${wrapping(activityWords(activity))}</span></span><span>${e(m.page.since)} ${clock(activity.since, m, data.now)}</span></div>`;
 }
 
 /**
@@ -536,6 +552,7 @@ export function dashboardPage(data: DashboardData, m: Messages): string {
   const open = openQuestions(data.questions, data.now).sort((a, b) => Date.parse(a.question.deadline) - Date.parse(b.question.deadline));
   const closed = data.questions.filter((q) => !open.includes(q));
   const base = data.base;
+  const activity = activityOf(data);
   const sha = base ? base.sha.slice(0, 7) : '';
   const verify = base
     ? `${icon('commit')}${base.base ? `${e(m.page.verifyOn)} <code>${e(base.base)}</code>` : e(m.page.verifyOnBase)} ${data.repoUrl ? `<a class="sha" ${external(`${data.repoUrl}/commit/${base.sha}`)}>${e(sha)}</a>` : `<span class="sha">${e(sha)}</span>`} ${badge(base.ok ? 'passing' : 'failing', m)}`
@@ -567,7 +584,11 @@ export function dashboardPage(data: DashboardData, m: Messages): string {
         ? [
             `<div class="banner tone-neutral" role="status">${icon('idle')}<div class="banner__body"><p class="banner__title">${e(m.page.watchingSince)} ${clock(data.watch.since, m, data.now)}</p><p>${wrapping(data.watch.message)}</p><p>${e(m.page.nextLook)} ${clock(data.watch.next, m, data.now)}</p>${canLook(data) ? lookForm(data, m) : ''}</div></div>`,
           ]
-        : []),
+        : activity
+          ? [
+              `<div class="banner tone-running" role="status">${icon('running')}<div class="banner__body"><p class="banner__title">${e(m.page.workingSince)} ${clock(activity.since, m, data.now)}</p><p>${wrapping(activityWords(activity))}</p></div></div>`,
+            ]
+          : []),
     '<div class="layout">',
     '<div class="stack">',
     '<section class="section" id="questions" aria-labelledby="questions-t">',

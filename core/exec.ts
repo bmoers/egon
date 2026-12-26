@@ -4,6 +4,7 @@
 // brought. Sessions call them through `egon exec`, as the agent already.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { during } from './activity.ts';
 import { agentEnv, asAgent, sweep } from './agent.ts';
 import type { Ctx } from './context.ts';
 import { commandEnv, isolation } from './env.ts';
@@ -54,13 +55,22 @@ export interface ExecControl {
   readonly redact?: (text: string) => string;
 }
 
-export async function execProfileCommand(
+/** What a run says it is doing (activity.ts); `up` and `down` belong to the cycle around them. */
+const SAID: ReadonlySet<CommandName> = new Set(['setup', 'verify', 'uat', 'pr', 'post_merge']);
+
+export function execProfileCommand(
   ctx: Ctx,
   frc: FrContext,
   name: CommandName,
   extraEnv: Readonly<Record<string, string>> = {},
   control: ExecControl = {},
 ): Promise<ExecResult> {
+  const work = () => runProfileCommand(ctx, frc, name, extraEnv, control);
+  if (!SAID.has(name) || frc.profile.commands[name] === '') return work();
+  return during(ctx, { fr: frc.id, what: name, limitSeconds: frc.profile.limits.commandMinutes * 60 }, work, (r) => r.ok);
+}
+
+async function runProfileCommand(ctx: Ctx, frc: FrContext, name: CommandName, extraEnv: Readonly<Record<string, string>>, control: ExecControl): Promise<ExecResult> {
   const command = frc.profile.commands[name];
   // Inside a session the process is the agent in its clone; the core first brings the clone to
   // its own commit, so the command runs on what the core checks.

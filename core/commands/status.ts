@@ -3,6 +3,7 @@
 // Where egon stands in this repository, from the run state only (no fetch, no
 // GitHub): lock, halt, verify on the base, every FR with its stage and status, what it waits
 // for and how to go on. Read-only.
+import { nowSince } from '../activity.ts';
 import { parse } from '../args.ts';
 import { MAX_TRIES, nextTryAt, readBaseVerify, triesOf, type BaseVerify } from '../base-verify.ts';
 import type { Command } from '../cli.ts';
@@ -12,7 +13,7 @@ import { operationOf } from '../local.ts';
 import { letGoCommand } from '../i18n.ts';
 import { locateRepo } from '../repo.ts';
 import { frStates } from '../run.ts';
-import { processAlive, readElsewhere, readHalt, readLastFailure, readLock, readWatch, type LastFailure } from '../runstate.ts';
+import { processAlive, readActivity, readElsewhere, readHalt, readLastFailure, readLock, readWatch, type LastFailure } from '../runstate.ts';
 import { handedIn, openQuestion, personWait, waitStep, type FrState } from '../state.ts';
 
 function frLines(s: FrState): string[] {
@@ -63,11 +64,12 @@ export const status: Command = {
     // nothing: the next run takes it over. Its watch file is left over too: not watching.
     const alive = lock !== undefined && processAlive(lock.pid);
     const watch = alive ? readWatch(repo) : undefined;
+    const activity = readActivity(repo);
     const frs = frStates(repo).filter((s) => s.status !== 'complete');
     // What the last run saw on origin (ADR-013 §2.5): status itself asks nobody.
     const elsewhere = readElsewhere(repo);
     if (flags['json'] === true) {
-      ctx.out.print(JSON.stringify({ lock, halt, watch, baseVerify: base, frs, ...(elsewhere ? { elsewhere } : {}) }, null, 2));
+      ctx.out.print(JSON.stringify({ lock, halt, watch, activity, baseVerify: base, frs, ...(elsewhere ? { elsewhere } : {}) }, null, 2));
       return EXIT.ok;
     }
     const lines = [
@@ -80,6 +82,7 @@ export const status: Command = {
           : []),
       ...(halt?.rerun?.length ? [`  next: fix the cause, re-run the failed jobs (${halt.rerun.join('; ')}), then egon resume`] : []),
       ...(watch ? [`watching since ${watch.since}: ${watch.message}; next check ${watch.next}`] : []),
+      ...(activity ? [nowSince(activity)] : []),
       `verify on the base: ${base ? `${base.sha.slice(0, 7)} ${base.ok ? 'green' : `red (${base.ended}), try ${triesOf(base)} of ${MAX_TRIES}, ${base.log}`}` : 'not run yet'}`,
       ...(base && !base.ok ? [`  next: ${baseNext(base, operationOf(repo) === 'autonomous')}`] : []),
       ...(frs.length === 0 ? ['no FR in progress'] : frs.flatMap(frLines)),

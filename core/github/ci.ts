@@ -1,6 +1,7 @@
 // The checks of a commit: every check run and every commit status, not only the required ones
 // (ADR-006 §2.1). Red is a fix round; a check that ended without a result (cancelled, timed
 // out, failed to start) is Failed and goes to a person, never to a fix round (ADR-005 §2.3).
+import { during, type Doing } from '../activity.ts';
 import type { Ctx } from '../context.ts';
 import { Failure } from '../errors.ts';
 import { errorMessage, type GitHub } from './client.ts';
@@ -130,6 +131,8 @@ export interface WaitOptions {
    * same name), they count as pending, not as the red they still are.
    */
   readonly stale?: readonly number[];
+  /** What a run says while it waits (activity.ts); the open checks and the limit come with it. */
+  readonly doing: Pick<Doing, 'what' | 'fr'>;
 }
 
 export interface WaitResult {
@@ -138,7 +141,16 @@ export interface WaitResult {
 }
 
 /** Waits until every check of `sha` has a result, or the time limit (ci_minutes) is reached. */
-export async function waitForChecks(ctx: Ctx, gh: GitHub, sha: string, options: WaitOptions): Promise<WaitResult> {
+export function waitForChecks(ctx: Ctx, gh: GitHub, sha: string, options: WaitOptions): Promise<WaitResult> {
+  return during(
+    ctx,
+    { ...options.doing, open: options.expected, limitSeconds: options.minutes * 60 },
+    (open) => lookUntilDone(ctx, gh, sha, options, open),
+    ({ verdict }) => verdict === 'green' || verdict === 'none',
+  );
+}
+
+async function lookUntilDone(ctx: Ctx, gh: GitHub, sha: string, options: WaitOptions, sayOpen: (names: readonly string[]) => void): Promise<WaitResult> {
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const start = ctx.now().getTime();
   const limit = start + options.minutes * 60_000;
@@ -147,6 +159,7 @@ export async function waitForChecks(ctx: Ctx, gh: GitHub, sha: string, options: 
   for (;;) {
     const checks = (await checksOf(gh, sha)).map((c) => (c.id !== undefined && stale.has(c.id) ? { ...c, result: 'pending' as const } : c));
     const verdict = verdictOf(checks, options.expected);
+    sayOpen([...checks.filter((c) => c.result === 'pending').map((c) => c.name), ...options.expected.filter((name) => !checks.some((c) => c.name === name))]);
     const now = ctx.now().getTime();
     if (verdict === 'none') {
       if (options.expected.length === 0 && (!options.expectChecks || now >= limit) && now >= grace) {

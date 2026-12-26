@@ -181,6 +181,67 @@ export function clearWatch(repo: Repo): void {
   }
 }
 
+/**
+ * What `egon run` is doing now, in egon's words, and since when (FR 0054, core/activity.ts). For a
+ * person to see; nothing decides on it. Gone when the work ends, whatever ends it.
+ */
+export interface Activity {
+  /** The run that wrote it: what a killed one left counts for nobody. */
+  readonly pid: number;
+  readonly since: string;
+  readonly what: string;
+  readonly fr?: string;
+  /** The checks without a result yet, for a wait for checks. */
+  readonly open?: readonly string[];
+  readonly limitSeconds?: number;
+  /** A session, which egon watch shows by its own lines. */
+  readonly session?: true;
+}
+
+const activityPath = (repo: Repo) => join(repo.stateDir, 'activity.json');
+
+function storedActivity(repo: Repo): Activity | undefined {
+  try {
+    const a = JSON.parse(readFileSync(activityPath(repo), 'utf8')) as Partial<Record<keyof Activity, unknown>> | null;
+    const sound =
+      typeof a?.pid === 'number' &&
+      typeof a.since === 'string' &&
+      ISO_TIME.test(a.since) &&
+      typeof a.what === 'string' &&
+      (a.fr === undefined || (typeof a.fr === 'string' && /^[0-9]{4}$/.test(a.fr))) &&
+      (a.open === undefined || (Array.isArray(a.open) && a.open.every((name) => typeof name === 'string'))) &&
+      (a.limitSeconds === undefined || typeof a.limitSeconds === 'number');
+    return sound ? (a as Activity) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The activity of the run that holds the lock and is alive; what another run left is none. */
+export function readActivity(repo: Repo): Activity | undefined {
+  const activity = storedActivity(repo);
+  if (!activity) return undefined;
+  try {
+    return readLock(repo)?.pid === activity.pid && processAlive(activity.pid) ? activity : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function setActivity(repo: Repo, activity: Activity): void {
+  ensureStateDir(repo);
+  writeAtomic(activityPath(repo), `${JSON.stringify(activity)}\n`, stateModes(repo).file);
+}
+
+export function clearActivity(repo: Repo): void {
+  rmSync(activityPath(repo), { force: true });
+}
+
+/** Removes the activity unless another process wrote it: on a signal, and when the work ends. */
+export function clearOwnActivity(repo: Repo): void {
+  if (storedActivity(repo)?.pid === process.pid) clearActivity(repo);
+}
+
 /** A fr/<id> on origin that has no run state here, as the last run saw it (ADR-013 §2.5). */
 export interface ElsewhereFr {
   readonly id: string;

@@ -1,5 +1,6 @@
 // What every command gets: configuration, the three wrappers, a clock and output.
 // Tests build their own Ctx with stubs; nothing in the core reaches for globals.
+import type { RunActivities } from './activity.ts';
 import { loadConfig, type Config } from './config.ts';
 import { Claude } from './wrap/claude.ts';
 import { Gh } from './wrap/gh.ts';
@@ -26,6 +27,8 @@ export interface Ctx {
   /** The GitHub App's JWT calls, Telegram, and whether a test instance answers (wrap/http.ts). */
   readonly http: Http;
   readonly out: Output;
+  /** Set by `egon run` alone: where it keeps what it is doing now (activity.ts). */
+  readonly activities?: RunActivities;
   now(): Date;
   /** Runs a profile command through /bin/sh (the only shell the core ever starts). */
   runShell(script: string, options: RunOptions): Promise<RunResult>;

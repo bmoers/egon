@@ -9,6 +9,7 @@
 // for a cause on the machine that lasted longer.
 import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { during } from './activity.ts';
 import { agentEnv, agentOf, asAgent, sweep } from './agent.ts';
 import type { Ctx } from './context.ts';
 import { commandEnv, isolation } from './env.ts';
@@ -18,7 +19,7 @@ import type { Repo } from './repo.ts';
 import { appendEvent } from './runstate.ts';
 import { stateDirOf, stateModes, writeAtomic } from './state.ts';
 import { prepareBaseWork } from './work.ts';
-import { describeEnd } from './wrap/proc.ts';
+import { describeEnd, type RunResult } from './wrap/proc.ts';
 
 export interface BaseVerify {
   /** The base branch it ran on (profile `base`); absent in results written before it was kept. */
@@ -103,14 +104,21 @@ export async function verifyBase(ctx: Ctx, repo: Repo, profile: Profile, sha: st
   for (const name of ['setup', 'verify'] as const) {
     const command = profile.commands[name];
     if (command === '') continue;
-    let r;
-    try {
-      r = await ctx.runShell(`exec 2>&1\n${command}`, { cwd: worktree, env, timeoutMs: profile.limits.commandMinutes * 60_000, ...asAgent(agent) });
-    } finally {
-      await sweep(ctx, agent);
-    }
+    const passed = (r: RunResult) => r.code === 0 && !r.timedOut;
+    const r = await during(
+      ctx,
+      { what: `${name} on ${profile.base} at ${sha.slice(0, 7)}`, limitSeconds: profile.limits.commandMinutes * 60 },
+      async () => {
+        try {
+          return await ctx.runShell(`exec 2>&1\n${command}`, { cwd: worktree, env, timeoutMs: profile.limits.commandMinutes * 60_000, ...asAgent(agent) });
+        } finally {
+          await sweep(ctx, agent);
+        }
+      },
+      passed,
+    );
     output += `$ ${name}\n${r.stdout}\n`;
-    const ok = r.code === 0 && !r.timedOut;
+    const ok = passed(r);
     result = { ...result, ok, ended: `${name}: ${describeEnd(r)}` };
     if (!ok) break;
   }

@@ -4,10 +4,12 @@
 // session starts, its tool calls and text, how it ends; then the next session of the FR. With an
 // ID it ends when that FR no longer runs or no run holds the lock. Without an ID it follows the FR
 // in progress and then waits for the next one, until Ctrl-C (Boris, 2026-12-16: it ended after
-// every FR); between two FRs it says what the run waits for. A step reads in words
+// every FR); between two FRs it says what the run does or waits for. While no session of the FR
+// runs, it says what the run does for it instead (core/activity.ts, FR 0054). A step reads in words
 // (core/step-words.ts); --raw shows the tool and its input instead (FR 0055). Read-only: it never
 // touches the run.
 import { closeSync, existsSync, openSync, readSync, statSync } from 'node:fs';
+import { nowSince } from '../activity.ts';
 import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';
 import type { Ctx } from '../context.ts';
@@ -15,7 +17,7 @@ import { EXIT, UsageError } from '../errors.ts';
 import { parseProfile } from '../profile.ts';
 import { locateRepo, type Repo } from '../repo.ts';
 import { frStates } from '../run.ts';
-import { readLock, readWatch } from '../runstate.ts';
+import { readActivity, readLock, readWatch } from '../runstate.ts';
 import { describeEvent, runningSession, stepLine, type Step } from '../session-log.ts';
 import { personWait, readFrState, readProfileSnapshot, waitStep, type FrState, type SessionRecord } from '../state.ts';
 import { wrap } from '../text.ts';
@@ -75,7 +77,10 @@ export async function follow(ctx: Ctx, repo: Repo, id: string, o: FollowOptions)
   let current: string | undefined;
   let offset = 0;
   let rest = '';
+  let saidNow: string | undefined;
   for (;;) {
+    // Before the state: a session that has just begun is in the state by then.
+    const activity = readActivity(repo);
     const state = readFrState(repo, id);
     const running = state ? runningSession(state) : undefined;
     if (running && running.id !== current) {
@@ -96,6 +101,12 @@ export async function follow(ctx: Ctx, repo: Repo, id: string, o: FollowOptions)
       current = undefined;
       ctx.out.print('  — session ended');
     }
+    // Without a session, what the run does for this FR; a session shows by its own lines.
+    if (!running && activity?.fr === id && !activity.session) {
+      const now = nowSince(activity);
+      if (now !== saidNow) ctx.out.print(now);
+      saidNow = now;
+    }
     if (!running && (state?.status !== 'running' || !readLock(repo))) {
       ctx.out.print(state ? standing(state) : `FR ${id}: no run state`);
       return;
@@ -105,16 +116,21 @@ export async function follow(ctx: Ctx, repo: Repo, id: string, o: FollowOptions)
   }
 }
 
-/** What a run does between two FRs, in one line. */
-function between(repo: Repo): string {
+/**
+ * What a run does between two FRs, in one line. Undefined where it is at work on something it does
+ * not name (a fetch, a choice): it waits for the next FR only while it pauses.
+ */
+function between(repo: Repo): string | undefined {
   if (!readLock(repo)) return 'no run is active; waiting for one';
+  const activity = readActivity(repo);
+  if (activity) return nowSince(activity);
   const waits = readWatch(repo)?.message;
-  return waits ? `waiting for the next FR; the run says: ${waits}` : 'waiting for the next FR';
+  return waits === undefined ? undefined : `waiting for the next FR; the run says: ${waits}`;
 }
 
 /**
  * Follows the FR in progress, then the next one, until `stop` (Ctrl-C ends the process). Between
- * two FRs it prints what the run waits for, once, and again when that changes.
+ * two FRs it prints what the run does or waits for, once, and again when that changes.
  */
 export async function followAll(ctx: Ctx, repo: Repo, o: FollowOptions): Promise<void> {
   let said: string | undefined;
@@ -126,8 +142,8 @@ export async function followAll(ctx: Ctx, repo: Repo, o: FollowOptions): Promise
       await follow(ctx, repo, id, o);
     } else {
       const now = between(repo);
-      if (now !== said) ctx.out.print(now);
-      said = now;
+      if (now !== undefined && now !== said) ctx.out.print(now);
+      said = now ?? said;
     }
     if (o.stop?.()) return;
     await o.sleep(1000);

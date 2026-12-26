@@ -295,6 +295,8 @@ export interface PageMessages {
   /** While run watches (ADR-002 §2.3). */
   readonly watchingSince: string;
   readonly nextLook: string;
+  /** While run is at work; what it does stands below, in egon's English words (FR 0054). */
+  readonly workingSince: string;
   /** The session that runs now on an FR card. */
   readonly session: (kind: string) => string;
   readonly effort: string;
@@ -466,6 +468,7 @@ const PAGE_EN: PageMessages = {
   haltedSince: 'Halted since',
   watchingSince: 'Watching since',
   nextLook: 'next check of GitHub',
+  workingSince: 'Working since',
   session: (kind) => `${kind} session`,
   effort: 'effort',
   since: 'since',
@@ -568,6 +571,7 @@ const PAGE_DE: PageMessages = {
   haltedSince: 'Angehalten seit',
   watchingSince: 'Wartet seit',
   nextLook: 'nächster Blick auf GitHub',
+  workingSince: 'Arbeitet seit',
   session: (kind) => `Session ${kind}`,
   effort: 'Effort',
   since: 'seit',

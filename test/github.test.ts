@@ -207,17 +207,17 @@ test('waiting for CI: pending until done; time limit; none after the grace perio
   w.fake.onChecksRead = (sha, reads) => {
     if (sha === 'a1' && reads >= 3) w.fake.checks.set('a1', [{ name: 'ci', conclusion: 'failure' }]);
   };
-  const red = await waitForChecks(ctx, w.gh, 'a1', { minutes: 60, expected: [], expectChecks: true, sleep });
+  const red = await waitForChecks(ctx, w.gh, 'a1', { minutes: 60, expected: [], expectChecks: true, sleep, doing: { what: 'wait' } });
   assert.equal(red.verdict, 'red');
 
   w.fake.checks.set('a2', [{ name: 'ci', status: 'queued', conclusion: null }]);
-  const slow = await waitForChecks(ctx, w.gh, 'a2', { minutes: 5, expected: [], expectChecks: true, sleep });
+  const slow = await waitForChecks(ctx, w.gh, 'a2', { minutes: 5, expected: [], expectChecks: true, sleep, doing: { what: 'wait' } });
   assert.equal(slow.verdict, 'timeout');
 
-  const none = await waitForChecks(ctx, w.gh, 'a3', { minutes: 60, expected: [], expectChecks: false, sleep });
+  const none = await waitForChecks(ctx, w.gh, 'a3', { minutes: 60, expected: [], expectChecks: false, sleep, doing: { what: 'wait' } });
   assert.equal(none.verdict, 'none');
 
-  const missing = await waitForChecks(ctx, w.gh, 'a4', { minutes: 10, expected: ['quality'], expectChecks: true, sleep });
+  const missing = await waitForChecks(ctx, w.gh, 'a4', { minutes: 10, expected: ['quality'], expectChecks: true, sleep, doing: { what: 'wait' } });
   assert.equal(missing.verdict, 'timeout');
 });
 
