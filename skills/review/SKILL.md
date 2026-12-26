@@ -16,6 +16,11 @@ fails a review that moved HEAD or left a change, and the worktree stays for a pe
 with `git for-each-ref --sort=-v:refname --format='%(refname:short)' refs/tags`. A command line
 with a denied part is denied whole; the other parts are not forbidden.
 
+Give every Bash command a `description`: one short English sentence that says what the step
+is for, so that a person who follows the session understands it without knowing the command
+or the code. No path and no flag in it, and never a secret or a value from the environment.
+One command for one purpose where that costs nothing.
+
 ## Start
 
 1. Run `${CLAUDE_PLUGIN_ROOT}/bin/egon brief $ARGUMENTS`. The brief names the FR file,

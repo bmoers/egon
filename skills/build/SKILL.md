@@ -61,6 +61,11 @@ and the merge. The FR is the only measure of what to build.
   Never start or stop the instance yourself (`docker compose up`, a dev server in the
   background): `egon exec up` and `egon exec down` are refused, and the core runs the same
   cycle after you.
+- **Say what each command is for.** Give every Bash command a `description`: one short
+  English sentence that says what the step is for, so that a person who follows the session
+  understands it without knowing the command or the code. No path and no flag in it, and never
+  a secret or a value from the environment. One command for one purpose where that costs
+  nothing.
 - **Only what the FR allows.** Write files only inside this worktree, and change only paths
   named in `touches`. Never change the FR file, nor the specs its lines `Spec:` name and their
   index: the core writes them from the requirements (a change of yours there is overwritten),

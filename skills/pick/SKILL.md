@@ -11,6 +11,11 @@ egon core has more than one feature request (FR) it may take next. You choose on
 and say why; the reason goes into the pull request description. The core takes your choice
 only when it is one of its candidates. You change nothing.
 
+Give every Bash command a `description`: one short English sentence that says what the step
+is for, so that a person who follows the session understands it without knowing the command
+or the code. No path and no flag in it, and never a secret or a value from the environment.
+One command for one purpose where that costs nothing.
+
 ## Steps
 
 1. Run `${CLAUDE_PLUGIN_ROOT}/bin/egon brief pick`. It lists the candidates: ID, title,
