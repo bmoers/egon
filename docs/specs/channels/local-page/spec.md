@@ -203,10 +203,10 @@ only.
 While a session of an FR runs, its card names the session's kind, its model and effort where
 the FR's profile can be read, since when it runs, and the command that follows it in a terminal,
 `egon watch <id>`. Below, it shows the session's last steps as preformatted text: the last 8
-lines of what `egon watch` prints, oldest first. A line is a text of the session, a tool call, a
-tool result that reported an error, or the session's start or end. Thinking, tool results
-without an error and the output of commands add no line. Only the last 64 KiB of the session's
-log are read. A session without such a line shows no block.
+steps `egon watch` prints, in the same words, oldest first. A step is a text of the session, a
+tool call, a tool result that reported an error, or the session's start or end. Thinking, tool
+results without an error and the output of commands add no step. Only the last 64 KiB of the
+session's log are read. A session without a step shows no block.
 
 #### Scenario: Twelve steps
 
@@ -216,17 +216,22 @@ log are read. A session without such a line shows no block.
 #### Scenario: A tool result
 
 - **WHEN** the log has a thinking block, a tool result and a tool result with an error
-- **THEN** only the error adds a line
+- **THEN** only the error adds a step
 
 #### Scenario: A long log
 
 - **WHEN** the log has 200 KiB
-- **THEN** the lines are those of its end
+- **THEN** the steps are those of its end
 
 #### Scenario: No session
 
 - **WHEN** no session of the FR runs
 - **THEN** the card has no session lines and no block of steps
+
+#### Scenario: A description
+
+- **WHEN** the session's last command has the description "Run the tests of the parser"
+- **THEN** the card shows these words and not the command
 
 ### Requirement: Preformatted text wraps
 
