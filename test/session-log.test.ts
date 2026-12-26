@@ -77,6 +77,8 @@ test('FR 0055 R1.1: a description stands for its command', () => {
 
 test("FR 0055 R1.2: a command of egon's without a description", () => {
   assert.equal(bash('/path/to/bin/egon exec verify 2>&1 | tail -40'), '→ Run all checks of the project (verify)');
+  // Neither a quoted << nor a here-string is a here-document.
+  for (const before of ['grep -n "<<<<<<<" a.ts', 'cat <<< "a"', 'echo "${x}"']) assert.equal(bash(`${before}; egon exec verify`), '→ Run all checks of the project (verify)', before);
   for (const [command, word] of [['egon brief 0044', 'brief'], ['egon exec setup', 'setup'], ['egon exec uat', 'uat'], ['egon scope 0044', 'scope'], ['egon weakening 0044', 'weakening'], ['egon validate', 'validate'], ['"/a b/egon" scope 1; \'/p/egon\' brief 0044', 'brief']] as const) {
     const step = bash(command);
     assert.ok(step.includes(word) && !step.includes('egon ') && !step.startsWith('→ Run:'), `${command}: ${step}`);
@@ -93,6 +95,10 @@ test('FR 0055 R1.4: a commit names its subject where -m gives it', () => {
   assert.equal(bash("git -C /w commit -qam 'fix: it; egon scope 1' -m \"Co-Authored-By: x\""), '→ Commit: fix: it; egon scope 1');
   assert.equal(bash('git commit --message="docs: a \\"b\\"\n\nbody"'), '→ Commit: docs: a "b"');
   assert.equal(bash("git commit -m \"$(cat <<'EOF'\nfeat: x\n\nit's a body; egon scope 1\nEOF\n)\""), '→ Commit: feat: x');
+  assert.equal(bash('git commit -m "$(printf "feat: x\n\nThe check:\negon exec verify passes")"'), '→ Commit the changes');
+  assert.equal(bash('git commit -m "fix: a\n\n$(cat log)"; egon exec verify'), '→ Commit: fix: a');
+  assert.equal(bash("git commit -m $'fix: don\\'t\\n\\nbody'"), "→ Commit: fix: don't");
+  assert.equal(bash('git commit -m "fix: handle << in text"'), '→ Commit: fix: handle << in text');
   for (const without of ['git commit --amend --no-edit', 'git commit -qm "$T"', 'git commit -F msg.txt']) assert.equal(bash(without), '→ Commit the changes', without);
   assert.equal(bash('git add -A && git commit -qm "fix: a" && egon exec verify | tail'), '→ Commit: fix: a, then run all checks of the project (verify)');
 });
@@ -112,6 +118,11 @@ test('FR 0055 R1.6: a name inside a text is no command', () => {
     'echo egon exec verify',
     'grep a\\; egon exec verify',
     'echo "open; egon exec verify',
+    // Quotes nested in a substitution or an expansion, and an escaped one in $'…'.
+    'echo "$(printf "a\n\negon exec verify passes")"',
+    'echo "`printf "a\n\negon exec verify passes"`"',
+    'echo "${x:-"a; egon exec verify"}"',
+    "echo $'don\\'t; egon exec verify'",
   ]) {
     assert.ok(bash(command).startsWith('→ Run: '), `${command}: ${bash(command)}`);
   }
