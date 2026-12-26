@@ -11,6 +11,7 @@ changes a spec; change the specs, never this list.
 
 - [local-page](channels/local-page/spec.md): The local page is the channel `local`: a small page egon serves on the person's own machine while `egon run` runs. It shows the person at the computer how the run stands, FR by FR, what it said, and what it waits for, and it takes the answer to an open question.
 - [notices](channels/notices/spec.md): A notice is what a run tells the person who owns the work: an FR was started, stopped, merged, waits for an approval, is `Failed`, the queue is halted, the run waits for something. Notices make sure that no stop stays unseen, at the computer and away from it, and that each one says how to go on.
+- [run-activity](channels/run-activity/spec.md): A run works for minutes at a time without anything a person has to do: it checks the base, waits for CI, runs the project's commands, lets a session build or review. This capability says what a run is doing at this moment and since when, wherever a person looks, so that they can tell work from a standstill without reading a log.
 - [session-steps](channels/session-steps/spec.md): While a session works, a person can follow it step by step, in a terminal with `egon watch` or on the local page. This capability is how a step reads: what the session says and what it does, in words that a person understands who does not read shell commands. Not complete yet (started by FR 0055).
 
 ## design

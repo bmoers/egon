@@ -17,7 +17,7 @@ import { LocalChannel } from '../local-channel.ts';
 import { LookAgain } from '../look.ts';
 import { loadBaseProfile, type Repo, locateRepo } from '../repo.ts';
 import { defaultDeps, runQueue, staleLock } from '../run.ts';
-import { clearWatch, processAlive, releaseOwnLock, withLock } from '../runstate.ts';
+import { clearOwnActivity, clearWatch, processAlive, releaseOwnLock, withLock } from '../runstate.ts';
 import { onShutdown } from '../shutdown.ts';
 import { openTelegram } from '../telegram.ts';
 import { busyClaim } from '../tools.ts';
@@ -42,6 +42,18 @@ export async function runCatalogs(ctx: Ctx, repo: Repo, settings: LocalSettings)
   return { page: MESSAGES.en, person: await personMessages(ctx, repo, settings) };
 }
 
+/** What a signal's cleanup takes away of this run: its claim, its watch, its activity and its lock. */
+export function leaveNothing(ctx: Pick<Ctx, 'config'>, repo: Repo): void {
+  busyClaim(repo, ctx.config.hostRoot)?.clearOwn();
+  clearWatch(repo);
+  try {
+    clearOwnActivity(repo);
+  } catch {
+    // It is for a person to see only; the lock below still has to go.
+  }
+  releaseOwnLock(repo);
+}
+
 export const run: Command = {
   name: 'run',
   usage: 'run [--once]',
@@ -63,12 +75,8 @@ export const run: Command = {
     }
     // A missing token or a wrong bot stops the run before it starts, not at the first question.
     if (settings.telegram) channels.push(await openTelegram(ctx, repo, settings.telegram, person, new Keychain(ctx.config.env)));
-    // Ctrl-C is how a watching run ends: no watch, no lock and no claim of this process stay behind.
-    onShutdown(() => {
-      busyClaim(repo, ctx.config.hostRoot)?.clearOwn();
-      clearWatch(repo);
-      releaseOwnLock(repo);
-    });
+    // Ctrl-C is how a watching run ends.
+    onShutdown(() => leaveNothing(ctx, repo));
     try {
       const result = await withLock(repo, 'run', ctx.now(), async () => {
         if (local) {

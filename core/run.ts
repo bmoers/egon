@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { during, RunActivities } from './activity.ts';
 import { agentExecGap, agentOf, hostProject, prepareAgent } from './agent.ts';
 import { localEnvProblem } from './local-env.ts';
 import { nextTryAt, triesOf, verifyBase } from './base-verify.ts';
@@ -37,7 +38,7 @@ import { findingLines, findingsComment, findingsEvidence, openFindings, prBody, 
 import { catchUpMessage, dropRound, resolutionProblem, resolved, startMerge } from './steps/conflict.ts';
 import { specPathsOf } from './specs.ts';
 import { SpecsNotApplied } from './steps/specs.ts';
-import { appendEvent, clearLastFailure, clearWatch, readElsewhere, readHalt, readLastFailure, readLock, setElsewhere, setLastFailure, setWatch, type ElsewhereFr, type Halt, type LastFailure } from './runstate.ts';
+import { appendEvent, clearActivity, clearLastFailure, clearWatch, readElsewhere, readHalt, readLastFailure, readLock, setElsewhere, setLastFailure, setWatch, type ElsewhereFr, type Halt, type LastFailure } from './runstate.ts';
 import type { BuildDone, ReviewDone, StopReport } from './schemas.ts';
 import { runSession, settingsLocalPath, type RunStart, type SessionOutcome, type SessionRequest } from './session-run.ts';
 import { oneLine } from './text.ts';
@@ -263,7 +264,9 @@ function seeStatus(m: Messages, repo: Repo, again: boolean): string {
 }
 
 /** The run, inside the lock the caller holds for its whole length. */
-export async function runQueue(ctx: Ctx, repo: Repo, deps: RunDeps, lockTakenOver?: string): Promise<RunResult> {
+export async function runQueue(outer: Ctx, repo: Repo, deps: RunDeps, lockTakenOver?: string): Promise<RunResult> {
+  // What it is doing now goes into the run state, whichever step does it (FR 0054).
+  const ctx: Ctx = { ...outer, activities: new RunActivities(outer, repo) };
   // Every unexpected error reaches the channels before the run ends: a stop nobody sees is a
   // stalled factory (Boris, 01.12.2026). The error itself still ends the run.
   const at: Where = {};
@@ -271,6 +274,7 @@ export async function runQueue(ctx: Ctx, repo: Repo, deps: RunDeps, lockTakenOve
   try {
     // What a killed run left: this one holds the lock now, and is not busy yet.
     busy?.clear();
+    forgetActivity(repo);
     const result = await work(ctx, repo, deps, at, busy, lockTakenOver);
     // An end of its own: an earlier unexpected one is over.
     clearLastFailure(repo);
@@ -941,6 +945,20 @@ async function nodeRestart(run: Run, tools: ToolsDeps): Promise<RunResult | unde
   return { end: 'updated', message: line };
 }
 
+/** An activity of a run that is gone; one that cannot be removed counts for nobody all the same. */
+function forgetActivity(repo: Repo): void {
+  try {
+    clearActivity(repo);
+  } catch {
+    // Its readers ask for the run that wrote it.
+  }
+}
+
+/** A session as what the run is doing now (activity.ts), from its preparation to its status. */
+function duringSession<K extends SessionKind>(ctx: Ctx, kind: K, profile: Profile, fr: string | undefined, work: () => Promise<SessionOutcome<K>>): Promise<SessionOutcome<K>> {
+  return during(ctx, { ...(fr === undefined ? {} : { fr }), what: `${kind} session`, limitSeconds: profile.limits.sessionMinutes * 60, session: true }, work, (out) => out.kind !== 'failed');
+}
+
 /** One eligible FR is taken as it is; for several, pick chooses and the core checks. */
 async function choose(
   run: Run,
@@ -959,7 +977,7 @@ async function choose(
   });
   const brief = writeBrief(repo, { kind: 'pick', candidates });
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const out = await runSession(ctx, run.start, { kind: 'pick', repo, profile, round: 0, brief, launch: { kind: 'start', sessionId: run.deps.newId() } });
+    const out = await duringSession(ctx, 'pick', profile, undefined, () => runSession(ctx, run.start, { kind: 'pick', repo, profile, round: 0, brief, launch: { kind: 'start', sessionId: run.deps.newId() } }));
     if (out.kind !== 'stop') sessions.push(out.record);
     if (out.kind === 'status' && out.status.status === 'done') {
       if (!eligible.includes(out.status.done.id)) return { ok: false, message: `pick chose ${out.status.done.id}, which is not among ${eligible.join(', ')}` };
@@ -997,9 +1015,22 @@ async function failLost(run: Run, state: FrState, message: string): Promise<Driv
   return driven;
 }
 
+/**
+ * Closes the sessions a run was stopped or killed in: none runs when a run comes to the FR, and an
+ * open record would show as running for as long as the FR lasts (FR 0054). It gets an end without an
+ * outcome: lost, not failed. Without `builds`, a build stays open: it is resumed.
+ */
+function closeLost(run: Run, id: string, builds = false): void {
+  const lost = (s: SessionRecord) => s.endedAt === undefined && (builds || s.kind !== 'build');
+  if (!readFrState(run.repo, id)?.sessions.some(lost)) return;
+  const endedAt = run.ctx.now().toISOString();
+  updateFrState(run.repo, id, (s) => ({ ...s, sessions: s.sessions.map((x) => (lost(x) ? { ...x, endedAt } : x)) }));
+}
+
 /** Drives one FR until it is merged or blocked (next) or something waits for a person. */
 export async function drive(run: Run, id: string): Promise<Driven> {
   const { ctx, repo } = run;
+  closeLost(run, id);
   const state = readFrState(repo, id);
   let unguard = (): void => undefined;
   // Only an FR in progress may have an instance; one that is complete, failed or blocked is
@@ -1187,6 +1218,8 @@ async function driveSteps(run: Run, id: string): Promise<Driven> {
       const pr = await run.gh.pr(state.pr.number);
       if (pr.state === 'MERGED') {
         await settleQuestion(run, state, 'merged');
+        // Merged, nothing resumes a build any more.
+        closeLost(run, id, true);
         const mergeSha = pr.mergeCommit?.oid ?? '';
         // post_merge done: what is left is finish, which needs no worktree.
         const worktree = state.postMerged?.sha === mergeSha ? 'optional' : 'required';
@@ -1370,7 +1403,8 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
   if (hasStage(frc.profile, 'local') && state.uatLocal?.sha !== sha) {
     const screens = await screensOf(ctx, frc);
     const shots = screens.length > 0 ? await prepareShots(ctx, frc, state.fixRound) : undefined;
-    const c = await runCycle(ctx, frc, shots ? { EGON_SHOTS: shots } : {});
+    // One activity for the whole cycle: the instance may take minutes to come up before `uat`.
+    const c = await during(ctx, { fr: id, what: 'uat', limitSeconds: uatTimeoutMs(frc.profile) / 1000 }, () => runCycle(ctx, frc, shots ? { EGON_SHOTS: shots } : {}), (r) => r.ok);
     await downNotice(run, frc, c.down);
     if (!c.ok) {
       return fixRound(run, frc, state, { findings: [], scope: [], quoted: [{ title: `uat (stage local): ${c.summary}`, text: tail(c.output, 200) }] });
@@ -1452,6 +1486,7 @@ async function advance(run: Run, frc: FrContext, state: FrState): Promise<Driven
     expectChecks: expected.length > 0,
     sleep: run.deps.sleep,
     pollSeconds: run.deps.pollSeconds,
+    doing: { fr: id, what: `wait for the checks of #${state.pr.number} at ${sha.slice(0, 7)}` },
     ...(rerun ? { stale: rerun.ids } : {}),
   });
   if (rerun && ci.verdict === 'timeout') {
@@ -1714,7 +1749,7 @@ async function session(run: Run, frc: FrContext, kind: SessionKind, round: numbe
           ...(state.next?.conflict && state.conflict ? { conflict: { ...state.next.conflict, lockfileCommand: frc.profile.commands.setup !== '' } } : {}),
           ...(screens.length > 0 ? { design: designBrief(frc.profile, frc.id, screens, frc.work) } : {}),
         });
-  const out = await runSession(ctx, run.start, {
+  const request: SessionRequest<SessionKind> = {
     kind,
     repo,
     profile: frc.profile,
@@ -1727,7 +1762,8 @@ async function session(run: Run, frc: FrContext, kind: SessionKind, round: numbe
     ...(mode?.kind === 'full' ? { skills: [{ name: 'code-review', args: `${mode.level} ${base}..${sha}` }, ...(mode.security.run ? [{ name: 'security-review' }] : [])] } : {}),
     // A conflict round: the merge waits open in the clone for the build session.
     ...(kind === 'build' && state.conflict ? { conflict: { pending: state.conflict, message: catchUpMessage(frc.profile.base, frc.id) } } : {}),
-  });
+  };
+  const out = await duringSession(ctx, kind, frc.profile, frc.id, () => runSession(ctx, run.start, request));
   // The lock is what holds against writing commands from a session (sessions.ts): it must
   // still be this run's.
   if (readLock(repo)?.pid !== process.pid) throw new Failure('the lock of the run was taken or removed while a session ran; the run stops');
@@ -2174,7 +2210,7 @@ async function lookAtBlock(run: Run, id: string, start: number): Promise<Driven 
   }
   const { profile } = await loadBaseProfile(ctx, repo);
   const expected = requiredChecksOf(await baseProtection(gh, profile.base), profile);
-  const ci = await waitForChecks(ctx, gh, b.sha, { minutes: profile.limits.ciMinutes, expected, expectChecks: expected.length > 0, sleep: run.deps.sleep, pollSeconds: run.deps.pollSeconds });
+  const ci = await waitForChecks(ctx, gh, b.sha, { minutes: profile.limits.ciMinutes, expected, expectChecks: expected.length > 0, sleep: run.deps.sleep, pollSeconds: run.deps.pollSeconds, doing: { fr: id, what: `wait for the checks of #${b.pr.number} at ${b.sha.slice(0, 7)}` } });
   if (ci.verdict === 'red' || ci.verdict === 'no_result' || ci.verdict === 'timeout') {
     keepBlockNeed(run, id, undefined);
     const message = run.deps.m.blockingCi(b.pr.number, ci.verdict);

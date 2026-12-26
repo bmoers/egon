@@ -140,10 +140,16 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   when the run state changes; sessions write their log while they run, and `egon watch`
   follows one in a terminal. A step reads in plain words, on both: the description the session
   gave its command, which the skills ask for, else egon's own words for the commands it knows,
-  else the command; `egon watch --raw` shows the commands (FR 0055; not run live yet). The
+  else the command; `egon watch --raw` shows the commands (FR 0055; not run live yet). Where no
+  session works, the run says what it does instead, and since when: `setup` or `verify` on the
+  base, a command for an FR, the wait for the checks of a commit with those still open, for a
+  deployment or for the test system. It keeps that in the run state (`activity.json`,
+  `core/activity.ts`) while the work lasts; its terminal prints it after five seconds and how it
+  ended, and `egon watch`, `egon status` and the page's head and cards show it. Information only:
+  nothing decides on it, and it is no notice (FR 0054; not run live yet). The
   shortcut `egon` in `~/.local/bin` (`/egon:setup` installs it) starts the pinned version.
-  Ctrl-C ends a run cleanly: the sessions it started end too, and no lock or watch file stays
-  behind.
+  Ctrl-C ends a run cleanly: the sessions it started end too, and no lock, watch or
+  activity file stays behind.
 - **Questions and channels** (ADR-008): a session asks, the core reaches the person and resumes
   the same session with the answer. Channels `local` (a page on 127.0.0.1 on the design system,
   with desktop notifications; a notifier that fails is reported, and `auto` falls back from

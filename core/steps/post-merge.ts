@@ -30,6 +30,7 @@ export async function postMerge(
     minutes: frc.profile.limits.postMergeMinutes,
     expected: requiredChecks,
     expectChecks: requiredChecks.length > 0,
+    doing: { fr: frc.id, what: `wait for the checks on ${frc.profile.base} at ${mergeSha.slice(0, 7)} after the merge` },
   });
   const halt = (reason: string, cause: Halt['cause'], rerun: readonly string[] = []): PostMergeResult => {
     const now = ctx.now();

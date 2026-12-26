@@ -237,3 +237,14 @@ against R1 to R4.
 ## Owner checklist
 
 None.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 37
+fix_rounds: 1
+tokens: 11181509
+cost_usd: 10.63
+session_seconds: 1504
+stopped: 0
+```

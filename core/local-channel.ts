@@ -34,7 +34,7 @@ import type { LookAgain } from './look.ts';
 import type { Repo } from './repo.ts';
 import { frStates } from './run.ts';
 import { parseProfile } from './profile.ts';
-import { readElsewhere, readHalt, readNoticeEvents, readWatch } from './runstate.ts';
+import { readActivity, readElsewhere, readHalt, readNoticeEvents, readWatch } from './runstate.ts';
 import { lastSteps, runningSession } from './session-log.ts';
 import { shownRoot } from './work.ts';
 import { readFrState, readProfileSnapshot, type FrState } from './state.ts';
@@ -493,7 +493,7 @@ export class LocalChannel implements Channel {
 
   /**
    * Changes whenever something the page shows changes: stage, status, fix round, sessions and
-   * their last action, the halt, the watch, verify on the base. app.js reloads on a change, so a
+   * their last action, the halt, the watch, the run's activity, verify on the base. app.js reloads on a change, so a
    * move from build to review shows without a notice (live, 2026-12-02: the page stood still).
    */
   #stateVersion(): string {
@@ -502,7 +502,7 @@ export class LocalChannel implements Channel {
       return [s.id, s.stage, s.status, s.fixRound, s.sessions.length, s.pr?.number, running?.id, running?.log ? this.#steps(s.id, running.log).join('\n') : undefined];
     });
     const base = readBaseVerify(this.#repo);
-    const text = JSON.stringify([frs, readHalt(this.#repo)?.at, readWatch(this.#repo)?.next, base?.sha, base?.ok, readElsewhere(this.#repo)?.frs]);
+    const text = JSON.stringify([frs, readHalt(this.#repo)?.at, readWatch(this.#repo)?.next, readActivity(this.#repo), base?.sha, base?.ok, readElsewhere(this.#repo)?.frs]);
     return createHash('sha256').update(text).digest('hex').slice(0, 16);
   }
 
@@ -549,6 +549,7 @@ export class LocalChannel implements Channel {
     const halt = readHalt(this.#repo);
     // Only while this run holds the lock; the page lives no longer anyway.
     const watch = readWatch(this.#repo);
+    const activity = readActivity(this.#repo);
     const base = readBaseVerify(this.#repo);
     const elsewhere = readElsewhere(this.#repo);
     return dashboardPage(
@@ -557,6 +558,7 @@ export class LocalChannel implements Channel {
         ...(this.#repoUrl ? { repoUrl: this.#repoUrl } : {}),
         ...(halt ? { halt } : {}),
         ...(watch ? { watch } : {}),
+        ...(activity ? { activity } : {}),
         ...(base ? { base } : {}),
         questions: this.#questions(),
         frs,

@@ -487,3 +487,32 @@ notices out of the 50 the page shows.
 - **WHEN** an earlier run recorded ten notices about other FRs, then a notice that FR 0004
   needs approval and 60 repeats of it, and a new run starts
 - **THEN** the page shows FR 0004's state once and the ten other notices
+
+### Requirement: The page says what the run is doing
+
+While the run works, the head of the local page says what it is doing, since when, and for which
+FR where there is one, in the words of the run's activity. The card of that FR says the same
+where no session of it runs. While the run pauses or the queue is halted, the page shows neither
+and says what it says today. The page brings itself up to date when the activity changes, as it
+does for a stage. A check's name or any other text that is not egon's is shown as text, never as
+markup.
+
+#### Scenario: verify on main
+
+- **WHEN** no FR is in work and the run checks `main` at commit `2eec98a`
+- **THEN** the page's head says that `verify` runs on `main` at `2eec98a`, and since when
+
+#### Scenario: An FR waits for its checks
+
+- **WHEN** the run waits for the checks of FR 0001's pull request
+- **THEN** the head and the card of FR 0001 say so, and name the checks still open
+
+#### Scenario: It ends
+
+- **WHEN** that wait is over and the run pauses
+- **THEN** the page shows why it watches and no activity
+
+#### Scenario: Markup
+
+- **WHEN** a check is named `<b>ci</b>`
+- **THEN** the page shows that name as text

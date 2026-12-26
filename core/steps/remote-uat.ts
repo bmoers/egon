@@ -4,6 +4,7 @@
 // uat, checks that no other deployment took the instance meanwhile, and writes the result as a
 // comment on the PR. egon never triggers a deployment. Below it, what the core says about a red
 // `uat` it puts to a person (§2.7): the comment and a block's evidence; run.ts decides.
+import { during } from '../activity.ts';
 import type { QuotedText } from '../brief.ts';
 import type { Ctx } from '../context.ts';
 import { deployUrlAllowed } from '../deploy-url.ts';
@@ -53,11 +54,19 @@ export async function remoteUat(ctx: Ctx, frc: FrContext, gh: GitHub, o: RemoteU
 
   // 1. The deployment of the head commit (live, 2026-12-11: a job on pull_request records the head).
   const deployBy = ctx.now().getTime() + p.limits.deployMinutes * 60_000;
-  let look = await lookAtDeployment(gh, env, o.sha);
-  while (look.kind === 'waiting' && ctx.now().getTime() < deployBy) {
-    await o.sleep(o.pollSeconds * 1000);
-    look = await lookAtDeployment(gh, env, o.sha);
-  }
+  const look = await during(
+    ctx,
+    { fr: frc.id, what: `wait for the deployment to ${env} at ${short}`, limitSeconds: p.limits.deployMinutes * 60 },
+    async () => {
+      let l = await lookAtDeployment(gh, env, o.sha);
+      while (l.kind === 'waiting' && ctx.now().getTime() < deployBy) {
+        await o.sleep(o.pollSeconds * 1000);
+        l = await lookAtDeployment(gh, env, o.sha);
+      }
+      return l;
+    },
+    (l) => l.kind === 'ready',
+  );
   if (look.kind === 'waiting') {
     return { kind: 'failed', message: `no deployment of ${short} with a URL in the environment ${env} within limits.deploy_minutes (${minutes(p.limits.deployMinutes)}): ${look.why}; that is a matter for the CI/CD, not for the FR` };
   }
@@ -80,12 +89,21 @@ export async function remoteUat(ctx: Ctx, frc: FrContext, gh: GitHub, o: RemoteU
 
   // 3. The test system answers below 500; one that does not is no fix round.
   const answerBy = ctx.now().getTime() + p.limits.commandMinutes * 60_000;
-  let status = await ctx.http.probe(url);
-  while ((status === undefined || status >= 500) && ctx.now().getTime() < answerBy) {
-    await o.sleep(Math.min(o.pollSeconds, 10) * 1000);
-    status = await ctx.http.probe(url);
-  }
-  if (status === undefined || status >= 500) {
+  const answers = (s: number | undefined): s is number => s !== undefined && s < 500;
+  const status = await during(
+    ctx,
+    { fr: frc.id, what: 'wait for the test system, which does not answer yet', limitSeconds: p.limits.commandMinutes * 60 },
+    async () => {
+      let s = await ctx.http.probe(url);
+      while (!answers(s) && ctx.now().getTime() < answerBy) {
+        await o.sleep(Math.min(o.pollSeconds, 10) * 1000);
+        s = await ctx.http.probe(url);
+      }
+      return s;
+    },
+    answers,
+  );
+  if (!answers(status)) {
     return { kind: 'failed', message: `the test system at ${url} did not answer with a status below 500 within limits.command_minutes (${minutes(p.limits.commandMinutes)}${status ? `, last ${status}` : ''}); the FR cannot fix that` };
   }
 
