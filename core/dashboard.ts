@@ -361,7 +361,7 @@ function frCard(p: PageFr, data: DashboardData, m: Messages): string {
 /**
  * The session that runs now: kind, model, effort, since when, its last steps, how to follow it.
  * Both lines with an icon are `card__meta` rows, so icon, size and centre match. The last steps
- * are what `egon watch` prints, its last 8 lines (FR 0008): a `pre` of the design system that
+ * are what `egon watch` prints, its last 8 steps in the same words (FR 0008, FR 0055): a `pre` of the design system that
  * wraps (FR 0004, egon.css), so a phone does not scroll sideways.
  */
 function sessionLines(id: string, s: PageSession, data: DashboardData, m: Messages): string[] {

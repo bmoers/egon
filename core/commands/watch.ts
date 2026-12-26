@@ -1,10 +1,12 @@
-// egon watch [<id>]
+// egon watch [<id>] [--raw]
 //
 // Follows what the sessions of an FR do, readable, from their logs (core/session-log.ts): how a
 // session starts, its tool calls and text, how it ends; then the next session of the FR. With an
 // ID it ends when that FR no longer runs or no run holds the lock. Without an ID it follows the FR
 // in progress and then waits for the next one, until Ctrl-C (Boris, 2026-12-16: it ended after
-// every FR); between two FRs it says what the run waits for. Read-only: it never touches the run.
+// every FR); between two FRs it says what the run waits for. A step reads in
+// words (core/step-words.ts); --raw shows the tool and its input instead (FR 0055). Read-only: it
+// never touches the run.
 import { closeSync, existsSync, openSync, readSync, statSync } from 'node:fs';
 import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';
@@ -14,10 +16,17 @@ import { parseProfile } from '../profile.ts';
 import { locateRepo, type Repo } from '../repo.ts';
 import { frStates } from '../run.ts';
 import { readLock, readWatch } from '../runstate.ts';
-import { describeEvent, runningSession } from '../session-log.ts';
+import { describeEvent, runningSession, stepLine, type Step } from '../session-log.ts';
 import { personWait, readFrState, readProfileSnapshot, waitStep, type FrState, type SessionRecord } from '../state.ts';
+import { wrap } from '../text.ts';
+import { shownRoot } from '../work.ts';
+
+/** The widest a session's text gets in a terminal. */
+const MAX_WIDTH = 100;
 
 export interface FollowOptions {
+  /** --raw: a tool call as the tool's name and its input. */
+  readonly raw?: boolean;
   readonly sleep: (ms: number) => Promise<void>;
   /** Tests: true ends the following after the current look. */
   readonly stop?: () => boolean;
@@ -35,6 +44,12 @@ function readFrom(path: string, offset: number): Buffer {
     closeSync(fd);
   }
   return buffer;
+}
+
+/** A step under its session; in a terminal, what the session says is wrapped between words. */
+function stepLines(ctx: Ctx, step: Step): string[] {
+  const { columns } = ctx.out;
+  return step.kind === 'said' && columns ? wrap(step.text, '  ', Math.min(columns, MAX_WIDTH)) : [`  ${stepLine(step)}`];
 }
 
 function header(repo: Repo, id: string, s: SessionRecord): string {
@@ -56,6 +71,7 @@ function standing(s: FrState): string {
 
 /** Prints what the sessions of FR `id` do until the FR no longer runs. */
 export async function follow(ctx: Ctx, repo: Repo, id: string, o: FollowOptions): Promise<void> {
+  const root = shownRoot(ctx, repo, id);
   let current: string | undefined;
   let offset = 0;
   let rest = '';
@@ -74,7 +90,7 @@ export async function follow(ctx: Ctx, repo: Repo, id: string, o: FollowOptions)
       offset += fresh.length;
       const lines = (rest + fresh.toString('utf8')).split('\n');
       rest = lines.pop() ?? '';
-      for (const line of lines) for (const text of describeEvent(line)) ctx.out.print(`  ${text}`);
+      for (const line of lines) for (const step of describeEvent(line, { root, raw: o.raw ?? false })) for (const text of stepLines(ctx, step)) ctx.out.print(text);
     }
     if (current && !running) {
       current = undefined;
@@ -120,21 +136,22 @@ export async function followAll(ctx: Ctx, repo: Repo, o: FollowOptions): Promise
 
 export const watch: Command = {
   name: 'watch',
-  usage: 'watch [<id>]',
-  summary: 'follow what the sessions of an FR do, in readable form; without an ID one FR after the other, until Ctrl-C',
+  usage: 'watch [<id>] [--raw]',
+  summary: 'follow what the sessions of an FR do, in plain words, --raw with the commands themselves; without an ID one FR after the other, until Ctrl-C',
   writes: false,
   async run(ctx, args) {
-    const { positionals } = parse('watch', args, {}, { min: 0, max: 1 });
+    const { flags, positionals } = parse('watch', args, { raw: { type: 'boolean' } }, { min: 0, max: 1 });
     const repo = await locateRepo(ctx);
     const given = positionals[0];
     if (given !== undefined && !/^[0-9]{4}$/.test(given)) throw new UsageError(`watch: '${given}' is not an FR ID such as 0001`);
+    const raw = flags['raw'] === true;
     const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
     if (given === undefined) {
       ctx.out.print('following every FR; Ctrl-C ends it');
-      await followAll(ctx, repo, { sleep });
+      await followAll(ctx, repo, { sleep, raw });
       return EXIT.ok;
     }
-    await follow(ctx, repo, given, { sleep });
+    await follow(ctx, repo, given, { sleep, raw });
     return EXIT.ok;
   },
 };
