@@ -15,7 +15,7 @@ import { decideClosed } from '../core/commands/resume.ts';
 import { loadFrSet } from '../core/store.ts';
 import { setHalt } from '../core/runstate.ts';
 import { frStateDir, readFrState, updateFrState } from '../core/state.ts';
-import { block, blockedSection, finishBlock, readBlockState } from '../core/steps/block.ts';
+import { block, blockedSection, finishBlock, putAway, readBlockState } from '../core/steps/block.ts';
 import { mergeGate } from '../core/steps/gate.ts';
 import { merge } from '../core/steps/merge.ts';
 import { reserve } from '../core/steps/reserve.ts';
@@ -23,7 +23,7 @@ import { testCtx } from './helpers/ctx.ts';
 import { readEvents } from './helpers/events.ts';
 import { FakeGitHub } from './helpers/fake-github.ts';
 import { frText, profileText } from './helpers/fr.ts';
-import { makeRepo } from './helpers/repo.ts';
+import { makeRepo, originAway } from './helpers/repo.ts';
 
 const PROFILE = profileText('commands:\n  setup: "true"\n  verify: "true"');
 const READY = 'docs/features/ready/0001-a-small-feature.md';
@@ -189,4 +189,116 @@ test('a blocking PR closed without a merge, then --rebuild: the FR is released a
   await decideClosed(w.ctx, w.r, '0001', 'rebuild', w.gh);
   assert.equal(await w.fake.refSha('refs/heads/fr/0001'), undefined);
   assert.equal(readFrState(w.r, '0001'), undefined);
+});
+
+// --- FR 0043: the FR's own is put away last ------------------------------------------------
+
+type Started = Awaited<ReturnType<typeof started>>;
+
+const OPEN_PR = { number: 1, title: 'feat: x', body: '', head: 'fr/0001', base: 'main', state: 'OPEN' as const, isDraft: false, mergeable: 'MERGEABLE' as const, reviewDecision: '' as const, mergeCommit: null, reviewRequests: [], latestReviews: [], unknownViews: 0 };
+
+function withOpenPr(w: Started): void {
+  w.fake.prs.push({ ...OPEN_PR, comments: [] });
+  updateFrState(w.r, '0001', (s) => ({ ...s, pr: { number: 1, url: 'https://github.test/o/r/pull/1' } }));
+}
+
+const localSha = async (w: Started, branch: string) => (await w.repo.git.run(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: w.repo.work })).stdout.trim();
+const blockedComments = (w: Started) => (w.fake.prs[0]?.comments ?? []).filter((c) => c.startsWith('Blocked.'));
+
+/** The FR's worktree on fr/0001 and the branch at its commit, and no kept branch. */
+async function untouched(w: Started, sha: string): Promise<void> {
+  const list = await w.repo.git.out(['worktree', 'list', '--porcelain'], { cwd: w.repo.work });
+  assert.match(list, /branch refs\/heads\/fr\/0001\n/);
+  assert.ok(existsSync(w.worktree));
+  assert.equal(await localSha(w, 'fr/0001'), sha);
+  assert.equal(await localSha(w, 'fr/0001-blocked-1'), '');
+}
+
+test('FR 0043 R1.1, R1.2: the fetch fails: nothing of the FR is touched; blocked again, there is one blocking PR and the work is kept', async (t) => {
+  const w = await started(t);
+  const sha = await localSha(w, 'fr/0001');
+  const back = originAway(w.repo);
+  await assert.rejects(block(w.ctx, w.r, w.gh, w.profile, w.fr, reason), /git fetch origin failed/);
+  assert.equal(readFrState(w.r, '0001')?.status, 'running');
+  await untouched(w, sha);
+  assert.equal(w.fake.prs.length, 0);
+
+  back();
+  await block(w.ctx, w.r, w.gh, w.profile, w.fr, reason);
+  assert.equal(readFrState(w.r, '0001')?.status, 'blocked');
+  assert.deepEqual(w.fake.prs.map((p) => p.head), ['fr/0001-block']);
+  assert.equal(await localSha(w, 'fr/0001-blocked-1'), sha);
+});
+
+test("FR 0043 R1.3: the blocking PR cannot be opened: the FR's PR, worktree and branch stay as they were", async (t) => {
+  const w = await started(t);
+  withOpenPr(w);
+  const sha = await localSha(w, 'fr/0001');
+  w.fake.failOn = (args) => args[3] === 'POST' && /\/pulls$/.test(args[4] ?? '');
+  await assert.rejects(block(w.ctx, w.r, w.gh, w.profile, w.fr, reason), /injected failure/);
+  assert.equal(w.fake.prs[0]?.state, 'OPEN');
+  assert.deepEqual(blockedComments(w), []);
+  await untouched(w, sha);
+  assert.equal(readFrState(w.r, '0001')?.status, 'running');
+});
+
+test('FR 0043 R1.4, R2.5: a block that goes through: blocked with the stop and the PR, no record left, the PR closed with one comment, the work kept', async (t) => {
+  const w = await started(t);
+  withOpenPr(w);
+  const sha = await localSha(w, 'fr/0001');
+  let during: unknown;
+  w.fake.failOn = (args) => {
+    if (args[3] === 'POST' && /\/pulls$/.test(args[4] ?? '')) during = readFrState(w.r, '0001')?.stopping;
+    return false;
+  };
+  const r = await block(w.ctx, w.r, w.gh, w.profile, w.fr, reason);
+  assert.deepEqual(during, { ...reason, since: w.ctx.now().toISOString() }, 'recorded before anything is carried out');
+  const state = readFrState(w.r, '0001');
+  assert.equal(state?.status, 'blocked');
+  assert.deepEqual(state?.stop, { condition: '1', needed: reason.needed, pr: r.pr });
+  assert.equal(state !== undefined && 'stopping' in state, false);
+  assert.equal(w.fake.prs[0]?.state, 'CLOSED');
+  assert.equal(blockedComments(w).length, 1);
+  assert.equal(existsSync(w.worktree), false);
+  assert.equal(await localSha(w, 'fr/0001-blocked-1'), sha);
+});
+
+test('FR 0043 R2: another stop replaces the recorded one, the same one keeps its time; an unknown condition and a conversation leave no record', async (t) => {
+  const w = await started(t);
+  const back = originAway(w.repo);
+  await assert.rejects(block(w.ctx, w.r, w.gh, w.profile, w.fr, { ...reason, condition: '9' }), UsageError);
+  assert.equal(readFrState(w.r, '0001')?.stopping, undefined);
+  const later = { ...w.ctx, now: () => new Date(w.ctx.now().getTime() + 60_000) };
+  await assert.rejects(block(w.ctx, w.r, w.gh, w.profile, w.fr, reason));
+  await assert.rejects(block(later, w.r, w.gh, w.profile, w.fr, reason));
+  assert.deepEqual(readFrState(w.r, '0001')?.stopping, { ...reason, since: w.ctx.now().toISOString() });
+  const other = { condition: '12', evidence: 'a person', needed: 'theirs' };
+  await assert.rejects(block(later, w.r, w.gh, w.profile, w.fr, other));
+  assert.deepEqual(readFrState(w.r, '0001')?.stopping, { ...other, since: later.now().toISOString() });
+
+  updateFrState(w.r, '0001', ({ stopping: _gone, ...s }) => ({ ...s, conversation: { by: 'mona', at: 'now', path: READY } }));
+  await assert.rejects(block(w.ctx, w.r, w.gh, w.profile, w.fr, reason));
+  assert.equal(readFrState(w.r, '0001')?.stopping, undefined);
+  back();
+});
+
+test('FR 0043 R4: cut off between the noted name and the rename, the branch gets that name; a worktree with changes stays, said once', async (t) => {
+  const w = await started(t);
+  const sha = await localSha(w, 'fr/0001');
+  await assert.rejects(
+    block(w.ctx, w.r, w.gh, w.profile, w.fr, reason, () => {
+      throw new Error('cut off');
+    }),
+    /cut off/,
+  );
+  await untouched(w, sha);
+  const file = join(frStateDir(w.r, '0001'), 'block.json');
+  writeFileSync(file, JSON.stringify({ ...readBlockState(w.r, '0001'), keptBranch: 'fr/0001-blocked-3' }));
+  writeFileSync(join(w.worktree, 'notes.md'), 'mine\n');
+  assert.equal((await putAway(w.ctx, w.r, w.gh, '0001')).keptBranch, 'fr/0001-blocked-3');
+  await putAway(w.ctx, w.r, w.gh, '0001');
+  assert.equal(await localSha(w, 'fr/0001-blocked-3'), sha);
+  assert.equal(await localSha(w, 'fr/0001'), '');
+  assert.ok(existsSync(join(w.worktree, 'notes.md')));
+  assert.equal(readEvents(w.r).filter((e) => e.event === 'worktree-kept').length, 1);
 });

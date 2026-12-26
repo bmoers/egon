@@ -8,8 +8,11 @@ import { decideClosed } from '../core/commands/resume.ts';
 import { Refused } from '../core/errors.ts';
 import { GitHub } from '../core/github/client.ts';
 import { MESSAGES } from '../core/i18n.ts';
+import { openFr } from '../core/frctx.ts';
 import { frStateDir, readFrState } from '../core/state.ts';
+import { block } from '../core/steps/block.ts';
 import { frText, profileText } from './helpers/fr.ts';
+import { originAway } from './helpers/repo.ts';
 import { makeWorld, VERIFY, type World } from './helpers/run-world.ts';
 
 const TWO = { 'docs/features/ready/0001-a-small-feature.md': frText(), 'docs/features/ready/0002-another-one.md': frText({ id: '0002' }) };
@@ -111,4 +114,22 @@ test('the decision is refused for an open PR and for an FR that is not in ready/
   await assert.rejects(decideClosed(w.ctx, w.r, '0001', 'rebuild', gh(w)), /PR #1 of FR 0001 is open, not closed without a merge; nothing to decide/);
   await assert.rejects(decideClosed(w.ctx, w.r, '0002', 'block', gh(w)), /FR 0002 has no run state; nothing to decide/);
   assert.equal(readFrState(w.r, '0001')?.status, 'waiting_approval', 'nothing changed');
+});
+
+test('FR 0043 R2.4: a PR closed while a stop is recorded: the person decides, and nothing is blocked', async (t) => {
+  const w = await makeWorld(t, { profile: profileText(`${VERIFY}\nmerge: manual`) });
+  assert.equal((await w.run()).end, 'waiting_approval');
+  const frc = await openFr(w.ctx, '0001', w.r);
+  const back = originAway(w.repo);
+  await assert.rejects(block(w.ctx, w.r, gh(w), frc.profile, frc.fr, { condition: '4', evidence: 'needs left-pad', needed: 'Name it.' }), /git fetch origin failed/);
+  assert.equal(readFrState(w.r, '0001')?.stopping?.condition, '4');
+  back();
+  const pr = w.fake.prs[0];
+  assert.ok(pr);
+  pr.state = 'CLOSED';
+  const r = await w.run();
+  assert.equal(r.end, 'closed');
+  assert.equal(r.message, 'PR #1 was closed without a merge');
+  assert.match(w.channel.notices.at(-1)?.next ?? '', /--rebuild .*--block/);
+  assert.equal(w.fake.prs.length, 1);
 });

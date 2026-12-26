@@ -1,6 +1,6 @@
 // Throwaway repositories: a bare `origin` and a clone with one commit on `main`.
 import type { TestContext } from 'node:test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Git } from '../../core/wrap/git.ts';
 import { gitEnv, tempDir } from './ctx.ts';
@@ -60,4 +60,11 @@ export async function makeRepo(t: TestContext, options: RepoOptions = {}): Promi
   await repo.commit('chore: initial commit');
   await repo.push();
   return repo;
+}
+
+/** Takes origin away, so every fetch and push fails, until the returned function brings it back. */
+export function originAway(repo: Pick<TestRepo, 'origin'>): () => void {
+  const away = `${repo.origin}.away`;
+  renameSync(repo.origin, away);
+  return () => renameSync(away, repo.origin);
 }

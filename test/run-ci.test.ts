@@ -8,6 +8,7 @@ import type { AskedQuestion } from '../core/channels.ts';
 import { MESSAGES } from '../core/i18n.ts';
 import { readFrState } from '../core/state.ts';
 import { profileText } from './helpers/fr.ts';
+import { originAway } from './helpers/repo.ts';
 import { makeWorld, REVIEW_CLEAN, VERIFY, type World } from './helpers/run-world.ts';
 
 const RED = { name: 'quality', conclusion: 'failure', id: 7, run: 4711 };
@@ -194,4 +195,57 @@ test('another red check than an Actions job: no re-run offered, it would end the
   w.script = async (s) => (s.kind === 'review' ? REVIEW_CLEAN : (await w.build(s.cwd), { status: 'done', summary: 'a' }));
   await w.run();
   assert.deepEqual(w.channel.asked[0]?.options, [O.round, O.block]);
+});
+
+/** Red CI egon cannot read the log of, answered with block; `then` prepares what cuts the block off. */
+async function answeredBlock(t: Parameters<typeof makeWorld>[0], then: (w: World) => void): Promise<World> {
+  const w = await makeWorld(t);
+  w.fake.defaultChecks = [RED];
+  w.channel.answer = () => {
+    then(w);
+    return { text: O.block, sender: 'boris', at: '2026-12-01T10:00:00Z' };
+  };
+  await assert.rejects(w.run());
+  assert.equal(w.channel.asked.length, 1);
+  return w;
+}
+
+test("FR 0043 R2.3: a person's answer to block, cut off at the fetch, is carried out by the next run without a question or a session", async (t) => {
+  let back = (): void => undefined;
+  const w = await answeredBlock(t, (world) => {
+    back = originAway(world.repo);
+  });
+  assert.equal(readFrState(w.r, '0001')?.stopping?.condition, '12');
+  assert.equal(w.fake.prs[0]?.state, 'OPEN');
+  back();
+  const sessions = w.sessions.length;
+  await w.run();
+  assert.equal(w.channel.asked.length, 1);
+  assert.equal(w.sessions.length, sessions);
+  assert.equal(readFrState(w.r, '0001')?.status, 'blocked');
+  assert.match(await blockedFr(w), /Stop condition 12: /);
+});
+
+test("FR 0043 R4.2: GitHub refuses to close the FR's PR once the FR is blocked: said once, closed at the next run, nothing done twice", async (t) => {
+  const w = await answeredBlock(t, (world) => {
+    world.fake.newPrReview = 'REVIEW_REQUIRED';
+    world.fake.defaultChecks = [GREEN];
+    world.fake.failOn = (args) => args[3] === 'PATCH' && /\/pulls\/1$/.test(args[4] ?? '');
+  });
+  const comments = () => (w.fake.prs[0]?.comments ?? []).filter((c) => c.startsWith('Blocked.')).length;
+  const stops = () => w.channel.events().filter((e) => e === 'stopped').length;
+  const branches = () => w.repo.git.out(['for-each-ref', '--format=%(refname:short)', 'refs/heads/fr/0001', 'refs/heads/fr/0001-blocked-*'], { cwd: w.repo.work });
+  assert.equal(readFrState(w.r, '0001')?.status, 'blocked');
+  assert.equal(stops(), 1);
+  assert.equal(comments(), 1);
+  assert.equal(w.fake.prs[0]?.state, 'OPEN');
+  w.fake.failOn = undefined;
+  // The second run puts away what is left, the third finds nothing to do.
+  for (let run = 0; run < 2; run += 1) {
+    assert.equal((await w.run()).end, 'waiting_approval');
+    assert.equal(w.fake.prs[0]?.state, 'CLOSED');
+    assert.equal(comments(), 1);
+    assert.equal(stops(), 1);
+    assert.equal(await branches(), 'fr/0001-blocked-1');
+  }
 });

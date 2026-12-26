@@ -8,6 +8,7 @@ import { main } from '../core/cli.ts';
 import { EXIT, UsageError } from '../core/errors.ts';
 import type { Notice } from '../core/channels.ts';
 import { openFr } from '../core/frctx.ts';
+import { GitHub } from '../core/github/client.ts';
 import { MESSAGES } from '../core/i18n.ts';
 import { LookAgain } from '../core/look.ts';
 import { reservationMessage } from '../core/reservation.ts';
@@ -15,9 +16,11 @@ import { staleLock } from '../core/run.ts';
 import { processAlive, readWatch, setHalt } from '../core/runstate.ts';
 import { frStateDir, readFrState, updateFrState } from '../core/state.ts';
 import { INTERRUPTED } from '../core/session-run.ts';
+import { block, readBlockState } from '../core/steps/block.ts';
 import { tempDir, testCtx } from './helpers/ctx.ts';
 import { readEvents } from './helpers/events.ts';
 import { frText, profileText } from './helpers/fr.ts';
+import { originAway } from './helpers/repo.ts';
 import { defaultScript, makeWorld, REVIEW_CLEAN, stream, VERIFY, type World } from './helpers/run-world.ts';
 
 test('normal path: build, checks, finalize, review, PR, CI, merge, finish; then nothing to take', async (t) => {
@@ -1099,4 +1102,147 @@ test('FR 0034 R3.3: a red base with every try used is not said again', async (t)
   assert.equal(readBaseVerify(w.r)?.tries, 3);
   assert.equal(usedUp, 2);
   assert.equal(ofKind(w, 'waiting').length, 2);
+});
+
+// --- FR 0043: a block that was cut off ------------------------------------------------------
+
+const STOP4 = { condition: '4', evidence: 'needs left-pad', needed: 'Name it in new_dependencies.' };
+const BLOCKED_FR = 'docs/features/blocked/0001-a-small-feature.md';
+const blockedOnMain = (w: World) => w.fake.git.out(['show', `main:${BLOCKED_FR}`], { cwd: w.repo.origin });
+const branchSha = async (w: World, branch: string) => (await w.repo.git.run(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: w.repo.work })).stdout.trim();
+
+/** The build session commits and stops with condition 4; `cut` prepares what cuts its block off. */
+async function stopped4(t: TestContext, cut: (w: World) => void): Promise<World> {
+  const w = await makeWorld(t);
+  w.script = async (s) => {
+    await w.build(s.cwd);
+    cut(w);
+    return { status: 'stop', stop: STOP4 };
+  };
+  await assert.rejects(w.run());
+  assert.notEqual(readFrState(w.r, '0001')?.status, 'blocked');
+  assert.equal(readFrState(w.r, '0001')?.stopping?.condition, '4');
+  return w;
+}
+
+test('FR 0043 R2.1: a stop a session reported, cut off at the fetch, is recorded and carried out by the next run without a session', async (t) => {
+  let back = (): void => undefined;
+  const w = await stopped4(t, (world) => {
+    back = originAway(world.repo);
+  });
+  const { since, ...stop } = readFrState(w.r, '0001')?.stopping ?? { since: '' };
+  assert.deepEqual(stop, STOP4);
+  assert.ok(!Number.isNaN(Date.parse(since)));
+  assert.equal(w.channel.events().includes('stopped'), false);
+  back();
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(w.sessions.length, 1, 'no further session');
+  assert.match(await blockedOnMain(w), /Stop condition 4: [\s\S]*> needs left-pad\n[\s\S]*> Name it in new_dependencies\.\n/);
+  assert.equal(w.channel.events().filter((e) => e === 'stopped').length, 1);
+});
+
+test('FR 0043 R2.2: a stop the core came to: stop 7 is carried out by the next run without a session and without verify', async (t) => {
+  const w = await makeWorld(t, { profile: profileText(`${VERIFY}\nlimits:\n  fix_rounds: 1`) });
+  let back = (): void => undefined;
+  let n = 0;
+  w.script = async (s) => {
+    n += 1;
+    // Tests without the code they need: verify is red.
+    await w.build(s.cwd, { 'src/b.ts': `export const b = ${n};\n` });
+    if (n === 2) back = originAway(w.repo);
+    return { status: 'done', summary: 'built b' };
+  };
+  await assert.rejects(w.run(), /git fetch origin failed/);
+  const verifies = (path: string) => (JSON.parse(readFileSync(path, 'utf8')) as { commands: { name: string }[] }).commands.filter((c) => c.name === 'verify').length;
+  const before = verifies(join(frStateDir(w.r, '0001'), 'state.json'));
+  assert.ok(before >= 2);
+  assert.equal(readFrState(w.r, '0001')?.stopping?.condition, '7');
+  back();
+  assert.equal((await w.run()).end, 'idle');
+  assert.deepEqual(w.sessions.map((s) => s.kind), ['build', 'build']);
+  assert.equal(verifies(join(`${frStateDir(w.r, '0001')}-blocked-1`, 'state.json')), before);
+  assert.match(await blockedOnMain(w), /Stop condition 7: [^\n]*\n\nEvidence:\n\n> After 1 fix round\(s\):\n/);
+});
+
+test('FR 0043 R3.1: the folder of the try before: every look ends there, without a session or a question, until a person removes it', async (t) => {
+  const hook = (w: World) => join(w.repo.origin, 'hooks', 'update');
+  const w = await stopped4(t, (world) => {
+    mkdirSync(join(world.repo.origin, 'hooks'), { recursive: true });
+    writeFileSync(hook(world), '#!/bin/sh\ncase "$1" in refs/heads/fr/*-block) exit 1;; esac\n', { mode: 0o755 });
+  });
+  rmSync(hook(w));
+  const tree = join(w.r.worktreesDir, '0001-block');
+  assert.ok(existsSync(tree));
+  const own = await branchSha(w, 'fr/0001');
+  await assert.rejects(w.run(), /the worktree .*0001-block already exists/);
+  await assert.rejects(w.run(), /the worktree .*0001-block already exists/);
+  assert.equal(w.sessions.length, 1);
+  assert.equal(w.channel.asked.length, 0);
+  assert.equal(readFrState(w.r, '0001')?.stopping?.condition, '4');
+  assert.equal(await branchSha(w, 'fr/0001'), own);
+  await w.repo.git.out(['worktree', 'remove', '--force', tree], { cwd: w.repo.work });
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(w.sessions.length, 1);
+  assert.match(await blockedOnMain(w), /Stop condition 4: /);
+});
+
+test('FR 0043 R3.2: the pushed branch of the try before: the push is refused, the branch stays, the stop stays recorded', async (t) => {
+  const w = await stopped4(t, (world) => {
+    world.fake.failOn = (args) => args[3] === 'POST' && /\/pulls$/.test(args[4] ?? '');
+  });
+  w.fake.failOn = undefined;
+  const pushed = await w.fake.refSha('refs/heads/fr/0001-block');
+  assert.ok(pushed);
+  await w.repo.git.out(['worktree', 'remove', '--force', join(w.r.worktreesDir, '0001-block')], { cwd: w.repo.work });
+  await w.pushToBase({ 'other.txt': 'x\n' });
+  await assert.rejects(w.run(), /push of fr\/0001-block failed/);
+  assert.equal(w.sessions.length, 1);
+  assert.equal(await w.fake.refSha('refs/heads/fr/0001-block'), pushed);
+  assert.equal(readFrState(w.r, '0001')?.stopping?.condition, '4');
+  assert.equal(w.fake.prs.length, 0);
+});
+
+/** FR 0001 is blocked with an open blocking PR, and the block was cut off before the FR's own was put away. */
+async function notPutAway(t: TestContext): Promise<{ w: World; sha: string; worktree: string }> {
+  let back = (): void => undefined;
+  const w = await stopped4(t, (world) => {
+    back = originAway(world.repo);
+  });
+  back();
+  const frc = await openFr(w.ctx, '0001', w.r);
+  const gh = new GitHub(w.ctx, { owner: 'o', name: 'r' }, async () => undefined);
+  await assert.rejects(
+    block(w.ctx, w.r, gh, frc.profile, frc.fr, STOP4, () => {
+      throw new Error('cut off');
+    }),
+    /cut off/,
+  );
+  assert.equal(readFrState(w.r, '0001')?.status, 'blocked');
+  assert.ok(existsSync(frc.worktree));
+  const sha = await branchSha(w, 'fr/0001');
+  assert.notEqual(sha, '');
+  return { w, sha, worktree: frc.worktree };
+}
+
+test('FR 0043 R4.1: cut off before the work was put away: the next run puts it away, with the blocking PR still waiting', async (t) => {
+  const { w, sha, worktree } = await notPutAway(t);
+  const pr = w.fake.prs[0];
+  assert.ok(pr);
+  pr.reviewDecision = 'REVIEW_REQUIRED';
+  assert.equal((await w.run()).end, 'waiting_approval');
+  assert.equal(existsSync(worktree), false);
+  assert.equal(await branchSha(w, 'fr/0001-blocked-1'), sha);
+  assert.equal(await branchSha(w, 'fr/0001'), '');
+  assert.equal(readBlockState(w.r, '0001')?.keptBranch, 'fr/0001-blocked-1');
+});
+
+test('FR 0043 R4.3: merged before the work was put away: the run finishes the block with the work kept under one number', async (t) => {
+  const { w, sha } = await notPutAway(t);
+  await w.mergeByHand(1);
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(await branchSha(w, 'fr/0001'), '');
+  assert.equal(await w.fake.refSha('refs/heads/fr/0001'), undefined);
+  assert.equal(await branchSha(w, 'fr/0001-blocked-1'), sha);
+  assert.equal(readFrState(w.r, '0001'), undefined);
+  assert.ok(existsSync(`${frStateDir(w.r, '0001')}-blocked-1`));
 });
