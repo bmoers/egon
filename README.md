@@ -387,7 +387,8 @@ never frees someone else's reservation itself.
 While it runs, its local page shows every FR with a link to its file, the session at work with
 its model, effort and last action, and any open question; it reloads by itself. In another
 terminal, `egon watch` follows the sessions step by step, one FR after the other until Ctrl-C,
-and `egon status` shows where egon stands.
+and `egon status` shows where egon stands. The steps read in plain words, there and on the page:
+what a command is for, not the command; `egon watch --raw` shows the commands themselves.
 `egon doctor --fix` repairs what needs no decision, and `egon cleanup` lists what finished FRs
 left behind and what it keeps, each with the reason; `--yes` removes the first, step by step.
 
