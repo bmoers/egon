@@ -4,9 +4,9 @@
 // session starts, its tool calls and text, how it ends; then the next session of the FR. With an
 // ID it ends when that FR no longer runs or no run holds the lock. Without an ID it follows the FR
 // in progress and then waits for the next one, until Ctrl-C (Boris, 2026-12-16: it ended after
-// every FR); between two FRs it says what the run waits for. A step reads in
-// words (core/step-words.ts); --raw shows the tool and its input instead (FR 0055). Read-only: it
-// never touches the run.
+// every FR); between two FRs it says what the run waits for. A step reads in words
+// (core/step-words.ts); --raw shows the tool and its input instead (FR 0055). Read-only: it never
+// touches the run.
 import { closeSync, existsSync, openSync, readSync, statSync } from 'node:fs';
 import { parse } from '../args.ts';
 import type { Command } from '../cli.ts';

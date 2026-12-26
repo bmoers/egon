@@ -20,21 +20,45 @@ const EXEC: Readonly<Record<string, string>> = {
   uat: 'Test the running application (uat)',
 };
 
-/** Quoted text, an escaped character and a comment, each to be set aside; an open quote runs to the end. */
-const SET_ASIDE = /'([^']*)(?:'|$)|"((?:[^"\\]+|\\[\s\S])*)(?:"|\\?$)|\\([\s\S])|(?<![^\s;&|])#[^\n]*/g;
+/**
+ * What is no plain word, in the order it stands: '…', $'…', "…", an escaped character, a comment,
+ * a here-string and a here-document. A "…" ends early, without its closing quote, where a
+ * substitution or an expansion with quotes of its own begins in it.
+ */
+const SPECIAL =
+  /(?<ansi>\$)?'(?<single>(?<=\$')(?:[^'\\]|\\[\s\S])*|[^']*)(?:'|$)|"(?<double>(?:[^"\\$`]+|\\[\s\S]|\$(?!\(|\{[^}"]*"))*)(?<closed>"?)|\\(?<escaped>[\s\S])|(?<![^\s;&|(])#[^\n]*|<<<|(?<heredoc><<)/g;
+
+/** The body of `$(cat <<'EOF' …`, as sessions write a commit message of several lines. */
+const CAT_HEREDOC = /^\$\(\s*cat\s*<<[^<\n][^\n]*\n([\s\S]*)$/;
 
 /**
  * The simple commands of a command line, each as its words. Quoted text stays one word, so a
- * name in it is never taken for a command. Nothing from the first here-document on is read.
+ * name in it is never taken for a command. Where telling text from commands would take a shell,
+ * from the first here-document or quoted substitution on, nothing is read.
  */
-function commands(line: string): string[][] {
+function commands(raw: string): string[][] {
+  const line = raw.replaceAll('\u0001', ' ');
   const aside: string[] = [];
-  const masked = line.replaceAll('\u0001', ' ').replace(SET_ASIDE, (_, single?: string, double?: string, escaped?: string) => {
-    const value = single ?? double?.replace(/\\(["\\$`])/g, '$1') ?? escaped;
-    if (value === undefined || escaped === '\n') return '';
-    aside.push(value);
-    return `\u0001${aside.length - 1}\u0001`;
-  });
+  let masked = '';
+  let at = 0;
+  for (const m of line.matchAll(SPECIAL)) {
+    masked += line.slice(at, m.index);
+    at = m.index + m[0].length;
+    const { ansi, single, double, closed, escaped, heredoc } = m.groups ?? {};
+    const open = double !== undefined && closed === '';
+    let value = single ?? escaped;
+    if (ansi) value = single?.replace(/\\n/g, '\n').replace(/\\(['"\\])/g, '$1');
+    if (double !== undefined) {
+      value = double.replace(/\\(["\\$`])/g, '$1');
+      // Its first line is known when it ends before the substitution; `$` stands for unknown.
+      if (open && !value.trimStart().includes('\n')) value = (value.trim() === '' ? CAT_HEREDOC.exec(line.slice(at))?.[1] : undefined) ?? '$';
+    }
+    if (value === undefined || escaped === '\n') masked += m[0] === '<<<' ? ' ' : '';
+    else masked += `\u0001${aside.push(value) - 1}\u0001`;
+    if (open || heredoc) at = line.length;
+    if (at === line.length) break;
+  }
+  masked += line.slice(at);
   return masked
     .replace(/\d*[<>]&\d?|&>/g, ' ')
     .split(/[;&|\n]+/)
@@ -44,21 +68,19 @@ function commands(line: string): string[][] {
 }
 
 /** The first line of the message `-m` gives; undefined without one, or when it is in a variable. */
-function subject(args: readonly string[], heredoc: string): string | undefined {
+function subject(args: readonly string[]): string | undefined {
   for (const [i, arg] of args.entries()) {
     const flag = /^(?:--message(?:=|$)|-[aeinpqsvz]*m)([\s\S]*)$/.exec(arg);
     if (!flag) continue;
     const message = flag[1] || (args[i + 1] ?? '');
-    // -m "$(cat <<'EOF' …)", as sessions write a message of several lines.
-    const text = /^\$\(\s*cat\s*$/.test(message) ? (/^<<[^<\n][^\n]*\n([\s\S]*)$/.exec(heredoc)?.[1] ?? '') : message;
-    const first = text.trim().split('\n')[0] ?? '';
+    const first = message.trim().split('\n')[0] ?? '';
     return first === '' || first.startsWith('$') ? undefined : first;
   }
   return undefined;
 }
 
 /** The words for one simple command; undefined when it is none egon knows. */
-function known(words: readonly string[], heredoc: string): string | undefined {
+function known(words: readonly string[]): string | undefined {
   const [program = '', sub = '', third = ''] = words;
   if (basename(program) === 'egon') {
     const [list, name] = sub === 'exec' ? [EXEC, third] : [EGON, sub];
@@ -68,14 +90,12 @@ function known(words: readonly string[], heredoc: string): string | undefined {
   let at = 1;
   while (words[at]?.startsWith('-')) at += words[at] === '-C' || words[at] === '-c' ? 2 : 1;
   if (words[at] !== 'commit') return undefined;
-  const about = subject(words.slice(at + 1), heredoc);
+  const about = subject(words.slice(at + 1));
   return about === undefined ? 'Commit the changes' : `Commit: ${about}`;
 }
 
 function commandWords(command: string): string {
-  const cut = command.indexOf('<<');
-  const heredoc = cut === -1 ? '' : command.slice(cut);
-  const parts = commands(cut === -1 ? command : command.slice(0, cut)).flatMap((words) => known(words, heredoc) ?? []);
+  const parts = commands(command).flatMap((words) => known(words) ?? []);
   if (parts.length === 0) return `Run: ${command}`;
   return parts.map((p, i) => (i === 0 ? p : `${p.charAt(0).toLowerCase()}${p.slice(1)}`)).join(', then ');
 }
