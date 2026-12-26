@@ -468,3 +468,14 @@ against R1 to R5.
   round", once with a reply in words and once with block, over the channel the project uses.
   Once, accept the findings by merging the pull request by hand while the question is open, and
   see the run finish the FR.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 60
+fix_rounds: 1
+tokens: 13081485
+cost_usd: 11.97
+session_seconds: 1789
+stopped: 0
+```

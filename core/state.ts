@@ -155,11 +155,31 @@ export interface UatQuestion {
   readonly commented?: true;
 }
 
+/** What an answer to a question about findings of the review does, in the order of its options. */
+export type FindingsAction = 'round' | 'block';
+
+/**
+ * Findings of the review with the fix rounds used up, put to a person (ADR-004 §2.7, FR 0046): the
+ * core asks it, no session. The reviewed commit is on the PR, which stays open until the answer.
+ */
+export interface FindingsQuestion {
+  /** The commit the review found them on. */
+  readonly sha: string;
+  /** For a round's brief: the open findings, and the `polish` ones that ride along. */
+  readonly findings: NextRound['findings'];
+  /** What each option does, in the order of the question's options. */
+  readonly actions: readonly FindingsAction[];
+  /** The fix rounds the FR has used. */
+  readonly round: number;
+  /** The comment that says that egon asks is on the PR; until then egon tries again. */
+  readonly commented?: true;
+}
+
 /** The session ID of a question the core asks itself. */
 export const CORE_QUESTION = 'core';
 
 export interface QuestionRecord {
-  /** The session that asked; `core` (CORE_QUESTION) for a question of the core about a red check or a red remote `uat`. */
+  /** The session that asked; `core` (CORE_QUESTION) for a question of the core about a red check, a red remote `uat` or findings of the review. */
   readonly session: string;
   readonly stage: Stage;
   /** When the session asked; answer_hours count from here, also across runs. */
@@ -175,6 +195,8 @@ export interface QuestionRecord {
   readonly ci?: CiQuestion;
   /** A question of the core about a red `uat` on the test system, with the same. */
   readonly uat?: UatQuestion;
+  /** A question of the core about findings of the review, with the same. */
+  readonly findings?: FindingsQuestion;
   readonly answer?: {
     readonly text: string;
     readonly sender: string;
@@ -205,6 +227,16 @@ export function unappliedUat(state: Pick<FrState, 'questions' | 'uatRemote' | 'f
   if (!last?.uat || !last.answer) return undefined;
   const red = state.uatRemote?.ok === false && state.uatRemote.sha === last.uat.sha;
   return red && state.fixRound === last.uat.round ? { ...last, uat: last.uat, answer: last.answer } : undefined;
+}
+
+/**
+ * The same for a question about findings of the review: a round raises the counter, a block ends the
+ * run state, so an answer at the counter it was asked at was not carried out.
+ */
+export function unappliedFindings(state: Pick<FrState, 'questions' | 'fixRound'>): (QuestionRecord & Required<Pick<QuestionRecord, 'findings' | 'answer'>>) | undefined {
+  const last = [...state.questions].reverse().find((q) => q.findings);
+  if (!last?.findings || !last.answer) return undefined;
+  return state.fixRound === last.findings.round ? { ...last, findings: last.findings, answer: last.answer } : undefined;
 }
 
 /** Text from outside the core, quoted in a brief. */
@@ -286,7 +318,7 @@ export interface FrState {
   /** Time spent in PAUSES before the current status, in ms; the duration leaves it out. */
   readonly pausedMs?: number;
   readonly fixRound: number;
-  /** Fix rounds a person granted beyond limits.fix_rounds, by answering a question about a red check or a red remote `uat`. */
+  /** Fix rounds a person granted beyond limits.fix_rounds, by answering a question about a red check, a red remote `uat` or findings of the review. */
   readonly granted?: number;
   /**
    * A person re-runs red jobs of this commit: check runs with these IDs count as not run yet,
@@ -371,6 +403,13 @@ export interface Conversation {
 /** Whether the person handed the FR over for its current round (ADR-012 §2.4). */
 export function handedIn(state: FrState): boolean {
   return state.conversation?.handedIn?.round === state.fixRound;
+}
+
+/** Fix rounds an FR may have: `limits.fix_rounds`, and those a person granted by answering a question of the core's. */
+export function roundsAllowed(state: Pick<FrState, 'conversation' | 'granted'>, fixRounds: number): number {
+  // In conversation the person is present and decides when to stop (ADR-012 §2.6).
+  if (state.conversation) return Number.POSITIVE_INFINITY;
+  return fixRounds + (state.granted ?? 0);
 }
 
 /** The state of an FR the moment it is reserved: Build / Running, nothing counted yet. */

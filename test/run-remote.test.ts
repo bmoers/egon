@@ -792,14 +792,26 @@ test('remote: nobody answers: stop 11 with the same evidence', async (t) => {
   assert.ok(!blocked.includes(OWN_LINE), blocked);
 });
 
-// FR 0038 R5.1
-test('remote: findings after the last round are stop 7 as before, and nobody is asked', async (t) => {
-  const { w, run } = await usedUpWorld(t, [], 'fix_rounds: 2');
+// FR 0046 R4.3
+test('remote: a commit pushed with open findings gets no uat, also where the CI/CD deployed it', async (t) => {
+  const { w, run, probed } = await usedUpWorld(t, [
+    () => {
+      throw new Error('the run was stopped');
+    },
+  ]);
   const build = w.script;
   w.script = async (s) => (s.kind === 'review' ? { ...REVIEW_CLEAN, clean: false, evidence: [], tests: [], findings: [{ level: 'fix', source: 'code-review', where: 'src/a.ts', text: 'off by one' }] } : build(s));
-  await run();
-  assert.match(await blockedFr(w), /Stop condition 7: the fix loop is exhausted[\s\S]*After 2 fix round\(s\):\n> code-review, src\/a\.ts: off by one/);
-  assert.equal(w.channel.asked.length, 0);
+  w.channel.ask = async (q) => {
+    w.channel.asked.push(q);
+    w.fake.deploy((await w.fake.refSha('refs/heads/fr/0001')) ?? '', 'test', [{ state: 'success', environment_url: URL1, log_url: LOG }]);
+  };
+  await assert.rejects(run(), /the run was stopped/);
+  assert.equal(w.fake.deployments[0]?.sha, readFrState(w.r, '0001')?.reviewed?.sha);
+  assert.equal(uatLogs(w), 0);
+  assert.deepEqual(probed, []);
+  assert.equal(uatComments(w).length, 0);
+  assert.equal(w.channel.asked.length, 1);
+  assert.equal(readFrState(w.r, '0001')?.status, 'waiting_input');
 });
 
 // FR 0038, out of scope: a failed deployment with the rounds used up stays stop 7.

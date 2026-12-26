@@ -31,7 +31,9 @@ and 3; ADR-013, FR 0024);
 2026-12-22, a red `uat` on the test system holds for its commit until `egon resume <id>`
 (§2.2; FR 0039);
 2026-12-24, a red `uat` on the test system with the fix rounds used up is a question to a person
-(§2.2, §2.7; FR 0038)\
+(§2.2, §2.7; FR 0038);
+2026-12-25, findings of the review with the fix rounds used up are a question to a person, with
+the pull request open (§2.2, §2.4 no. 6, §2.6, §2.7; FR 0046)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -255,7 +257,8 @@ again the same day after an independent review of the draft; what it changed say
   `egon resume <id>` or by answering the core's question with running `uat` again (§2.7): the
   stage then takes the commit's newest deployment, checks it as above, runs `uat` and writes a
   new comment. A green result is never forgotten. With the fix rounds used up, a red `uat` is
-  that question, neither stop condition 7 nor `Failed`.
+  that question, neither stop condition 7 nor `Failed`. A commit pushed with open findings of its
+  review, to ask a person about them (§2.7), gets no stage, also where the CI/CD deployed it.
 - **Only a code PR waits for it, and only egon's merge** (review; Boris, 2026-12-11). A blocking
   PR and a PR with egon's own FRs have nothing to test. A person can always merge by hand: the
   test system may be down, or `uat` wrong. The core then goes on with `post_merge` and `finish`
@@ -344,13 +347,17 @@ the run. A change is `Failed` (ADR-005 2.3); no further session starts (Boris, 2
 6. Findings: fix round, continue at 2. None: core, `pr` with the title from the review. Red:
    fix round; the output of `pr` also goes to the next review session, because the title
    comes from it. Green: core, `publish`: push, PR, result as a comment. The core checks the
-   title's form and passes it as an argument.
+   title's form and passes it as an argument; a title that is no Conventional Commit header, or
+   holds a CI skip marker, counts as a red `pr`. Findings left with the fix rounds used up: the core
+   runs `pr` and `publish` for the reviewed commit in the same way and asks a person (§2.7).
+   `publish` takes no other commit without a clean review.
 7. CI; with `remote` in `test_env` also the deployment and `uat` against its URL, the result
    as a comment on the PR (§2.2). Red: fix round.
 8. Core: `merge-gate`, `merge`, `post_merge`, `finish` (ADR-005, ADR-006).
 
 This resolves the contradiction in the client project: **the review belongs to the PR and its
-result is there; it is run locally, before the first push.** The CI in the repository runs only
+result is there; it is run locally, before the first push.** A commit whose review is not clean is
+pushed only for the question about its findings (§2.7). The CI in the repository runs only
 the deterministic gates, without secrets and without a model. With `remote` in `test_env` the
 deploy job is the exception: it holds the secrets of the test environment (§2.2).
 
@@ -403,12 +410,12 @@ of the built-ins to one of three levels of its own:
   build session gets the `polish` findings too; otherwise they go to the PR like a note.
 - `note`: a hint in the PR.
 
-What cannot be fixed within the FR is not a level but a stop with its number (ADR-005). After
-`limits.fix_rounds` rounds with `fix` findings, the core determines stop condition 7. The
-schema allows no other level; if one comes anyway, the status is invalid and the run `Failed`.
-The core also checks the review's word `clean` against the same status: clean with a `fix`
-finding or an unjustified weakening, or not clean without either, is an invalid status as well,
-and no fix round starts from it.
+What cannot be fixed within the FR is not a level but a stop with its number (ADR-005). With
+`fix` findings left after `limits.fix_rounds` rounds, the core asks a person before it determines
+stop condition 7 (§2.7; FR 0046). The schema allows no other level; if one comes anyway, the
+status is invalid and the run `Failed`. The core also checks the review's word `clean` against the
+same status: clean with a `fix` finding or an unjustified weakening, or not clean without either,
+is an invalid status as well, and no fix round starts from it.
 Why `polish` exists: a review of a client project found a missing space in a table, and that
 alone cost a fix round and a whole review (2026-12-02).
 
@@ -492,8 +499,43 @@ The result goes to the PR as a comment and, when switched on, to `<reviews>/<id>
   - The reason: in a client project every fix round ran the whole review again, at 3 to 4 USD
     and 6 to 8 minutes, even for a fix of one line (2026-12-02).
 - At most `limits.fix_rounds` rounds per FR (default 2), counted in the run state, and those a
-  person granted (below). After that, the stop condition "fix loop exhausted", unless red CI or
-  a red `uat` on the test system is what is left.
+  person granted (below). After that, the stop condition "fix loop exhausted", unless findings of
+  the review, red CI or a red `uat` on the test system are what is left: those are a question
+  first. Findings come first of the three: for a commit whose review has open findings, the core
+  looks neither at the CI's checks nor at the test system.
+- **Findings of the review with the fix rounds used up are a question** (FR 0046). Until then they
+  were stop 7 at once. In a client project the review after round 2 of 2 left one `fix` finding,
+  with evidence for every requirement and a test for every scenario, and the person's ways were
+  an hour of sessions for the same FR anew, or a change in the run state by hand (2026-12-22).
+  - **First the core publishes the reviewed commit**, as after a clean review: `pr`, the push, the
+    PR with the review's title and egon's description, the review as a comment. The reason: a
+    finding is a session's text about the code, and nothing of it goes over a channel (ADR-008
+    §2.2), so the PR is where a person reads it. A second comment says that egon asks and why; one
+    GitHub refuses holds the question up as little as for a red `uat`. A red `pr`: nothing is
+    pushed, nobody is asked, stop 7 with the findings and how `pr` ended.
+  - **The question** names how many findings are left (`fix`, and weakened tests that are not
+    justified), after how many fix rounds, and the commit. Its context names the PR as their
+    place and says that it stays open until the answer, that egon does not merge it with open
+    findings, that a person who accepts them merges it, and that a reply in words is a hint.
+  - **One more fix round**, granted and counted as for red CI, with the findings in the brief, the
+    `polish` ones too; a reply in words is such a round with the reply as a hint. Clean after it,
+    the FR goes on as after every clean review. With findings left again, also where the round
+    committed nothing, the core publishes and asks again.
+  - **Block**: stop condition 7, the evidence with the number of rounds and each open finding
+    with its source and place. No answer within `limits.answer_hours`: stop condition 11, with
+    the same lines. An answer holds until it is carried out, as for a red `uat`.
+  - **Nothing else runs on that PR** while the question is open: no wait for its checks, no log, no
+    round for a red one, no stage `remote`, no merge gate. What the push starts by itself runs
+    all the same: the CI at GitHub, and with `remote` the project's CI/CD deploys a commit whose
+    review has open findings to the test system. egon reads neither.
+  - **No answer accepts the findings.** The merge gate wants a clean review of exactly the head
+    (ADR-006 §2.1), and a button in a channel is no way around it. A person who accepts them
+    merges the PR by hand; the question then ends, and the run goes on with `post_merge` and
+    `finish` (ADR-008 §2.1).
+
+  An FR built in conversation has no limit of rounds and is never asked (ADR-012 §2.6). What else
+  needs a round when none is left stays stop 7: a finding of the core's checks, a red `pr`, a
+  conflict.
 - **Red CI egon cannot explain or fix is a question** (Boris, 2026-12-14). In a client project two
   FRs were blocked by a red check no test failed in (an unhandled error between the tests,
   fixed in the project later): one by stop 7 five minutes after the result, with nothing but the

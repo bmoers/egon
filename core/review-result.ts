@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { evidenceItems, ownerChecklist, requirementsOf, SECTION, type Fr } from './fr.ts';
 import type { ReviewDone } from './schemas.ts';
-import { frStateDir, stateModes, updateFrState, writeAtomic, type FrState } from './state.ts';
+import { frStateDir, stateModes, updateFrState, writeAtomic, type FindingsQuestion, type FrState, type NextRound } from './state.ts';
 import type { Repo } from './repo.ts';
 import { quote } from './steps/files.ts';
 
@@ -48,6 +48,41 @@ export function reviewComment(review: ReviewDone, sha: string): string {
     lines.push('### Screens', '', ...review.screens.map((x) => `- ${x.image}: ${x.verdict}`), '');
   }
   return lines.join('\n');
+}
+
+/** What a review that is not clean sends back: its `fix` findings and the weakened tests it does not justify, then the `polish` ones. */
+export function roundFindings(review: ReviewDone): NextRound['findings'] {
+  const weak = review.weakening.filter((w) => !w.justified).map((w) => ({ level: 'fix' as const, source: 'weakening', where: w.hit, text: w.reason }));
+  // polish never sends the FR back on its own, but rides along when a round comes anyway (ADR-004 §2.6).
+  return [...review.findings.filter((f) => f.level === 'fix'), ...weak, ...review.findings.filter((f) => f.level === 'polish')];
+}
+
+/** Those that need a fix: what egon counts, and what a block names. */
+export function openFindings(findings: NextRound['findings']): NextRound['findings'] {
+  return findings.filter((f) => f.level !== 'polish');
+}
+
+/** The open findings for a block's evidence, one per line, each with its source and place. */
+export function findingLines(findings: NextRound['findings']): string[] {
+  return openFindings(findings).map((f) => `${f.source}, ${f.where}: ${f.text}`);
+}
+
+/** What a block after the core's question about findings names. */
+export function findingsEvidence(q: FindingsQuestion): string {
+  return [`After ${q.round} fix round(s):`, ...findingLines(q.findings)].join('\n');
+}
+
+/**
+ * The comment on the PR when the core asks about findings of the review. They are in the comment
+ * with the review, written before this one.
+ */
+export function findingsComment(q: FindingsQuestion): string {
+  return [
+    `## Findings of the review of ${q.sha}: egon asks`,
+    '',
+    `The fix rounds are used up (${q.round}), and the review above leaves ${openFindings(q.findings).length} finding(s) that need a fix.`,
+    'The question went to the channels; this PR stays open until a person answers it. egon does not merge it while its review has open findings; a person who accepts them merges it themselves.',
+  ].join('\n');
 }
 
 const oneLine = (text: string) => text.replace(/\n+/g, ' ');

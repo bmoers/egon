@@ -1,6 +1,7 @@
 // publish (ADR-004 §2.4 no. 6): push fr/<id>, open or update the pull request with the title
 // from the review and a body the core composed, and post the review result as a comment. Only
-// on the reviewed commit with a clean result. The core pushes; a session never does.
+// on the reviewed commit: with a clean result, or with open findings once no fix round is left,
+// for the core's question about them (§2.7). The core pushes; a session never does.
 import { isConventionalHeader, hasSkipMarker } from '../checks/commits.ts';
 import { head, uncommitted } from '../checks/range.ts';
 import type { Ctx } from '../context.ts';
@@ -9,7 +10,7 @@ import type { FrContext } from '../frctx.ts';
 import type { GitHub } from '../github/client.ts';
 import { reservationProblem } from '../reservation.ts';
 import { appendEvent } from '../runstate.ts';
-import { readFrState, updateFrState } from '../state.ts';
+import { readFrState, roundsAllowed, updateFrState } from '../state.ts';
 
 export interface PublishInput {
   readonly title: string;
@@ -26,8 +27,9 @@ export interface PrRef {
 /** A PR title the core accepts: a Conventional Commit header without skip marker, one line. */
 export function titleProblem(title: string): string | undefined {
   if (title.includes('\n') || title.length > 200) return 'the PR title must be one line of at most 200 characters';
-  if (!isConventionalHeader(title)) return `the PR title '${title}' is not a Conventional Commit header`;
+  // Before the message that quotes the title: it goes into a block's evidence and its PR.
   if (hasSkipMarker(title)) return 'the PR title contains a CI skip marker';
+  if (!isConventionalHeader(title)) return `the PR title '${title}' is not a Conventional Commit header`;
   return undefined;
 }
 
@@ -50,7 +52,8 @@ export async function publish(ctx: Ctx, frc: FrContext, gh: GitHub, input: Publi
   const state = readFrState(frc.repo, frc.id);
   if (!state) throw new Refused(`FR ${frc.id} has no run state`);
   const sha = await head(ctx, frc.worktree);
-  if (state.reviewed?.sha !== sha || !state.reviewed.clean) {
+  const asks = state.fixRound >= roundsAllowed(state, frc.profile.limits.fixRounds);
+  if (state.reviewed?.sha !== sha || !(state.reviewed.clean || asks)) {
     throw new Refused(`HEAD ${sha.slice(0, 7)} has no clean review result; publish only the reviewed commit`);
   }
   if ((await uncommitted(ctx, frc.worktree)).length > 0) throw new Refused('the worktree has uncommitted changes');

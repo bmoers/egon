@@ -109,17 +109,21 @@ other profile command, and not of a session.
 
 ### Requirement: The stage runs after green CI, once per head commit
 
-After the push the CI's checks of the pull request's head come first, and a red check, a
-failed deploy job among them, is handled as in every project. Only once they are green does
-the stage start. Its result is kept for the head commit: a commit whose remote `uat` ran, green
-or red, is not tested again by egon itself, and after a fix round's or a catch-up's push egon
-waits for the deployment of the new head. A red result is forgotten only by a person: when
-they lift `Failed` of the FR with `egon resume <id>`, or when they answer egon's question about
-a red `uat` with running it again. A green one is never forgotten.
+After the push of a commit whose review is clean, the CI's checks of the pull request's head
+come first, and a red check, a failed deploy job among them, is handled as in every project.
+Only once they are green does the stage start. Its result is kept for the head commit: a commit
+whose remote `uat` ran, green or red, is not tested again by egon itself, and after the push of
+a new head whose review is clean, a fix round's or a catch-up's, egon waits for the deployment
+of that head. A red result is forgotten only by a person: when they lift `Failed` of the FR
+with `egon resume <id>`, or when they answer egon's question about a red `uat` with running it
+again. A green one is never forgotten. A commit egon pushed with open findings of its review, to
+ask a person about them (the capability `review/fix-rounds`), gets no stage: egon waits neither
+for its checks nor for its deployment and runs no `uat` against it, also where the project's
+CI/CD deployed it.
 
 #### Scenario: A fix round's push
 
-- **WHEN** a fix round pushed a new commit and its checks are green
+- **WHEN** a fix round pushed a new commit whose review is clean, and its checks are green
 - **THEN** egon waits for the deployment of the new commit and runs `uat` against its URL
 
 #### Scenario: A run without a resume
@@ -127,6 +131,13 @@ a red `uat` with running it again. A green one is never forgotten.
 - **WHEN** the remote `uat` of the head commit was red, the FR is `Failed`, and `egon run`
   starts again without `egon resume <id>`
 - **THEN** `uat` does not run, and the pull request has no new comment
+
+#### Scenario: A commit pushed with open findings
+
+- **WHEN** `test_env` has `remote`, the fix rounds are used up, the review of the head has a
+  `fix` finding, and the commit egon pushed for its question has a deployment
+- **THEN** `uat` does not run, the pull request has no comment about `uat` on the test system,
+  and the question about the findings is open
 
 ### Requirement: The core waits for the deployment of the head commit
 

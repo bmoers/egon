@@ -11,7 +11,9 @@ is let go, and a closed PR waits for `resume --rebuild` or `--block` (2.1, 2.2, 
  2026-12-24, an FR whose PR a person merged is finished, not let go, and egon sees a merged or
  closed PR while it waits for an answer too (2.2; FR 0049);
  2026-12-24, a red `uat` on the test system with the fix rounds used up is a question first (2.1,
- 2.3; ADR-004 §2.7, FR 0038)\
+ 2.3; ADR-004 §2.7, FR 0038);
+ 2026-12-25, so are findings of the review with the fix rounds used up (2.1, 2.3; ADR-004 §2.7,
+ FR 0046)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -44,7 +46,8 @@ condition with its number and evidence; the core carries it out.
 6. A path outside `touches` would have to change, or the branch has changed the agent's
    configuration (ADR-004 2.3).
 7. The fix loop is exhausted (ADR-004). Not when red CI or a red `uat` on the test system is
-   what is left: the core asks a person first (2.3).
+   what is left: the core asks a person first (2.3). Findings of the review are a question first
+   too, and stop 7 follows when the person answers it with block.
 8. A secret is in the diff that the FR does not require as test data, or the security review
    has a finding that survives triage against the FR and cannot be fixed within the FR
    (ADR-004 2.6).
@@ -114,6 +117,7 @@ at this FR.
 | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
 | A session asks a question                                                                                          | Waiting for Input; the question goes over the channels, the answer resumes the session (ADR-008) |
 | Red CI egon cannot explain or fix: no log, the fix rounds used up, a CI round without a commit (ADR-004 §2.7)      | Waiting for Input; the core asks (re-run, one more round, block), the PR stays open              |
+| Findings of the review are left with the fix rounds used up (ADR-004 §2.7)                                         | Waiting for Input; the core opens the PR and asks (one more round, block); block is stop 7       |
 | `remote`: `uat` is red on the test system with the fix rounds used up (ADR-004 §2.7)                               | Waiting for Input; the core asks (`uat` again, one more round, block), the PR stays open         |
 | The PR waits for a code owner's review                                                                             | Waiting for Approval; after the approval the merge gate again, then the merge                    |
 | `merge: manual`, or `main` without protection (ADR-006)                                                            | Waiting for Approval; the human merges                                                           |
