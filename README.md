@@ -360,7 +360,9 @@ repository pins (without it, `/egon:run` shows the full path). The run works thr
 `ready/` one by one; when nothing is left, or an FR waits for an approval or a merge, it watches
 and looks at GitHub again every two minutes. It ends when the queue halts, when an FR fails, or
 with Ctrl-C; `egon run --once` or `watch: false` in `.claude/egon.local.md` ends it instead of
-watching. While an FR waits for you, the run says so again every `notify_repeat` minutes
+watching. What lasts longer than five seconds it says in a line `now: …`, for example the check of
+`main`, or the wait for a pull request's checks with those still open, and then how it ended and
+how long it took. While an FR waits for you, the run says so again every `notify_repeat` minutes
 (`.claude/egon.local.md`, 60 by default), with since when; an autonomous run does the same while
 the queue is halted.
 
@@ -385,9 +387,11 @@ and by `egon doctor`: its machine may be gone. On that machine `egon resume <id>
 never frees someone else's reservation itself.
 
 While it runs, its local page shows every FR with a link to its file, the session at work with
-its model, effort and last action, and any open question; it reloads by itself. In another
-terminal, `egon watch` follows the sessions step by step, one FR after the other until Ctrl-C,
-and `egon status` shows where egon stands. The steps read in plain words, there and on the page:
+its model, effort and last action, and any open question; it reloads by itself. At its top it says
+what the run is doing now and since when, and the FR's card says the same where no session runs.
+In another terminal, `egon watch` follows the sessions step by step, one FR after the other until
+Ctrl-C, and says between them what the run is doing now; `egon status` shows where egon stands,
+with the same line `now: …`. The steps read in plain words, there and on the page:
 what a command is for, not the command; `egon watch --raw` shows the commands themselves.
 `egon doctor --fix` repairs what needs no decision, and `egon cleanup` lists what finished FRs
 left behind and what it keeps, each with the reason; `--yes` removes the first, step by step.
