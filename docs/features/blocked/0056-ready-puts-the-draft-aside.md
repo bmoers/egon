@@ -262,3 +262,18 @@ text. The review decides this by reading them.
 ## Owner checklist
 
 None.
+
+## Blocked
+
+Stop condition 7: the fix loop is exhausted.
+
+Evidence:
+
+> After 2 fix round(s):
+> code-review, core/steps/implement.ts:62: egon implement start silently builds the old text of a blocked FR whose corrected draft is aside. handOverText looks for a draft put aside only when it finds no source at all, and the file in blocked/ on the base counts as one. Reproduced: FR 0004 in blocked/ on the base, moved to draft/ and corrected, egon ready 0004 (the draft goes aside); handOverText then returns blocked/0004-… without the correction, and no refusal. R4 refuses such an FR while it is not on the base in a folder it can be built from, and ADR-012 §2.2 allows one in blocked/ only after a person changed it. Before this change start took the corrected draft from draft/. Look for the draft put aside also when the checkout has no text of its own and the base has the FR only in blocked/, and refuse the same way; add a test.
+> code-review, core/drafts.ts:177 (brought): A draft brought back with --back stays in draft/ for good after its pull request was merged as proposed, if the FR was edited in ready/ before this checkout settled. Reproduced: egon ready 0004, --back 0004, squash merge of exactly egon's text, then a commit that hands ready_by to another login; egon sync says the file waits in an open pull request, and once the branch is gone egon doctor says main does not have it as proposed. Both are wrong, and R3 says egon removes the unchanged draft once the base has its text. For a copy put aside, asideStandings settles the same case through the pull request's merge commit; a record in moved-drafts.json keeps no pull request number, so nothing does. Settle it the same way, or in another way git can tell; add a test.
+> code-review, core/steps/ready.ts, namePulls (called from moveToReady): egon ready can tell the person to merge a pull request without saying that a draft in the checkout differs from it. Reproduced: egon ready 0004 0005, --back 0005, edit 0005, egon ready 0004 0005 prints only "the PR for FRs 0004, 0005 is open: …; merge it, and egon run takes the FRs". Because 0004 is still aside, namePulls returns before the check whose line says that a file is not what the open pull request carries. The edited text is not lost, but the person is led to merge the old one. Run that check for the named FRs that are not aside before returning; add a test.
+
+To continue:
+
+> A person looks at the findings and changes the FR or the code.
