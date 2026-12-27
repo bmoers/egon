@@ -1164,6 +1164,26 @@ test('FR 0043 R2.2: a stop the core came to: stop 7 is carried out by the next r
   assert.match(await blockedOnMain(w), /Stop condition 7: [^\n]*\n\nEvidence:\n\n> After 1 fix round\(s\):\n/);
 });
 
+/** Origin refuses the push of the blocking branch until the returned function lets it through. */
+function refuseBlockPush(w: World): () => void {
+  const hook = join(w.repo.origin, 'hooks', 'update');
+  mkdirSync(join(w.repo.origin, 'hooks'), { recursive: true });
+  writeFileSync(hook, '#!/bin/sh\ncase "$1" in refs/heads/fr/*-block) exit 1;; esac\n', { mode: 0o755 });
+  return () => rmSync(hook);
+}
+
+test('FR 0043 R3: a person deletes the folder of the try before plainly: the next look blocks the FR', async (t) => {
+  let letThrough = (): void => undefined;
+  const w = await stopped4(t, (world) => {
+    letThrough = refuseBlockPush(world);
+  });
+  letThrough();
+  rmSync(join(w.r.worktreesDir, '0001-block'), { recursive: true });
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(w.sessions.length, 1);
+  assert.match(await blockedOnMain(w), /Stop condition 4: /);
+});
+
 test('FR 0043 R3.1: the folder of the try before: every look ends there, without a session or a question, until a person removes it', async (t) => {
   const hook = (w: World) => join(w.repo.origin, 'hooks', 'update');
   const w = await stopped4(t, (world) => {

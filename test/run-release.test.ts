@@ -168,3 +168,21 @@ test('FR 0043 R2: --block after a closed blocking PR, cut off: the next run carr
   second.state = 'CLOSED';
   assert.equal((await w.run()).end, 'closed');
 });
+
+test('FR 0043: egon block on an FR that is blocked already is refused and records nothing; its closed blocking PR waits for the person', async (t) => {
+  const w = await closedWorld(t);
+  const frc = await openFr(w.ctx, '0001', w.r);
+  await decideClosed(w.ctx, w.r, '0001', 'block', gh(w));
+  const again = () => block(w.ctx, w.r, gh(w), frc.profile, frc.fr, { condition: '4', evidence: 'needs left-pad', needed: 'Name it.' });
+  const before = readFrState(w.r, '0001');
+  await assert.rejects(again(), (error) => error instanceof Refused && /FR 0001 is blocked already: its blocking PR #2 is open/.test(error.message));
+  assert.deepEqual(readFrState(w.r, '0001'), before);
+  const pr = w.fake.prs[1];
+  assert.ok(pr);
+  pr.state = 'CLOSED';
+  // Closed, with the worktree of that block still there: egon resume --block is the way.
+  await assert.rejects(again(), (error) => error instanceof Refused && /blocking PR #2 of FR 0001 was closed without a merge/.test(error.message) && JSON.stringify(error.turn).includes('egon resume 0001 --block'));
+  assert.deepEqual(readFrState(w.r, '0001'), before);
+  assert.equal((await w.run()).end, 'closed');
+  assert.match(w.channel.notices.at(-1)?.next ?? '', /--rebuild .*--block/);
+});
