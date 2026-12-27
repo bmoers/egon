@@ -1137,7 +1137,7 @@ test('FR 0043 R2.1: a stop a session reported, cut off at the fetch, is recorded
   back();
   assert.equal((await w.run()).end, 'idle');
   assert.equal(w.sessions.length, 1, 'no further session');
-  assert.match(await blockedOnMain(w), /Stop condition 4: [\s\S]*> needs left-pad\n[\s\S]*> Name it in new_dependencies\.\n/);
+  assert.match(await blockedOnMain(w), /Stop condition 4: [\s\S]*> needs left-pad\n[\s\S]*> Name it in new_dependencies\.$/);
   assert.equal(w.channel.events().filter((e) => e === 'stopped').length, 1);
 });
 
