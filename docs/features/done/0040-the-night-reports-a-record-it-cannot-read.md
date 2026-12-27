@@ -183,3 +183,14 @@ level recorded in `test/host-level.test.ts`. A Mac set up before is then told to
 
 - After the merge and the release: run `egon host install --yes` once on each autonomous Mac
   (in the checkout of one of its projects with `instance`, after `egon update` there).
+
+## Implementation notes
+
+```metrics
+duration_minutes: 14
+fix_rounds: 0
+tokens: 2593730
+cost_usd: 1.56
+session_seconds: 518
+stopped: 0
+```

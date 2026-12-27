@@ -344,9 +344,17 @@ running container or an image one uses. One run of it at a time works in the VM.
 
 Every night's job writes a report that every user of the Mac can read: when it ran, the VM's disk
 after the prune (total and free), and for which project which step failed (`containers`,
-`images`, `volumes`, `build cache`, or the prune as a whole). Its output goes to a log beside it.
-A night that fails altogether still writes a report, as failed for every project. A project the
-job got no answer for counts as failed.
+`images`, `volumes`, `build cache`, the prune as a whole, or `record`). Its output goes to a log
+beside it. A night that fails altogether still writes a report, as failed for every project. A
+project the job got no answer for counts as failed.
+
+A project's record the job cannot read as one (a file `<name>.json` among the records that it
+cannot read, that is not JSON, or that names no project) is a failure with the step `record`: for
+the project `<name>` where that is a project's name, else for every project, as a night that
+failed. The log names the file and why, and neither the report nor the log repeats anything of
+the file's content. The other projects are still pruned, and the report is still written. The
+report keeps its format: such a failure is an entry like any failed step, so a release from
+before reads it too.
 
 #### Scenario: A step fails
 
@@ -358,6 +366,44 @@ job got no answer for counts as failed.
 
 - **WHEN** the job ends with an error of its own
 - **THEN** the report says that the night failed for every project
+
+#### Scenario: A record that is no JSON
+
+- **WHEN** the records are `o-r.json` and `x-y.json`, both readable, and `broken.json` with a
+  text that is not JSON
+- **THEN** the job runs the prune for `egon-o-r` and `egon-x-y`, the report's `failed` has
+  `{ project: 'broken', step: 'record' }`, the log names the path of `broken.json`, and the job
+  ends with 1
+
+#### Scenario: A record without a project
+
+- **WHEN** a record `p-q.json` is JSON and has no `project` that is a project's name
+- **THEN** the report's `failed` has `{ project: 'p-q', step: 'record' }`, and no prune runs for
+  a user of that record
+
+#### Scenario: A file whose name is no project's
+
+- **WHEN** a file `Not A Project.json` among the records is not JSON
+- **THEN** the report's `failed` has `{ project: '*', step: 'record' }`, and the log names the
+  file
+
+#### Scenario: Only a record that cannot be read
+
+- **WHEN** the only file among the records is one the job cannot read as a record
+- **THEN** the job calls nothing in the VM, writes the report with that failure and `disk: null`,
+  and ends with 1
+
+#### Scenario: Nothing of the content
+
+- **WHEN** a record's whole text is `do-not-repeat-me`, which is not JSON
+- **THEN** neither the report nor the log holds that text
+
+#### Scenario: The format stays
+
+- **WHEN** a report with the entry `{ project: 'broken', step: 'record' }` is read
+- **THEN** its `format` is 1, `parseVmStatus` returns the entry, `vmNews` for the project
+  `broken` returns the failed step `record`, and `vmNews` for another project returns nothing
+  for it
 
 ### Requirement: The run tells a project of its night once
 
