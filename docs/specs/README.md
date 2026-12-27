@@ -45,6 +45,10 @@ changes a spec; change the specs, never this list.
 
 - [fix-rounds](review/fix-rounds/spec.md): An FR that does not pass goes back to its build session with what was found, instead of stopping at once: a finding of the review, a red check, a conflict with the base. A fix round is one such way back. This is for the people who hand FRs over: what egon can put right itself, it does, within a limit; where it cannot say why a check is red, a person decides with the pull request open.
 
+## stops
+
+- [blocking](stops/blocking/spec.md): When a stop condition holds for an FR, egon blocks it: the FR moves from `ready/` to `blocked/` through a pull request of its own that says why it stopped and what it takes to go on, and what was built until then is kept for a person. This capability is how a stop is carried out, for the people who find an FR in `blocked/`: they find its reason, its work and nothing half done, also where the machine, the network or GitHub failed on the way. Not complete yet (started by FR 0043).
+
 ## terminal
 
 - [form](terminal/form/spec.md): What egon prints for a person at a terminal has one form, whichever command prints it: the same marks, headings and blocks, steps that show as they run, text wrapped to the terminal's width, and colour and movement only where a terminal shows them. A person who has read one of egon's reports can read every other, and a report written to a file or read by a test holds the same lines as the terminal showed.
