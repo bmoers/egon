@@ -8,7 +8,7 @@
 // clean, and the local branch stays as fr/<id>-blocked-<n> until a person deletes it. A later try
 // takes up nothing an earlier one left under the name fr/<id>-block: a person removes it. The
 // reservation fr/<id> stays on origin until the blocking PR is merged (finishBlock).
-import { existsSync, readdirSync, readFileSync, renameSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { agentOf } from '../agent.ts';
 import type { Ctx } from '../context.ts';
@@ -217,6 +217,11 @@ export function writeBlockState(repo: Repo, id: string, block: BlockState): void
   writeAtomic(join(dir, 'block.json'), `${JSON.stringify(block, null, 2)}\n`, stateModes(repo).file);
 }
 
+/** The FR is not blocked any more (release.ts). */
+export function clearBlockState(repo: Repo, id: string): void {
+  rmSync(join(frStateDir(repo, id), 'block.json'), { force: true });
+}
+
 export function readBlockState(repo: Repo, id: string): BlockState | undefined {
   try {
     return JSON.parse(readFileSync(join(frStateDir(repo, id), 'block.json'), 'utf8')) as BlockState;
@@ -226,11 +231,17 @@ export function readBlockState(repo: Repo, id: string): BlockState | undefined {
   }
 }
 
+/** Whether the FR's own PR may still be open, or merged by a person: egon has not put it away yet. */
+export function prLeft(b: BlockState): boolean {
+  return b.section !== undefined && !b.putAway;
+}
+
 /**
  * Puts the own of a blocked FR away (FR 0043): its PR gets the reason as a comment and is closed
  * where it is open, the worktree and the clone go when clean, the local branch gets its new name.
  * Does only what is left, and notes each step that must not happen twice; once all of it is done,
- * nothing. Returns the blocking state as it is then.
+ * nothing. Returns the blocking state as it is then: without `putAway` only where a person merged
+ * the FR's PR before it was closed. That FR is finished, not blocked, and all of its own stays.
  */
 export async function putAway(ctx: Ctx, repo: Repo, gh: GitHub, id: string): Promise<BlockState> {
   let b = readBlockState(repo, id);
@@ -241,12 +252,14 @@ export async function putAway(ctx: Ctx, repo: Repo, gh: GitHub, id: string): Pro
     writeBlockState(repo, id, b);
   };
   const state = readFrState(repo, id);
-  if (state?.pr && b.section !== undefined) {
+  if (state?.pr && prLeft(b)) {
+    const pr = await gh.pr(state.pr.number);
+    if (pr.state === 'MERGED') return b;
     if (!b.commented) {
       await gh.call('POST', gh.path(`issues/${state.pr.number}/comments`), { body: `Blocked.\n\n${b.section}` }, [201]);
       note({ commented: true });
     }
-    if ((await gh.pr(state.pr.number)).state === 'OPEN') await gh.call('PATCH', gh.path(`pulls/${state.pr.number}`), { state: 'closed' });
+    if (pr.state === 'OPEN') await gh.call('PATCH', gh.path(`pulls/${state.pr.number}`), { state: 'closed' });
   }
   await keepWork(ctx, repo, id, state?.worktree, b.keptBranch, (keptBranch) => note({ keptBranch }));
   note({ putAway: true });
@@ -261,6 +274,7 @@ export async function putAway(ctx: Ctx, repo: Repo, gh: GitHub, id: string): Pro
 export async function finishBlock(ctx: Ctx, repo: Repo, gh: GitHub, id: string): Promise<void> {
   // What a cut left of the FR's own, before its reservation and its run state go.
   const b = await putAway(ctx, repo, gh, id);
+  if (!b.putAway) throw new Failure(`PR #${readFrState(repo, id)?.pr?.number ?? '?'} of FR ${id} is merged; egon run finishes the FR instead of its block`);
   await dropBlockBranch(ctx, repo, gh, b);
   // The FR is in blocked/ now: its reservation goes, while it is this instance's own; one
   // someone else made since stays (ADR-013 §2.7). A block of an earlier release deleted the
