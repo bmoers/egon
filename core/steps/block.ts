@@ -12,7 +12,7 @@ import { existsSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:
 import { join } from 'node:path';
 import { agentOf } from '../agent.ts';
 import type { Ctx } from '../context.ts';
-import { errorText, Failure } from '../errors.ts';
+import { errorText, Failure, Refused, runIt } from '../errors.ts';
 import { SECTION, type Fr } from '../fr.ts';
 import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
@@ -126,12 +126,29 @@ export function recordStop(ctx: Ctx, repo: Repo, id: string, reason: BlockReason
 }
 
 /**
+ * An FR that is blocked is not blocked again, and gets no record of it (FR 0043): a run would take
+ * that for a person's decision once its blocking PR is closed. After that, `egon resume <id>
+ * --block` is the way, which removes what the finished block left; a record that is there already
+ * is that way, cut off, and goes on.
+ */
+async function refuseBlocked(repo: Repo, gh: GitHub, id: string): Promise<void> {
+  const b = readBlockState(repo, id);
+  if (!b) return;
+  const { state } = await gh.pr(b.pr.number);
+  if (state !== 'CLOSED') throw new Refused(`FR ${id} is blocked already: its blocking PR #${b.pr.number} is ${state.toLowerCase()} (${b.pr.url})`);
+  if (!readFrState(repo, id)?.stopping && existsSync(b.worktree)) {
+    throw new Refused(`the blocking PR #${b.pr.number} of FR ${id} was closed without a merge, and what it left is still there`, runIt('Block the FR again:', `egon resume ${id} --block`));
+  }
+}
+
+/**
  * Blocks an FR in the order the head of this file gives. `blocked` runs once the run state says so
  * and before anything of the FR's own is put away: the run sends its notice there.
  */
 export async function block(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, fr: Fr, reason: BlockReason, blocked?: (result: BlockResult) => Promise<void> | void): Promise<BlockResult> {
   const id = fr.id;
   const section = blockedSection(reason); // refuses unknown conditions before anything changes
+  await refuseBlocked(repo, gh, id);
   recordStop(ctx, repo, id, reason);
   const state = readFrState(repo, id);
 
@@ -144,6 +161,8 @@ export async function block(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, 
   const branch = `fr/${id}-block`;
   const blockTree = join(repo.worktreesDir, `${id}-block`);
   if (existsSync(blockTree)) throw new Failure(`the worktree ${blockTree} already exists`);
+  // A person may have deleted the folder of an earlier try: git would still hold the branch for it.
+  await ctx.git.out(['worktree', 'prune'], { cwd: repo.main });
   await ctx.git.out(['worktree', 'add', '--quiet', '-B', branch, blockTree, `origin/${profile.base}`], { cwd: repo.main });
   const target = blockedPath(fr, profile);
   await moveFile(ctx, blockTree, fr.path, target);
