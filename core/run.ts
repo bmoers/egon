@@ -44,7 +44,7 @@ import { runSession, settingsLocalPath, type RunStart, type SessionOutcome, type
 import { oneLine } from './text.ts';
 import { CORE_QUESTION, handedIn, openQuestion, readFrState, roundsAllowed, shareRunState, unappliedFindings, unappliedUat, updateFrState, type CiAction, type CiQuestion, type FindingsAction, type FindingsQuestion, type FrState, type Need, type NextRound, type PendingConflict, type QuestionEnd, type QuotedRecord, type QuestionRecord, type SessionKind, type SessionRecord, type UatAction, type UatQuestion } from './state.ts';
 import { ciComment, ciEvidence, quotedEvidence, redChecks, type RedChecks } from './steps/red-ci.ts';
-import { block, finishBlock, readBlockState } from './steps/block.ts';
+import { block, finishBlock, putAway, readBlockState, recordStop } from './steps/block.ts';
 import { finalize } from './steps/finalize.ts';
 import { handIn, rememberHandedFile, type HandedIn } from './steps/implement.ts';
 import { finish } from './steps/finish.ts';
@@ -1240,6 +1240,10 @@ async function driveSteps(run: Run, id: string): Promise<Driven> {
       if (problem) return failLost(run, state, problem);
     }
 
+    // A stop whose block was cut off is carried out before anything of the FR runs or is asked
+    // again (ADR-005 §2.2, FR 0043); a block needs no worktree.
+    if (state.stopping) return stopFr(run, await openFr(ctx, id, repo, undefined, { worktree: 'optional' }), state.stopping);
+
     const frc = await openFr(ctx, id, repo);
     const step = await advance(run, frc, state);
     if (step !== 'again') return step;
@@ -2167,15 +2171,19 @@ async function stopFr(run: Run, frc: FrContext, stop: StopReport): Promise<Drive
     if (back !== 'again') return back;
     return waitForPerson(run, await openFr(ctx, frc.id, repo), readFrState(repo, frc.id) as FrState);
   }
+  // Before `down`, which may take minutes: a run cut off there carries the stop out too (FR 0043).
+  recordStop(ctx, repo, frc.id, stop);
   const fr: Fr = await readyFrAt(ctx, repo, frc.baseRef, frc.profile, frc.id);
   await downLeft(run, frc);
-  const r = await block(ctx, repo, gh, frc.profile, fr, stop);
-  await run.notify({
-    event: 'stopped',
-    fr: frc.id,
-    line: run.deps.m.stopped(stop.condition, r.pr.number),
-    next: run.deps.m.toGoOn(r.pr.url, stop.needed),
-  });
+  // Said once the FR is blocked, whatever becomes of putting its own away.
+  await block(ctx, repo, gh, frc.profile, fr, stop, (r) =>
+    run.notify({
+      event: 'stopped',
+      fr: frc.id,
+      line: run.deps.m.stopped(stop.condition, r.pr.number),
+      next: run.deps.m.toGoOn(r.pr.url, stop.needed),
+    }),
+  );
   return driveBlock(run, frc.id);
 }
 
@@ -2195,8 +2203,9 @@ async function driveBlock(run: Run, id: string): Promise<Driven> {
 /** One look at the blocking PR: CI, gate of kind blocking, merge, clean-up. */
 async function lookAtBlock(run: Run, id: string, start: number): Promise<Driven | 'again'> {
   const { ctx, repo, gh } = run;
-  const b = readBlockState(repo, id);
-  if (!b) return NEXT;
+  if (!readBlockState(repo, id)) return NEXT;
+  // First what a cut left of the FR's own (FR 0043).
+  const b = await putAway(ctx, repo, gh, id);
   const pr = await gh.pr(b.pr.number);
   if (pr.state === 'MERGED') {
     await finishBlock(ctx, repo, gh, id);

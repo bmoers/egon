@@ -1,9 +1,14 @@
 // Blocking an FR (ADR-005 §2.2): a pull request of its own from origin/<base> that moves the FR
 // from ready/ to blocked/ under the same name and appends `## Blocked` with the reason, the
-// evidence and what it takes to continue; nothing else (ADR-005 §2.2). An open code PR is
-// closed with the reason as a comment (its commits stay reachable); the reservation fr/<id>
-// is deleted on origin; the local branch stays as fr/<id>-blocked-<n> until a person deletes it.
-import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+// evidence and what it takes to continue; nothing else. In an order that can be cut off anywhere
+// (FR 0043): the stop is recorded in the run state, then comes all that can fail for a reason
+// outside egon (fetch, commit, push, the blocking PR), then the run state says `blocked`. Only
+// from there on the FR's own is put away, as often as it takes: its open code PR is closed with
+// the reason as a comment (its commits stay reachable), the worktree and the agent's clone go when
+// clean, and the local branch stays as fr/<id>-blocked-<n> until a person deletes it. A later try
+// takes up nothing an earlier one left under the name fr/<id>-block: a person removes it. The
+// reservation fr/<id> stays on origin until the blocking PR is merged (finishBlock).
+import { existsSync, readdirSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { agentOf } from '../agent.ts';
 import type { Ctx } from '../context.ts';
@@ -14,10 +19,11 @@ import type { Profile } from '../profile.ts';
 import { fetchOrigin, type Repo } from '../repo.ts';
 import { dropOwnBranch } from '../reservation.ts';
 import { appendEvent } from '../runstate.ts';
-import { frStateDir, readFrState, stateDirOf, stateModes, updateFrState } from '../state.ts';
+import { frStateDir, readFrState, stateDirOf, stateModes, updateFrState, writeAtomic } from '../state.ts';
 import { blockingStop } from '../stops.ts';
 import { removeWork, workPath } from '../work.ts';
 import { removeWorktree } from '../worktree.ts';
+import { Stopping, throwIfStopping } from '../wrap/proc.ts';
 import { appendSection, moveFile, quote, stageExact } from './files.ts';
 import { blockedPath } from './gate.ts';
 import type { PrRef } from './publish.ts';
@@ -60,32 +66,40 @@ export function blockedSection(reason: BlockReason): string {
 /**
  * The FR's own work when egon lets it go: its worktree and the agent's clone go when clean (else
  * they stay, as an event), and the local branch fr/<id> stays as fr/<id>-blocked-<n>, whose
- * commits may exist nowhere else. Returns that name, when there was a branch.
+ * commits may exist nowhere else. Returns that name, when there was a branch. `planned` is the
+ * name an earlier try noted, taken again while no branch has it; `note` hears the name before the
+ * rename, so that a cut in between loses nothing.
  */
-export async function keepWork(ctx: Ctx, repo: Repo, id: string, worktreePath?: string): Promise<string | undefined> {
+export async function keepWork(ctx: Ctx, repo: Repo, id: string, worktreePath?: string, planned?: string, note?: (kept: string) => void): Promise<string | undefined> {
   const worktree = worktreePath ?? join(repo.worktreesDir, id);
-  // The PR is closed by now: a folder that cannot go stays, like a worktree with changes, and
-  // the move to blocked/ goes on.
-  try {
-    const left = await removeWorktree(ctx, repo, worktree);
-    if (left.length > 0) appendEvent(repo, ctx.now(), { event: 'worktree-kept', fr: id, detail: `${worktree}: ${left.slice(0, 10).join(', ')}` });
-  } catch (error) {
-    if (!(error instanceof Failure)) throw error;
-    appendEvent(repo, ctx.now(), { event: 'worktree-kept', fr: id, detail: errorText(error) });
-  }
+  // A folder that cannot go stays, like a worktree with changes, and what follows goes on.
+  await removeOrKeep(ctx, repo, id, 'worktree-kept', worktree, () => removeWorktree(ctx, repo, worktree));
   // The agent's clone likewise; what the session left uncommitted stays there for a person.
   const work = workPath(agentOf(ctx, repo), id);
-  try {
-    const left = await removeWork(ctx, agentOf(ctx, repo), work);
-    if (left.length > 0) appendEvent(repo, ctx.now(), { event: 'clone-kept', fr: id, detail: `${work}: ${left.slice(0, 10).join(', ')}` });
-  } catch (error) {
-    if (!(error instanceof Failure)) throw error;
-    appendEvent(repo, ctx.now(), { event: 'clone-kept', fr: id, detail: errorText(error) });
+  await removeOrKeep(ctx, repo, id, 'clone-kept', work, () => removeWork(ctx, agentOf(ctx, repo), work));
+  const exists = (branch: string) => ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: repo.main });
+  if (!(await exists(`fr/${id}`))) {
+    // A git that a signal ended says nothing about the branch.
+    throwIfStopping(`looking for fr/${id}`);
+    return undefined;
   }
-  if (!(await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/fr/${id}`], { cwd: repo.main }))) return undefined;
-  const kept = `fr/${id}-blocked-${await nextBlockedNumber(ctx, repo, id)}`;
+  const kept = planned && !(await exists(planned)) ? planned : `fr/${id}-blocked-${await nextBlockedNumber(ctx, repo, id)}`;
+  note?.(kept);
   await ctx.git.out(['branch', '-m', `fr/${id}`, kept], { cwd: existsSync(worktree) ? worktree : repo.main });
   return kept;
+}
+
+/** Runs `remove`; what keeps the folder, changes or a failure, is an event. */
+async function removeOrKeep(ctx: Ctx, repo: Repo, id: string, event: string, path: string, remove: () => Promise<string[]>): Promise<void> {
+  try {
+    const left = await remove();
+    if (left.length > 0) appendEvent(repo, ctx.now(), { event, fr: id, detail: `${path}: ${left.slice(0, 10).join(', ')}` });
+  } catch (error) {
+    if (error instanceof Stopping) throw error;
+    throwIfStopping(`removing ${path}`);
+    if (!(error instanceof Failure)) throw error;
+    appendEvent(repo, ctx.now(), { event, fr: id, detail: errorText(error) });
+  }
 }
 
 /** The next free number n for fr/<id>-blocked-<n>. */
@@ -95,22 +109,35 @@ async function nextBlockedNumber(ctx: Ctx, repo: Repo, id: string): Promise<numb
   return Math.max(0, ...used) + 1;
 }
 
-export async function block(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, fr: Fr, reason: BlockReason): Promise<BlockResult> {
+/**
+ * Writes the stop into the FR's run state before anything is carried out (FR 0043): the next look
+ * of a run finds it there. The same stop again keeps its time, another one replaces it. An FR
+ * without run state has nowhere to record, and one built in conversation is the person's (ADR-012
+ * §2.6). Refuses a condition it does not know.
+ */
+export function recordStop(ctx: Ctx, repo: Repo, id: string, reason: BlockReason): void {
+  blockedSection(reason);
+  const state = readFrState(repo, id);
+  if (!state || state.conversation) return;
+  const { condition, evidence, needed } = reason;
+  const known = state.stopping;
+  if (known && known.condition === condition && known.evidence === evidence && known.needed === needed) return;
+  updateFrState(repo, id, (s) => ({ ...s, stopping: { condition, evidence, needed, since: ctx.now().toISOString() } }));
+}
+
+/**
+ * Blocks an FR in the order the head of this file gives. `blocked` runs once the run state says so
+ * and before anything of the FR's own is put away: the run sends its notice there.
+ */
+export async function block(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, fr: Fr, reason: BlockReason, blocked?: (result: BlockResult) => Promise<void> | void): Promise<BlockResult> {
   const id = fr.id;
   const section = blockedSection(reason); // refuses unknown conditions before anything changes
+  recordStop(ctx, repo, id, reason);
   const state = readFrState(repo, id);
-  const now = ctx.now();
 
-  if (state?.pr) {
-    await gh.call('POST', gh.path(`issues/${state.pr.number}/comments`), { body: `Blocked.\n\n${section}` }, [201]);
-    await gh.call('PATCH', gh.path(`pulls/${state.pr.number}`), { state: 'closed' });
-  }
   // fr/<id> stays on origin: until the blocking PR is merged the FR lies in ready/, and the
   // reservation is all that keeps another instance from taking it (ADR-013 §2.7). finishBlock
   // removes it.
-
-  // The FR's own work: the worktree goes when clean, the branch stays under another name.
-  const keptBranch = await keepWork(ctx, repo, id, state?.worktree);
 
   // The blocking PR, from the base.
   await fetchOrigin(ctx, repo, await gh.gitEnv());
@@ -138,13 +165,20 @@ export async function block(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, 
   );
   const pr = { number: created.number, url: created.html_url };
 
+  // An FR blocked again keeps the work of its earlier block.
+  const keptBefore = readBlockState(repo, id)?.keptBranch;
+  const now = ctx.now();
+  // block.json first: it is what tells a run that the FR is blocked, so none builds on an FR whose
+  // record is gone.
+  writeBlockState(repo, id, { pr, sha, branch, worktree: blockTree, condition: reason.condition, section, ...(keptBefore ? { keptBranch: keptBefore } : {}) });
   if (state) {
     updateFrState(
       repo,
       id,
       // What the FR's own PR needed goes with it; the blocking PR gets its own once a run has
-      // looked at it (FR 0053). Dropped here, for an FR that is blocked again too.
-      ({ needs: _before, ...s }) => ({
+      // looked at it (FR 0053). Dropped here, for an FR that is blocked again too. The record of
+      // the stop goes: it is carried out.
+      ({ needs: _before, stopping: _done, ...s }) => ({
         ...s,
         status: 'blocked',
         failure: { at: now.toISOString(), message: `stop condition ${reason.condition}` },
@@ -153,26 +187,34 @@ export async function block(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, 
       now,
     );
   }
-  writeBlockState(repo, id, { pr, sha, branch, worktree: blockTree, condition: reason.condition, ...(keptBranch ? { keptBranch } : {}) });
   appendEvent(repo, now, { event: 'blocked', fr: id, detail: `stop condition ${reason.condition}; ${pr.url}` });
+
+  await blocked?.({ pr, sha, branch });
+  const { keptBranch } = await putAway(ctx, repo, gh, id);
   return { pr, sha, branch, ...(keptBranch ? { keptBranch } : {}) };
 }
 
-/** What the core needs to merge and clean up the blocking PR; next to the FR's state. */
+/** What the core needs to merge and clean up the blocking PR, and to put the FR's own away; next to the FR's state. */
 export interface BlockState {
   readonly pr: PrRef;
   readonly sha: string;
   readonly branch: string;
   readonly worktree: string;
   readonly condition: string;
+  /** The FR's local branch under its new name, noted before the rename. */
   readonly keptBranch?: string;
+  /** `## Blocked`, for the comment on the FR's PR. Absent from releases before FR 0043, which closed that PR first. */
+  readonly section?: string;
+  /** The comment is on the FR's PR. */
+  readonly commented?: true;
+  /** The FR's own is put away; until then each look at the blocked FR does what is left. */
+  readonly putAway?: true;
 }
-
 
 export function writeBlockState(repo: Repo, id: string, block: BlockState): void {
   const dir = frStateDir(repo, id);
   stateDirOf(repo, dir);
-  writeFileSync(join(dir, 'block.json'), `${JSON.stringify(block, null, 2)}\n`, { mode: stateModes(repo).file });
+  writeAtomic(join(dir, 'block.json'), `${JSON.stringify(block, null, 2)}\n`, stateModes(repo).file);
 }
 
 export function readBlockState(repo: Repo, id: string): BlockState | undefined {
@@ -185,12 +227,40 @@ export function readBlockState(repo: Repo, id: string): BlockState | undefined {
 }
 
 /**
- * After the blocking PR is merged: remove its worktree and branches and the FR's reservation
- * on origin, and move the FR's run state aside, so that the FR starts afresh when a person moves it back to ready/ (ADR-005 §2.2).
+ * Puts the own of a blocked FR away (FR 0043): its PR gets the reason as a comment and is closed
+ * where it is open, the worktree and the clone go when clean, the local branch gets its new name.
+ * Does only what is left, and notes each step that must not happen twice; once all of it is done,
+ * nothing. Returns the blocking state as it is then.
+ */
+export async function putAway(ctx: Ctx, repo: Repo, gh: GitHub, id: string): Promise<BlockState> {
+  let b = readBlockState(repo, id);
+  if (!b) throw new Failure(`FR ${id} has no blocking PR in the run state`);
+  if (b.putAway) return b;
+  const note = (more: Partial<BlockState>): void => {
+    b = { ...(b as BlockState), ...more };
+    writeBlockState(repo, id, b);
+  };
+  const state = readFrState(repo, id);
+  if (state?.pr && b.section !== undefined) {
+    if (!b.commented) {
+      await gh.call('POST', gh.path(`issues/${state.pr.number}/comments`), { body: `Blocked.\n\n${b.section}` }, [201]);
+      note({ commented: true });
+    }
+    if ((await gh.pr(state.pr.number)).state === 'OPEN') await gh.call('PATCH', gh.path(`pulls/${state.pr.number}`), { state: 'closed' });
+  }
+  await keepWork(ctx, repo, id, state?.worktree, b.keptBranch, (keptBranch) => note({ keptBranch }));
+  note({ putAway: true });
+  return b;
+}
+
+/**
+ * After the blocking PR is merged: put away what is left of the FR's own, remove the PR's worktree
+ * and branches and the FR's reservation on origin, and move the FR's run state aside, so that the
+ * FR starts afresh when a person moves it back to ready/ (ADR-005 §2.2).
  */
 export async function finishBlock(ctx: Ctx, repo: Repo, gh: GitHub, id: string): Promise<void> {
-  const b = readBlockState(repo, id);
-  if (!b) throw new Failure(`FR ${id} has no blocking PR in the run state`);
+  // What a cut left of the FR's own, before its reservation and its run state go.
+  const b = await putAway(ctx, repo, gh, id);
   await dropBlockBranch(ctx, repo, gh, b);
   // The FR is in blocked/ now: its reservation goes, while it is this instance's own; one
   // someone else made since stays (ADR-013 §2.7). A block of an earlier release deleted the
