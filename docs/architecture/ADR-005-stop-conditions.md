@@ -13,7 +13,9 @@ is let go, and a closed PR waits for `resume --rebuild` or `--block` (2.1, 2.2, 
  2026-12-24, a red `uat` on the test system with the fix rounds used up is a question first (2.1,
  2.3; ADR-004 §2.7, FR 0038);
  2026-12-25, so are findings of the review with the fix rounds used up (2.1, 2.3; ADR-004 §2.7,
- FR 0046)\
+ FR 0046);
+ 2026-12-27, a stop is recorded before it is carried out, and the FR's own is put away once the FR
+ is blocked (2.2; FR 0043)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -66,12 +68,39 @@ condition with its number and evidence; the core carries it out.
 | Where                   | Action                                                                                                                                                                                                           |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | before the first push   | FR to `blocked/` with an appended `## Blocked` (reason, finding, what it takes to go on), as a PR of its own without code; the reservation `fr/<id>` stays on origin until that PR is merged, then it is deleted |
-| with an open PR         | close the PR with the reason as a comment (the commits stay reachable through the PR), FR to `blocked/` as above; `fr/<id>` stays and goes as above                                                              |
+| with an open PR         | FR to `blocked/` as above; once the run state says `blocked`, close the PR with the reason as a comment (the commits stay reachable through the PR); `fr/<id>` stays and goes as above                           |
 | after the merge (no. 9) | move nothing; record the halt of the queue as a file in the run state, report                                                                                                                                    |
 
 The reservation outlives the block until the FR lies in `blocked/` (Boris, 2026-12-18; ADR-013
 §2.7): as long as the blocking PR is open the FR is still in `ready/`, and without `fr/<id>`
 another instance would take it as eligible. The core deletes the branch only while it is its own.
+
+**A stop can be cut off anywhere** (FR 0043): by a fetch that hangs, a GitHub that refuses, a run
+that is stopped. So it is carried out in this order, whoever starts the block, the run or a
+person's command:
+
+1. The stop is recorded in the FR's run state (its condition, its evidence, what it takes to go
+   on), before anything changes.
+2. The blocking PR: fetch, the branch `fr/<id>-block` from the base with its one commit, the push,
+   the PR.
+3. The run state says `blocked`, with the stop and that PR, and the record of 1 goes. The run
+   sends its notice.
+4. The FR's own is put away: its PR gets the reason as a comment and is closed, its worktree and
+   the agent's clone go when they hold no uncommitted change, its local branch `fr/<id>` becomes
+   `fr/<id>-blocked-<n>`.
+
+Cut off before 3, the FR keeps its status, PR, worktree, clone and branch. The run's next look
+carries the recorded stop out again, right after its looks at the FR's PR and its reservation,
+which decide first as for every FR; no session, no check and no question comes before it. Cut
+off after 3, each look at the blocked FR first does what is left of 4, at the latest before the
+reservation goes. Where a person merged the FR's PR before egon closed it, nothing is put away:
+egon closes the blocking PR and finishes the FR, as after every merge of its PR. A block a
+person starts with `egon resume <id> --block` after closing the blocking PR is recorded and
+carried out again in the same way; nobody is asked a second time. An FR whose blocking PR is
+open is not blocked again. A later try takes up nothing an earlier one left under the name
+`fr/<id>-block`: a worktree of it that is still there, or a branch on origin the new commit does
+not descend from (the push is never forced), ends the try with an error, until a person removes
+it. An FR built in conversation is never blocked by a run and gets no record (ADR-012 §2.6).
 
 Always: a notice over the channels (ADR-008), an entry in the run state, no further attempts
 at this FR.

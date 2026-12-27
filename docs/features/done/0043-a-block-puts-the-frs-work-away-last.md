@@ -437,3 +437,14 @@ code does. The review decides this by reading them against R1 to R4.
 ## Owner checklist
 
 None.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 86
+fix_rounds: 2
+tokens: 17224828
+cost_usd: 17.79
+session_seconds: 3354
+stopped: 0
+```

@@ -98,7 +98,7 @@ export const reserve: Command = {
 export const block: Command = {
   name: 'block',
   usage: 'block <id> --condition <n> --evidence <file> [--needed <text>]',
-  summary: 'block an FR: close its PR, release the reservation, open the blocking PR',
+  summary: 'block an FR: open the blocking PR, then close its own PR and put its work away',
   writes: true,
   async run(ctx, args) {
     const { flags, positionals } = parse(

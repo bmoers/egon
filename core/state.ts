@@ -381,6 +381,11 @@ export interface FrState {
    * one. Absent in run states from before.
    */
   readonly stop?: { readonly condition: string; readonly needed: string; readonly pr: { readonly number: number; readonly url: string } };
+  /**
+   * The stop a block is carrying out (ADR-005 §2.2, FR 0043), from before it changes anything until
+   * the write that says `blocked`. A run that finds it carries it out before anything else of the FR.
+   */
+  readonly stopping?: { readonly condition: string; readonly evidence: string; readonly needed: string; readonly since: string };
   readonly agentConfigBaseline?: AgentConfigBaseline;
   /**
    * Built in a person's conversation, `/egon:implement` (ADR-012): no build session ever starts

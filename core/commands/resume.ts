@@ -20,7 +20,7 @@ import { reservationProblem } from '../reservation.ts';
 import { appendEvent, clearHalt, readHalt, withLock } from '../runstate.ts';
 import { haltStillRed } from '../steps/post-merge.ts';
 import { readFrState, updateFrState } from '../state.ts';
-import { block, dropBlockBranch, readBlockState, writeBlockState } from '../steps/block.ts';
+import { block, dropBlockBranch, readBlockState } from '../steps/block.ts';
 import { frFoldersAt, releaseFr } from '../steps/release.ts';
 import { operationOf } from '../local.ts';
 import { readyFrAt } from '../frctx.ts';
@@ -183,10 +183,6 @@ export async function decideClosed(ctx: Ctx, repo: Repo, id: string, decision: '
         needed: 'A person changes the FR or the project, then moves it back to ready/.',
       };
   const r = await block(ctx, repo, gh, profile, fr, reason);
-  // The work kept when the FR was first blocked stays with this block.
-  const kept = r.keptBranch ?? b?.keptBranch;
-  const written = readBlockState(repo, id);
-  if (kept && !r.keptBranch && written) writeBlockState(repo, id, { ...written, keptBranch: kept });
   appendEvent(repo, ctx.now(), { event: 'resumed', fr: id, detail: `block: ${r.pr.url}` });
   return `FR ${id}: blocking PR #${r.pr.number} opened (${r.pr.url}); egon run merges it after its checks`;
 }

@@ -8,8 +8,11 @@ import { decideClosed } from '../core/commands/resume.ts';
 import { Refused } from '../core/errors.ts';
 import { GitHub } from '../core/github/client.ts';
 import { MESSAGES } from '../core/i18n.ts';
+import { openFr } from '../core/frctx.ts';
 import { frStateDir, readFrState } from '../core/state.ts';
+import { block, readBlockState } from '../core/steps/block.ts';
 import { frText, profileText } from './helpers/fr.ts';
+import { originAway } from './helpers/repo.ts';
 import { makeWorld, VERIFY, type World } from './helpers/run-world.ts';
 
 const TWO = { 'docs/features/ready/0001-a-small-feature.md': frText(), 'docs/features/ready/0002-another-one.md': frText({ id: '0002' }) };
@@ -111,4 +114,75 @@ test('the decision is refused for an open PR and for an FR that is not in ready/
   await assert.rejects(decideClosed(w.ctx, w.r, '0001', 'rebuild', gh(w)), /PR #1 of FR 0001 is open, not closed without a merge; nothing to decide/);
   await assert.rejects(decideClosed(w.ctx, w.r, '0002', 'block', gh(w)), /FR 0002 has no run state; nothing to decide/);
   assert.equal(readFrState(w.r, '0001')?.status, 'waiting_approval', 'nothing changed');
+});
+
+test('FR 0043 R2.4: a PR closed while a stop is recorded: the person decides, and nothing is blocked', async (t) => {
+  const w = await makeWorld(t, { profile: profileText(`${VERIFY}\nmerge: manual`) });
+  assert.equal((await w.run()).end, 'waiting_approval');
+  const frc = await openFr(w.ctx, '0001', w.r);
+  const back = originAway(w.repo);
+  await assert.rejects(block(w.ctx, w.r, gh(w), frc.profile, frc.fr, { condition: '4', evidence: 'needs left-pad', needed: 'Name it.' }), /git fetch origin failed/);
+  assert.equal(readFrState(w.r, '0001')?.stopping?.condition, '4');
+  back();
+  const pr = w.fake.prs[0];
+  assert.ok(pr);
+  pr.state = 'CLOSED';
+  const r = await w.run();
+  assert.equal(r.end, 'closed');
+  assert.equal(r.message, 'PR #1 was closed without a merge');
+  assert.match(w.channel.notices.at(-1)?.next ?? '', /--rebuild .*--block/);
+  assert.equal(w.fake.prs.length, 1);
+});
+
+test('FR 0043 R2: --block after a closed blocking PR, cut off: the next run carries it out and asks nobody again', async (t) => {
+  const w = await closedWorld(t);
+  await decideClosed(w.ctx, w.r, '0001', 'block', gh(w));
+  const first = w.fake.prs[1];
+  assert.ok(first);
+  first.state = 'CLOSED';
+  w.fake.failOn = (args) => args[3] === 'POST' && /\/pulls$/.test(args[4] ?? '');
+  await assert.rejects(decideClosed(w.ctx, w.r, '0001', 'block', gh(w)), /injected failure/);
+  w.fake.failOn = undefined;
+  assert.equal(readFrState(w.r, '0001')?.stopping?.condition, '12');
+  const sessions = w.sessions.length;
+  // What the try left is a person's to remove (R3); the stop is carried out, not asked about.
+  const tree = join(w.r.worktreesDir, '0001-block');
+  await assert.rejects(w.run(), /the worktree .*0001-block already exists/);
+  assert.equal(readFrState(w.r, '0001')?.stopping?.condition, '12');
+  await w.repo.git.out(['worktree', 'remove', '--force', tree], { cwd: w.repo.work });
+  await w.fake.git.out(['branch', '-D', 'fr/0001-block'], { cwd: w.repo.origin });
+  assert.equal((await w.run()).end, 'waiting_approval');
+  assert.equal(w.sessions.length, sessions);
+  assert.equal(w.channel.notices.filter((n) => n.closedPr !== undefined).length, 0, 'nobody is asked to decide again');
+  assert.equal(w.channel.events().filter((e) => e === 'stopped').length, 1);
+  const state = readFrState(w.r, '0001');
+  assert.equal(state?.status, 'blocked');
+  assert.equal(state?.stop?.pr.number, 3);
+  assert.equal(state?.stopping, undefined);
+  assert.equal(readBlockState(w.r, '0001')?.keptBranch, 'fr/0001-blocked-1');
+  const blocked = await w.fake.git.out(['show', 'fr/0001-block:docs/features/blocked/0001-a-small-feature.md'], { cwd: w.repo.origin });
+  assert.match(blocked, /> The blocking PR #2 was closed without a merge; a person blocked FR 0001 again/);
+  // That stop is carried out: a person who closes this one too is asked.
+  const second = w.fake.prs[2];
+  assert.ok(second);
+  second.state = 'CLOSED';
+  assert.equal((await w.run()).end, 'closed');
+});
+
+test('FR 0043: egon block on an FR that is blocked already is refused and records nothing; its closed blocking PR waits for the person', async (t) => {
+  const w = await closedWorld(t);
+  const frc = await openFr(w.ctx, '0001', w.r);
+  await decideClosed(w.ctx, w.r, '0001', 'block', gh(w));
+  const again = () => block(w.ctx, w.r, gh(w), frc.profile, frc.fr, { condition: '4', evidence: 'needs left-pad', needed: 'Name it.' });
+  const before = readFrState(w.r, '0001');
+  await assert.rejects(again(), (error) => error instanceof Refused && /FR 0001 is blocked already: its blocking PR #2 is open/.test(error.message));
+  assert.deepEqual(readFrState(w.r, '0001'), before);
+  const pr = w.fake.prs[1];
+  assert.ok(pr);
+  pr.state = 'CLOSED';
+  // Closed, with the worktree of that block still there: egon resume --block is the way.
+  await assert.rejects(again(), (error) => error instanceof Refused && /blocking PR #2 of FR 0001 was closed without a merge/.test(error.message) && JSON.stringify(error.turn).includes('egon resume 0001 --block'));
+  assert.deepEqual(readFrState(w.r, '0001'), before);
+  assert.equal((await w.run()).end, 'closed');
+  assert.match(w.channel.notices.at(-1)?.next ?? '', /--rebuild .*--block/);
 });
