@@ -1,8 +1,8 @@
 // egon's Docker VM (ADR-010 §2.12): its size from the projects' instances, what install reads of
 // its lima.yaml, the night's report, and what the run tells of it.
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dockerHost } from '../core/cycle.ts';
 import { parseLimaYaml, vmForwards, vmSets } from '../core/host/vm.ts';
@@ -84,7 +84,7 @@ test('DOCKER_HOST autonomous: the project\'s own daemon in egon\'s VM, only with
   assert.equal(await dockerHost(ctx, { agent, profile: plain }), undefined);
 });
 
-// FR 0016 R4.1, R4.3
+// FR 0016 R4.1, R4.3; FR 0040 R1.1
 test("the night's job: egon-vm.sh's prune for every recorded project, its report for the daemons", async (t) => {
   const root = tempDir(t);
   const bin = join(root, 'bin');
@@ -103,7 +103,7 @@ test("the night's job: egon-vm.sh's prune for every recorded project, its report
   const status = JSON.parse(readFileSync(join(root, 'state', 'status.json'), 'utf8')) as Record<string, unknown>;
   assert.equal(status['format'], 1);
   assert.deepEqual(status['disk'], { total: 1000, free: 400 });
-  assert.deepEqual(status['failed'], [{ project: 'x-y', step: 'volumes' }]);
+  assert.deepEqual(status['failed'], [{ project: 'broken', step: 'record' }, { project: 'x-y', step: 'volumes' }]);
   const calls = readFileSync(join(root, 'home', 'calls'), 'utf8');
   assert.equal(calls, 'shell --workdir / egon -- sudo sh -s -- prune egon-o-r egon-x-y\n', 'no file in the VM: the script on stdin');
   assert.equal(readFileSync(join(root, 'home', 'stdin'), 'utf8'), '# egon-vm 1\n');
@@ -123,4 +123,113 @@ test("the night's job without any record writes its report, with nothing failed"
   assert.equal(r.code, 0, r.stderr);
   const status = JSON.parse(readFileSync(join(root, 'state', 'status.json'), 'utf8')) as Record<string, unknown>;
   assert.deepEqual([status['format'], status['failed']], [1, []]);
+});
+
+/**
+ * The night's job over these records, a `null` text a record that cannot be read (a folder of its
+ * name). limactl stands for a VM whose every prune goes through.
+ */
+async function night(t: TestContext, records: Record<string, string | null>, home = 'home') {
+  const root = tempDir(t);
+  const bin = join(root, 'bin');
+  for (const dir of [bin, join(root, 'projects'), join(root, 'state'), join(root, 'home')]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(root, 'egon-vm.sh'), '# egon-vm 1\n');
+  for (const [name, text] of Object.entries(records)) {
+    if (text === null) mkdirSync(join(root, 'projects', name));
+    else writeFileSync(join(root, 'projects', name), text);
+  }
+  writeFileSync(
+    join(bin, 'limactl'),
+    '#!/bin/sh\necho "$@" >> "$HOME/calls"\ncat > /dev/null\nfor u in "$@"; do case "$u" in egon-*) echo "ok $u";; esac; done\necho "disk 1000 400"\n',
+    { mode: 0o755 },
+  );
+  const r = await run(process.execPath, [join(ROOT, 'templates', 'egon-vm-night.mjs'), root], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: join(root, home) }, timeoutMs: 30_000 });
+  const report = readFileSync(join(root, 'state', 'status.json'), 'utf8');
+  const calls = join(root, 'home', 'calls');
+  return {
+    code: r.code,
+    report,
+    status: JSON.parse(report) as Record<string, unknown>,
+    log: readFileSync(join(root, 'state', 'night.log'), 'utf8'),
+    calls: existsSync(calls) ? readFileSync(calls, 'utf8') : '',
+    path: (name: string) => join(root, 'projects', name),
+  };
+}
+
+const good = (project: string) => JSON.stringify({ project, uid: 1, instance: {} });
+
+// FR 0040 R1.2
+test("the night's job that fails of its own reports the night as failed for every project", async (t) => {
+  // A home that is not there: the job cannot change into it.
+  const r = await night(t, { 'o-r.json': good('o-r') }, 'no-home');
+  assert.equal(r.code, 1);
+  assert.deepEqual([r.status['format'], r.status['disk'], r.status['failed']], [1, null, [{ project: '*', step: 'night' }]]);
+});
+
+// FR 0040 R1.3
+test('a record that is no JSON is a failed step of its project; the others are pruned', async (t) => {
+  const r = await night(t, { 'o-r.json': good('o-r'), 'x-y.json': good('x-y'), 'broken.json': 'not JSON' });
+  assert.equal(r.calls, 'shell --workdir / egon -- sudo sh -s -- prune egon-o-r egon-x-y\n');
+  assert.deepEqual(r.status['failed'], [{ project: 'broken', step: 'record' }]);
+  assert.deepEqual(r.status['disk'], { total: 1000, free: 400 });
+  assert.ok(r.log.includes(r.path('broken.json')), r.log);
+  assert.equal(r.code, 1);
+});
+
+// FR 0040 R1.4
+test('a record without a project name is a failed step of the project its file names, with no prune for it', async (t) => {
+  const r = await night(t, {
+    'o-r.json': good('o-r'),
+    'a-b.json': 'null',
+    'p-q.json': JSON.stringify({ project: 'P Q', uid: 1, instance: {} }),
+    'r-s.json': JSON.stringify({ uid: 1 }),
+    // A record the job cannot read at all.
+    'u-v.json': null,
+  });
+  assert.deepEqual(
+    r.status['failed'],
+    ['a-b', 'p-q', 'r-s', 'u-v'].map((project) => ({ project, step: 'record' })),
+  );
+  assert.equal(r.calls, 'shell --workdir / egon -- sudo sh -s -- prune egon-o-r\n');
+  for (const name of ['a-b.json', 'p-q.json', 'r-s.json', 'u-v.json']) assert.ok(r.log.includes(r.path(name)), r.log);
+  assert.equal(r.code, 1);
+});
+
+// FR 0040 R1.5
+test("a file whose name is no project's fails for every project", async (t) => {
+  const r = await night(t, { 'o-r.json': good('o-r'), 'Not A Project.json': '{' });
+  assert.deepEqual(r.status['failed'], [{ project: '*', step: 'record' }]);
+  assert.ok(r.log.includes(r.path('Not A Project.json')), r.log);
+  assert.equal(r.code, 1);
+});
+
+// FR 0040 R1.6
+test('only a record that cannot be read: nothing called in the VM, the report with that failure', async (t) => {
+  const r = await night(t, { 'broken.json': '{' });
+  assert.equal(r.calls, '');
+  assert.deepEqual([r.status['format'], r.status['disk'], r.status['failed']], [1, null, [{ project: 'broken', step: 'record' }]]);
+  assert.equal(r.code, 1);
+});
+
+// FR 0040 R1.7
+test("neither the report nor the log repeats anything of a record's content", async (t) => {
+  const r = await night(t, { 'broken.json': 'do-not-repeat-me', 'p-q.json': JSON.stringify({ project: 'DO NOT REPEAT ME', note: 'do-not-repeat-me' }) });
+  assert.deepEqual(r.status['failed'], ['broken', 'p-q'].map((project) => ({ project, step: 'record' })));
+  for (const text of [r.report, r.log]) assert.doesNotMatch(text, /do.not.repeat/i);
+});
+
+// FR 0040 R1.8
+test('a failed record keeps the report in its format: the readers take it as any failed step', async (t) => {
+  const r = await night(t, { 'broken.json': '{' });
+  assert.equal(r.status['format'], 1);
+  const read = parseVmStatus(r.status);
+  assert.deepEqual(read?.failed, [{ project: 'broken', step: 'record' }]);
+  assert.ok(read);
+  assert.deepEqual(vmNews(read, 'broken'), { failed: ['record'] });
+  assert.equal(vmNews(read, 'o-r'), undefined);
+});
+
+// FR 0040 R2.1
+test("the night's job carries number 2, so an older release's install does not put the old one back", () => {
+  assert.equal(readFileSync(join(ROOT, 'templates', 'egon-vm-night.mjs'), 'utf8').split('\n')[0], '// egon-vm-night 2');
 });

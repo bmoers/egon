@@ -24,7 +24,7 @@ const ROOT = loadConfig({}).pluginRoot;
  * What install writes as root at this level. Whatever of it changes, a Mac set up before needs
  * `egon host install --yes` once: raise templates/host-level by one and put the new sha256 here.
  */
-const FINGERPRINT = { level: 10, sha256: '7eb8911e2b324230ac5a0cc59c748dc6cdc107aab1804400f521cb1759345aaa' };
+const FINGERPRINT = { level: 11, sha256: '7eb8911e2b324230ac5a0cc59c748dc6cdc107aab1804400f521cb1759345aaa' };
 
 test('the level of egon host install: what install writes as root changed, so the level goes up (ADR-010 §2.11)', () => {
   const sys = { launchDaemons: '/Library/LaunchDaemons', sudoersDir: '/etc/sudoers.d' } as HostSystem;
@@ -57,6 +57,7 @@ test('the LaunchDaemon lets down finish: ExitTimeOut 90, above the 10 s and 60 s
   assert.match(plistText(p, HOMEBREW_PATH, 4), /<key>ExitTimeOut<\/key><integer>90<\/integer>/);
 });
 
+// FR 0040 R2.2
 test('levels: the release\'s from templates/host-level, a plist\'s from its marker; one from before levels is 1, none is 0', (t) => {
   assert.equal(releaseHostLevel(ROOT), FINGERPRINT.level);
   assert.equal(releaseHostLevel(tempDir(t)), 0, 'a release from before levels');
