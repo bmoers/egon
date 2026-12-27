@@ -93,7 +93,10 @@ Cut off before 3, the FR keeps its status, PR, worktree, clone and branch. The r
 carries the recorded stop out again, right after its looks at the FR's PR and its reservation,
 which decide first as for every FR; no session, no check and no question comes before it. Cut
 off after 3, each look at the blocked FR first does what is left of 4, at the latest before the
-reservation goes. A later try takes up nothing an earlier one left under the name
+reservation goes. Where a person merged the FR's PR before egon closed it, nothing is put away:
+egon closes the blocking PR and finishes the FR, as after every merge of its PR. A block a person
+starts with `egon resume <id> --block` after closing the blocking PR is recorded and carried out
+again in the same way; nobody is asked a second time. A later try takes up nothing an earlier one left under the name
 `fr/<id>-block`: a worktree of it that is still there, or a branch on origin the new commit does
 not descend from (the push is never forced), ends the try with an error, until a person removes
 it. An FR built in conversation is never blocked by a run and gets no record (ADR-012 §2.6).
