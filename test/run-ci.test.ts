@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import type { AskedQuestion } from '../core/channels.ts';
 import { MESSAGES } from '../core/i18n.ts';
 import { readFrState } from '../core/state.ts';
+import { readBlockState } from '../core/steps/block.ts';
 import { profileText } from './helpers/fr.ts';
 import { originAway } from './helpers/repo.ts';
 import { makeWorld, REVIEW_CLEAN, VERIFY, type World } from './helpers/run-world.ts';
@@ -248,4 +249,27 @@ test("FR 0043 R4.2: GitHub refuses to close the FR's PR once the FR is blocked: 
     assert.equal(stops(), 1);
     assert.equal(await branches(), 'fr/0001-blocked-1');
   }
+});
+
+test("FR 0043: a person merges the FR's PR before egon closed it: the FR is finished, the blocking PR dropped", async (t) => {
+  const w = await answeredBlock(t, (world) => {
+    world.fake.newPrReview = 'REVIEW_REQUIRED';
+    world.fake.defaultChecks = [GREEN];
+    world.fake.failOn = (args) => args[3] === 'PATCH' && /\/pulls\/1$/.test(args[4] ?? '');
+  });
+  assert.equal(readFrState(w.r, '0001')?.status, 'blocked');
+  w.fake.failOn = undefined;
+  await w.mergeByHand(1);
+  assert.equal((await w.run()).end, 'idle');
+  assert.match(events(w), /"event":"post_merge_ok","fr":"0001"/);
+  assert.doesNotMatch(events(w), /"event":"released"/);
+  assert.equal(w.channel.events().filter((e) => e === 'merged').length, 1);
+  const state = readFrState(w.r, '0001');
+  assert.equal(state?.status, 'complete');
+  assert.equal(state?.stop, undefined);
+  assert.equal(readBlockState(w.r, '0001'), undefined);
+  assert.equal(w.fake.prs[1]?.state, 'CLOSED');
+  assert.equal(await w.fake.refSha('refs/heads/fr/0001-block'), undefined);
+  assert.equal(await w.fake.refSha('refs/heads/fr/0001'), undefined);
+  assert.equal(await w.repo.git.out(['for-each-ref', '--format=%(refname:short)', 'refs/heads/fr'], { cwd: w.repo.work }), '');
 });

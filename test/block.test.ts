@@ -302,3 +302,19 @@ test('FR 0043 R4: cut off between the noted name and the rename, the branch gets
   assert.ok(existsSync(join(w.worktree, 'notes.md')));
   assert.equal(readEvents(w.r).filter((e) => e.event === 'worktree-kept').length, 1);
 });
+
+test("FR 0043: the FR's PR is merged by then: nothing is put away, and the block is not finished over it", async (t) => {
+  const w = await started(t);
+  withOpenPr(w);
+  const sha = await localSha(w, 'fr/0001');
+  await block(w.ctx, w.r, w.gh, w.profile, w.fr, reason, () => {
+    const pr = w.fake.prs[0];
+    assert.ok(pr);
+    pr.state = 'MERGED';
+  });
+  await untouched(w, sha);
+  assert.deepEqual(blockedComments(w), []);
+  await assert.rejects(finishBlock(w.ctx, w.r, w.gh, '0001'), /PR #1 of FR 0001 is merged/);
+  await untouched(w, sha);
+  assert.ok(await w.fake.refSha('refs/heads/fr/0001'));
+});

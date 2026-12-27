@@ -10,7 +10,7 @@ import { GitHub } from '../core/github/client.ts';
 import { MESSAGES } from '../core/i18n.ts';
 import { openFr } from '../core/frctx.ts';
 import { frStateDir, readFrState } from '../core/state.ts';
-import { block } from '../core/steps/block.ts';
+import { block, readBlockState } from '../core/steps/block.ts';
 import { frText, profileText } from './helpers/fr.ts';
 import { originAway } from './helpers/repo.ts';
 import { makeWorld, VERIFY, type World } from './helpers/run-world.ts';
@@ -132,4 +132,39 @@ test('FR 0043 R2.4: a PR closed while a stop is recorded: the person decides, an
   assert.equal(r.message, 'PR #1 was closed without a merge');
   assert.match(w.channel.notices.at(-1)?.next ?? '', /--rebuild .*--block/);
   assert.equal(w.fake.prs.length, 1);
+});
+
+test('FR 0043 R2: --block after a closed blocking PR, cut off: the next run carries it out and asks nobody again', async (t) => {
+  const w = await closedWorld(t);
+  await decideClosed(w.ctx, w.r, '0001', 'block', gh(w));
+  const first = w.fake.prs[1];
+  assert.ok(first);
+  first.state = 'CLOSED';
+  w.fake.failOn = (args) => args[3] === 'POST' && /\/pulls$/.test(args[4] ?? '');
+  await assert.rejects(decideClosed(w.ctx, w.r, '0001', 'block', gh(w)), /injected failure/);
+  w.fake.failOn = undefined;
+  assert.equal(readFrState(w.r, '0001')?.stopping?.condition, '12');
+  const sessions = w.sessions.length;
+  // What the try left is a person's to remove (R3); the stop is carried out, not asked about.
+  const tree = join(w.r.worktreesDir, '0001-block');
+  await assert.rejects(w.run(), /the worktree .*0001-block already exists/);
+  assert.equal(readFrState(w.r, '0001')?.stopping?.condition, '12');
+  await w.repo.git.out(['worktree', 'remove', '--force', tree], { cwd: w.repo.work });
+  await w.fake.git.out(['branch', '-D', 'fr/0001-block'], { cwd: w.repo.origin });
+  assert.equal((await w.run()).end, 'waiting_approval');
+  assert.equal(w.sessions.length, sessions);
+  assert.equal(w.channel.notices.filter((n) => n.closedPr !== undefined).length, 0, 'nobody is asked to decide again');
+  assert.equal(w.channel.events().filter((e) => e === 'stopped').length, 1);
+  const state = readFrState(w.r, '0001');
+  assert.equal(state?.status, 'blocked');
+  assert.equal(state?.stop?.pr.number, 3);
+  assert.equal(state?.stopping, undefined);
+  assert.equal(readBlockState(w.r, '0001')?.keptBranch, 'fr/0001-blocked-1');
+  const blocked = await w.fake.git.out(['show', 'fr/0001-block:docs/features/blocked/0001-a-small-feature.md'], { cwd: w.repo.origin });
+  assert.match(blocked, /> The blocking PR #2 was closed without a merge; a person blocked FR 0001 again/);
+  // That stop is carried out: a person who closes this one too is asked.
+  const second = w.fake.prs[2];
+  assert.ok(second);
+  second.state = 'CLOSED';
+  assert.equal((await w.run()).end, 'closed');
 });
