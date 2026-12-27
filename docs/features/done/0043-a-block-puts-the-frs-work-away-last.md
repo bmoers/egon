@@ -441,10 +441,10 @@ None.
 ## Implementation notes
 
 ```metrics
-duration_minutes: 63
-fix_rounds: 1
-tokens: 11135523
-cost_usd: 11.74
-session_seconds: 2493
+duration_minutes: 86
+fix_rounds: 2
+tokens: 17224828
+cost_usd: 17.79
+session_seconds: 3354
 stopped: 0
 ```
