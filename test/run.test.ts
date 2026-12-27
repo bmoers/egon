@@ -1185,12 +1185,11 @@ test('FR 0043 R3: a person deletes the folder of the try before plainly: the nex
 });
 
 test('FR 0043 R3.1: the folder of the try before: every look ends there, without a session or a question, until a person removes it', async (t) => {
-  const hook = (w: World) => join(w.repo.origin, 'hooks', 'update');
+  let letThrough = (): void => undefined;
   const w = await stopped4(t, (world) => {
-    mkdirSync(join(world.repo.origin, 'hooks'), { recursive: true });
-    writeFileSync(hook(world), '#!/bin/sh\ncase "$1" in refs/heads/fr/*-block) exit 1;; esac\n', { mode: 0o755 });
+    letThrough = refuseBlockPush(world);
   });
-  rmSync(hook(w));
+  letThrough();
   const tree = join(w.r.worktreesDir, '0001-block');
   assert.ok(existsSync(tree));
   const own = await branchSha(w, 'fr/0001');
