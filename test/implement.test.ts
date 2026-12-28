@@ -86,6 +86,19 @@ test('a draft of the checkout alone: reserved, built in its clone, handed over, 
   assert.equal(existsSync(join(w.repo.work, DRAFT)), false);
 });
 
+test('FR 0058 R1.4: egon implement finish merges and finishes the FR although the clone has an uncommitted change', async (t) => {
+  const w = await draftWorld(t, profileText(`${VERIFY}\n  post_merge: rm README.md`));
+  const { frc } = await start(w);
+  await w.build(frc.work);
+  const r = await finish(w);
+  assert.equal(r.waits, false);
+  assert.equal(w.fake.prs[0]?.state, 'MERGED');
+  assert.equal(readFrState(w.r, '0002')?.status, 'complete');
+  assert.ok(existsSync(join(frc.work, '.git')));
+  assert.equal(existsSync(join(frc.work, 'README.md')), false);
+  assert.equal(existsSync(frc.worktree), false);
+});
+
 test('egon run never builds an FR of a conversation: it waits for the hand-over and says so', async (t) => {
   const w = await draftWorld(t);
   await start(w);

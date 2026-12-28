@@ -335,11 +335,13 @@ test('post_merge: a check without result is Failed, not a halt', async (t) => {
   assert.equal(readFrState(w.r, '0001')?.status, 'failed');
 });
 
-test('finish never removes a worktree with uncommitted changes', async (t) => {
+test('finish never removes a worktree with uncommitted changes, and finishes the FR all the same (FR 0058)', async (t) => {
   const w = await published(t);
   writeFileSync(join(w.frc.worktree, 'scratch.txt'), 'mine\n');
-  await assert.rejects(finish(w.ctx, w.r, w.gh, w.profile, '0001'), /uncommitted changes; not removed: \?\? scratch\.txt/);
-  assert.ok(existsSync(w.frc.worktree));
+  const done = await finish(w.ctx, w.r, w.gh, w.profile, '0001');
+  assert.deepEqual(done.left, { worktree: { path: w.frc.worktree, changes: ['?? scratch.txt'] } });
+  assert.ok(existsSync(join(w.frc.worktree, 'scratch.txt')));
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
 });
 
 export type { FrContext };
