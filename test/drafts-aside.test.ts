@@ -781,9 +781,8 @@ test('R4.3: egon implement start of a blocked FR whose corrected draft is aside 
   await git('checkout', '--', blocked);
   await assert.rejects(startConversation(w.ctx, w.r, w.gh, w.profile, '0004'), refused);
   assert.equal(await w.fake.refSha('refs/heads/fr/0004'), undefined);
-  // Back in the checkout, the corrected text is what is built.
+  // Back in the checkout, the corrected text is what is built, also beside the committed file in blocked/.
   await back(w, '0004');
-  rmSync(join(w.repo.work, blocked));
   assert.match((await handOverText(w.ctx, w.r, w.profile, '0004')).text.toString(), /Do the thing well\./);
 });
 
