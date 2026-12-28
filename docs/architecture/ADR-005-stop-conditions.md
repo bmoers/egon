@@ -16,7 +16,10 @@ is let go, and a closed PR waits for `resume --rebuild` or `--block` (2.1, 2.2, 
  FR 0046);
  2026-12-27, a stop is recorded before it is carried out, and the FR's own is put away once the FR
  is blocked (2.2; FR 0043);
- 2026-12-28, a block that was cut off takes up its own earlier try (2.2; FR 0050)\
+ 2026-12-28, a block that was cut off takes up its own earlier try (2.2; FR 0050);
+ 2026-12-28, a worktree or a clone with uncommitted changes stays and does not keep a merged FR from
+ being finished (2.4), and the same unexpected end three times in a row makes its FR `Failed` (2.3;
+ FR 0058)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -170,14 +173,30 @@ at this FR.
 | `remote`: another deployment took the instance during `uat`                                                        | Failed; the notice names the deploy job to run again, then `egon resume <id>` (ADR-004 §2.2)     |
 | `local`: `down` is red                                                                                             | a notice; the result of `uat` stands, and the next `down` tries again (ADR-004 §2.2)             |
 | The run state is missing for a started FR                                                                          | Failed; report, set nothing to zero (ADR-001)                                                    |
+| The same unexpected end of the run three times in a row on one FR (FR 0058)                                        | Failed with that error; report, attended and autonomous, and wait for `egon resume <id>`         |
 
 ### 2.4 After the merge: `finish`
 
 Run `down` once more (with `local` in `test_env`; no instance outlives its cycle, but one may be
-left, ADR-004 §2.2), remove the worktree (never with uncommitted changes), delete the local and
-the remote branch. `block` runs `down` the same way before it removes the worktree. Then the
-core reports what the FR's `## Owner checklist` names for after the merge, if anything
-(ADR-003).
+left, ADR-004 §2.2), remove the worktree and the agent's clone (never with uncommitted changes),
+delete the local and the remote branch. `block` runs `down` the same way before it removes the
+worktree. Then the core reports what the FR's `## Owner checklist` names for after the merge, if
+anything (ADR-003).
+
+**A worktree or a clone with uncommitted changes stays, and the FR is finished all the same**
+(FR 0058). egon leaves the folder as it is, does the rest of the step, sets the FR `complete` and
+goes on with the queue; the local branch `fr/<id>` stays only while a worktree that stayed has it
+checked out. The person is told once, by one event `left` and one notice after `merged`, with the
+folder, its first ten changes and the way on: `egon cleanup` (autonomous `egon host do cleanup`)
+shows the folder, and removes it once its changes are gone. Telegram sends this notice too, without
+a path or a file's name. Until then such a folder ended the run, and every later start ended at the
+same line: one deleted file in a clone held a client project's queue for hours (2026-12-26).
+
+**The core records which of its own commands changed the clone.** When it runs a command of the
+profile in an FR's clone itself (`setup`, `verify`, `pr`, `uat`, `post_merge`, the local cycle), it
+compares the clone's uncommitted changes with those before the command and keeps the new ones as an
+event `clone-changed` with the command's name; the notice names the last such command. It is a
+record only: the command's result stays what it is, and the clone is not put back.
 
 ## 3. Consequences
 
