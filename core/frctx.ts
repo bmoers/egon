@@ -62,14 +62,16 @@ export function conversationFr(repo: Repo, id: string, conversation: Conversatio
  * `frAt` reads the FR from another commit than the base: `run` uses the commit the FR started
  * from once the PR is merged and the FR lies in done/ on the base. `worktree: 'optional'` is for
  * a merged FR whose post_merge is done: finish needs no worktree, and one that is gone (a
- * person deleted it, or an earlier finish removed it) does not stop it.
+ * person deleted it, or an earlier finish removed it) does not stop it. `anyBranch` is for a merged
+ * FR as well: nothing is taken from the worktree any more, so what a person checked out there does
+ * not stop it either (FR 0058).
  */
 export async function openFr(
   ctx: Ctx,
   id: string,
   known?: Repo,
   frAt?: string,
-  options: { readonly worktree?: 'required' | 'optional' } = {},
+  options: { readonly worktree?: 'required' | 'optional'; readonly anyBranch?: boolean } = {},
 ): Promise<FrContext> {
   const repo = known ?? (await locateRepo(ctx));
   const state = readFrState(repo, id);
@@ -94,13 +96,14 @@ export async function openFr(
   const worktree = state?.worktree ?? join(repo.worktreesDir, id);
   // A folder git no longer lists (what a failed remove left) is no worktree: git would answer
   // for the main checkout in it.
-  const present = existsSync(worktree) && (options.worktree !== 'optional' || (await isWorktree(ctx, repo, worktree)));
-  if (present) {
+  const asksGit = options.worktree === 'optional' || options.anyBranch === true;
+  const present = existsSync(worktree) && (!asksGit || (await isWorktree(ctx, repo, worktree)));
+  if (present && options.anyBranch !== true) {
     const branch = await ctx.git.out(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: worktree });
     if (branch !== `fr/${id}`) {
       throw new Failure(`worktree ${worktree} is on '${branch}', not on fr/${id}`);
     }
-  } else if (options.worktree !== 'optional') {
+  } else if (!present && options.worktree !== 'optional') {
     throw new UsageError(`FR ${id} has no worktree at ${worktree}`, state && IN_PROGRESS.includes(state.status) ? await repairStep(ctx, repo, state) : undefined);
   }
   const fr = await frOf();

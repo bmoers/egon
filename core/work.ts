@@ -18,7 +18,7 @@ import type { FrContext } from './frctx.ts';
 import type { Repo } from './repo.ts';
 import { appendEvent } from './runstate.ts';
 import type { PendingConflict } from './state.ts';
-import { strayFiles, systemFile, workInProgress } from './worktree.ts';
+import { isWorktree, strayFiles, systemFile, workInProgress } from './worktree.ts';
 import { ignoreProblem, placeLocalEnv } from './local-env.ts';
 import type { Profile } from './profile.ts';
 
@@ -95,11 +95,20 @@ export async function prepareWork(ctx: Ctx, frc: FrContext): Promise<string> {
     return core;
   }
   if (await ctx.git.ok(['merge-base', '--is-ancestor', core, theirs], { cwd: frc.worktree })) {
+    // Merged, the worktree may be on a branch of the person's or gone, and git in it would move that
+    // branch or the main checkout: what the clone has more is not the FR's any more (FR 0058).
+    if (!(await onOwnBranch(ctx, frc))) return theirs;
     await ctx.git.out(['merge', '--quiet', '--ff-only', theirs], { cwd: frc.worktree });
     appendEvent(frc.repo, ctx.now(), { event: 'work-taken', fr: id, detail: `${core.slice(0, 7)} -> ${theirs.slice(0, 7)}` });
     return theirs;
   }
   throw new Failure(`the clone ${work} and the worktree ${frc.worktree} diverged (${theirs.slice(0, 7)} and ${core.slice(0, 7)}); a person needs to look at it`);
+}
+
+/** Whether the FR's worktree is one git lists, with fr/<id> checked out. */
+async function onOwnBranch(ctx: Ctx, frc: FrContext): Promise<boolean> {
+  if (!existsSync(frc.worktree) || !(await isWorktree(ctx, frc.repo, frc.worktree))) return false;
+  return (await ctx.git.run(['symbolic-ref', '--quiet', 'HEAD'], { cwd: frc.worktree })).stdout.trim() === `refs/heads/fr/${frc.id}`;
 }
 
 /**
@@ -130,7 +139,10 @@ async function syncClone(ctx: Ctx, frc: FrContext): Promise<{ readonly core: str
   // The project's local env files, anew before every session and command (FR 0021).
   await placeLocalEnv(ctx, frc.repo, agent, frc.profile, work);
 
-  return { core: await head(ctx, frc.worktree), theirs: await fetchWork(ctx, frc) };
+  // The branch itself, which the worktree is on until the FR is merged; after that a person may have
+  // checked out something else there (FR 0058).
+  const core = await ctx.git.out(['rev-parse', '--verify', `refs/heads/${branch}^{commit}`], { cwd: frc.repo.main });
+  return { core, theirs: await fetchWork(ctx, frc) };
 }
 
 /**
@@ -165,8 +177,13 @@ export async function workState(ctx: Ctx, frc: Pick<FrContext, 'agent' | 'work'>
   const { agent, work } = frc;
   const sha = await agentGitOut(ctx, agent, work, ['rev-parse', 'HEAD']);
   const branch = (await agentGit(ctx, agent, work, ['symbolic-ref', '--quiet', '--short', 'HEAD'])).stdout.trim();
+  return { head: sha, branch, changes: await workChanges(ctx, frc) };
+}
+
+/** The clone's uncommitted changes alone (WorkState.changes). */
+export async function workChanges(ctx: Ctx, { agent, work }: Pick<FrContext, 'agent' | 'work'>): Promise<string[]> {
   const status = await agentGitOut(ctx, agent, work, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
-  return { head: sha, branch, changes: status.split('\0').filter((entry) => entry !== '' && !systemFile(entry)) };
+  return status.split('\0').filter((entry) => entry !== '' && !systemFile(entry));
 }
 
 /**

@@ -281,6 +281,27 @@ test('notices: catalog text, FR and PR link only; error and stop details stay on
   assert.deepEqual(s.bot.messages(), ['FR 0003 ist Failed. Details auf test-mac: egon status\nhttps://github.com/o/r/pull/7', 'FR 0003 ist gemergt.']);
 });
 
+test('FR 0058 R6.8: a working copy that stayed goes out as catalog text: the FR, the Mac, what stayed, the command, egon cleanup', async (t) => {
+  const s = await setup(t);
+  const line = 'FR 0004 is finished; /var/egon/p/work/0004:  D package.json';
+  const notice = { event: 'info' as const, fr: '0004', line, next: 'a next step' };
+  await s.channel().notify({ ...notice, stayed: { worktree: false, clone: true, command: 'post_merge' } });
+  // An info without it stays on the machine (R6.1).
+  await s.channel().notify(notice);
+  assert.deepEqual(s.bot.messages(), [MESSAGES.de.tg.stayed('0004', { worktree: false, clone: true, command: 'post_merge' }, 'test-mac', false)]);
+  for (const m of [MESSAGES.en, MESSAGES.de]) {
+    const text = m.tg.stayed('0004', { worktree: false, clone: true, command: 'post_merge' }, 'studio', true);
+    for (const part of ['FR 0004', 'studio', 'post_merge', 'egon host do cleanup']) assert.ok(text.includes(part), text);
+    assert.doesNotMatch(text, /package\.json|\/var|worktree/i);
+  }
+  assert.match(MESSAGES.en.tg.stayed('0004', { worktree: false, clone: true }, 'studio', true), /the agent's clone/);
+  assert.match(MESSAGES.de.tg.stayed('0004', { worktree: false, clone: true }, 'studio', true), /Klon des Agents/);
+  const both = MESSAGES.en.tg.stayed('0004', { worktree: true, clone: true }, 'studio', false);
+  assert.match(both, /worktree.*agent's clone/);
+  assert.match(both, /egon cleanup/);
+  assert.doesNotMatch(both, /host do|undefined/);
+});
+
 test('FR 0029 R2: a reservation left behind goes out as catalog text with the FR, the instance, the date, the ways on and where the details are', async (t) => {
   const s = await setup(t);
   const mona = { id: '0015', instance: 'mona', since: '2026-11-30T03:00:00.000Z', left: true as const };

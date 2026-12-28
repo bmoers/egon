@@ -2,9 +2,9 @@
 // of its own, through a stand-in for sudo (helpers/sudo.ts). Every session, profile command and
 // git call in a clone runs as the agent, with its HOME, in its clones; whatever it started ends
 // after each; the core's own worktree and run state stay the core's.
-import { test, type TestContext } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultDeps, type ToolsDeps } from '../core/run.ts';
 import { main } from '../core/cli.ts';
@@ -18,9 +18,9 @@ import { readFrState, updateFrState } from '../core/state.ts';
 import { parseToolsStatus } from '../core/tools.ts';
 import { readEvents } from './helpers/events.ts';
 import { fakeRunner, result, testCtx } from './helpers/ctx.ts';
-import { defaultScript, makeWorld, REVIEW_CLEAN, VERIFY, type World, type WorldOptions } from './helpers/run-world.ts';
+import { defaultScript, makeWorld, REVIEW_CLEAN, VERIFY, type World } from './helpers/run-world.ts';
 import { frText, profileText } from './helpers/fr.ts';
-import { fakeSudo } from './helpers/sudo.ts';
+import { autonomousWorld } from './helpers/autonomous-world.ts';
 import { agentKeepNames } from '../core/env.ts';
 import { agentExecText } from '../core/host/install.ts';
 import { project, type HostSystem } from '../core/host/system.ts';
@@ -38,21 +38,6 @@ function modes(dir: string): [string, number, boolean][] {
     if (st.isDirectory()) out.push(...modes(path));
   }
   return out;
-}
-
-/** A run world as `egon host install` lays a project out: /…/host/o-r/repo, the agent through sudo. */
-async function autonomousWorld(t: TestContext, options: WorldOptions = {}) {
-  const w = await makeWorld(t, { ...options, at: 'host/o-r/repo' });
-  const host = join(w.repo.root, 'host', 'o-r');
-  const home = join(host, 'home', 'agent');
-  mkdirSync(join(host, 'work'), { recursive: true });
-  mkdirSync(join(w.r.main, '.claude'), { recursive: true });
-  writeFileSync(join(w.r.main, '.claude', 'egon.local.md'), '---\noperation: autonomous\n---\n');
-  appendFileSync(join(w.r.commonDir, 'info', 'exclude'), '.claude/egon.local.md\n');
-  const sudo = fakeSudo(t);
-  Object.assign(w.ctx.config, { hostRoot: join(w.repo.root, 'host'), bins: { ...w.ctx.config.bins, sudo: sudo.path } });
-  Object.assign(w.ctx.config.env, { USER: '_egon_o-r', LOGNAME: '_egon_o-r', SHELL: '/bin/zsh' });
-  return { w, host, home, sudo };
 }
 
 test('autonomous: build, review and merge with every session and profile command as the agent', async (t) => {

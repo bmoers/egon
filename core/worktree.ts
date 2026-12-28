@@ -10,6 +10,7 @@ import type { Ctx } from './context.ts';
 import { Failure } from './errors.ts';
 import type { Repo } from './repo.ts';
 import type { FrState, Status } from './state.ts';
+import { visiblePath } from './touches.ts';
 
 /** FRs whose worktree `egon run` needs; a Failed or finished FR is not doctor's to repair. */
 export const IN_PROGRESS: readonly Status[] = ['running', 'waiting_input', 'waiting_approval'];
@@ -107,6 +108,11 @@ function normal(path: string): string {
 /** An untracked file of macOS's own in `git status --porcelain` (`?? <path>`). */
 export function systemFile(entry: string): boolean {
   return entry.startsWith('?? ') && SYSTEM_FILES.has(basename(entry.slice(3)));
+}
+
+/** The first ten changes on one line, as git lists them, for an event or a notice. */
+export function changesLine(changes: readonly string[]): string {
+  return changes.slice(0, 10).map(visiblePath).join(', ');
 }
 
 /** True while git lists `path` as one of the repository's worktrees. */

@@ -391,3 +391,14 @@ change where it lists the state of the core. The review reads both against R1 to
 ## Owner checklist
 
 None.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 106
+fix_rounds: 2
+tokens: 29824203
+cost_usd: 22.66
+session_seconds: 5075
+stopped: 0
+```

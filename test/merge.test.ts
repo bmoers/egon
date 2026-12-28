@@ -335,11 +335,37 @@ test('post_merge: a check without result is Failed, not a halt', async (t) => {
   assert.equal(readFrState(w.r, '0001')?.status, 'failed');
 });
 
-test('finish never removes a worktree with uncommitted changes', async (t) => {
+test('finish never removes a worktree with uncommitted changes, and finishes the FR all the same (FR 0058)', async (t) => {
   const w = await published(t);
   writeFileSync(join(w.frc.worktree, 'scratch.txt'), 'mine\n');
-  await assert.rejects(finish(w.ctx, w.r, w.gh, w.profile, '0001'), /uncommitted changes; not removed: \?\? scratch\.txt/);
-  assert.ok(existsSync(w.frc.worktree));
+  const done = await finish(w.ctx, w.r, w.gh, w.profile, '0001');
+  assert.deepEqual(done.left, { worktree: { path: w.frc.worktree, changes: ['?? scratch.txt'] } });
+  assert.ok(existsSync(join(w.frc.worktree, 'scratch.txt')));
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+});
+
+test('FR 0058 R1: a worktree that stays keeps fr/<id> only while it has the branch checked out', async (t) => {
+  const w = await published(t);
+  const branch = () => w.repo.git.ok(['rev-parse', '--verify', '--quiet', 'refs/heads/fr/0001'], { cwd: w.repo.work });
+  await w.repo.git.out(['checkout', '--quiet', '--detach'], { cwd: w.frc.worktree });
+  writeFileSync(join(w.frc.worktree, 'scratch.txt'), 'mine\n');
+  await finish(w.ctx, w.r, w.gh, w.profile, '0001');
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+  assert.ok(existsSync(join(w.frc.worktree, 'scratch.txt')));
+  assert.equal(await branch(), false);
+});
+
+test("FR 0058 R1: a worktree on the FR's own commit, or on a branch of the person's, leaves no branch behind", async (t) => {
+  for (const args of [['--detach', 'HEAD~1'], ['-b', 'mine']]) {
+    const w = await published(t);
+    await w.repo.git.out(['checkout', '--quiet', ...args], { cwd: w.frc.worktree });
+    if (args[1] === 'mine') await w.repo.git.out(['commit', '--quiet', '--allow-empty', '-m', 'docs: mine'], { cwd: w.frc.worktree });
+    const done = await finish(w.ctx, w.r, w.gh, w.profile, '0001');
+    assert.equal(done.kept, undefined);
+    assert.equal(existsSync(w.frc.worktree), false);
+    const fr = await w.repo.git.out(['for-each-ref', '--format=%(refname)', 'refs/heads/fr/', 'refs/heads/fr'], { cwd: w.repo.work });
+    assert.equal(fr, '');
+  }
 });
 
 export type { FrContext };

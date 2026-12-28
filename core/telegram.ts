@@ -310,6 +310,8 @@ export class TelegramChannel implements Channel {
                 ? n.left.length > 0
                   ? this.#m.tg.leftBehind(n.left, status, machine)
                   : undefined
+              : n.event === 'info' && n.fr && n.stayed !== undefined
+                ? this.#m.tg.stayed(n.fr, n.stayed, machine, operationOf(this.#repo) === 'autonomous')
               : n.event === 'waiting' && n.waiting !== undefined
                 ? this.#m.tg.waiting(n.waiting, status, machine)
                 : this.#m.tg.notice(labelOf(n.event, n.needs), n.fr, status, machine);
