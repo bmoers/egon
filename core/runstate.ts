@@ -128,6 +128,8 @@ export interface LastFailure {
   /** When this same end came first, and when it was last said to the channels. */
   readonly since?: string;
   readonly said?: string;
+  /** How many runs in a row ended so on this FR (FR 0058); taken off the record while the next run goes. */
+  readonly times?: number;
 }
 
 export function readLastFailure(repo: Repo): LastFailure | undefined {

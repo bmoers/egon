@@ -24,6 +24,14 @@ import { prepareWork, workPath } from '../work.ts';
 /** Pauses before each try to fetch the reservation commit: at once, then twice more. */
 const FETCH_PAUSES_MS = [0, 500, 1500] as const;
 
+/** Moves the run state of an FR that was finished once aside as <id>-done-<n>. */
+export function archiveDone(ctx: Ctx, repo: Repo, id: string): void {
+  const dir = frStateDir(repo, id);
+  const n = readdirSync(join(dir, '..')).filter((name) => name.startsWith(`${id}-done-`)).length + 1;
+  renameSync(dir, `${dir}-done-${n}`);
+  appendEvent(repo, ctx.now(), { event: 'state-archived', fr: id, detail: `${dir}-done-${n}` });
+}
+
 export type ReserveResult = { readonly reserved: true; readonly frc: FrContext } | { readonly reserved: false; readonly reason: string };
 
 /** An FR built in a person's conversation (ADR-012 §2.2): its record and the text they handed over. */
@@ -52,10 +60,7 @@ export async function reserve(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile
     if (readFrState(repo, id)?.status !== 'complete') {
       throw new Failure(`run state for FR ${id} already exists (${frStateDir(repo, id)}); nothing is reset`);
     }
-    const dir = frStateDir(repo, id);
-    const n = readdirSync(join(dir, '..')).filter((name) => name.startsWith(`${id}-done-`)).length + 1;
-    renameSync(dir, `${dir}-done-${n}`);
-    appendEvent(repo, ctx.now(), { event: 'state-archived', fr: id, detail: `${dir}-done-${n}` });
+    archiveDone(ctx, repo, id);
   }
   const worktree = join(repo.worktreesDir, id);
   if (existsSync(worktree)) throw new Failure(`the worktree ${worktree} already exists`);

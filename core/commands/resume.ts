@@ -10,6 +10,7 @@
 // forgets a red `verify` on the base once every try by itself is used, so that the next run starts
 // over on the same commit (Boris, 2026-12-16; ADR-004 §2.4). Only a person runs it; inside a
 // session it is refused, and the core never calls it itself.
+import { rmSync } from 'node:fs';
 import { frIdArg, parse } from '../args.ts';
 import { forgetRedBase, readBaseVerify } from '../base-verify.ts';
 import type { Command } from '../cli.ts';
@@ -19,7 +20,7 @@ import { fetchOrigin, loadBaseProfile, locateRepo } from '../repo.ts';
 import { reservationProblem } from '../reservation.ts';
 import { appendEvent, clearHalt, readHalt, withLock } from '../runstate.ts';
 import { haltStillRed } from '../steps/post-merge.ts';
-import { readFrState, updateFrState } from '../state.ts';
+import { frStateDir, readFrState, updateFrState } from '../state.ts';
 import { block, dropBlockBranch, readBlockState, sameStop } from '../steps/block.ts';
 import { frFoldersAt, releaseFr } from '../steps/release.ts';
 import { operationOf } from '../local.ts';
@@ -62,15 +63,19 @@ export const resume: Command = {
         // egon never runs uat on the test system twice for a commit by itself: lifting Failed is
         // the person's word to run a red one again. A green one stays.
         const redUat = state.uatRemote?.ok === false ? state.uatRemote : undefined;
-        updateFrState(
-          repo,
-          id,
-          (s) => {
-            const { failure: _lifted, uatRemote, ...rest } = s;
-            return { ...rest, ...(uatRemote?.ok ? { uatRemote } : {}), status: 'running' };
-          },
-          now,
-        );
+        // Never reserved (FR 0058): there is nothing to go on with, and the queue takes it as any other.
+        if (state.failure?.was === 'unreserved') rmSync(frStateDir(repo, id), { recursive: true });
+        else {
+          updateFrState(
+            repo,
+            id,
+            (s) => {
+              const { failure: lifted, uatRemote, ...rest } = s;
+              return { ...rest, ...(uatRemote?.ok ? { uatRemote } : {}), status: lifted?.was === 'blocked' ? 'blocked' : 'running' };
+            },
+            now,
+          );
+        }
         appendEvent(repo, now, { event: 'resumed', fr: id, detail: state.failure?.message ?? '' });
         return { failure: state.failure, redUat };
       });
@@ -78,7 +83,7 @@ export const resume: Command = {
       const next = operationOf(repo) === 'autonomous' ? "egon's daemon picks it up within a few minutes." : 'Start egon run to continue.';
       ctx.out.print(
         [
-          `FR ${id} is no longer failed and continues where it left off; its attempt counters are unchanged.`,
+          failure?.was === 'unreserved' ? `FR ${id} is no longer failed; it was never reserved, so egon takes it from ready/ like any other.` : `FR ${id} is no longer failed and continues where it left off; its attempt counters are unchanged.`,
           ...(failure?.message ? [`  It had failed with: "${failure.message}"`] : []),
           ...(redUat ? [`uat runs again on the test system: its red result for ${redUat.sha.slice(0, 7)} is forgotten.`] : []),
           next,

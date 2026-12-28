@@ -165,8 +165,13 @@ export async function workState(ctx: Ctx, frc: Pick<FrContext, 'agent' | 'work'>
   const { agent, work } = frc;
   const sha = await agentGitOut(ctx, agent, work, ['rev-parse', 'HEAD']);
   const branch = (await agentGit(ctx, agent, work, ['symbolic-ref', '--quiet', '--short', 'HEAD'])).stdout.trim();
+  return { head: sha, branch, changes: await workChanges(ctx, frc) };
+}
+
+/** The clone's uncommitted changes alone (WorkState.changes). */
+export async function workChanges(ctx: Ctx, { agent, work }: Pick<FrContext, 'agent' | 'work'>): Promise<string[]> {
   const status = await agentGitOut(ctx, agent, work, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
-  return { head: sha, branch, changes: status.split('\0').filter((entry) => entry !== '' && !systemFile(entry)) };
+  return status.split('\0').filter((entry) => entry !== '' && !systemFile(entry));
 }
 
 /**

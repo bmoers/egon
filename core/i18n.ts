@@ -4,7 +4,7 @@
 // own frame is translated; technical detail (git and GitHub messages) and what sessions wrote
 // stay as they are. Headings and keys in FR files are read by the core and stay English.
 
-import type { BaseThen, NoticeLabel, Waiting } from './channels.ts';
+import type { BaseThen, NoticeLabel, Stayed, Waiting } from './channels.ts';
 import { GITHUB_LOGIN } from './fr.ts';
 import type { Overlap } from './queue.ts';
 import type { ElsewhereFr } from './runstate.ts';
@@ -100,6 +100,8 @@ export interface Messages {
   readonly seeHostStatusDaemon: string;
   readonly unexpected: (error: string) => string;
   readonly unexpectedStill: (since: string, error: string) => string;
+  /** The same unexpected end so often in a row that its FR is Failed now (FR 0058). */
+  readonly unexpectedFailed: (id: string, times: number, error: string) => string;
   /** The line of a state said again, with since when: in brackets, so no mark follows a command in it. */
   readonly unchangedSince: (line: string, since: string) => string;
   readonly conflictRoundLost: (reason: string, dropped: string | undefined) => string;
@@ -122,7 +124,7 @@ export interface Messages {
   readonly conversationWaits: (id: string, round: number) => string;
   readonly conversationNext: (id: string) => string;
   readonly queueGoesOn: string;
-  readonly fixThenResume: (id: string) => string;
+  readonly fixThenResume: (id: string, autonomous?: boolean) => string;
   /** The way on for an FR whose reservation is gone or someone else's now (ADR-013 §2.7). */
   readonly letGoHere: (id: string, conversation: boolean) => string;
   readonly stateMissing: (id: string) => string;
@@ -149,6 +151,10 @@ export interface Messages {
   /** After red checks on the base: the commands that re-run the failed jobs. */
   readonly rerunThenResume: (commands: string) => string;
   readonly merged: (id: string, sha: string) => string;
+  /** A finished FR's working copies that stayed (ADR-005 §2.4): the words `leftLine` puts between their paths and changes. */
+  readonly stayed: { readonly worktree: string; readonly clone: string; readonly changedBy: (command: string) => string };
+  readonly leftWork: (id: string, folders: string) => string;
+  readonly leftWorkNext: (autonomous: boolean) => string;
   /**
    * Merged by the core on a base without protection with a required check (ADR-006 §2.1): its
    * own gate alone. `rules`: the base has rules or protection, but no required check.
@@ -214,6 +220,8 @@ export interface Messages {
     readonly sameSince: (since: string) => string;
     /** A PR of the FR was closed without a merge, the FR in ready/: the queue waits for the person's decision. */
     readonly closedPr: (fr: string, pr: number, machine: string, autonomous: boolean) => string;
+    /** A finished FR's working copies stayed: which, and the profile's command that changed the clone last (FR 0058). */
+    readonly stayed: (fr: string, stayed: Stayed, machine: string, autonomous: boolean) => string;
     /** The run takes no FR and waits: what for and until when; it has not failed. */
     readonly waiting: (w: Waiting, status?: string, machine?: string) => string;
     /**
@@ -711,6 +719,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     seeHostStatus: 'see egon host do status',
     seeHostStatusDaemon: 'see egon host do status; the daemon starts egon run again',
     unexpected: (error) => `the run ended with an unexpected error: ${error}`,
+    unexpectedFailed: (id, times, error) => `the run ended ${times} times in a row with the same unexpected error, so FR ${id} is Failed now: ${error}`,
     unexpectedStill: (since, error) => `the run has ended with the same unexpected error since ${since}: ${error}`,
     unchangedSince: (line, since) => `${line} (unchanged since ${since})`,
     conflictRoundLost: (reason, dropped) => `conflict round lost: ${reason}${dropped ? `; what the session tried: git show ${dropped}` : ''}`,
@@ -729,7 +738,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     conversationWaits: (id, round) => (round === 0 ? `FR ${id} is built in a conversation and waits for the person to hand it over` : `FR ${id} is built in a conversation and is back with the person (fix round ${round})`),
     conversationNext: (id) => `in the conversation: egon implement finish ${id}`,
     queueGoesOn: 'the run continues with the queue',
-    fixThenResume: (id) => `fix the cause, then egon resume ${id}`,
+    fixThenResume: (id, autonomous) => `fix the cause, then egon ${autonomous ? 'host do ' : ''}resume ${id}`,
     letGoHere: (id, conversation) => `a person decides: ${letGoCommand(id, conversation)} lets the FR go here and keeps its commits on a branch`,
     stateMissing: (id) => `fr/${id} exists on origin, but the run state of FR ${id} is missing`,
     restoreOrDelete: 'a person decides: restore the run state, or delete the branch',
@@ -770,6 +779,9 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     fixBaseThenResume: 'fix the base, then egon resume',
     rerunThenResume: (c) => `fix the cause, re-run the failed jobs (${c}), then egon resume`,
     merged: (id, sha) => `FR ${id} is merged (${sha})`,
+    stayed: { worktree: 'the worktree', clone: "the agent's clone", changedBy: (command) => `the last command egon saw change it: ${command}` },
+    leftWork: (id, folders) => `FR ${id} is finished; what has uncommitted changes stays: ${folders}`,
+    leftWorkNext: (autonomous) => `${autonomous ? 'egon host do cleanup' : 'egon cleanup'} shows it, and removes it (--yes) once its changes are gone`,
     mergedUnprotected: (id, sha, base, rules) => `FR ${id} is merged (${sha}) by egon's own gate alone: ${base} has no protection${rules ? ' with a required check' : ''}`,
     localEnvNext: 'fix the file in your checkout, then start egon run again; egon doctor shows every problem',
     localEnvNextHost: 'fix the file in your checkout, then run sudo egon host env; egon checks again on its own',
@@ -784,6 +796,10 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     startedEvent: (id, title) => `FR ${id} started${title ? `: ${title}` : ''}`,
     tg: {
       sameSince: (since) => `Unchanged since ${since.slice(0, 16).replace('T', ' ')} UTC.`,
+      stayed: (fr, { worktree, clone, command }, machine, autonomous) => {
+        const what = worktree && clone ? "its worktree and the agent's clone have uncommitted changes and stay" : `${worktree ? 'its worktree' : "the agent's clone"} has uncommitted changes and stays`;
+        return `FR ${fr} is finished, but ${what} on ${machine}.${clone && command ? ` The last command egon saw change the clone: ${command}.` : ''} To see what is left, and to remove it once its changes are gone: ${autonomous ? 'egon host do cleanup' : 'egon cleanup'}`;
+      },
       closedPr: (fr, pr, machine, autonomous) => {
         const egon = autonomous ? 'egon host do resume' : 'egon resume';
         return `PR #${pr} of FR ${fr} was closed without a merge; the queue on ${machine} is waiting for you: ${egon} ${fr} --rebuild rebuilds it, ${egon} ${fr} --block blocks it.`;
@@ -944,6 +960,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     seeHostStatus: 'siehe egon host do status',
     seeHostStatusDaemon: 'siehe egon host do status; der Daemon startet egon run wieder',
     unexpected: (error) => `der Lauf endete mit einem unerwarteten Fehler: ${error}`,
+    unexpectedFailed: (id, times, error) => `der Lauf endete ${times}-mal hintereinander mit demselben unerwarteten Fehler, deshalb ist FR ${id} jetzt Failed: ${error}`,
     unexpectedStill: (since, error) => `der Lauf endet seit ${since} mit demselben unerwarteten Fehler: ${error}`,
     unchangedSince: (line, since) => `${line} (unverändert seit ${since})`,
     conflictRoundLost: (reason, dropped) => `Konflikt-Runde verloren: ${reason}${dropped ? `; was die Session versucht hat: git show ${dropped}` : ''}`,
@@ -962,7 +979,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     conversationWaits: (id, round) => (round === 0 ? `FR ${id} wird in einer Konversation gebaut und wartet auf die Übergabe durch die Person` : `FR ${id} wird in einer Konversation gebaut und ist zurück bei der Person (Fix-Runde ${round})`),
     conversationNext: (id) => `in der Konversation: egon implement finish ${id}`,
     queueGoesOn: 'der Lauf macht mit der Warteschlange weiter',
-    fixThenResume: (id) => `Ursache beheben, dann egon resume ${id}`,
+    fixThenResume: (id, autonomous) => `Ursache beheben, dann egon ${autonomous ? 'host do ' : ''}resume ${id}`,
     letGoHere: (id, conversation) => `ein Mensch entscheidet: ${letGoCommand(id, conversation)} lässt den FR hier los und behält seine Commits auf einem Branch`,
     stateMissing: (id) => `fr/${id} gibt es auf origin, aber der Laufzustand von FR ${id} fehlt`,
     restoreOrDelete: 'ein Mensch entscheidet: Laufzustand wiederherstellen oder den Branch löschen',
@@ -1003,6 +1020,9 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     fixBaseThenResume: 'Basis reparieren, dann egon resume',
     rerunThenResume: (c) => `Ursache beheben, die gescheiterten Jobs neu starten (${c}), dann egon resume`,
     merged: (id, sha) => `FR ${id} ist gemergt (${sha})`,
+    stayed: { worktree: 'der Worktree', clone: 'der Klon des Agents', changedBy: (command) => `der letzte Befehl, bei dem egon eine Änderung daran sah: ${command}` },
+    leftWork: (id, folders) => `FR ${id} ist abgeschlossen; was uncommittete Änderungen hat, bleibt: ${folders}`,
+    leftWorkNext: (autonomous) => `${autonomous ? 'egon host do cleanup' : 'egon cleanup'} zeigt es und entfernt es (--yes), sobald die Änderungen weg sind`,
     mergedUnprotected: (id, sha, base, rules) => `FR ${id} ist gemergt (${sha}), allein durch egons eigenes Gate: ${base} hat keinen Schutz${rules ? ' mit einem Pflicht-Check' : ''}`,
     localEnvNext: 'die Datei in deinem Checkout korrigieren, dann wieder egon run; egon doctor zeigt jedes Problem',
     localEnvNextHost: 'die Datei in deinem Checkout korrigieren, dann sudo egon host env; egon schaut von selbst wieder nach',
@@ -1017,6 +1037,10 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     startedEvent: (id, title) => `FR ${id} gestartet${title ? `: ${title}` : ''}`,
     tg: {
       sameSince: (since) => `Gleich seit ${since.slice(0, 16).replace('T', ' ')} UTC.`,
+      stayed: (fr, { worktree, clone, command }, machine, autonomous) => {
+        const what = worktree && clone ? 'sein Worktree und der Klon des Agents haben uncommittete Änderungen und bleiben' : `${worktree ? 'sein Worktree' : 'der Klon des Agents'} hat uncommittete Änderungen und bleibt`;
+        return `FR ${fr} ist abgeschlossen, aber ${what} auf ${machine}.${clone && command ? ` Der letzte Befehl, bei dem egon eine Änderung am Klon sah: ${command}.` : ''} Ansehen, was übrig ist, und entfernen, sobald die Änderungen weg sind: ${autonomous ? 'egon host do cleanup' : 'egon cleanup'}`;
+      },
       closedPr: (fr, pr, machine, autonomous) => {
         const egon = autonomous ? 'egon host do resume' : 'egon resume';
         return `PR #${pr} von FR ${fr} wurde ohne Merge geschlossen; die Warteschlange auf ${machine} wartet auf dich: ${egon} ${fr} --rebuild baut ihn neu, ${egon} ${fr} --block blockiert ihn.`;

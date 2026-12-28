@@ -101,6 +101,18 @@ export interface Notice {
    * channel that does says it with the ways on.
    */
   readonly left?: readonly ElsewhereFr[];
+  /**
+   * An info about a finished FR's working copies that stayed because they have uncommitted changes
+   * (ADR-005 §2.4, FR 0058): which, and the name of the profile's command that changed the clone
+   * last, so that a channel that leaves the machine says it without a path or a file's name.
+   */
+  readonly stayed?: Stayed;
+}
+
+export interface Stayed {
+  readonly worktree: boolean;
+  readonly clone: boolean;
+  readonly command?: string;
 }
 
 export interface AskedQuestion {

@@ -10,14 +10,15 @@ import { EXIT, Refused, runIt, step, UsageError } from '../errors.ts';
 import { readyFrAt } from '../frctx.ts';
 import { connect } from '../github/identity.ts';
 import { whoIsHere } from '../instance.ts';
-import { LOCAL_PATH } from '../local.ts';
+import { MESSAGES } from '../i18n.ts';
+import { LOCAL_PATH, operationOf } from '../local.ts';
 import { parseProfile, PROFILE_PATH, type Profile } from '../profile.ts';
 import { overlapNote, queueView } from '../queue.ts';
 import { fetchOrigin, loadBaseProfile, locateRepo, remoteFrBranches, type Repo } from '../repo.ts';
 import { readHalt, withLock } from '../runstate.ts';
 import { readFrState, readProfileSnapshot } from '../state.ts';
 import { block as blockFr, finishBlock, readBlockState } from '../steps/block.ts';
-import { finish as finishFr } from '../steps/finish.ts';
+import { finish as finishFr, leftLine } from '../steps/finish.ts';
 import { mergeGate, type GateInput } from '../steps/gate.ts';
 import { merge as mergePr } from '../steps/merge.ts';
 import { reserve as reserveFr } from '../steps/reserve.ts';
@@ -197,6 +198,7 @@ export const finish: Command = {
         return EXIT.ok;
       }
       const r = await finishFr(ctx, repo, gh, profile, id);
+      if (r.left) ctx.out.print(`${MESSAGES.en.leftWork(id, leftLine(r.left, MESSAGES.en.stayed))}\n  next: ${MESSAGES.en.leftWorkNext(operationOf(repo) === 'autonomous')}`);
       ctx.out.print(r.afterMerge ? `finished ${id}. After the merge, from the owner checklist:\n${r.afterMerge}` : `finished ${id}`);
       return EXIT.ok;
     });

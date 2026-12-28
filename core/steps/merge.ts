@@ -12,7 +12,7 @@ import { baseProtection, isProtectedForMerge, requiredChecksOf } from '../github
 import type { GitHub } from '../github/client.ts';
 import type { Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
-import type { Need } from '../state.ts';
+import { readFrState, updateFrState, type Need } from '../state.ts';
 import { mergeGate, type GateInput, type GateResult, type GateVerdict } from './gate.ts';
 
 export type MergeOutcome =
@@ -115,6 +115,8 @@ export async function merge(
   if (after.state !== 'MERGED' || !after.mergeCommit) {
     throw new Failure(`PR #${input.number} is ${after.state} after the merge command`);
   }
+  // Merged is past the review, also while post_merge and finish are still to come (FR 0058).
+  if (input.kind === 'code' && readFrState(repo, input.fr.id)) updateFrState(repo, input.fr.id, (s) => ({ ...s, stage: 'deploy' }));
   appendEvent(repo, ctx.now(), { event: 'merged', fr: input.fr.id, detail: `#${input.number} as ${after.mergeCommit.oid}` });
   return { merged: true, sha: after.mergeCommit.oid, gate, ...(isProtectedForMerge(protection) ? {} : { unprotected: { rules: protection.protected } }) };
 }

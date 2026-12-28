@@ -42,12 +42,12 @@ import { appendEvent, clearActivity, clearLastFailure, clearWatch, readElsewhere
 import type { BuildDone, ReviewDone, StopReport } from './schemas.ts';
 import { runSession, settingsLocalPath, type RunStart, type SessionOutcome, type SessionRequest } from './session-run.ts';
 import { oneLine } from './text.ts';
-import { CORE_QUESTION, handedIn, openQuestion, readFrState, roundsAllowed, shareRunState, unappliedFindings, unappliedUat, updateFrState, type CiAction, type CiQuestion, type FindingsAction, type FindingsQuestion, type FrState, type Need, type NextRound, type PendingConflict, type QuestionEnd, type QuotedRecord, type QuestionRecord, type SessionKind, type SessionRecord, type UatAction, type UatQuestion } from './state.ts';
+import { CORE_QUESTION, handedIn, initialFrState, openQuestion, readFrState, roundsAllowed, shareRunState, unappliedFindings, unappliedUat, updateFrState, writeFrState, type CiAction, type CiQuestion, type FindingsAction, type FindingsQuestion, type FrState, type Need, type NextRound, type PendingConflict, type QuestionEnd, type QuotedRecord, type QuestionRecord, type SessionKind, type SessionRecord, type UatAction, type UatQuestion } from './state.ts';
 import { ciComment, ciEvidence, quotedEvidence, redChecks, type RedChecks } from './steps/red-ci.ts';
 import { block, finishBlock, lastWriteCut, prLeft, putAway, readBlockState, recordStop } from './steps/block.ts';
 import { finalize } from './steps/finalize.ts';
 import { handIn, rememberHandedFile, type HandedIn } from './steps/implement.ts';
-import { finish } from './steps/finish.ts';
+import { finish, leftLine } from './steps/finish.ts';
 import { merge, type PersonNeed } from './steps/merge.ts';
 import { postMerge } from './steps/post-merge.ts';
 import { publish, titleProblem } from './steps/publish.ts';
@@ -56,7 +56,7 @@ import { doneAt, releaseFr, unblock } from './steps/release.ts';
 import { branchesElsewhere, leftBehind, oldReservation } from './elsewhere.ts';
 import { StartRefused, whoIsHere } from './instance.ts';
 import { reservationProblem } from './reservation.ts';
-import { reserve } from './steps/reserve.ts';
+import { archiveDone, reserve } from './steps/reserve.ts';
 import { designBrief, missingShots, prepareShots, ScreensMissing, screensOf, shotPairs } from './shots.ts';
 import { loadFrSet } from './store.ts';
 import { baseCloneProblem, followCore, openConflictMerge, resetWork, workMergeOpen } from './work.ts';
@@ -269,7 +269,7 @@ export async function runQueue(outer: Ctx, repo: Repo, deps: RunDeps, lockTakenO
   const ctx: Ctx = { ...outer, activities: new RunActivities(outer, repo) };
   // Every unexpected error reaches the channels before the run ends: a stop nobody sees is a
   // stalled factory (Boris, 01.12.2026). The error itself still ends the run.
-  const at: Where = {};
+  const at: Where = { streak: takeStreak(repo) };
   const busy = busyClaim(repo, ctx.config.hostRoot);
   try {
     // What a killed run left: this one holds the lock now, and is not busy yet.
@@ -297,9 +297,17 @@ export async function runQueue(outer: Ctx, repo: Repo, deps: RunDeps, lockTakenO
         return undefined;
       }
     })();
-    const next = failureRecord(operationOf(repo) === 'autonomous', before, { message: text, ...(at.fr ? { fr: at.fr } : {}) }, ctx.now());
+    const autonomous = operationOf(repo) === 'autonomous';
+    // On one FR the same end is counted; so often in a row, no further start will get past it, and
+    // the FR waits for a person like every Failed one (FR 0058).
+    const times = at.fr === undefined ? 0 : at.streak?.fr === at.fr && at.streak.message === text ? at.streak.times + 1 : 1;
+    if (at.fr !== undefined && times >= SAME_ENDS && failStuck(ctx, repo, at.fr, text, at.reserving)) {
+      await notifyAll(ctx, repo, deps.channels, { event: 'failed', fr: at.fr, line: deps.m.unexpectedFailed(at.fr, times, text), next: deps.m.fixThenResume(at.fr, autonomous) });
+      throw error;
+    }
+    const next = failureRecord(autonomous, before, { message: text, ...(at.fr ? { fr: at.fr } : {}) }, ctx.now());
     try {
-      setLastFailure(repo, next.record);
+      setLastFailure(repo, { ...next.record, ...(times > 0 ? { times } : {}) });
     } catch {
       // The notice below still goes out; the error itself ends the run.
     }
@@ -311,6 +319,53 @@ export async function runQueue(outer: Ctx, repo: Repo, deps: RunDeps, lockTakenO
   } finally {
     // Whatever ended it; on a signal the cleanup of egon run does the same.
     busy?.clear();
+  }
+}
+
+/** How many same unexpected ends in a row on one FR make it Failed (FR 0058). */
+const SAME_ENDS = 3;
+
+/** The ends in a row before this run: the FR, the message and how many. */
+type Streak = Required<Pick<LastFailure, 'fr' | 'message' | 'times'>>;
+
+/**
+ * How the runs before this one ended, taken off the record while this one goes: a run that waits
+ * or ends in any other way, killed too, leaves no count, and the next same end is the first.
+ */
+function takeStreak(repo: Repo): Streak | undefined {
+  try {
+    const last = readLastFailure(repo);
+    if (last?.times === undefined || last.fr === undefined) return undefined;
+    const { times, ...rest } = last;
+    setLastFailure(repo, rest);
+    return { fr: last.fr, message: last.message, times };
+  } catch {
+    // Only a count hangs on it; the run says what it cannot read where it needs it.
+    return undefined;
+  }
+}
+
+/**
+ * Makes the FR a run keeps ending on Failed, and the count is over: its run state holds the error
+ * from here on. An FR that could not even be reserved gets a run state for it. False where that
+ * cannot be written: the end is then told and kept like the ones before.
+ */
+function failStuck(ctx: Ctx, repo: Repo, id: string, message: string, reserving: Where['reserving']): boolean {
+  try {
+    const now = ctx.now();
+    const failure = { at: now.toISOString(), message };
+    const state = readFrState(repo, id);
+    if (reserving && (state === undefined || state.status === 'complete')) {
+      if (state) archiveDone(ctx, repo, id);
+      const fresh = initialFrState({ id, ...reserving, worktree: join(repo.worktreesDir, id), startedAt: failure.at });
+      writeFrState(repo, { ...fresh, status: 'failed', failure: { ...failure, was: 'unreserved' } });
+    } else {
+      updateFrState(repo, id, (s) => ({ ...s, status: 'failed', failure: { ...failure, ...(s.status === 'blocked' ? { was: 'blocked' as const } : {}) } }), now);
+    }
+    clearLastFailure(repo);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -344,9 +399,14 @@ export function failureRecord(
   };
 }
 
-/** The FR the run is working on, for the notice of an unexpected error. */
+/** Where the run is, for an unexpected error. */
 interface Where {
+  /** The FR it is working on. */
   fr?: string;
+  /** While that FR is being reserved, what it would start from: it may have no run state yet. */
+  reserving?: { readonly base: string; readonly baseSha: string };
+  /** The same ends in a row before this run; over once it waits. */
+  streak: Streak | undefined;
 }
 
 /** Ends that watching waits out (Boris, 2026-12-02); halt, Failed and refusals still end the run. */
@@ -455,6 +515,7 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, busy: BusyCl
     busy?.clear();
     // As far as watching again: an earlier unexpected end is over.
     clearLastFailure(repo);
+    at.streak = undefined;
     const since = ctx.now();
     setWatch(repo, { since: since.toISOString(), next: new Date(since.getTime() + deps.watchSeconds * 1000).toISOString(), end, message });
     quiet.pause();
@@ -782,9 +843,13 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, busy: BusyCl
       return { end: 'failed', message: picked.message };
     }
     at.fr = picked.id;
+    at.reserving = { base: base.base, baseSha };
     const reserved = await reserve(ctx, repo, run.gh, base, picked.id, undefined, instance);
+    delete at.reserving;
     if (!reserved.reserved) {
       await notify({ event: 'info', fr: picked.id, line: m.notReserved(reserved.reason), next: m.queueGoesOn });
+      // Not its FR after all: what goes wrong from here on counts for none.
+      delete at.fr;
       continue;
     }
     // The pick sessions belong to the FR they chose: their tokens and cost count there.
@@ -1196,6 +1261,8 @@ function lookAtPr(run: Run, id: string, pr: number): () => Promise<Look> {
 
 /** The FR's pull request is merged, by egon or by a person: what follows a merge. */
 async function goOnMerged(run: Run, state: FrState, mergeSha: string): Promise<Driven> {
+  // Merged is past the review, whatever is still to come or fails (FR 0058).
+  updateFrState(run.repo, state.id, (s) => ({ ...s, stage: 'deploy' }));
   await settleQuestion(run, state, 'merged');
   // Merged, nothing resumes a build any more.
   closeLost(run, state.id, true);
@@ -2307,6 +2374,17 @@ async function afterMerge(run: Run, frc: FrContext, mergeSha: string, unprotecte
     next: done.afterMerge ? run.deps.m.afterMergeBelow : run.conversation ? run.deps.m.nothingToDo : run.deps.m.queueGoesOn,
     ...(done.afterMerge ? { detail: done.afterMerge } : {}),
   });
+  // Said here alone: the FR is complete, and no later look or run comes to it (ADR-005 §2.4).
+  if (done.left) {
+    const { worktree, clone } = done.left;
+    await run.notify({
+      event: 'info',
+      fr: id,
+      line: run.deps.m.leftWork(id, leftLine(done.left, run.deps.m.stayed)),
+      next: run.deps.m.leftWorkNext(operationOf(repo) === 'autonomous'),
+      stayed: { worktree: worktree !== undefined, clone: clone !== undefined, ...(clone?.command ? { command: clone.command } : {}) },
+    });
+  }
   return NEXT;
 }
 
