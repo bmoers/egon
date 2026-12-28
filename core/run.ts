@@ -56,7 +56,7 @@ import { doneAt, releaseFr, unblock } from './steps/release.ts';
 import { branchesElsewhere, leftBehind, oldReservation } from './elsewhere.ts';
 import { StartRefused, whoIsHere } from './instance.ts';
 import { reservationProblem } from './reservation.ts';
-import { archiveDone, reserve } from './steps/reserve.ts';
+import { reserve } from './steps/reserve.ts';
 import { designBrief, missingShots, prepareShots, ScreensMissing, screensOf, shotPairs } from './shots.ts';
 import { loadFrSet } from './store.ts';
 import { baseCloneProblem, followCore, openConflictMerge, resetWork, workMergeOpen } from './work.ts';
@@ -354,13 +354,11 @@ function failStuck(ctx: Ctx, repo: Repo, id: string, message: string, reserving:
   try {
     const now = ctx.now();
     const failure = { at: now.toISOString(), message };
-    const state = readFrState(repo, id);
-    if (reserving && (state === undefined || state.status === 'complete')) {
-      if (state) archiveDone(ctx, repo, id);
+    if (reserving && readFrState(repo, id) === undefined) {
       const fresh = initialFrState({ id, ...reserving, worktree: join(repo.worktreesDir, id), startedAt: failure.at });
       writeFrState(repo, { ...fresh, status: 'failed', failure: { ...failure, was: 'unreserved' } });
     } else {
-      updateFrState(repo, id, (s) => ({ ...s, status: 'failed', failure: { ...failure, ...(s.status === 'blocked' ? { was: 'blocked' as const } : {}) } }), now);
+      updateFrState(repo, id, (s) => ({ ...s, status: 'failed', failure: { ...failure, ...(s.status === 'blocked' || s.status === 'complete' ? { was: s.status } : {}) } }), now);
     }
     clearLastFailure(repo);
     return true;
@@ -1268,7 +1266,7 @@ async function goOnMerged(run: Run, state: FrState, mergeSha: string): Promise<D
   closeLost(run, state.id, true);
   // post_merge done: what is left is finish, which needs no worktree.
   const worktree = state.postMerged?.sha === mergeSha ? 'optional' : 'required';
-  return afterMerge(run, await openFr(run.ctx, state.id, run.repo, state.baseSha, { worktree }), mergeSha);
+  return afterMerge(run, await openFr(run.ctx, state.id, run.repo, state.baseSha, { worktree, anyBranch: true }), mergeSha);
 }
 
 /** The steps of one FR, until it ends or waits. */

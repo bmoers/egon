@@ -24,14 +24,6 @@ import { prepareWork, workPath } from '../work.ts';
 /** Pauses before each try to fetch the reservation commit: at once, then twice more. */
 const FETCH_PAUSES_MS = [0, 500, 1500] as const;
 
-/** Moves the run state of an FR that was finished once aside as <id>-done-<n>. */
-export function archiveDone(ctx: Ctx, repo: Repo, id: string): void {
-  const dir = frStateDir(repo, id);
-  const n = readdirSync(join(dir, '..')).filter((name) => name.startsWith(`${id}-done-`)).length + 1;
-  renameSync(dir, `${dir}-done-${n}`);
-  appendEvent(repo, ctx.now(), { event: 'state-archived', fr: id, detail: `${dir}-done-${n}` });
-}
-
 export type ReserveResult = { readonly reserved: true; readonly frc: FrContext } | { readonly reserved: false; readonly reason: string };
 
 /** An FR built in a person's conversation (ADR-012 §2.2): its record and the text they handed over. */
@@ -54,19 +46,25 @@ export async function reserve(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile
   if (await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/fr/${id}`], { cwd: repo.main })) {
     throw new Failure(`a local branch fr/${id} already exists; FR ${id} can start again only once it is removed`, runIt('Rename it; its commits stay on the new name:', `git branch -m fr/${id} fr/${id}-old`));
   }
-  if (existsSync(join(frStateDir(repo, id), 'state.json'))) {
-    // An FR that was merged and came back to ready/ (by a person) starts afresh, like one back
-    // from blocked/ (ADR-005 §2.2): its old run state is moved aside, nothing is deleted.
-    if (readFrState(repo, id)?.status !== 'complete') {
-      throw new Failure(`run state for FR ${id} already exists (${frStateDir(repo, id)}); nothing is reset`);
-    }
-    archiveDone(ctx, repo, id);
+  const before = readFrState(repo, id);
+  if (before && before.status !== 'complete') {
+    throw new Failure(`run state for FR ${id} already exists (${frStateDir(repo, id)}); nothing is reset`);
   }
+  // Before the old run state moves: by it egon cleanup knows a folder a finished FR left (FR 0058).
+  const lookAtIt = runIt('See what it holds and whether it can go:', 'egon cleanup');
   const worktree = join(repo.worktreesDir, id);
-  if (existsSync(worktree)) throw new Failure(`the worktree ${worktree} already exists`);
+  if (existsSync(worktree)) throw new Failure(`the worktree ${worktree} already exists`, lookAtIt);
   // The agent's clone is made by setup below (exec.ts); one left from before is a person's.
   const work = workPath(agentOf(ctx, repo), id);
-  if (existsSync(work)) throw new Failure(`the clone ${work} already exists`, runIt('See what it holds and whether it can go:', 'egon cleanup'));
+  if (existsSync(work)) throw new Failure(`the clone ${work} already exists`, lookAtIt);
+  if (before) {
+    // An FR that was merged and came back to ready/ (by a person) starts afresh, like one back
+    // from blocked/ (ADR-005 §2.2): its old run state is moved aside, nothing is deleted.
+    const dir = frStateDir(repo, id);
+    const n = readdirSync(join(dir, '..')).filter((name) => name.startsWith(`${id}-done-`)).length + 1;
+    renameSync(dir, `${dir}-done-${n}`);
+    appendEvent(repo, ctx.now(), { event: 'state-archived', fr: id, detail: `${dir}-done-${n}` });
+  }
 
   // The reservation is a commit of its own on the base commit, with the base's tree: it says who
   // reserved and when, and work begun on one reservation cannot be pushed onto another (live,

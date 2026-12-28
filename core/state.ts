@@ -375,9 +375,10 @@ export interface FrState {
   /**
    * `lost`: its reservation on origin is gone or someone else's now (ADR-013 §2.4); the way on is to let the FR go here.
    * `was`: what the FR was when the same unexpected end made it Failed (FR 0058), where `egon resume`
-   * brings back more than `running`: `blocked`, or `unreserved`, an FR egon never got to reserve.
+   * brings back something else than `running`: `blocked`; `complete`, a finished FR back in ready/
+   * that could not be reserved; or `unreserved`, one without any run state before.
    */
-  readonly failure?: { readonly at: string; readonly message: string; readonly lost?: true; readonly was?: 'blocked' | 'unreserved' };
+  readonly failure?: { readonly at: string; readonly message: string; readonly lost?: true; readonly was?: 'blocked' | 'complete' | 'unreserved' };
   /**
    * The stop that blocked the FR (FR 0001): its condition, what it takes to continue, and the
    * blocking PR; the card of a blocked FR shows it. It says something only while `status` is

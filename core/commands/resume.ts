@@ -71,7 +71,7 @@ export const resume: Command = {
             id,
             (s) => {
               const { failure: lifted, uatRemote, ...rest } = s;
-              return { ...rest, ...(uatRemote?.ok ? { uatRemote } : {}), status: lifted?.was === 'blocked' ? 'blocked' : 'running' };
+              return { ...rest, ...(uatRemote?.ok ? { uatRemote } : {}), status: lifted?.was === 'blocked' || lifted?.was === 'complete' ? lifted.was : 'running' };
             },
             now,
           );
@@ -83,7 +83,7 @@ export const resume: Command = {
       const next = operationOf(repo) === 'autonomous' ? "egon's daemon picks it up within a few minutes." : 'Start egon run to continue.';
       ctx.out.print(
         [
-          failure?.was === 'unreserved' ? `FR ${id} is no longer failed; it was never reserved, so egon takes it from ready/ like any other.` : `FR ${id} is no longer failed and continues where it left off; its attempt counters are unchanged.`,
+          liftedLine(id, failure?.was),
           ...(failure?.message ? [`  It had failed with: "${failure.message}"`] : []),
           ...(redUat ? [`uat runs again on the test system: its red result for ${redUat.sha.slice(0, 7)} is forgotten.`] : []),
           next,
@@ -125,6 +125,13 @@ export const resume: Command = {
     return EXIT.ok;
   },
 };
+
+/** How an FR goes on once its Failed is lifted. */
+function liftedLine(id: string, was: 'blocked' | 'complete' | 'unreserved' | undefined): string {
+  if (was === 'unreserved') return `FR ${id} is no longer failed; it was never reserved, so egon takes it from ready/ like any other.`;
+  if (was === 'complete') return `FR ${id} is no longer failed: it counts as finished again, and egon takes it from ready/ anew once nothing of its last build is left (egon cleanup shows what is).`;
+  return `FR ${id} is no longer failed and continues where it left off; its attempt counters are unchanged.`;
+}
 
 /**
  * A person lets `verify` run on the same base commit again: the red result is forgotten, and the

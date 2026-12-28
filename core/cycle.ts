@@ -205,7 +205,8 @@ export async function runCycle(
   // Handled at once: `up` may fail while nothing awaits it (a signal ends it with Stopping, or
   // it cannot start), and an unhandled rejection would end egon before any `down`.
   let upError: unknown;
-  const up = execProfileCommand(ctx, frc, 'up', env, { timeoutMs: null, signal: stop.signal, killGraceMs: GRACE_MS, sweep: false }).then(
+  const cycleChanges = new Set<string>();
+  const up = execProfileCommand(ctx, frc, 'up', env, { timeoutMs: null, signal: stop.signal, killGraceMs: GRACE_MS, sweep: false, cycleChanges }).then(
     (r) => {
       upEnded = r;
       return r;
@@ -242,7 +243,7 @@ export async function runCycle(
       } else await sleep(pollMs);
     }
     if (ready) {
-      uat = await execProfileCommand(ctx, frc, 'uat', { ...uatEnv, ...env, EGON_ENV_URL: url }, { sweep: false });
+      uat = await execProfileCommand(ctx, frc, 'uat', { ...uatEnv, ...env, EGON_ENV_URL: url }, { sweep: false, cycleChanges });
       if (uat.ok) summary = `uat passed against ${url}`;
       else {
         failed = 'uat';

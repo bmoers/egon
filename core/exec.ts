@@ -56,6 +56,11 @@ export interface ExecControl {
    * secrets of uat, and their values never leave it (redact.ts, ADR-004 §2.2).
    */
   readonly redact?: (text: string) => string;
+  /**
+   * The changes in the clone the commands of one cycle recorded so far. `up` runs beside `uat` and
+   * is looked at after it, so it leaves out what `uat` recorded as its own (FR 0058).
+   */
+  readonly cycleChanges?: Set<string>;
 }
 
 /** What a run says it is doing (activity.ts); `up` and `down` belong to the cycle around them. */
@@ -107,7 +112,7 @@ async function runProfileCommand(ctx: Ctx, frc: FrContext, name: CommandName, ex
   }
   // Ended by egon's own signal: no result, nothing recorded (shutdown.ts).
   throwIfStopping(name);
-  if (!inSession) await recordChanges(ctx, frc, name, at.changes, control.redact);
+  if (!inSession) await recordChanges(ctx, frc, name, at.changes, control);
   const stamp = started.toISOString().replace(/[:.]/g, '-');
   // A session may only read the core's run state: its own commands log into its clone.
   const dir = inSession ? join(frc.work, '.git', 'egon', 'logs') : logDir(frc.repo, frc.id);
@@ -153,10 +158,12 @@ async function runProfileCommand(ctx: Ctx, frc: FrContext, name: CommandName, ex
  * (FR 0058): a file missing after the merge was traced to no command. Only a record: the command's
  * result stays, and a clone that cannot be read after it is an event too, never a failed step.
  */
-async function recordChanges(ctx: Ctx, frc: FrContext, name: CommandName, before: readonly string[], redact: (text: string) => string = (text) => text): Promise<void> {
+async function recordChanges(ctx: Ctx, frc: FrContext, name: CommandName, before: readonly string[], control: Pick<ExecControl, 'redact' | 'cycleChanges'>): Promise<void> {
+  const redact = control.redact ?? ((text: string) => text);
+  const others = name === 'up' ? control.cycleChanges : undefined;
   let added: string[];
   try {
-    added = (await workChanges(ctx, frc)).filter((change) => !before.includes(change));
+    added = (await workChanges(ctx, frc)).filter((change) => !before.includes(change) && !others?.has(change));
   } catch (error) {
     if (error instanceof Stopping) throw error;
     throwIfStopping(name);
@@ -164,6 +171,7 @@ async function recordChanges(ctx: Ctx, frc: FrContext, name: CommandName, before
     return;
   }
   if (added.length === 0) return;
+  for (const change of added) control.cycleChanges?.add(change);
   appendEvent(frc.repo, ctx.now(), { event: 'clone-changed', fr: frc.id, detail: `${name}: ${redact(changesLine(added))}` });
   if (readFrState(frc.repo, frc.id)) updateFrState(frc.repo, frc.id, (s) => ({ ...s, cloneChangedBy: name }));
 }

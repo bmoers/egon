@@ -130,7 +130,10 @@ async function syncClone(ctx: Ctx, frc: FrContext): Promise<{ readonly core: str
   // The project's local env files, anew before every session and command (FR 0021).
   await placeLocalEnv(ctx, frc.repo, agent, frc.profile, work);
 
-  return { core: await head(ctx, frc.worktree), theirs: await fetchWork(ctx, frc) };
+  // The branch itself, which the worktree is on until the FR is merged; after that a person may have
+  // checked out something else there (FR 0058).
+  const core = await ctx.git.out(['rev-parse', '--verify', `refs/heads/${branch}^{commit}`], { cwd: frc.repo.main });
+  return { core, theirs: await fetchWork(ctx, frc) };
 }
 
 /**
