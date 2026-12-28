@@ -206,14 +206,17 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   so it starts from what the builder knows; a new session where none can be continued. A
   session's tokens and cost are counted once: Claude Code's totals run on over a session's
   history, and until then a session resumed after a question counted its first run twice.
-- **A stop that is cut off** (ADR-005 §2.2, FR 0043; not run live) loses nothing: egon records the
-  stop in the run state before it changes anything, opens the blocking pull request first, and
-  puts the FR's own (its pull request, worktree, clone and local branch) away only once the run
-  state says `blocked`. Cut off before that, the run's next look carries the recorded stop out
+- **A stop that is cut off** (ADR-005 §2.2, FRs 0043 and 0050; not run live) loses nothing: egon
+  records the stop in the run state before it changes anything, opens the blocking pull request
+  first, and puts the FR's own (its pull request, worktree, clone and local branch) away only once
+  the run state says `blocked`. Cut off before that, the run's next look carries the recorded stop out
   again after its looks at the FR's pull request and reservation, without a session, a check or a
-  question; cut off after it, the next look puts away what is left. What a try left under the
-  name `fr/<id>-block` a person removes; taking it up is FR 0050. In a client project on
-  2026-12-22 a fetch that hung had left an FR without worktree, clone and stop.
+  question; cut off after it, the next look puts away what is left. What the try before left under
+  the name `fr/<id>-block` is taken up, so that the FR ends with one blocking pull request: the
+  worktree and the local branch are made anew, and a pushed branch, with its open pull request, is
+  egon's own at exactly the commit the run state notes. Any other branch of that name on origin,
+  and a worktree with someone's changes, stays for a person; nothing is force-pushed. In a client
+  project on 2026-12-22 a fetch that hung had left an FR without worktree, clone and stop.
 - **Repairs:** `egon doctor --fix` recreates the missing worktree of an FR in progress and the
   entries of `info/exclude`, and touches nothing that needs a decision (FR 0012). It takes
   origin's branch for a missing worktree only where the run state shows no work that branch
