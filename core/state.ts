@@ -384,8 +384,10 @@ export interface FrState {
   /**
    * The stop a block is carrying out (ADR-005 §2.2, FR 0043), from before it changes anything until
    * the write that says `blocked`. A run that finds it carries it out before anything else of the FR.
+   * `sha` is the blocking commit, noted before it is pushed: by it alone a later try of this stop
+   * knows fr/<id>-block on origin as its own (FR 0050).
    */
-  readonly stopping?: { readonly condition: string; readonly evidence: string; readonly needed: string; readonly since: string };
+  readonly stopping?: { readonly condition: string; readonly evidence: string; readonly needed: string; readonly since: string; readonly sha?: string };
   readonly agentConfigBaseline?: AgentConfigBaseline;
   /**
    * Built in a person's conversation, `/egon:implement` (ADR-012): no build session ever starts
