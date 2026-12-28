@@ -3,7 +3,7 @@
 // which of its own commands changed the clone.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { main } from '../core/cli.ts';
 import { EXIT } from '../core/errors.ts';
@@ -95,6 +95,59 @@ test('FR 0058 R1: post_merge runs on the FR although a person left the worktree 
   assert.equal(await status(w, treeOf(w)), '?? scratch.txt');
   assert.equal(await hasBranch(w, 'mine'), true);
   assert.equal(await hasBranch(w, 'fr/0001'), false);
+});
+
+/** FR 0001 merged by a person, post_merge still to come, and a commit in the clone the core has not taken. */
+async function lateCommit(t: TestContext): Promise<{ w: World; late: string }> {
+  const w = await makeWorld(t, { profile: profileText(`${VERIFY}\n  post_merge: test -f late.txt\nmerge: manual`), frs: FILES });
+  assert.equal((await w.run()).end, 'waiting_approval');
+  await w.mergeByHand(1);
+  writeFileSync(join(cloneOf(w), 'late.txt'), 'late\n');
+  await w.repo.git.out(['add', 'late.txt'], { cwd: cloneOf(w) });
+  await w.repo.git.out(['commit', '--quiet', '-m', 'docs: late'], { cwd: cloneOf(w) });
+  return { w, late: await w.repo.git.out(['rev-parse', 'HEAD'], { cwd: cloneOf(w) }) };
+}
+
+const shaOf = (w: World, ref: string) => w.repo.git.out(['rev-parse', ref], { cwd: w.repo.work });
+
+test('FR 0058 R1: a folder git no longer lists is no worktree: the checkout of the person never moves', async (t) => {
+  const { w } = await lateCommit(t);
+  const before = await shaOf(w, 'refs/heads/main');
+  await w.repo.git.out(['worktree', 'remove', '--force', treeOf(w)], { cwd: w.repo.work });
+  mkdirSync(treeOf(w), { recursive: true });
+  writeFileSync(join(treeOf(w), '.DS_Store'), 'x');
+  await assert.rejects(w.run(), /FR 0001 has no worktree/);
+  assert.equal(await shaOf(w, 'refs/heads/main'), before);
+});
+
+test("FR 0058 R1: a late commit in the clone never moves a person's branch in the worktree, and the FR is finished", async (t) => {
+  for (const own of [false, true]) {
+    const { w } = await lateCommit(t);
+    // Behind the FR, where a fast-forward would go through; or with a commit of its own, where git refuses it.
+    await w.repo.git.out(['checkout', '--quiet', '-b', 'mine', `${await shaOf(w, 'refs/heads/fr/0001')}~1`], { cwd: treeOf(w) });
+    if (own) await w.repo.git.out(['commit', '--quiet', '--allow-empty', '-m', 'docs: mine'], { cwd: treeOf(w) });
+    const mine = await shaOf(w, 'refs/heads/mine');
+    assert.equal((await w.run()).end, 'idle');
+    assert.equal(events(w, 'post_merge_ok').length, 1);
+    assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+    assert.equal(await shaOf(w, 'refs/heads/mine'), mine);
+  }
+});
+
+test("FR 0058 R1: a commit on a detached HEAD of a clean worktree stays on a branch, which the notice names", async (t) => {
+  const w = await waiting(t);
+  await w.repo.git.out(['checkout', '--quiet', '--detach'], { cwd: treeOf(w) });
+  await w.repo.git.out(['commit', '--quiet', '--allow-empty', '-m', 'docs: mine'], { cwd: treeOf(w) });
+  const mine = await w.repo.git.out(['rev-parse', 'HEAD'], { cwd: treeOf(w) });
+  await w.mergeByHand(1);
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+  assert.equal(existsSync(treeOf(w)), false);
+  assert.equal(await hasBranch(w, 'fr/0001'), false);
+  assert.equal(await shaOf(w, 'refs/heads/fr/0001-kept-1'), mine);
+  assert.match(w.channel.notices.find((n) => n.event === 'merged')?.line ?? '', /fr\/0001-kept-1/);
+  assert.equal(events(w, 'commits-kept').length, 1);
+  assert.deepEqual(events(w, 'left'), [], 'no folder stayed');
 });
 
 test('FR 0058 R1.3, R3.2: commands that change nothing: both folders go, nothing is recorded or said', async (t) => {

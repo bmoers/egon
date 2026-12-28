@@ -2,9 +2,9 @@
 // round, and `down` wherever an instance may be left. Real processes and HTTP on 127.0.0.1.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { frStateDir, readFrState } from '../core/state.ts';
+import { frStateDir, readFrState, updateFrState } from '../core/state.ts';
 import { Http } from '../core/wrap/http.ts';
 import { tempDir } from './helpers/ctx.ts';
 import { profileText } from './helpers/fr.ts';
@@ -114,4 +114,24 @@ test('run: a red down is a notice, and the FR goes on', async (t) => {
   assert.ok(notice, 'a notice for the red down');
   assert.match(notice?.line ?? '', /\(exit code 9\); the uat result stands/);
   assert.match(notice?.detail ?? '', /network in use/);
+});
+
+test('FR 0058 R1: a finish cut off after the clone and the branch went: no down makes a new clone, and only the worktree is named', async (t) => {
+  const { w, lines, clear } = await localWorld(t, { merge: 'manual' });
+  assert.equal((await w.run()).end, 'waiting_approval');
+  await w.mergeByHand(1);
+  const clone = join(w.r.main, '.egon', 'work', '0001');
+  const worktree = readFrState(w.r, '0001')?.worktree ?? '';
+  await w.repo.git.out(['checkout', '--quiet', '--detach'], { cwd: worktree });
+  writeFileSync(join(worktree, 'scratch.txt'), 'mine\n');
+  updateFrState(w.r, '0001', (s) => ({ ...s, postMerged: { sha: w.fake.prs[0]?.mergeCommit ?? '', ok: true } }));
+  rmSync(clone, { recursive: true });
+  await w.repo.git.out(['branch', '--quiet', '-D', 'fr/0001'], { cwd: w.repo.work });
+  clear();
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+  assert.equal(existsSync(clone), false);
+  assert.deepEqual(lines(), []);
+  const infos = w.channel.notices.filter((n) => n.event === 'info' && n.fr === '0001');
+  assert.deepEqual(infos.map((n) => n.stayed), [{ worktree: true, clone: false }]);
 });

@@ -355,4 +355,17 @@ test('FR 0058 R1: a worktree that stays keeps fr/<id> only while it has the bran
   assert.equal(await branch(), false);
 });
 
+test("FR 0058 R1: a worktree on the FR's own commit, or on a branch of the person's, leaves no branch behind", async (t) => {
+  for (const args of [['--detach', 'HEAD~1'], ['-b', 'mine']]) {
+    const w = await published(t);
+    await w.repo.git.out(['checkout', '--quiet', ...args], { cwd: w.frc.worktree });
+    if (args[1] === 'mine') await w.repo.git.out(['commit', '--quiet', '--allow-empty', '-m', 'docs: mine'], { cwd: w.frc.worktree });
+    const done = await finish(w.ctx, w.r, w.gh, w.profile, '0001');
+    assert.equal(done.kept, undefined);
+    assert.equal(existsSync(w.frc.worktree), false);
+    const fr = await w.repo.git.out(['for-each-ref', '--format=%(refname)', 'refs/heads/fr/', 'refs/heads/fr'], { cwd: w.repo.work });
+    assert.equal(fr, '');
+  }
+});
+
 export type { FrContext };
