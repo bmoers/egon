@@ -135,3 +135,19 @@ test('FR 0058 R1: a finish cut off after the clone and the branch went: no down 
   const infos = w.channel.notices.filter((n) => n.event === 'info' && n.fr === '0001');
   assert.deepEqual(infos.map((n) => n.stayed), [{ worktree: true, clone: false }]);
 });
+
+test('FR 0058 R1: a finish cut off after the clone went, the worktree still on fr/<id>: no down makes a new clone either', async (t) => {
+  const { w, lines, clear } = await localWorld(t, { merge: 'manual' });
+  assert.equal((await w.run()).end, 'waiting_approval');
+  await w.mergeByHand(1);
+  const clone = join(w.r.main, '.egon', 'work', '0001');
+  const worktree = readFrState(w.r, '0001')?.worktree ?? '';
+  writeFileSync(join(worktree, 'scratch.txt'), 'mine\n');
+  updateFrState(w.r, '0001', (s) => ({ ...s, postMerged: { sha: w.fake.prs[0]?.mergeCommit ?? '', ok: true } }));
+  rmSync(clone, { recursive: true });
+  clear();
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+  assert.deepEqual(lines(), []);
+  assert.equal(existsSync(clone), false);
+});
