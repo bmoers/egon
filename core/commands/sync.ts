@@ -1,15 +1,19 @@
 // egon sync: brings the person's checkout to origin/<base> after a merge, so that nobody has to
 // know the order of the steps (Boris, 2026-12-12: no person keeps them all right). It fetches,
-// puts back what egon's merged pull requests proposed from this checkout (drafts, a blocked FR
-// edited where it lies, specs, files of the design; drafts.ts), and then follows the base with a
-// fast-forward where that is safe (repo.ts, followBase). It never merges, rebases or overwrites a
-// change of the person's: where it cannot follow, it says why and leaves the checkout. The skills
+// puts back what egon's merged pull requests proposed from this checkout (a blocked FR edited
+// where it lies, specs, files of the design, a draft that lies in it; drafts.ts), and then follows
+// the base with a fast-forward where that is safe (repo.ts, followBase). A draft egon ready put
+// aside it forgets once merged, and brings back once its pull request is closed (aside.ts, FR
+// 0056). It never merges, rebases or overwrites a change of the person's: where it cannot follow,
+// it says why and leaves the checkout. The skills
 // run it first, and stop where it refuses another pinned release (FR 0030). For a person; refused
 // in a session, like every writing command.
 import { parse } from '../args.ts';
+import { settleAside } from '../aside.ts';
 import type { Command } from '../cli.ts';
 import { movedDraftState, settleMovedDrafts } from '../drafts.ts';
 import { EXIT, Refused, step } from '../errors.ts';
+import { connect } from '../github/identity.ts';
 import { fetchOrigin, followBase, loadBaseProfile, locateRepo } from '../repo.ts';
 import { claudeConfigDir, otherPin, runningRelease } from '../steps/update.ts';
 
@@ -46,6 +50,8 @@ export const sync: Command = {
       const moved = before === (await head()) ? 0 : Number(await ctx.git.out(['rev-list', '--count', `${before}..HEAD`], { cwd: repo.main }));
       ctx.out.print(moved === 0 ? `this checkout is at origin/${base}` : `this checkout is at origin/${base} now: ${moved} commit(s) brought in`);
     }
+    // After following: a draft that comes back must not lie where the base brings a file.
+    for (const { line } of (await settleAside(ctx, repo, profile, () => connect(ctx, repo, profile))).lines) ctx.out.print(line);
     // What still waits for a person's merge stays here meanwhile.
     const state = await movedDraftState(ctx, repo, profile);
     const waiting = state.pending.filter((d) => !state.gone.includes(d));

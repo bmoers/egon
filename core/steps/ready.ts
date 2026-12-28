@@ -4,36 +4,31 @@
 // egon: which FR egon builds next is the owner's call. egon reads FRs only from origin/<base>, so
 // the merge is what puts the FR into the queue. A blocked FR a person edited goes back the same
 // way, without its Blocked section; an edit made where it lies stays in this checkout until the
-// merge, and then goes back to this checkout's commit (drafts.ts).
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+// merge, and then goes back to this checkout's commit (drafts.ts). A draft only this checkout has
+// leaves it once the pull request is open; egon keeps it aside until the merge (aside.ts, FR 0056).
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ctx } from '../context.ts';
-import { Failure, Refused, runIt, UsageError } from '../errors.ts';
-import { FR_FILE_NAME, frPathIn, readFr, SECTION, withoutSections, withReadyBy } from '../fr.ts';
+import { errorText, Failure, Refused, runIt, UsageError } from '../errors.ts';
+import { putAside, readAside, settleAside, type AsideDraft } from '../aside.ts';
+import { FR_FILE_NAME, frPathIn, readFr, SECTION, withoutSections, withReadyBy, type Fr } from '../fr.ts';
 import { personLogin } from '../instance.ts';
 import type { GitHub } from '../github/client.ts';
 import type { Profile } from '../profile.ts';
 import { changedOnBaseSince, fetchOrigin, readAtRef, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
-import { blobId, headBlob, rememberMovedDraft, rememberProposedFiles, settleMovedDrafts } from '../drafts.ts';
-import { buildFrSet, designAsItWillLie, listFrPaths, loadDesignFiles, loadFrFiles, loadTree, withDesign } from '../store.ts';
+import { readFrState } from '../state.ts';
+import { blobId, headBlob, readMovedDrafts, rememberMovedDraft, rememberProposedFiles, settleMovedDrafts } from '../drafts.ts';
+import { buildFrSet, designAsItWillLie, listFrPaths, loadDesignFiles, loadFrFiles, loadTree, localFrPaths, withDesign } from '../store.ts';
 import { folderOf, SCREENS, SYSTEM, systemProblems } from '../design.ts';
 import { freeBranch, openPull, propose } from './propose.ts';
 
 const name = (path: string) => path.split('/').pop() ?? '';
 
-/** The FR files under the features path of this checkout, drafts not yet committed included. */
-export function localFrPaths(repo: Repo, features: string): string[] {
-  const root = join(repo.main, features);
-  if (!existsSync(root)) return [];
-  return (readdirSync(root, { recursive: true, encoding: 'utf8' }) as string[])
-    .map((path) => `${features}/${path.split('\\').join('/')}`)
-    .filter((path) => FR_FILE_NAME.test(name(path)));
-}
-
 /**
- * One above every ID in use: on the base, in this checkout (drafts nobody pushed yet), and on the
- * branches of origin (`fr/<id>`, a blocking PR's `fr/<id>-block`, an open `docs/fr-<id>-ready`, or
+ * One above every ID in use: on the base, in this checkout (drafts nobody pushed yet, and those put
+ * aside, whose pull request may be closed and its branch gone), and on the branches of origin
+ * (`fr/<id>`, a blocking PR's `fr/<id>-block`, an open `docs/fr-<id>-ready`, or
  * `docs/frs-<first>-<last>-ready` of several, whose last is the highest).
  * In a repository with several authors, two FRs written at once can still meet; `egon validate`
  * finds that on the base, and `egon ready` refuses it.
@@ -45,6 +40,7 @@ export async function nextId(ctx: Ctx, repo: Repo, profile: Profile): Promise<st
   };
   for (const path of await listFrPaths(ctx, repo, `origin/${profile.base}`, profile.paths.features)) add(FR_FILE_NAME.exec(name(path))?.[1]);
   for (const path of localFrPaths(repo, profile.paths.features)) add(FR_FILE_NAME.exec(name(path))?.[1]);
+  for (const a of readAside(repo)) add(a.id);
   const heads = await ctx.git.out(['ls-remote', '--heads', 'origin'], { cwd: repo.main, timeoutMs: 60_000 });
   for (const line of heads.split('\n')) {
     const m = /\trefs\/heads\/(?:fr\/([0-9]{4})(?:-.*)?|docs\/fr-([0-9]{4})-ready(?:-[0-9]+)?|docs\/frs-[0-9]{4}-([0-9]{4})-ready(?:-[0-9]+)?)$/.exec(line);
@@ -89,7 +85,9 @@ async function findMove(ctx: Ctx, repo: Repo, profile: Profile, id: string, onBa
   // The checkout comes first: the person may have written or changed it without a push, in
   // draft/ or where a blocked FR lies.
   const local = localAll.filter(isId);
-  const localPath = local.find((path) => path.startsWith(draft)) ?? local.find((path) => path.startsWith(blocked));
+  const drafts = local.filter((path) => path.startsWith(draft));
+  if (drafts.length > 1) throw new Refused(`${drafts.length} drafts of FR ${id} lie in this checkout: ${drafts.join(', ')}; keep the one to propose, and give the other an ID of its own (egon id) or remove it`);
+  const localPath = drafts[0] ?? local.find((path) => path.startsWith(blocked));
   const source = localPath ?? basePath;
   if (!source) throw new UsageError(`no FR ${id} in draft/ or blocked/ of this checkout or of ${base}`);
   const bytes = localPath ? readFileSync(join(repo.main, localPath)) : await readAtRef(ctx, repo, base, source);
@@ -120,19 +118,19 @@ function moveSentence(m: Move, draft: string): { head: string; tail: string } {
 }
 
 /**
- * The open pull requests of other ready branches that carry one of these FRs already: one line
+ * The open pull requests of other ready branches that carry one of these FRs already: one entry
  * each. An FR in two open pull requests would reach the base twice, perhaps with two texts.
  */
-async function openElsewhere(ctx: Ctx, repo: Repo, gh: GitHub, branch: string, moves: readonly Move[]): Promise<string[]> {
+async function openElsewhere(ctx: Ctx, repo: Repo, gh: GitHub, branch: string, moves: readonly Move[]): Promise<{ line: string; branch: string }[]> {
   const refs = await ctx.git.out(['for-each-ref', '--format=%(refname:lstrip=3)', 'refs/remotes/origin/docs/'], { cwd: repo.main });
-  const found: string[] = [];
+  const found: { line: string; branch: string }[] = [];
   for (const other of refs.split('\n')) {
     if (other === branch || !/^docs\/frs?-[0-9]{4}(?:-[0-9]{4})?-ready(?:-[0-9]+)?$/.test(other)) continue;
     const carried: string[] = [];
     for (const m of moves) if (await readAtRef(ctx, repo, `origin/${other}`, m.target)) carried.push(m.id);
     if (carried.length === 0) continue;
     const url = await openPull(gh, other);
-    if (url) for (const id of carried) found.push(`FR ${id} is in an open pull request already: ${url}`);
+    if (url) for (const id of carried) found.push({ line: inOpenPull({ id, url }), branch: other });
   }
   return found;
 }
@@ -144,6 +142,95 @@ async function openElsewhere(ctx: Ctx, repo: Repo, gh: GitHub, branch: string, m
 async function movedBy(ctx: Ctx, repo: Repo, base: string, branch: string, features: string): Promise<string[]> {
   const out = await ctx.git.out(['diff', '--name-only', '--no-renames', '--diff-filter=A', '-z', `${base}...origin/${branch}`, '--', `${features}/ready/`], { cwd: repo.main });
   return out.split('\0').flatMap((path) => FR_FILE_NAME.exec(path.split('/').pop() ?? '')?.[1] ?? []).sort();
+}
+
+const inOpenPull = (a: { readonly id: string; readonly url: string }) => `FR ${a.id} is in an open pull request already: ${a.url}`;
+
+/** The text of an FR as `egon ready` lays it into ready/ for the person `login`. */
+const readyText = (fr: Fr, login: string) => withReadyBy(withoutSections(fr, [SECTION.reviewRecord, SECTION.blocked]), login);
+
+/** Whether two texts of an FR are the same but for whose it is (`ready_by`). */
+const sameFr = (a: string, b: string, login: string) => withReadyBy(a, login) === withReadyBy(b, login);
+
+/**
+ * One line for each file of `ids` in this checkout, in draft/ or edited in blocked/, that is not
+ * what the open pull request from one of `branches` carries of that FR: whoever is told of the pull
+ * request must not take it for their latest text (FR 0056, R3).
+ */
+async function notCarried(ctx: Ctx, repo: Repo, profile: Profile, branches: readonly string[], ids: readonly string[], login: string): Promise<string[]> {
+  const features = profile.paths.features;
+  const local = localFrPaths(repo, features);
+  const lines = new Set<string>();
+  for (const branch of new Set(branches)) {
+    const carried = await movedBy(ctx, repo, `origin/${profile.base}`, branch, features);
+    for (const id of ids.filter((x) => carried.includes(x))) {
+      for (const path of local.filter((p) => name(p).startsWith(`${id}-`))) {
+        const bytes = readFileSync(join(repo.main, path));
+        const edited = path.startsWith(`${features}/blocked/`) && (await headBlob(ctx, repo, path)) !== blobId(bytes);
+        if (!path.startsWith(`${features}/draft/`) && !edited) continue;
+        const { fr } = readFr(path, bytes, features);
+        const there = fr && (await readAtRef(ctx, repo, `origin/${branch}`, frPathIn(fr, features, 'ready')));
+        if (fr && there && sameFr(there.toString('utf8'), readyText(fr, login), login)) continue;
+        lines.add(`${path} in this checkout is not what the open pull request carries: the change is not in it, and egon leaves it to you; close the pull request, and egon ready ${ids.join(' ')} opens a new one with it`);
+      }
+    }
+  }
+  return [...lines];
+}
+
+/** The drafts put aside of `ids` that an open pull request carries and that this checkout has no other text for. */
+async function heldAside(ctx: Ctx, repo: Repo, features: string, ids: readonly string[], localAll: readonly string[], open: readonly AsideDraft[]): Promise<AsideDraft[]> {
+  const held: AsideDraft[] = [];
+  for (const id of ids) {
+    const a = open.find((x) => x.id === id);
+    if (!a) continue;
+    let written = false;
+    for (const path of localAll) {
+      if (!name(path).startsWith(`${id}-`) || !['draft', 'blocked'].some((s) => path.startsWith(`${features}/${s}/`))) continue;
+      if ((await headBlob(ctx, repo, path)) !== blobId(readFileSync(join(repo.main, path)))) written = true;
+    }
+    if (!written) held.push(a);
+  }
+  return held;
+}
+
+/** `egon ready` again for drafts put aside: names the pull request that carries exactly these FRs, or refuses with those that carry some. */
+async function namePulls(ctx: Ctx, repo: Repo, profile: Profile, ids: readonly string[], held: readonly AsideDraft[], login: string): Promise<string[]> {
+  const [first] = held;
+  const named = ids.join(', ');
+  // Those that are not aside lie in the checkout, where the person may have changed them since.
+  const differs = await notCarried(ctx, repo, profile, held.map((a) => a.branch), ids, login);
+  const again = [...differs, `merge or close it first, then egon ready ${ids.join(' ')}`].join('\n');
+  if (first && held.every((a) => a.pr === first.pr)) {
+    const carried = await movedBy(ctx, repo, `origin/${profile.base}`, first.branch, profile.paths.features);
+    if (carried.join() === ids.join()) return [openLine(ids, first.url, readMovedDrafts(repo).some((d) => d.kind === 'design' && d.branch === first.branch)), ...differs];
+    // The branch these FRs would get is that pull request's: its name has only the first and the last ID.
+    if (ids.length > 1 && first.branch.replace(/-ready-[0-9]+$/, '-ready') === readyBranch(ids)) throw new Refused(`the open pull request ${first.url} moves FR ${carried.join(', ') || 'none'}, not ${named}\n${again}`);
+  }
+  throw new Refused(`${held.map(inOpenPull).join('\n')}\n${again}`);
+}
+
+const readyBranch = (ids: readonly string[]) => (ids.length === 1 ? `docs/fr-${ids[0]}-ready` : `docs/frs-${ids[0]}-${ids[ids.length - 1]}-ready`);
+
+/** The pull request of these FRs is open; nothing is pushed to it, so what changed here since is not in it. */
+function openLine(ids: readonly string[], url: string, design: boolean): string {
+  const one = ids.length === 1;
+  return `the PR for ${one ? 'FR' : 'FRs'} ${ids.join(', ')} is open: ${url}${design ? `; this checkout's screens and design as they are now are not in it: close it, and egon ready ${ids.join(' ')} opens a new one with them` : `; merge it, and egon run takes ${one ? 'the FR' : 'the FRs'}`}`;
+}
+
+/** Puts a draft aside whose pull request is open now; says so only where it stays in the checkout. */
+async function takeOut(ctx: Ctx, repo: Repo, move: Parameters<typeof putAside>[2], ids: readonly string[]): Promise<string | undefined> {
+  const unkept = (why: string) => `the draft of FR ${move.id} stays in this checkout (${move.path}): egon could not keep a copy of it (${why})`;
+  try {
+    rememberMovedDraft(repo, ctx.now(), move);
+    const stayed = await putAside(ctx, repo, move);
+    if (!stayed) return undefined;
+    if (stayed.stays === 'unkept') return unkept(stayed.why);
+    return `${move.path} changed since egon ready read it: it stays in this checkout, and the pull request does not have the change; to propose it, close the pull request, then egon ready ${ids.join(' ')}`;
+  } catch (error) {
+    // The pull request is open: the command goes on, and the draft is where it was.
+    return unkept(errorText(error).split('\n')[0] ?? '');
+  }
 }
 
 /**
@@ -161,11 +248,29 @@ export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, 
   await fetchOrigin(ctx, repo, await gh.gitEnv());
   // Drafts an earlier egon ready moved and the base has now: gone from this checkout first.
   const settled = await settleMovedDrafts(ctx, repo, profile);
+  // Of the drafts put aside, those whose pull request was closed are back in draft/ now.
+  const aside = await settleAside(ctx, repo, profile, async () => gh);
+  settled.push(...aside.lines.map((l) => l.line));
+  try {
+    return [...settled, ...(await moveToReady(ctx, repo, profile, gh, ids, login, aside.open))];
+  } catch (error) {
+    // Refused or failed: what was settled before happened all the same, and is said.
+    for (const line of settled) ctx.out.print(line);
+    throw error;
+  }
+}
+
+async function moveToReady(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, ids: readonly string[], login: string, asideOpen: readonly AsideDraft[]): Promise<string[]> {
   const features = profile.paths.features;
   const base = `origin/${profile.base}`;
   const draft = `${features}/draft/`;
   const onBaseAll = await listFrPaths(ctx, repo, base, features);
   const localAll = localFrPaths(repo, features);
+
+  // Before anything is checked: what an open pull request carries is not proposed again, and a draft
+  // of it may depend on another of it, which the base does not have yet.
+  const held = await heldAside(ctx, repo, features, ids, localAll, asideOpen);
+  if (held.length > 0) return namePulls(ctx, repo, profile, ids, held, login);
 
   const moves: Move[] = [];
   const refused: Error[] = [];
@@ -258,16 +363,24 @@ export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, 
     '',
     `A person merges this pull request; egon never does. Once it is on the base, \`egon run\` takes ${single ? 'the FR when its dependencies are' : 'each FR when its dependencies are'} done; a run that watches sees ${single ? 'it' : 'them'} within two minutes.`,
   ].join('\n');
-  const branch = await freeBranch(ctx, repo, gh, single ? `docs/fr-${single.id}-ready` : `docs/frs-${ids[0]}-${ids[ids.length - 1]}-ready`);
+  const branch = await freeBranch(ctx, repo, gh, readyBranch(ids));
   const open = await openPull(gh, branch);
+  const mergeOrClose = `merge or close it first, then egon ready ${ids.join(' ')}`;
+  const differing = (branches: readonly string[]) => notCarried(ctx, repo, profile, branches, ids, login);
   if (open && !single) {
     const moved = await movedBy(ctx, repo, base, branch, features);
-    if (moved.join() !== ids.join()) throw new Refused(`the open pull request ${open} moves FR ${moved.join(', ') || 'none'}, not ${named}\nmerge or close it first, then egon ready ${ids.join(' ')}`);
+    if (moved.join() !== ids.join()) throw new Refused([`the open pull request ${open} moves FR ${moved.join(', ') || 'none'}, not ${named}`, ...(await differing([branch])), mergeOrClose].join('\n'));
   }
   if (!open) {
     const elsewhere = await openElsewhere(ctx, repo, gh, branch, moves);
-    if (elsewhere.length > 0) throw new Refused(`${elsewhere.join('\n')}\nmerge or close it first, then egon ready ${ids.join(' ')}`);
+    // One written anew while the draft put aside is in an open pull request, under another title.
+    if (elsewhere.length === 0) elsewhere.push(...asideOpen.filter((a) => ids.includes(a.id)).map((a) => ({ line: inOpenPull(a), branch: a.branch })));
+    if (elsewhere.length > 0) throw new Refused([...elsewhere.map((e) => e.line), ...(await differing(elsewhere.map((e) => e.branch))), mergeOrClose].join('\n'));
   }
+  // The commit the pull request starts from: its merge is among what the base has after it.
+  const since = await ctx.git.out(['rev-parse', base], { cwd: repo.main });
+  // One built in conversation stays where it is: the hand-over takes its text from there (ADR-012 §2.4).
+  const inConversation = new Set(ids.filter((id) => ((s) => s?.conversation && s.status !== 'complete')(readFrState(repo, id))));
   const proposed = await propose(ctx, repo, profile, gh, { branch, changes, title: `docs(fr): ${named} to ready`, body });
   // The design's files stay in this checkout until the merge, then go back to its commit (drafts.ts).
   if (!proposed.existed) {
@@ -281,33 +394,37 @@ export async function ready(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, 
       if (mine.length > 0) rememberProposedFiles(repo, ctx.now(), 'design', id, branch, mine);
     }
   }
-  // A draft stays until the merge: it is the only copy while the pull request is open, and the
-  // person may change it. egon removes it once the base has it, while it is unchanged. An edit of
-  // a file this checkout's commit has (a blocked FR edited where it lies) stays the same way, and
-  // goes back to the committed version then: git pull refuses to overwrite a local change.
+  // A draft only this checkout has goes aside now that the pull request is open: egon keeps it
+  // whole until that is merged, since the pull request does not carry all of it (aside.ts). It is
+  // remembered as a file of the checkout first, so that egon ended before it went, or a copy that
+  // cannot be kept, leaves a draft egon removes after the merge. An edit of a file this checkout's
+  // commit has (a blocked FR edited where it lies) stays until the merge, and goes back to the
+  // committed version then: git pull refuses to overwrite a local change.
   // An open pull request keeps what an earlier egon ready pushed: the file is remembered again
-  // only while the pull request carries exactly its text. One changed since is not in it, and
+  // only while the pull request carries its text. One changed since is not in it and is named, and
   // its record (of what the pull request carries) stays, so the file stays the person's after the
   // merge, and egon doctor names it.
   const kept: string[] = [];
   for (const m of moves) {
     const committed = m.localPath ? await headBlob(ctx, repo, m.localPath) : undefined;
     if (!m.localPath || committed === blobId(m.bytes)) continue;
-    const carried = !proposed.existed || (await readAtRef(ctx, repo, `origin/${branch}`, m.target))?.equals(Buffer.from(m.text)) === true;
-    if (carried) {
-      rememberMovedDraft(repo, ctx.now(), { id: m.id, path: m.localPath, bytes: m.bytes, target: m.target, text: m.text });
+    // What the pull request puts on the base for it: this text, but for whose it is, in one opened before.
+    const there = proposed.existed ? (await readAtRef(ctx, repo, `origin/${branch}`, m.target))?.toString('utf8') : m.text;
+    if (!proposed.existed && committed === undefined && m.localPath.startsWith(draft) && !inConversation.has(m.id)) {
+      const said = await takeOut(ctx, repo, { ...m, path: m.localPath, base: profile.base, since, pr: proposed.number, url: proposed.url, branch }, ids);
+      if (said) kept.push(said);
+    } else if (there !== undefined && sameFr(there, m.text, login)) {
+      rememberMovedDraft(repo, ctx.now(), { id: m.id, path: m.localPath, bytes: m.bytes, target: m.target, text: there, ...(committed === undefined ? { since, branch, pr: proposed.number } : {}) });
       kept.push(
         committed === undefined
           ? `the draft in this checkout stays until the pull request is merged; egon removes it then, as long as it's unchanged (${m.localPath})`
           : `your edit of FR ${m.id} in this checkout stays until the pull request is merged; egon puts back the committed version then, as long as it's unchanged (${m.localPath})`,
       );
-    } else {
-      kept.push(`${m.localPath} in this checkout is not what the open pull request carries: egon leaves it to you; close the pull request, and egon ready ${ids.join(' ')} opens a new one with it`);
     }
   }
+  if (proposed.existed) kept.push(...(await differing([branch])));
   const frs = single ? `FR ${named}` : `FRs ${named}`;
-  // An open pull request gets nothing pushed: what changed here since is not in it.
-  if (proposed.existed) return [...settled, `the PR for ${frs} is open: ${proposed.url}${designChanged.length > 0 ? `; this checkout's screens and design as they are now are not in it: close it, and egon ready ${ids.join(' ')} opens a new one with them` : `; merge it, and egon run takes ${single ? 'the FR' : 'the FRs'}`}`, ...kept];
+  if (proposed.existed) return [openLine(ids, proposed.url, designChanged.length > 0), ...kept];
   for (const id of ids) appendEvent(repo, ctx.now(), { event: 'ready-proposed', fr: id, detail: proposed.url });
-  return [...settled, `opened ${proposed.url}: ${frs} to ready; a person merges it, and egon run takes ${single ? 'the FR' : 'them'}`, ...kept];
+  return [`opened ${proposed.url}: ${frs} to ready; a person merges it, and egon run takes ${single ? 'the FR' : 'them'}`, ...kept];
 }

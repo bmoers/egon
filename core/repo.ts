@@ -172,14 +172,16 @@ async function profileAt(ctx: Ctx, repo: Repo, branch: string, forPin = false): 
 /**
  * Reads the profile from origin's default branch; if it names another base, from that
  * branch, which must name itself (otherwise two branches disagree about the base). `forPin`:
- * as far as a release needs it to reach another one (profile.ts, parseProfileForPin).
+ * as far as a release needs it to reach another one (profile.ts, parseProfileForPin). `base`: the
+ * branch to read it from, as last fetched, where origin cannot be asked for its default branch.
  */
-export async function loadBaseProfile(ctx: Ctx, repo: Repo, options: { readonly forPin?: boolean } = {}): Promise<BaseProfile> {
+export async function loadBaseProfile(ctx: Ctx, repo: Repo, options: { readonly forPin?: boolean; readonly base?: string } = {}): Promise<BaseProfile> {
   const forPin = options.forPin === true;
   // Inside a session the core names the base: origin's HEAD would be the core's checkout.
-  if (ctx.config.base !== '') {
-    const at = await profileAt(ctx, repo, ctx.config.base, forPin);
-    return { ...at, ref: `origin/${ctx.config.base}` };
+  const known = ctx.config.base !== '' ? ctx.config.base : options.base;
+  if (known !== undefined) {
+    const at = await profileAt(ctx, repo, known, forPin);
+    return { ...at, ref: `origin/${known}` };
   }
   const head = await originDefaultBranch(ctx, repo);
   let at = await profileAt(ctx, repo, head, forPin);
