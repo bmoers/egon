@@ -223,9 +223,9 @@ document, `/egon:setup` offers to write `docs/mission-vision.md` with you.
 `/egon:ready <id>` then opens the pull request that moves the FR to `ready/`, checked as it will
 lie there; you merge it, and a run takes the FR. `/egon:ready` without an ID offers every draft at
 once, in one pull request. `draft/` and `ready/` keep a `.gitkeep`, so you
-can also put an FR there by hand. Once that pull request is merged, `egon run`, the next
-`egon ready` or `egon doctor --fix` removes the draft from your checkout, as long as it is
-unchanged; a changed draft stays, and `egon doctor` names it.
+can also put an FR there by hand. Once the pull request is open, the draft is out of your checkout:
+egon keeps it aside until the merge, puts it back into `draft/` when the pull request is closed
+without one, and gives it back any time with `egon ready --back <id>`.
 
 **Or build it right here.** `/egon:implement <id>` builds a draft or a ready FR in your own
 conversation instead of a build session: you watch it grow, steer it and decide on the spot

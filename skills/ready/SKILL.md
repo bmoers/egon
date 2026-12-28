@@ -44,11 +44,16 @@ the way on, and stop: write, commit and open nothing.
    into the same pull request, checked with the images and the manifest (ADR-007 §2.2); the person
    reviews the images there. Ask, and on a yes run `${CLAUDE_PLUGIN_ROOT}/bin/egon ready <id> <id> …`
    with every chosen ID.
-5. Report what it printed. When it says a draft or an edit stays in this checkout, say that
-   `egon sync` puts it right once the pull request is merged, as long as the file is unchanged:
-   it removes the draft, or puts back the committed version of a blocked FR edited where it lies.
-   Leave the files as they are. When it refuses an FR that is in an open pull request already,
-   name that pull request and leave it to the person.
+5. Report what it printed. A draft is out of `draft/` once the pull request is open: egon keeps it
+   until the merge and puts it back when the pull request is closed, so there is nothing to do and
+   nothing to explain. If the person changes their mind or wants to change the draft,
+   `${CLAUDE_PLUGIN_ROOT}/bin/egon ready --back <id>` puts it back into `draft/`; a change is not in
+   the open pull request, so they close that first and then run `/egon:ready <id>` again. When it
+   says that a file stays in this checkout, pass on why, and leave the file as it is: an edited
+   blocked FR goes back to the committed version with `egon sync` after the merge, as long as it is
+   unchanged. When it says that a file is not what the open pull request carries, tell the person
+   first of all: merging that pull request brings the earlier text. When it refuses an FR that is
+   in an open pull request already, name that pull request and leave it to the person.
 
 ## Never
 

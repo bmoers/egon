@@ -10,7 +10,8 @@
 (ADR-007) in the profile (Boris);
 2026-12-11, after the review of that draft: `deploy_url`, `uat_secrets` for `remote` only;
 2026-12-18, `instance` in the local settings (2.2; ADR-013, FR 0024); `take` there and
-`ready_by` in an FR (2.2, 2.3; ADR-013, FR 0026)\
+`ready_by` in an FR (2.2, 2.3; ADR-013, FR 0026);
+2026-12-24, `egon ready` puts a draft aside until the merge (2.3, FR 0056, Boris)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -213,16 +214,47 @@ the area only groups. An area is written like the title in the file name (kebab-
 questions the idea in rounds, asking only what earlier answers make answerable, one question at
 a time with a recommendation, and looks facts up in the repository instead of asking. It is done
 when every requirement is decidable by someone who was not in the conversation. It takes the ID
-from `egon id` (one above every ID on the base, in the checkout and on the branches of origin)
-and writes the FR to `draft/`. `egon ready <id>`, or `/egon:ready`, opens the pull request
-`docs(fr): <id> to ready` that moves the FR to `ready/`, checked as it will lie there and
-without its review record. It takes a blocked FR a person edited the same way, from `draft/` or
-from where it lies in `blocked/`, and without its `## Blocked`. A person merges it, never egon:
-which FR egon builds next is the owner's call. It takes no run lock, so FRs can be added while a
-run watches. The draft, or the edit of a file the checkout's commit has (a blocked FR edited where
-it lies), stays in the checkout until the merge; then, while it is unchanged, egon removes the
-draft or puts back the committed version, so that `git pull` brings the base (Boris, 2026-12-06;
-the edit since 2026-12-14).
+from `egon id` (one above every ID on the base, in the checkout, drafts put aside included, and on
+the branches of origin) and writes the FR to `draft/`. `egon ready <id>`, or `/egon:ready`,
+opens the pull request `docs(fr): <id> to ready` that moves the FR to `ready/`, checked as it
+will lie there and without its review record. It takes a blocked FR a person edited the same way,
+from `draft/` or from where it lies in `blocked/`, and without its `## Blocked`. A person merges
+it, never egon: which FR egon builds next is the owner's call. It takes no run lock, so FRs can be
+added while a run watches.
+
+**A proposed draft leaves the checkout at once** (Boris, 2026-12-24, FR 0056; until then it stayed
+in `draft/` until the merge). When `egon ready` has opened the pull request, it takes each draft
+the checkout's commit does not have out of `draft/` and keeps it whole, byte for byte, in egon's
+state directory (`drafts-aside/`), since the pull request does not carry all of it: the review
+record stays behind. It is put aside, never deleted: the copy is written and read back before the
+file goes. A draft that changed meanwhile, or that cannot be kept, stays in `draft/`, and egon
+says so; one being built in conversation (ADR-012) stays as well, since the hand-over reads it
+there. `egon sync`, `egon ready` and `egon doctor --fix` then settle it:
+
+- The base has had exactly the text its pull request carried: egon forgets the copy, without a
+  word; `egon run` does this too.
+- The pull request was closed without a merge: the draft is back in `draft/`, never over a file
+  that lies there or beside another draft with its ID.
+- It was merged with another text, it was closed and the base got the FR another way since, or
+  GitHub cannot be asked: the copy stays, and egon says where.
+
+GitHub is asked only where a draft is aside and the base does not have its text.
+`egon ready --back <id>` puts the draft back at any time, also with GitHub out of reach, and
+changes nothing there; from then on it is an ordinary file, which egon removes, while it is
+unchanged, once its pull request was merged with the text egon proposed, also where the FR changed
+on the base after that merge. Where the base's commits leave open which of the two a later text
+is, git fetches the pull request's last commit (`refs/pull/<n>/head`, which GitHub keeps when the
+branch is deleted); GitHub's API is not asked. `egon ready` for an open pull request names every
+file in `draft/` that is not what the pull request carries.
+
+`egon implement start` refuses an FR whose draft is aside while the base does not have it in
+`ready/`: the base's text in `blocked/` or `draft/` is the one the draft corrects. Once the base
+got the FR by a merge after the draft was proposed, its text is the newer one and counts.
+
+The edit of a file the checkout's commit has (a blocked FR edited where it lies) stays in the
+checkout until the merge, as before; then, while it is unchanged, egon puts back the committed
+version, so that `git pull` brings the base (Boris, 2026-12-14).
+
 `egon ready <id> <id> …` moves several FRs in one pull request, `docs(fr): <id>, <id> to ready`
 from `docs/frs-<first>-<last>-ready`, checked together as they will lie, so a draft that depends on
 another of them passes. They pass together or none is proposed, and an FR already in another open
