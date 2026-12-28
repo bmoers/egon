@@ -2,12 +2,14 @@
 // person instead of being started again for hours.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { main } from '../core/cli.ts';
 import { EXIT } from '../core/errors.ts';
 import { clearHalt, setHalt } from '../core/runstate.ts';
 import { readFrState } from '../core/state.ts';
 import { autonomousWorld } from './helpers/autonomous-world.ts';
-import { profileText } from './helpers/fr.ts';
+import { frText, profileText } from './helpers/fr.ts';
 import { originAway } from './helpers/repo.ts';
 import { makeWorld, VERIFY, type World } from './helpers/run-world.ts';
 
@@ -120,6 +122,35 @@ test('FR 0058 R4: an FR egon could not even reserve is Failed too, and after ego
   assert.equal((await w.run()).end, 'refused');
   assert.equal(await main(['resume', '0001'], w.ctx), EXIT.ok);
   assert.equal((await w.run()).end, 'idle');
+  assert.equal(statusOf(w), 'complete');
+});
+
+test('FR 0058 R4: a finished FR back in ready/ whose clone stayed: Failed, then complete again, so egon cleanup clears it and the FR is built anew', async (t) => {
+  const files = { 'package.json': '{}\n', 'docs/features/ready/0001-a-small-feature.md': frText() };
+  const w = await makeWorld(t, { profile: profileText(`${VERIFY}\n  post_merge: rm package.json`), frs: files });
+  assert.equal((await w.run()).end, 'idle');
+  const clone = join(w.r.main, '.egon', 'work', '0001');
+  assert.ok(existsSync(clone), 'the clone stayed');
+  await w.pushToBase({ 'docs/features/ready/0001-a-small-feature.md': frText(), 'src/a.ts': '' }, 'chore: back to ready');
+  await w.repo.git.out(['rm', '--quiet', 'docs/features/done/0001-a-small-feature.md', 'src/a.ts', 'src/a.test.ts'], { cwd: w.repo.work });
+  await w.repo.commit('chore: reset');
+  await w.repo.push();
+
+  for (let i = 0; i < 3; i += 1) await assert.rejects(w.run(), /the clone .* already exists/);
+  assert.equal(statusOf(w), 'failed');
+  assert.match(failedNotices(w).at(-1)?.next ?? '', /egon resume 0001/);
+  assert.equal(await main(['resume', '0001'], w.ctx), EXIT.ok);
+  assert.equal(statusOf(w), 'complete');
+  assert.match(w.ctx.captured.stdout.join('\n'), /egon cleanup/);
+
+  // With changes it stays; once they are gone, egon cleanup removes it.
+  assert.equal(await main(['cleanup', '--yes'], w.ctx), EXIT.ok);
+  assert.ok(existsSync(clone));
+  await w.repo.git.out(['checkout', '--quiet', '--', 'package.json'], { cwd: clone });
+  assert.equal(await main(['cleanup', '--yes'], w.ctx), EXIT.ok);
+  assert.equal(existsSync(clone), false);
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(w.fake.prs[1]?.state, 'MERGED');
   assert.equal(statusOf(w), 'complete');
 });
 

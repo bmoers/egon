@@ -10,11 +10,13 @@ import { main } from '../core/cli.ts';
 import { runCycle } from '../core/cycle.ts';
 import { prepareShots } from '../core/shots.ts';
 import { EXIT } from '../core/errors.ts';
+import { readFrState } from '../core/state.ts';
 import { killAll, Stopping, stopStarting } from '../core/wrap/proc.ts';
 import type { FrContext } from '../core/frctx.ts';
 import type { Fetch } from '../core/wrap/http.ts';
 import { testCtx } from './helpers/ctx.ts';
 import { DESIGN_BODY, designFiles } from './helpers/design.ts';
+import { readEvents } from './helpers/events.ts';
 import { frText, profileText } from './helpers/fr.ts';
 import { makeFrWorktree } from './helpers/fr-worktree.ts';
 
@@ -62,6 +64,23 @@ async function world(t: TestContext, commands: { up: string; uat?: string; down?
   };
   return { w, frc, ctx, read, alive };
 }
+
+test('FR 0058 R3: what uat changes in the clone is recorded for uat, not for up beside it', async (t) => {
+  const { w, frc, ctx } = await world(t, { up: `touch by-up.txt; exec ${SERVER}`, uat: 'rm README.md', down: '' });
+  const r = await runCycle(ctx, frc, {}, { pollMs: 50 });
+  assert.equal(r.ok, true, r.summary);
+  const changed = readEvents(w.r).filter((e) => e.event === 'clone-changed').map((e) => e.detail);
+  assert.ok(changed.includes('up: ?? by-up.txt'), JSON.stringify(changed));
+  assert.equal(changed.filter((d) => d?.includes(' D README.md')).length, 1);
+  assert.ok(changed.some((d) => d?.startsWith('uat: ') && d.includes(' D README.md')));
+});
+
+test('FR 0058 R3: with nothing of its own, up is not the last command that changed the clone', async (t) => {
+  const { w, frc, ctx } = await world(t, { up: `exec ${SERVER}`, uat: 'rm README.md', down: '' });
+  assert.equal((await runCycle(ctx, frc, {}, { pollMs: 50 })).ok, true);
+  assert.deepEqual(readEvents(w.r).filter((e) => e.event === 'clone-changed').map((e) => e.detail), ['uat:  D README.md']);
+  assert.equal(readFrState(w.r, '0001')?.cloneChangedBy, 'uat');
+});
 
 // FR 0014 R2.1
 test('cycle: up answers, uat green, down ran, nothing of up left', async (t) => {
