@@ -5,6 +5,7 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { readBaseVerify } from '../core/base-verify.ts';
 import { main } from '../core/cli.ts';
+import { decideClosed } from '../core/commands/resume.ts';
 import { EXIT, UsageError } from '../core/errors.ts';
 import type { Notice } from '../core/channels.ts';
 import { openFr } from '../core/frctx.ts';
@@ -1191,15 +1192,20 @@ test("FR 0050 R1.5: after a session's stop, cut off with the worktree made: the 
   assert.equal(w.channel.events().filter((e) => e === 'stopped').length, 1);
 });
 
+/** Someone pushes onto the blocking branch: it is no longer at the commit the run state notes. Returns theirs. */
+async function pushedByOther(w: World): Promise<string> {
+  const tree = await w.fake.git.out(['rev-parse', 'fr/0001-block^{tree}'], { cwd: w.repo.origin });
+  const theirs = await w.fake.git.out(['-c', 'user.name=x', '-c', 'user.email=x@example.invalid', 'commit-tree', tree, '-p', 'fr/0001-block', '-m', 'docs: mine'], { cwd: w.repo.origin });
+  await w.fake.git.out(['update-ref', 'refs/heads/fr/0001-block', theirs], { cwd: w.repo.origin });
+  return theirs;
+}
+
 test('FR 0050 R2.1, R2.2: a branch of that name from elsewhere ends every look, without a session, until a person removes it', async (t) => {
   const w = await stopped4(t, (world) => {
     world.fake.failOn = (args) => args[3] === 'POST' && /\/pulls$/.test(args[4] ?? '');
   });
   w.fake.failOn = undefined;
-  // Someone pushed onto the branch since: it is no longer at the commit the run state notes.
-  const tree = await w.fake.git.out(['rev-parse', 'fr/0001-block^{tree}'], { cwd: w.repo.origin });
-  const theirs = await w.fake.git.out(['-c', 'user.name=x', '-c', 'user.email=x@example.invalid', 'commit-tree', tree, '-p', 'fr/0001-block', '-m', 'docs: mine'], { cwd: w.repo.origin });
-  await w.fake.git.out(['update-ref', 'refs/heads/fr/0001-block', theirs], { cwd: w.repo.origin });
+  const theirs = await pushedByOther(w);
   const own = await branchSha(w, 'fr/0001');
   for (let look = 0; look < 2; look += 1) {
     await assert.rejects(w.run(), /fr\/0001-block .*a person needs to look at it and remove it/);
@@ -1302,4 +1308,30 @@ test('FR 0050: cut between the last two writes, and a person closed or merged th
   assert.equal((await merged.w.run()).end, 'idle');
   assert.equal(readFrState(merged.w.r, '0001'), undefined);
   assert.equal(await branchSha(merged.w, 'fr/0001-blocked-1'), merged.sha);
+});
+
+test("FR 0050 R2: cut between the last two writes, then a person's --block cut off too: the FR's own stays until the run state says blocked", async (t) => {
+  const { w, sha, worktree } = await lastWriteCut(t);
+  const first = w.fake.prs[0];
+  assert.ok(first);
+  first.state = 'CLOSED';
+  w.fake.failOn = (args) => args[3] === 'POST' && /\/pulls$/.test(args[4] ?? '');
+  await assert.rejects(decideClosed(w.ctx, w.r, '0001', 'block', new GitHub(w.ctx, { owner: 'o', name: 'r' }, async () => undefined)), /injected failure/);
+  w.fake.failOn = undefined;
+  const theirs = await pushedByOther(w);
+  for (let look = 0; look < 2; look += 1) {
+    await assert.rejects(w.run(), /fr\/0001-block .*a person needs to look at it and remove it/);
+    assert.equal(readFrState(w.r, '0001')?.status, 'running');
+    assert.match(readFrState(w.r, '0001')?.stopping?.evidence ?? '', /^The blocking PR #1 was closed without a merge/);
+    assert.ok(existsSync(worktree));
+    assert.equal(await branchSha(w, 'fr/0001'), sha);
+    assert.equal(await branchSha(w, 'fr/0001-blocked-1'), '');
+    assert.equal(await w.fake.refSha('refs/heads/fr/0001-block'), theirs);
+  }
+  await w.fake.git.out(['update-ref', '-d', 'refs/heads/fr/0001-block'], { cwd: w.repo.origin });
+  assert.equal((await w.run()).end, 'idle');
+  assert.equal(w.sessions.length, 1);
+  assert.equal(w.fake.prs.length, 2);
+  assert.equal(await branchSha(w, 'fr/0001-blocked-1'), sha);
+  assert.match(await blockedOnMain(w), /Stop condition 4: [\s\S]*> The blocking PR #1 was closed without a merge/);
 });
