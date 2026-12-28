@@ -2213,11 +2213,11 @@ async function lookAtBlock(run: Run, id: string, start: number): Promise<Driven 
   const found = readBlockState(repo, id);
   if (!found) return NEXT;
   const state = readFrState(repo, id);
-  // Cut between the block's last two writes, the run state does not say `blocked` yet (FR 0050):
-  // nothing of the FR's own is touched before it does.
-  const cut = lastWriteCut(state, found);
-  // Else first what a cut left of the FR's own (FR 0043).
-  const b = cut ? found : await putAway(ctx, repo, gh, id);
+  // First what a cut left of the FR's own (FR 0043). Not while a stop is recorded and the run state
+  // does not say `blocked`: no block of this FR came to its end yet, neither the one of this
+  // blocking PR nor a person's --block after it (FR 0050).
+  const unfinished = state?.stopping !== undefined && state.status !== 'blocked';
+  const b = unfinished ? found : await putAway(ctx, repo, gh, id);
   if (!b.putAway && state?.pr) {
     // A person merged the FR's own PR before egon closed it: finished, not blocked (ADR-005 §2.2).
     const own = await gh.pr(state.pr.number);
@@ -2234,7 +2234,7 @@ async function lookAtBlock(run: Run, id: string, start: number): Promise<Driven 
   // A recorded stop is carried out, never through the FR's worktree, which may be left on the kept
   // branch: the one of this blocking PR while that is open, whose last write was cut (FR 0050); or
   // one recorded since a person closed it, their --block, which was cut off: not asked again (FR 0043).
-  if (state?.stopping && cut === (pr.state === 'OPEN')) {
+  if (state?.stopping && lastWriteCut(state, b) === (pr.state === 'OPEN')) {
     const problem = await reservationProblem(ctx, repo, gh, state);
     if (problem) return failLost(run, state, problem);
     const { profile } = await loadBaseProfile(ctx, repo);
