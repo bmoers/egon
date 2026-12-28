@@ -68,17 +68,6 @@ test('FR 0058 R1.2: an untracked file in the worktree: the worktree and its bran
   assert.match(w.channel.notices.at(-2)?.line ?? '', /worktrees\/0001/, 'the notice names the worktree');
 });
 
-test('FR 0058 R1: a worktree that stays with another branch checked out does not keep fr/<id>', async (t) => {
-  const w = await waiting(t);
-  await w.repo.git.out(['checkout', '--quiet', '--detach'], { cwd: treeOf(w) });
-  writeFileSync(join(treeOf(w), 'scratch.txt'), 'mine\n');
-  await w.mergeByHand(1);
-  assert.equal((await w.run()).end, 'idle');
-  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
-  assert.ok(existsSync(join(treeOf(w), 'scratch.txt')));
-  assert.equal(await hasBranch(w, 'fr/0001'), false);
-});
-
 test('FR 0058 R1.3, R3.2: commands that change nothing: both folders go, nothing is recorded or said', async (t) => {
   const w = await makeWorld(t, { profile: profileText(`${VERIFY}\n  pr: "true"\n  post_merge: "true"`), frs: FILES });
   assert.equal((await w.run()).end, 'idle');

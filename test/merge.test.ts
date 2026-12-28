@@ -344,4 +344,15 @@ test('finish never removes a worktree with uncommitted changes, and finishes the
   assert.equal(readFrState(w.r, '0001')?.status, 'complete');
 });
 
+test('FR 0058 R1: a worktree that stays keeps fr/<id> only while it has the branch checked out', async (t) => {
+  const w = await published(t);
+  const branch = () => w.repo.git.ok(['rev-parse', '--verify', '--quiet', 'refs/heads/fr/0001'], { cwd: w.repo.work });
+  await w.repo.git.out(['checkout', '--quiet', '--detach'], { cwd: w.frc.worktree });
+  writeFileSync(join(w.frc.worktree, 'scratch.txt'), 'mine\n');
+  await finish(w.ctx, w.r, w.gh, w.profile, '0001');
+  assert.equal(readFrState(w.r, '0001')?.status, 'complete');
+  assert.ok(existsSync(join(w.frc.worktree, 'scratch.txt')));
+  assert.equal(await branch(), false);
+});
+
 export type { FrContext };
