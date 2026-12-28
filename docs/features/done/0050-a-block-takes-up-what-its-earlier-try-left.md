@@ -271,3 +271,14 @@ what the code does. The review decides this by reading them against R1 and R2.
 ## Owner checklist
 
 None.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 32
+fix_rounds: 0
+tokens: 3459791
+cost_usd: 4.17
+session_seconds: 1291
+stopped: 0
+```
