@@ -5,9 +5,12 @@
 // outside egon (fetch, commit, push, the blocking PR), then the run state says `blocked`. Only
 // from there on the FR's own is put away, as often as it takes: its open code PR is closed with
 // the reason as a comment (its commits stay reachable), the worktree and the agent's clone go when
-// clean, and the local branch stays as fr/<id>-blocked-<n> until a person deletes it. A later try
-// takes up nothing an earlier one left under the name fr/<id>-block: a person removes it. The
+// clean, and the local branch stays as fr/<id>-blocked-<n> until a person deletes it. The
 // reservation fr/<id> stays on origin until the blocking PR is merged (finishBlock).
+// A later try of the same stop takes up what an earlier one left (FR 0050): the worktree and the
+// local branch fr/<id>-block are made anew, the branch on origin stays where it is at the commit
+// the run state notes, and its open PR is the blocking PR. Any other fr/<id>-block on origin, and
+// a worktree with someone's changes, is for a person: never a force push, nothing deleted.
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { agentOf } from '../agent.ts';
@@ -19,10 +22,10 @@ import type { Profile } from '../profile.ts';
 import { fetchOrigin, type Repo } from '../repo.ts';
 import { dropOwnBranch } from '../reservation.ts';
 import { appendEvent } from '../runstate.ts';
-import { frStateDir, readFrState, stateDirOf, stateModes, updateFrState, writeAtomic } from '../state.ts';
+import { frStateDir, readFrState, stateDirOf, stateModes, updateFrState, writeAtomic, type FrState } from '../state.ts';
 import { blockingStop } from '../stops.ts';
 import { removeWork, workPath } from '../work.ts';
-import { removeWorktree } from '../worktree.ts';
+import { isWorktree, removeWorktree, systemFile } from '../worktree.ts';
 import { Stopping, throwIfStopping } from '../wrap/proc.ts';
 import { appendSection, moveFile, quote, stageExact } from './files.ts';
 import { blockedPath } from './gate.ts';
@@ -109,19 +112,33 @@ async function nextBlockedNumber(ctx: Ctx, repo: Repo, id: string): Promise<numb
   return Math.max(0, ...used) + 1;
 }
 
+/** Whether the recorded stop is this one, so that a block of it takes up what an earlier try left (FR 0050). */
+export function sameStop(recorded: FrState['stopping'], reason: BlockReason): boolean {
+  return recorded !== undefined && recorded.condition === reason.condition && recorded.evidence === reason.evidence && recorded.needed === reason.needed;
+}
+
+/**
+ * Whether a block was cut between its last two writes (FR 0050): the blocking state is the
+ * recorded stop's own, and the run state does not say `blocked` yet. A stop recorded since that
+ * blocking PR, by a person's --block, has another commit or none.
+ */
+export function lastWriteCut(state: Pick<FrState, 'stopping'> | undefined, b: BlockState): boolean {
+  return state?.stopping?.sha !== undefined && state.stopping.sha === b.sha;
+}
+
 /**
  * Writes the stop into the FR's run state before anything is carried out (FR 0043): the next look
- * of a run finds it there. The same stop again keeps its time, another one replaces it. An FR
- * without run state has nowhere to record, and one built in conversation is the person's (ADR-012
- * §2.6). Refuses a condition it does not know.
+ * of a run finds it there. The same stop again keeps its time and the blocking commit noted with
+ * it; another one replaces it, without that commit. An FR without run state has nowhere to record,
+ * and one built in conversation is the person's (ADR-012 §2.6). Refuses a condition it does not
+ * know.
  */
 export function recordStop(ctx: Ctx, repo: Repo, id: string, reason: BlockReason): void {
   blockedSection(reason);
   const state = readFrState(repo, id);
   if (!state || state.conversation) return;
+  if (sameStop(state.stopping, reason)) return;
   const { condition, evidence, needed } = reason;
-  const known = state.stopping;
-  if (known && known.condition === condition && known.evidence === evidence && known.needed === needed) return;
   updateFrState(repo, id, (s) => ({ ...s, stopping: { condition, evidence, needed, since: ctx.now().toISOString() } }));
 }
 
@@ -129,16 +146,58 @@ export function recordStop(ctx: Ctx, repo: Repo, id: string, reason: BlockReason
  * An FR that is blocked is not blocked again, and gets no record of it (FR 0043): a run would take
  * that for a person's decision once its blocking PR is closed. After that, `egon resume <id>
  * --block` is the way, which removes what the finished block left; a record that is there already
- * is that way, cut off, and goes on.
+ * is that way, cut off, and goes on. So does the same stop whose last write was cut: its blocking
+ * PR is open, and the FR is not blocked yet.
  */
-async function refuseBlocked(repo: Repo, gh: GitHub, id: string): Promise<void> {
+async function refuseBlocked(repo: Repo, gh: GitHub, id: string, reason: BlockReason): Promise<void> {
   const b = readBlockState(repo, id);
   if (!b) return;
   const { state } = await gh.pr(b.pr.number);
+  const run = readFrState(repo, id);
+  if (state === 'OPEN' && lastWriteCut(run, b) && sameStop(run?.stopping, reason)) return;
   if (state !== 'CLOSED') throw new Refused(`FR ${id} is blocked already: its blocking PR #${b.pr.number} is ${state.toLowerCase()} (${b.pr.url})`);
-  if (!readFrState(repo, id)?.stopping && existsSync(b.worktree)) {
+  if (!run?.stopping && existsSync(b.worktree)) {
     throw new Refused(`the blocking PR #${b.pr.number} of FR ${id} was closed without a merge, and what it left is still there`, runIt('Block the FR again:', `egon resume ${id} --block`));
   }
+}
+
+/** The commit fr/<id>-block is at on origin, asked of origin itself; undefined where there is none. */
+async function onOrigin(ctx: Ctx, repo: Repo, gh: GitHub, branch: string): Promise<string | undefined> {
+  const ref = `refs/heads/${branch}`;
+  const listed = await ctx.git.run(['ls-remote', '--heads', 'origin', ref], { cwd: repo.main, env: await gh.gitEnv(), timeoutMs: 60_000 });
+  if (listed.code !== 0) throw new Failure(`git ls-remote origin failed: ${listed.stderr.trim()}`);
+  return listed.stdout.split('\n').map((line) => /^([0-9a-f]{40,64})\t(.+)$/.exec(line)).find((m) => m?.[2] === ref)?.[1];
+}
+
+/**
+ * Removes the blocking worktree an earlier try left, also with a commit that try did not finish:
+ * the FR's file leaving `from` or arriving at `to`. Any other change is someone's: it stays.
+ */
+async function dropLeftTree(ctx: Ctx, repo: Repo, tree: string, from: string, to: string): Promise<void> {
+  if (existsSync(tree) && (await isWorktree(ctx, repo, tree))) {
+    // Without renames, every entry is `XY <path>`.
+    const status = await ctx.git.out(['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all'], { cwd: tree });
+    const changes = status.split('\0').filter((entry) => entry !== '' && !systemFile(entry));
+    const unfinished = (entry: string): boolean => {
+      const path = entry.slice(3);
+      return (path === from && /^(D | D)/.test(entry)) || (path === to && /^(A|\?\?)/.test(entry));
+    };
+    const others = changes.filter((entry) => !unfinished(entry)).map((entry) => entry.slice(3));
+    if (others.length > 0) throw new Failure(`the worktree ${tree} of an earlier try holds changes that are not egon's: ${others.slice(0, 10).join(', ')}; a person needs to look at them and remove it`);
+    // --force for the unfinished commit alone; what is left of the folder after it, below.
+    if (changes.length > 0) await ctx.git.run(['worktree', 'remove', '--force', tree], { cwd: repo.main });
+  }
+  // Prunes too: a person may have deleted the folder, and git would still hold the branch for it.
+  const left = await removeWorktree(ctx, repo, tree);
+  if (left.length > 0) throw new Failure(`the worktree ${tree} of an earlier try could not be removed: ${left.slice(0, 10).join(', ')}`);
+}
+
+/** Opens the blocking PR, or takes the open one from that branch into the base: an earlier try opened it. */
+async function openBlocking(gh: GitHub, id: string, branch: string, base: string, body: string): Promise<PrRef> {
+  type Pull = { number: number; html_url: string };
+  const open = async (): Promise<Pull | undefined> => (await gh.call<Pull[]>('GET', gh.path(`pulls?state=open&base=${encodeURIComponent(base)}&head=${encodeURIComponent(`${gh.repo.owner}:${branch}`)}`)))[0];
+  const pull = (await open()) ?? (await gh.call<Pull>('POST', gh.path('pulls'), { title: `chore(fr): block ${id}`, head: branch, base, body }, [201]));
+  return { number: pull.number, url: pull.html_url };
 }
 
 /**
@@ -148,7 +207,7 @@ async function refuseBlocked(repo: Repo, gh: GitHub, id: string): Promise<void> 
 export async function block(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, fr: Fr, reason: BlockReason, blocked?: (result: BlockResult) => Promise<void> | void): Promise<BlockResult> {
   const id = fr.id;
   const section = blockedSection(reason); // refuses unknown conditions before anything changes
-  await refuseBlocked(repo, gh, id);
+  await refuseBlocked(repo, gh, id, reason);
   recordStop(ctx, repo, id, reason);
   const state = readFrState(repo, id);
 
@@ -160,29 +219,16 @@ export async function block(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, 
   await fetchOrigin(ctx, repo, await gh.gitEnv());
   const branch = `fr/${id}-block`;
   const blockTree = join(repo.worktreesDir, `${id}-block`);
-  if (existsSync(blockTree)) throw new Failure(`the worktree ${blockTree} already exists`);
-  // A person may have deleted the folder of an earlier try: git would still hold the branch for it.
-  await ctx.git.out(['worktree', 'prune'], { cwd: repo.main });
-  await ctx.git.out(['worktree', 'add', '--quiet', '-B', branch, blockTree, `origin/${profile.base}`], { cwd: repo.main });
   const target = blockedPath(fr, profile);
-  await moveFile(ctx, blockTree, fr.path, target);
-  await stageExact(ctx, blockTree, target, appendSection(fr.bytes, section));
-  await ctx.git.out(['commit', '--quiet', '--no-verify', '-m', `chore(fr): block ${id}`], { cwd: blockTree });
-  const sha = await ctx.git.out(['rev-parse', 'HEAD'], { cwd: blockTree });
-  // Never a force push: a leftover branch of that name on origin is for a person to look at.
-  const pushed = await ctx.git.run(['push', '--quiet', '--no-follow-tags', 'origin', `HEAD:refs/heads/${branch}`], {
-    cwd: blockTree,
-    env: await gh.gitEnv(),
-    timeoutMs: 300_000,
-  });
-  if (pushed.code !== 0) throw new Failure(`push of ${branch} failed: ${pushed.stderr.trim()}`);
-  const created = await gh.call<{ number: number; html_url: string }>(
-    'POST',
-    gh.path('pulls'),
-    { title: `chore(fr): block ${id}`, head: branch, base: profile.base, body: section },
-    [201],
-  );
-  const pr = { number: created.number, url: created.html_url };
+  // This stop's own earlier try is known by the commit it noted, never by the branch's name.
+  const pushedBefore = await onOrigin(ctx, repo, gh, branch);
+  if (pushedBefore !== undefined && pushedBefore !== state?.stopping?.sha) {
+    throw new Failure(`the branch ${branch} is on origin at ${pushedBefore.slice(0, 7)}, which the run state of FR ${id} does not note as this block's; a person needs to look at it and remove it`);
+  }
+  await dropLeftTree(ctx, repo, blockTree, fr.path, target);
+  await ctx.git.out(['worktree', 'add', '--quiet', '-B', branch, blockTree, pushedBefore ?? `origin/${profile.base}`], { cwd: repo.main });
+  const sha = pushedBefore ?? (await commitAndPush(ctx, repo, gh, fr, { branch, tree: blockTree, target, section }));
+  const pr = await openBlocking(gh, id, branch, profile.base, section);
 
   // An FR blocked again keeps the work of its earlier block.
   const keptBefore = readBlockState(repo, id)?.keptBranch;
@@ -211,6 +257,24 @@ export async function block(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, 
   await blocked?.({ pr, sha, branch });
   const { keptBranch } = await putAway(ctx, repo, gh, id);
   return { pr, sha, branch, ...(keptBranch ? { keptBranch } : {}) };
+}
+
+/** The one commit of the blocking branch, noted in the run state before it is pushed. Returns it. */
+async function commitAndPush(ctx: Ctx, repo: Repo, gh: GitHub, fr: Fr, to: { readonly branch: string; readonly tree: string; readonly target: string; readonly section: string }): Promise<string> {
+  await moveFile(ctx, to.tree, fr.path, to.target);
+  await stageExact(ctx, to.tree, to.target, appendSection(fr.bytes, to.section));
+  await ctx.git.out(['commit', '--quiet', '--no-verify', '-m', `chore(fr): block ${fr.id}`], { cwd: to.tree });
+  const sha = await ctx.git.out(['rev-parse', 'HEAD'], { cwd: to.tree });
+  // Without a record (no run state, or built in conversation) there is nowhere to note it.
+  if (readFrState(repo, fr.id)?.stopping) updateFrState(repo, fr.id, (s) => (s.stopping ? { ...s, stopping: { ...s.stopping, sha } } : s));
+  // Never a force push: a branch of that name that came meanwhile is for a person to look at.
+  const pushed = await ctx.git.run(['push', '--quiet', '--no-follow-tags', 'origin', `HEAD:refs/heads/${to.branch}`], {
+    cwd: to.tree,
+    env: await gh.gitEnv(),
+    timeoutMs: 300_000,
+  });
+  if (pushed.code !== 0) throw new Failure(`push of ${to.branch} failed: ${pushed.stderr.trim()}`);
+  return sha;
 }
 
 /** What the core needs to merge and clean up the blocking PR, and to put the FR's own away; next to the FR's state. */

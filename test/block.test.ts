@@ -23,7 +23,7 @@ import { testCtx } from './helpers/ctx.ts';
 import { readEvents } from './helpers/events.ts';
 import { FakeGitHub } from './helpers/fake-github.ts';
 import { frText, profileText } from './helpers/fr.ts';
-import { makeRepo, originAway } from './helpers/repo.ts';
+import { makeRepo, originAway, refuseBlockPush } from './helpers/repo.ts';
 
 const PROFILE = profileText('commands:\n  setup: "true"\n  verify: "true"');
 const READY = 'docs/features/ready/0001-a-small-feature.md';
@@ -252,7 +252,7 @@ test('FR 0043 R1.4, R2.5: a block that goes through: blocked with the stop and t
     return false;
   };
   const r = await block(w.ctx, w.r, w.gh, w.profile, w.fr, reason);
-  assert.deepEqual(during, { ...reason, since: w.ctx.now().toISOString() }, 'recorded before anything is carried out');
+  assert.deepEqual(during, { ...reason, since: w.ctx.now().toISOString(), sha: r.sha }, 'recorded with the blocking commit before anything is carried out');
   const state = readFrState(w.r, '0001');
   assert.equal(state?.status, 'blocked');
   assert.deepEqual(state?.stop, { condition: '1', needed: reason.needed, pr: r.pr });
@@ -317,4 +317,137 @@ test("FR 0043: the FR's PR is merged by then: nothing is put away, and the block
   await assert.rejects(finishBlock(w.ctx, w.r, w.gh, '0001'), /PR #1 of FR 0001 is merged/);
   await untouched(w, sha);
   assert.ok(await w.fake.refSha('refs/heads/fr/0001'));
+});
+
+// --- FR 0050: a block takes up what its earlier try left -------------------------------------
+
+const blockTree = (w: Started) => join(w.r.worktreesDir, '0001-block');
+const onOrigin = (w: Started) => w.fake.refSha('refs/heads/fr/0001-block');
+const again = (w: Started, why = reason) => block(w.ctx, w.r, w.gh, w.profile, w.fr, why);
+
+async function baseMoves(w: Started): Promise<string> {
+  w.repo.write({ 'other.txt': 'x\n' });
+  const sha = await w.repo.commit('docs: elsewhere');
+  await w.repo.push();
+  return sha;
+}
+
+/** A try that is cut off when origin refuses its push: the worktree with the commit is left. */
+async function cutAtPush(w: Started): Promise<void> {
+  const letThrough = refuseBlockPush(w.repo);
+  await assert.rejects(again(w), /push of fr\/0001-block failed/);
+  letThrough();
+  assert.ok(existsSync(blockTree(w)));
+  assert.equal(await onOrigin(w), undefined);
+}
+
+/** A try that is cut off when GitHub refuses the pull request: the branch is on origin. Returns its commit. */
+async function cutAtPull(w: Started): Promise<string> {
+  w.fake.failOn = (args) => args[3] === 'POST' && /\/pulls$/.test(args[4] ?? '');
+  await assert.rejects(again(w), /injected failure/);
+  w.fake.failOn = undefined;
+  const pushed = await onOrigin(w);
+  assert.ok(pushed);
+  assert.equal(readFrState(w.r, '0001')?.stopping?.sha, pushed, 'the commit is noted');
+  return pushed;
+}
+
+/** Blocked, with one blocking PR, whose head is the branch on origin. */
+async function blockedOnce(w: Started): Promise<void> {
+  const state = readFrState(w.r, '0001');
+  assert.equal(state?.status, 'blocked');
+  assert.equal(state?.stopping, undefined);
+  assert.deepEqual(w.fake.prs.map((p) => [p.head, p.state]), [['fr/0001-block', 'OPEN']]);
+  assert.equal(state?.stop?.pr.number, 1);
+  assert.equal(readBlockState(w.r, '0001')?.sha, await onOrigin(w));
+}
+
+test('FR 0050 R1.1: cut off before the push: the blocking commit is made anew from the base as it is now', async (t) => {
+  const w = await started(t);
+  await cutAtPush(w);
+  const base = await baseMoves(w);
+  await again(w);
+  await blockedOnce(w);
+  assert.equal(await w.fake.git.out(['rev-list', '--parents', 'main..fr/0001-block'], { cwd: w.repo.origin }), `${await onOrigin(w)} ${base}`);
+});
+
+test('FR 0050 R1.2: a commit that was not finished: staged after the move, or with the section written, it is made anew', async (t) => {
+  for (const appended of [false, true]) {
+    const w = await started(t);
+    await w.repo.git.out(['worktree', 'add', '--quiet', '-B', 'fr/0001-block', blockTree(w), 'origin/main'], { cwd: w.repo.work });
+    mkdirSync(join(blockTree(w), 'docs/features/blocked'), { recursive: true });
+    await w.repo.git.out(['mv', READY, BLOCKED], { cwd: blockTree(w) });
+    if (appended) appendFileSync(join(blockTree(w), BLOCKED), `\n${blockedSection(reason)}`);
+    const r = await again(w);
+    await blockedOnce(w);
+    assert.equal(await w.repo.git.out(['show', '--name-status', '--no-renames', '--format=', r.sha], { cwd: w.repo.work }), `A\t${BLOCKED}\nD\t${READY}`);
+    assert.equal(`${await w.repo.git.out(['show', `${r.sha}:${BLOCKED}`], { cwd: w.repo.work })}\n`, `${frText()}\n${blockedSection(reason)}`);
+  }
+});
+
+test('FR 0050 R1.3: pushed, no pull request yet: the branch stays at its commit, which is the head of the one blocking PR', async (t) => {
+  const w = await started(t);
+  const pushed = await cutAtPull(w);
+  await baseMoves(w);
+  const r = await again(w);
+  assert.equal(r.sha, pushed);
+  assert.equal(await onOrigin(w), pushed);
+  await blockedOnce(w);
+});
+
+test('FR 0050 R1.4: the pull request is open already: none is opened, and the run state names it', async (t) => {
+  const w = await started(t);
+  await cutAtPull(w);
+  // GitHub opened it, and its answer never came.
+  w.fake.prs.push({ ...OPEN_PR, title: 'chore(fr): block 0001', head: 'fr/0001-block', comments: [] });
+  const r = await again(w);
+  assert.deepEqual(r.pr, { number: 1, url: 'https://github.test/o/r/pull/1' });
+  await blockedOnce(w);
+});
+
+test('FR 0050 R2.1: a branch of that name from elsewhere stays, and so does the own of the FR; the stop stays recorded', async (t) => {
+  const w = await started(t);
+  const own = await localSha(w, 'fr/0001');
+  // At the base commit itself: git alone would push over it, as a fast-forward.
+  const theirs = await w.repo.git.out(['rev-parse', 'main'], { cwd: w.repo.work });
+  await w.repo.git.out(['push', '--quiet', 'origin', 'main:refs/heads/fr/0001-block'], { cwd: w.repo.work });
+  for (let look = 0; look < 2; look += 1) {
+    await assert.rejects(again(w), /fr\/0001-block .*a person needs to look at it and remove it/);
+    assert.equal(await onOrigin(w), theirs);
+    assert.equal(w.fake.prs.length, 0);
+    assert.equal(readFrState(w.r, '0001')?.status, 'running');
+    assert.equal(readFrState(w.r, '0001')?.stopping?.condition, '1');
+    await untouched(w, own);
+  }
+});
+
+test('FR 0050 R2: another stop does not take up the pushed branch of the one before', async (t) => {
+  const w = await started(t);
+  const pushed = await cutAtPull(w);
+  await assert.rejects(again(w, { ...reason, evidence: 'another one' }), /fr\/0001-block .*a person needs to look at it/);
+  assert.equal(readFrState(w.r, '0001')?.stopping?.sha, undefined);
+  assert.equal(await onOrigin(w), pushed);
+  assert.equal(w.fake.prs.length, 0);
+});
+
+test("FR 0050 R2.3: someone's file in the worktree stays and is named, at most ten of them; nothing is pushed", async (t) => {
+  const w = await started(t);
+  await cutAtPush(w);
+  writeFileSync(join(blockTree(w), 'notes.txt'), 'mine\n');
+  await assert.rejects(again(w), /notes\.txt/);
+  assert.equal(readFileSync(join(blockTree(w), 'notes.txt'), 'utf8'), 'mine\n');
+  assert.equal(await onOrigin(w), undefined);
+  assert.equal(w.fake.prs.length, 0);
+  assert.equal(readFrState(w.r, '0001')?.stopping?.condition, '1');
+  for (let n = 0; n < 12; n += 1) writeFileSync(join(blockTree(w), `note-${n}.txt`), 'mine\n');
+  await assert.rejects(again(w), (error) => (error as Error).message.match(/note-[0-9]+\.txt/g)?.length === 10);
+});
+
+test("FR 0050 R2: a person's edit of the FR in the worktree is no unfinished commit and stays", async (t) => {
+  const w = await started(t);
+  await cutAtPush(w);
+  appendFileSync(join(blockTree(w), BLOCKED), 'a note of mine\n');
+  await assert.rejects(again(w), /blocked\/0001-a-small-feature\.md/);
+  assert.match(readFileSync(join(blockTree(w), BLOCKED), 'utf8'), /a note of mine\n$/);
+  assert.equal(await onOrigin(w), undefined);
 });

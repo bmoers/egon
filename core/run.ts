@@ -44,7 +44,7 @@ import { runSession, settingsLocalPath, type RunStart, type SessionOutcome, type
 import { oneLine } from './text.ts';
 import { CORE_QUESTION, handedIn, openQuestion, readFrState, roundsAllowed, shareRunState, unappliedFindings, unappliedUat, updateFrState, type CiAction, type CiQuestion, type FindingsAction, type FindingsQuestion, type FrState, type Need, type NextRound, type PendingConflict, type QuestionEnd, type QuotedRecord, type QuestionRecord, type SessionKind, type SessionRecord, type UatAction, type UatQuestion } from './state.ts';
 import { ciComment, ciEvidence, quotedEvidence, redChecks, type RedChecks } from './steps/red-ci.ts';
-import { block, finishBlock, prLeft, putAway, readBlockState, recordStop } from './steps/block.ts';
+import { block, finishBlock, lastWriteCut, prLeft, putAway, readBlockState, recordStop } from './steps/block.ts';
 import { finalize } from './steps/finalize.ts';
 import { handIn, rememberHandedFile, type HandedIn } from './steps/implement.ts';
 import { finish } from './steps/finish.ts';
@@ -2210,31 +2210,37 @@ async function driveBlock(run: Run, id: string): Promise<Driven> {
 /** One look at the blocking PR: CI, gate of kind blocking, merge, clean-up. */
 async function lookAtBlock(run: Run, id: string, start: number): Promise<Driven | 'again'> {
   const { ctx, repo, gh } = run;
-  if (!readBlockState(repo, id)) return NEXT;
-  // First what a cut left of the FR's own (FR 0043).
-  const b = await putAway(ctx, repo, gh, id);
+  const found = readBlockState(repo, id);
+  if (!found) return NEXT;
   const state = readFrState(repo, id);
+  // First what a cut left of the FR's own (FR 0043). Not while a stop is recorded and the run state
+  // does not say `blocked`: no block of this FR came to its end yet, neither the one of this
+  // blocking PR nor a person's --block after it (FR 0050).
+  const unfinished = state?.stopping !== undefined && state.status !== 'blocked';
+  const b = unfinished ? found : await putAway(ctx, repo, gh, id);
   if (!b.putAway && state?.pr) {
     // A person merged the FR's own PR before egon closed it: finished, not blocked (ADR-005 §2.2).
     const own = await gh.pr(state.pr.number);
-    await unblock(ctx, repo, gh, id, b, `PR #${state.pr.number} of FR ${id} was merged; egon finishes the FR and drops its block.`);
-    return goOnMerged(run, readFrState(repo, id) as FrState, own.mergeCommit?.oid ?? '');
+    if (own.state === 'MERGED') {
+      await unblock(ctx, repo, gh, id, b, `PR #${state.pr.number} of FR ${id} was merged; egon finishes the FR and drops its block.`);
+      return goOnMerged(run, readFrState(repo, id) as FrState, own.mergeCommit?.oid ?? '');
+    }
   }
   const pr = await gh.pr(b.pr.number);
   if (pr.state === 'MERGED') {
     await finishBlock(ctx, repo, gh, id);
     return NEXT;
   }
+  // A recorded stop is carried out, never through the FR's worktree, which may be left on the kept
+  // branch: the one of this blocking PR while that is open, whose last write was cut (FR 0050); or
+  // one recorded since a person closed it, their --block, which was cut off: not asked again (FR 0043).
+  if (state?.stopping && lastWriteCut(state, b) === (pr.state === 'OPEN')) {
+    const problem = await reservationProblem(ctx, repo, gh, state);
+    if (problem) return failLost(run, state, problem);
+    const { profile } = await loadBaseProfile(ctx, repo);
+    return carryOut(run, profile, await readyFrAt(ctx, repo, `origin/${profile.base}`, profile, id), state.stopping);
+  }
   if (pr.state === 'CLOSED') {
-    // The person decided already, with --block, and that block was cut off: carried out, not asked
-    // again (FR 0043). Only a stop recorded since this blocking PR; and never through the FR's
-    // worktree, which may be left on the kept branch.
-    if (state?.stopping && state.stop?.pr.number === b.pr.number) {
-      const problem = await reservationProblem(ctx, repo, gh, state);
-      if (problem) return failLost(run, state, problem);
-      const { profile } = await loadBaseProfile(ctx, repo);
-      return carryOut(run, profile, await readyFrAt(ctx, repo, `origin/${profile.base}`, profile, id), state.stopping);
-    }
     keepBlockNeed(run, id, undefined);
     const line = run.deps.m.blockingPrClosed(b.pr.number);
     await run.notify({ event: 'info', fr: id, line, next: run.deps.m.decideClosed(id, operationOf(repo) === 'autonomous'), closedPr: b.pr.number });

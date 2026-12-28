@@ -20,7 +20,7 @@ import { reservationProblem } from '../reservation.ts';
 import { appendEvent, clearHalt, readHalt, withLock } from '../runstate.ts';
 import { haltStillRed } from '../steps/post-merge.ts';
 import { readFrState, updateFrState } from '../state.ts';
-import { block, dropBlockBranch, readBlockState } from '../steps/block.ts';
+import { block, dropBlockBranch, readBlockState, sameStop } from '../steps/block.ts';
 import { frFoldersAt, releaseFr } from '../steps/release.ts';
 import { operationOf } from '../local.ts';
 import { readyFrAt } from '../frctx.ts';
@@ -169,8 +169,6 @@ export async function decideClosed(ctx: Ctx, repo: Repo, id: string, decision: '
     return `FR ${id} released (run state kept as ${r.archive}${r.keptBranch ? `, its work on ${r.keptBranch}` : ''}); the next egon run starts it again from ${profile.base}, with counters at zero`;
   }
   const fr = await readyFrAt(ctx, repo, ref, profile, id);
-  // A closed blocking PR: its branch goes, and a new one is opened with the same stop.
-  if (b) await dropBlockBranch(ctx, repo, gh, b);
   const reason = b
     ? {
         condition: b.condition,
@@ -182,6 +180,9 @@ export async function decideClosed(ctx: Ctx, repo: Repo, id: string, decision: '
         evidence: `PR #${pr.number} was closed without a merge; a person chose to block FR ${id} (egon resume --block).`,
         needed: 'A person changes the FR or the project, then moves it back to ready/.',
       };
+  // A closed blocking PR: its branch goes, and a new one is opened with the same stop. Where this
+  // decision is recorded already, that branch is gone, and one of its name is the cut block's own.
+  if (b && !sameStop(state?.stopping, reason)) await dropBlockBranch(ctx, repo, gh, b);
   const r = await block(ctx, repo, gh, profile, fr, reason);
   appendEvent(repo, ctx.now(), { event: 'resumed', fr: id, detail: `block: ${r.pr.url}` });
   return `FR ${id}: blocking PR #${r.pr.number} opened (${r.pr.url}); egon run merges it after its checks`;

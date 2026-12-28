@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AskedQuestion } from '../core/channels.ts';
 import { MESSAGES } from '../core/i18n.ts';
-import { readFrState } from '../core/state.ts';
+import { readFrState, updateFrState } from '../core/state.ts';
 import { readBlockState } from '../core/steps/block.ts';
 import { profileText } from './helpers/fr.ts';
 import { originAway } from './helpers/repo.ts';
@@ -272,4 +272,30 @@ test("FR 0043: a person merges the FR's PR before egon closed it: the FR is fini
   assert.equal(await w.fake.refSha('refs/heads/fr/0001-block'), undefined);
   assert.equal(await w.fake.refSha('refs/heads/fr/0001'), undefined);
   assert.equal(await w.repo.git.out(['for-each-ref', '--format=%(refname:short)', 'refs/heads/fr'], { cwd: w.repo.work }), '');
+});
+
+test("FR 0050: cut between the block's last two writes: the FR's PR a person merged finishes the FR, one they closed leaves it blocked with one blocking PR", async (t) => {
+  for (const by of ['merge', 'close'] as const) {
+    const w = await answeredBlock(t, (world) => {
+      world.fake.newPrReview = 'REVIEW_REQUIRED';
+      world.fake.defaultChecks = [GREEN];
+      world.fake.failOn = (args) => args[3] === 'PATCH' && /\/pulls\/1$/.test(args[4] ?? '');
+    });
+    w.fake.failOn = undefined;
+    const b = readBlockState(w.r, '0001');
+    const needed = readFrState(w.r, '0001')?.stop?.needed ?? '';
+    assert.ok(b);
+    const evidence = 'a person chose block';
+    updateFrState(w.r, '0001', ({ stop: _stop, failure: _failure, ...s }) => ({ ...s, status: 'running', stopping: { condition: '12', evidence, needed, since: w.ctx.now().toISOString(), sha: b.sha } }), w.ctx.now());
+    const pr = w.fake.prs[0];
+    assert.ok(pr);
+    if (by === 'merge') await w.mergeByHand(1);
+    else pr.state = 'CLOSED';
+    assert.equal((await w.run()).end, by === 'merge' ? 'idle' : 'waiting_approval');
+    const state = readFrState(w.r, '0001');
+    assert.equal(state?.status, by === 'merge' ? 'complete' : 'blocked');
+    assert.equal(state?.stopping, undefined);
+    assert.equal(w.fake.prs.length, 2, 'no second blocking PR');
+    assert.equal(w.fake.prs[1]?.state, by === 'merge' ? 'CLOSED' : 'OPEN');
+  }
 });

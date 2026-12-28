@@ -15,7 +15,8 @@ is let go, and a closed PR waits for `resume --rebuild` or `--block` (2.1, 2.2, 
  2026-12-25, so are findings of the review with the fix rounds used up (2.1, 2.3; ADR-004 §2.7,
  FR 0046);
  2026-12-27, a stop is recorded before it is carried out, and the FR's own is put away once the FR
- is blocked (2.2; FR 0043)\
+ is blocked (2.2; FR 0043);
+ 2026-12-28, a block that was cut off takes up its own earlier try (2.2; FR 0050)\
 **Author:** Boris, with Claude\
 **Decision maker:** Boris\
 **Scope:** egon, every project\
@@ -81,8 +82,8 @@ person's command:
 
 1. The stop is recorded in the FR's run state (its condition, its evidence, what it takes to go
    on), before anything changes.
-2. The blocking PR: fetch, the branch `fr/<id>-block` from the base with its one commit, the push,
-   the PR.
+2. The blocking PR: fetch, the branch `fr/<id>-block` from the base with its one commit, which is
+   noted with the recorded stop, the push, the PR.
 3. The run state says `blocked`, with the stop and that PR, and the record of 1 goes. The run
    sends its notice.
 4. The FR's own is put away: its PR gets the reason as a comment and is closed, its worktree and
@@ -97,10 +98,20 @@ reservation goes. Where a person merged the FR's PR before egon closed it, nothi
 egon closes the blocking PR and finishes the FR, as after every merge of its PR. A block a
 person starts with `egon resume <id> --block` after closing the blocking PR is recorded and
 carried out again in the same way; nobody is asked a second time. An FR whose blocking PR is
-open is not blocked again. A later try takes up nothing an earlier one left under the name
-`fr/<id>-block`: a worktree of it that is still there, or a branch on origin the new commit does
-not descend from (the push is never forced), ends the try with an error, until a person removes
-it. An FR built in conversation is never blocked by a run and gets no record (ADR-012 §2.6).
+open is not blocked again. An FR built in conversation is never blocked by a run and gets no record
+(ADR-012 §2.6).
+
+**A block that was cut off takes up its own earlier try** (FR 0050), so that the FR ends with one
+blocking PR. The worktree of `fr/<id>-block` and the local branch are made anew, also over a
+commit that try did not finish. On origin, egon knows its own try by the commit noted in the run
+state alone, never by a name, a message or a title: where `fr/<id>-block` is at that commit,
+nothing is pushed, that commit stays the head also when the base has moved, and an open PR from
+the branch is the blocking PR. Where origin has no such branch, the commit is made anew from the
+base as it is then. Another stop for the same FR replaces the record without its commit, and takes
+up nothing on origin. Any other branch `fr/<id>-block` on origin is a person's to look at and
+remove, and so is a worktree of it with a change other than the FR's own file on its way to
+`blocked/`: the block ends with an error that names it, without a force push and without deleting
+anything, and so does every later look until it is gone.
 
 Always: a notice over the channels (ADR-008), an entry in the run state, no further attempts
 at this FR.

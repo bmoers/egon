@@ -110,30 +110,37 @@ FR built in a person's conversation is never blocked and gets no record.
 
 ### Requirement: What a block does not take up of an earlier try is left to a person
 
-A block takes up nothing that an earlier try of it left under the name of the blocking branch.
-Where the folder of that branch's worktree is still there, the block ends with an error that
-says that the worktree already exists. Where the folder is gone and origin has the branch
-`fr/<id>-block` with a commit the block's own commit does not descend from, the push, which is
-never forced, is refused, and the block ends with an error that names the branch. A person
-removes what was left. Because the stop is recorded, nothing of the FR runs before such an end:
-no session starts, no check runs and nothing is asked. The FR's own stays as it was, the stop
-stays recorded, and every later look ends the same way until the leftover is gone; the look
-after that blocks the FR.
+A block takes up what is egon's own of an earlier try, and nothing else. egon never pushes over
+a branch `fr/<id>-block` on origin, and never takes one as its own by its name: where origin has
+that branch at a commit the FR's run state does not note as this block's, the block ends with an
+error that names the branch and says that a person needs to look at it and remove it. A worktree
+of the blocking branch that holds an uncommitted change other than the FR's own file stays as it
+is, and the error names up to ten of its files. A person removes what was left. Because the
+stop is recorded, nothing of the FR runs before such an end: no session starts, no check runs
+and nothing is asked. Nothing is pushed and no pull request is opened, the FR's own stays as it
+was, the stop stays recorded, and every later look ends the same way until the leftover is gone;
+the look after that blocks the FR.
 
-#### Scenario: The folder of the try before
+#### Scenario: A branch of that name from elsewhere
 
-- **WHEN** a build session ended with stop condition 4, and the block was cut off after the
-  worktree of the blocking branch was made
-- **THEN** at the next run no session starts and no question goes out, the run ends with the
-  error that the worktree of the blocking branch already exists, and the run state still holds
-  the stop with the condition `4`
+- **WHEN** origin has `fr/0001-block` at a commit the run state of FR 0001 does not note, and
+  FR 0001 is blocked
+- **THEN** the block ends with an error that names `fr/0001-block`, the branch on origin is at
+  the commit it was at, and no pull request was opened
+- **AND** the run state is not `blocked` and still holds the stop, and the FR's worktree and its
+  local branch `fr/0001` are as before
 
-#### Scenario: The pushed branch of the try before
+#### Scenario: After a person removed it
 
-- **WHEN** the try before pushed `fr/0001-block` and was cut off, a person removed the worktree
-  of the blocking branch, the base got a commit since, and the run looks at FR 0001 again
-- **THEN** no session starts, the run ends with an error that names `fr/0001-block`, the branch
-  on origin is at the commit it was at, and the run state still holds the stop
+- **WHEN** a person deleted that branch on origin, and the run looks at FR 0001 again
+- **THEN** no session starts, and the FR is blocked with the recorded stop
+
+#### Scenario: Someone's file in the worktree
+
+- **WHEN** the worktree of the blocking branch that the try before left holds an untracked
+  `notes.txt`
+- **THEN** the block ends with an error that names `notes.txt`, the file is still there, and
+  nothing was pushed
 
 ### Requirement: The FR's own is put away once it is blocked
 
@@ -172,3 +179,54 @@ When the block is finished, no local branch `fr/<id>` is left, the FR's commits 
   branch `fr/0001` are still there, and the run finishes the block
 - **THEN** `fr/0001` is gone here and on origin, the FR's commits are on `fr/0001-blocked-1`,
   and the run state is moved aside as `0001-blocked-1`
+
+### Requirement: A block that was cut off is taken up where it stopped
+
+A block that was cut off is carried out again from its start, and each step takes up what the
+try before left, so that the FR ends with one blocking pull request and nothing is done twice:
+
+- A worktree of the blocking branch and a local branch `fr/<id>-block` that the try before left
+  are egon's own and are made anew. The worktree is removed for that where its only uncommitted
+  changes are the FR's own file, leaving `ready/` or arriving in `blocked/`: a commit the try
+  before did not finish.
+- Before it pushes, egon notes the blocking commit in the run state, with the recorded stop.
+  That commit is how egon knows its own earlier try: where origin has `fr/<id>-block` at exactly
+  that commit, nothing is pushed, and that commit stays the head of the blocking pull request,
+  also where the base has moved since. Where origin has no such branch, the blocking commit is
+  made anew from the base as it is then.
+- Where an open pull request from that branch exists, it is the blocking pull request, and no
+  second one is opened.
+
+#### Scenario: Cut off before the push
+
+- **WHEN** the try before left the worktree of the blocking branch with its commit and nothing
+  on origin, and the base got a commit since
+- **THEN** the next try blocks the FR, `fr/0001-block` on origin is one commit ahead of the base
+  as it is now, and there is one blocking pull request
+
+#### Scenario: A commit that was not finished
+
+- **WHEN** the worktree the try before left holds the FR's file moved to `blocked/`, staged and
+  not committed
+- **THEN** the next try blocks the FR, and there is one blocking pull request
+
+#### Scenario: Pushed, no pull request yet
+
+- **WHEN** the try before pushed `fr/0001-block` and was cut off before the pull request was
+  opened, and the base got a commit since
+- **THEN** the next try leaves `fr/0001-block` on origin at the commit it was at, opens the
+  blocking pull request with that commit as its head, and there is one blocking pull request
+
+#### Scenario: The pull request is open already
+
+- **WHEN** an open pull request from `fr/0001-block` exists, the branch is at the commit the run
+  state notes, and the run state does not say `blocked` yet
+- **THEN** the next try opens no pull request, and the run state names that pull request as the
+  blocking one
+
+#### Scenario: In a run, after a session's stop
+
+- **WHEN** a build session ended with stop condition 4, and the block was cut off after the
+  worktree of the blocking branch was made
+- **THEN** at the next run no session starts and no question goes out, the FR is blocked with
+  stop condition 4, and there is one blocking pull request

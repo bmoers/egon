@@ -1,6 +1,6 @@
 // Throwaway repositories: a bare `origin` and a clone with one commit on `main`.
 import type { TestContext } from 'node:test';
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Git } from '../../core/wrap/git.ts';
 import { gitEnv, tempDir } from './ctx.ts';
@@ -67,4 +67,12 @@ export function originAway(repo: Pick<TestRepo, 'origin'>): () => void {
   const away = `${repo.origin}.away`;
   renameSync(repo.origin, away);
   return () => renameSync(away, repo.origin);
+}
+
+/** Origin refuses the push of a blocking branch until the returned function lets it through. */
+export function refuseBlockPush(repo: Pick<TestRepo, 'origin'>): () => void {
+  const hook = join(repo.origin, 'hooks', 'update');
+  mkdirSync(dirname(hook), { recursive: true });
+  writeFileSync(hook, '#!/bin/sh\ncase "$1" in refs/heads/fr/*-block) exit 1;; esac\n', { mode: 0o755 });
+  return () => rmSync(hook);
 }

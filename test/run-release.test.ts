@@ -145,13 +145,10 @@ test('FR 0043 R2: --block after a closed blocking PR, cut off: the next run carr
   w.fake.failOn = undefined;
   assert.equal(readFrState(w.r, '0001')?.stopping?.condition, '12');
   const sessions = w.sessions.length;
-  // What the try left is a person's to remove (R3); the stop is carried out, not asked about.
-  const tree = join(w.r.worktreesDir, '0001-block');
-  await assert.rejects(w.run(), /the worktree .*0001-block already exists/);
-  assert.equal(readFrState(w.r, '0001')?.stopping?.condition, '12');
-  await w.repo.git.out(['worktree', 'remove', '--force', tree], { cwd: w.repo.work });
-  await w.fake.git.out(['branch', '-D', 'fr/0001-block'], { cwd: w.repo.origin });
+  // The stop is carried out, not asked about, with what the try left (FR 0050).
+  const pushed = await w.fake.refSha('refs/heads/fr/0001-block');
   assert.equal((await w.run()).end, 'waiting_approval');
+  assert.equal(await w.fake.refSha('refs/heads/fr/0001-block'), pushed);
   assert.equal(w.sessions.length, sessions);
   assert.equal(w.channel.notices.filter((n) => n.closedPr !== undefined).length, 0, 'nobody is asked to decide again');
   assert.equal(w.channel.events().filter((e) => e === 'stopped').length, 1);
@@ -185,4 +182,25 @@ test('FR 0043: egon block on an FR that is blocked already is refused and record
   assert.deepEqual(readFrState(w.r, '0001'), before);
   assert.equal((await w.run()).end, 'closed');
   assert.match(w.channel.notices.at(-1)?.next ?? '', /--rebuild .*--block/);
+});
+
+test('FR 0050: --block after a closed blocking PR, cut off and run again by the person: the pushed branch and its open PR are taken up', async (t) => {
+  const w = await closedWorld(t);
+  await decideClosed(w.ctx, w.r, '0001', 'block', gh(w));
+  const first = w.fake.prs[1];
+  assert.ok(first);
+  first.state = 'CLOSED';
+  w.fake.failOn = (args) => args[3] === 'POST' && /\/pulls$/.test(args[4] ?? '');
+  await assert.rejects(decideClosed(w.ctx, w.r, '0001', 'block', gh(w)), /injected failure/);
+  w.fake.failOn = undefined;
+  const pushed = await w.fake.refSha('refs/heads/fr/0001-block');
+  assert.ok(pushed);
+  // GitHub opened it, and its answer never came.
+  w.fake.prs.push({ ...first, number: 3, state: 'OPEN' });
+  const said = await decideClosed(w.ctx, w.r, '0001', 'block', gh(w));
+  assert.match(said, /^FR 0001: blocking PR #3 /);
+  assert.equal(w.fake.prs.length, 3);
+  assert.equal(await w.fake.refSha('refs/heads/fr/0001-block'), pushed);
+  assert.equal(readBlockState(w.r, '0001')?.sha, pushed);
+  assert.equal(readFrState(w.r, '0001')?.stop?.pr.number, 3);
 });
