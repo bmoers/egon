@@ -3,7 +3,9 @@
 // delete the local and the remote branch, let the person's checkout follow the base where that
 // is a safe fast-forward, and hand back what the FR's `## Owner checklist` names for after the
 // merge, which the core reports over the channels without waiting for it (ADR-003 §2.3).
+import { existsSync } from 'node:fs';
 import { agentOf } from '../agent.ts';
+import { head } from '../checks/range.ts';
 import type { Ctx } from '../context.ts';
 import { Failure } from '../errors.ts';
 import { afterMergeChecklist, readFr } from '../fr.ts';
@@ -13,10 +15,10 @@ import type { Profile } from '../profile.ts';
 import { fetchOrigin, followBase, readAtRef, type Repo } from '../repo.ts';
 import { dropOwnBranch } from '../reservation.ts';
 import { appendEvent } from '../runstate.ts';
-import { readFrState, updateFrState } from '../state.ts';
+import { readFrState, updateFrState, type FrState } from '../state.ts';
 import { listFrPaths } from '../store.ts';
 import { removeWork, workPath } from '../work.ts';
-import { changesLine, removeWorktree } from '../worktree.ts';
+import { changesLine, isWorktree, removeWorktree, workInProgress } from '../worktree.ts';
 import { throwIfStopping } from '../wrap/proc.ts';
 
 export interface FinishResult {
@@ -27,6 +29,8 @@ export interface FinishResult {
   readonly afterMerge?: string;
   /** What stayed because it has uncommitted changes; absent when both folders are gone. */
   readonly left?: LeftWork;
+  /** The branch that holds commits made on a detached HEAD in the worktree, which is gone. */
+  readonly kept?: string;
 }
 
 /** A folder of the FR's that stayed, with its changes as `git status --porcelain` lists them. */
@@ -50,9 +54,31 @@ export function leftLine(left: LeftWork, words: { readonly worktree: string; rea
   ].join('; ');
 }
 
+/**
+ * Commits a person made on a detached HEAD in the FR's worktree, which only its HEAD holds: they get
+ * a branch, fr/<id>-kept-<n>, before a clean worktree goes. Not the FR's own, which its pull request
+ * holds. Returns the branch, when there was something to keep.
+ */
+async function keepCommits(ctx: Ctx, repo: Repo, state: FrState): Promise<string | undefined> {
+  const { id, worktree } = state;
+  if (!existsSync(worktree) || !(await isWorktree(ctx, repo, worktree)) || (await workInProgress(ctx, worktree)).length > 0) return undefined;
+  const sha = await head(ctx, worktree);
+  for (const own of [`refs/heads/fr/${id}`, `refs/remotes/origin/fr/${id}`, state.reviewed?.sha, state.finalized?.sha]) {
+    if (own !== undefined && (await ctx.git.ok(['merge-base', '--is-ancestor', sha, own], { cwd: repo.main }))) return undefined;
+  }
+  if ((await ctx.git.out(['for-each-ref', '--count=1', '--contains', sha, '--format=%(refname)', 'refs/heads', 'refs/remotes', 'refs/tags'], { cwd: repo.main })) !== '') return undefined;
+  let n = 1;
+  while (await ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/fr/${id}-kept-${n}`], { cwd: repo.main })) n += 1;
+  const branch = `fr/${id}-kept-${n}`;
+  await ctx.git.out(['branch', '--no-track', branch, sha], { cwd: repo.main });
+  appendEvent(repo, ctx.now(), { event: 'commits-kept', fr: id, detail: `${branch} at ${sha.slice(0, 7)}, from a detached HEAD in ${worktree}` });
+  return branch;
+}
+
 export async function finish(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile, id: string): Promise<FinishResult> {
   const state = readFrState(repo, id);
   if (!state) throw new Failure(`FR ${id} has no run state`);
+  const kept = await keepCommits(ctx, repo, state);
   const inTree = await removeWorktree(ctx, repo, state.worktree);
   const work = workPath(agentOf(ctx, repo), id);
   const inClone = await removeWork(ctx, agentOf(ctx, repo), work);
@@ -92,5 +118,5 @@ export async function finish(ctx: Ctx, repo: Repo, gh: GitHub, profile: Profile,
   const some = left.worktree !== undefined || left.clone !== undefined;
   if (some) appendEvent(repo, now, { event: 'left', fr: id, detail: leftLine(left, MESSAGES.en.stayed) });
   appendEvent(repo, now, stayed ? { event: 'base-not-followed', fr: id, detail: stayed } : { event: 'base-followed', fr: id, detail: profile.base });
-  return { ...(afterMerge ? { afterMerge } : {}), ...(some ? { left } : {}) };
+  return { ...(afterMerge ? { afterMerge } : {}), ...(some ? { left } : {}), ...(kept ? { kept } : {}) };
 }

@@ -18,7 +18,7 @@ import type { FrContext } from './frctx.ts';
 import type { Repo } from './repo.ts';
 import { appendEvent } from './runstate.ts';
 import type { PendingConflict } from './state.ts';
-import { strayFiles, systemFile, workInProgress } from './worktree.ts';
+import { isWorktree, strayFiles, systemFile, workInProgress } from './worktree.ts';
 import { ignoreProblem, placeLocalEnv } from './local-env.ts';
 import type { Profile } from './profile.ts';
 
@@ -95,11 +95,20 @@ export async function prepareWork(ctx: Ctx, frc: FrContext): Promise<string> {
     return core;
   }
   if (await ctx.git.ok(['merge-base', '--is-ancestor', core, theirs], { cwd: frc.worktree })) {
+    // Merged, the worktree may be on a branch of the person's or gone, and git in it would move that
+    // branch or the main checkout: what the clone has more is not the FR's any more (FR 0058).
+    if (!(await onOwnBranch(ctx, frc))) return theirs;
     await ctx.git.out(['merge', '--quiet', '--ff-only', theirs], { cwd: frc.worktree });
     appendEvent(frc.repo, ctx.now(), { event: 'work-taken', fr: id, detail: `${core.slice(0, 7)} -> ${theirs.slice(0, 7)}` });
     return theirs;
   }
   throw new Failure(`the clone ${work} and the worktree ${frc.worktree} diverged (${theirs.slice(0, 7)} and ${core.slice(0, 7)}); a person needs to look at it`);
+}
+
+/** Whether the FR's worktree is one git lists, with fr/<id> checked out. */
+async function onOwnBranch(ctx: Ctx, frc: FrContext): Promise<boolean> {
+  if (!existsSync(frc.worktree) || !(await isWorktree(ctx, frc.repo, frc.worktree))) return false;
+  return (await ctx.git.run(['symbolic-ref', '--quiet', 'HEAD'], { cwd: frc.worktree })).stdout.trim() === `refs/heads/fr/${frc.id}`;
 }
 
 /**

@@ -96,7 +96,8 @@ export async function openFr(
   const worktree = state?.worktree ?? join(repo.worktreesDir, id);
   // A folder git no longer lists (what a failed remove left) is no worktree: git would answer
   // for the main checkout in it.
-  const present = existsSync(worktree) && (options.worktree !== 'optional' || (await isWorktree(ctx, repo, worktree)));
+  const asksGit = options.worktree === 'optional' || options.anyBranch === true;
+  const present = existsSync(worktree) && (!asksGit || (await isWorktree(ctx, repo, worktree)));
   if (present && options.anyBranch !== true) {
     const branch = await ctx.git.out(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: worktree });
     if (branch !== `fr/${id}`) {

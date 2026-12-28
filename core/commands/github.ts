@@ -198,6 +198,7 @@ export const finish: Command = {
         return EXIT.ok;
       }
       const r = await finishFr(ctx, repo, gh, profile, id);
+      if (r.kept) ctx.out.print(MESSAGES.en.commitsKept(r.kept));
       if (r.left) ctx.out.print(`${MESSAGES.en.leftWork(id, leftLine(r.left, MESSAGES.en.stayed))}\n  next: ${MESSAGES.en.leftWorkNext(operationOf(repo) === 'autonomous')}`);
       ctx.out.print(r.afterMerge ? `finished ${id}. After the merge, from the owner checklist:\n${r.afterMerge}` : `finished ${id}`);
       return EXIT.ok;

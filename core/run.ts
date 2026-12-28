@@ -1105,7 +1105,7 @@ export async function drive(run: Run, id: string): Promise<Driven> {
       // A crash or a power cut leaves `up` and its containers: `down` first (ADR-004 §2.2).
       if (!run.downed.has(id)) {
         run.downed.add(id);
-        await downLeft(run, frc);
+        if (state.postMerged === undefined || (await hasWork(run, frc))) await downLeft(run, frc);
       }
       // A signal while this FR runs: its instance's `down` before egon ends.
       unguard = await guardInstance(ctx, frc);
@@ -2360,12 +2360,13 @@ async function afterMerge(run: Run, frc: FrContext, mergeSha: string, unprotecte
       return { next: false, end: 'halted', message: post.halt.reason };
     }
   }
-  await downLeft(run, frc);
+  if (await hasWork(run, frc)) await downLeft(run, frc);
   const done = await finish(ctx, repo, gh, frc.profile, id);
+  const merged = unprotected ? run.deps.m.mergedUnprotected(id, mergeSha.slice(0, 7), frc.profile.base, unprotected.rules) : run.deps.m.merged(id, mergeSha.slice(0, 7));
   await run.notify({
     event: 'merged',
     fr: id,
-    line: unprotected ? run.deps.m.mergedUnprotected(id, mergeSha.slice(0, 7), frc.profile.base, unprotected.rules) : run.deps.m.merged(id, mergeSha.slice(0, 7)),
+    line: done.kept ? `${merged}; ${run.deps.m.commitsKept(done.kept)}` : merged,
     // After a merge the run continues with the queue, watching or not; "nothing to do" was wrong
     // while it took the next FR (egon.works, 2026-12-02). `egon implement finish` drives one FR
     // and takes none after it.
@@ -2384,6 +2385,15 @@ async function afterMerge(run: Run, frc: FrContext, mergeSha: string, unprotecte
     });
   }
   return NEXT;
+}
+
+/**
+ * Whether a merged FR still has the clone and the branch `down` runs on. Without one of them an
+ * earlier finish, which ran `down` first, was cut off: a clone made anew only for `down` would stay
+ * half made, and count as someone's changes (FR 0058).
+ */
+async function hasWork(run: Run, frc: FrContext): Promise<boolean> {
+  return existsSync(join(frc.work, '.git')) && (await run.ctx.git.ok(['rev-parse', '--verify', '--quiet', `refs/heads/fr/${frc.id}`], { cwd: run.repo.main }));
 }
 
 /**

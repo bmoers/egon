@@ -154,6 +154,8 @@ export interface Messages {
   /** A finished FR's working copies that stayed (ADR-005 §2.4): the words `leftLine` puts between their paths and changes. */
   readonly stayed: { readonly worktree: string; readonly clone: string; readonly changedBy: (command: string) => string };
   readonly leftWork: (id: string, folders: string) => string;
+  /** Added to the line of `merged`: commits from a detached HEAD in the worktree, kept on a branch. */
+  readonly commitsKept: (branch: string) => string;
   readonly leftWorkNext: (autonomous: boolean) => string;
   /**
    * Merged by the core on a base without protection with a required check (ADR-006 §2.1): its
@@ -780,6 +782,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     rerunThenResume: (c) => `fix the cause, re-run the failed jobs (${c}), then egon resume`,
     merged: (id, sha) => `FR ${id} is merged (${sha})`,
     stayed: { worktree: 'the worktree', clone: "the agent's clone", changedBy: (command) => `the last command egon saw change it: ${command}` },
+    commitsKept: (branch) => `commits someone made in its worktree, on no branch, are on the local branch ${branch} now`,
     leftWork: (id, folders) => `FR ${id} is finished; what has uncommitted changes stays: ${folders}`,
     leftWorkNext: (autonomous) => `${autonomous ? 'egon host do cleanup' : 'egon cleanup'} shows it, and removes it (--yes) once its changes are gone`,
     mergedUnprotected: (id, sha, base, rules) => `FR ${id} is merged (${sha}) by egon's own gate alone: ${base} has no protection${rules ? ' with a required check' : ''}`,
@@ -1021,6 +1024,7 @@ export const MESSAGES: Readonly<Record<Lang, Messages>> = {
     rerunThenResume: (c) => `Ursache beheben, die gescheiterten Jobs neu starten (${c}), dann egon resume`,
     merged: (id, sha) => `FR ${id} ist gemergt (${sha})`,
     stayed: { worktree: 'der Worktree', clone: 'der Klon des Agents', changedBy: (command) => `der letzte Befehl, bei dem egon eine Änderung daran sah: ${command}` },
+    commitsKept: (branch) => `Commits, die jemand in seinem Worktree ohne Branch gemacht hat, liegen jetzt auf dem lokalen Branch ${branch}`,
     leftWork: (id, folders) => `FR ${id} ist abgeschlossen; was uncommittete Änderungen hat, bleibt: ${folders}`,
     leftWorkNext: (autonomous) => `${autonomous ? 'egon host do cleanup' : 'egon cleanup'} zeigt es und entfernt es (--yes), sobald die Änderungen weg sind`,
     mergedUnprotected: (id, sha, base, rules) => `FR ${id} ist gemergt (${sha}), allein durch egons eigenes Gate: ${base} hat keinen Schutz${rules ? ' mit einem Pflicht-Check' : ''}`,
