@@ -208,17 +208,21 @@ autonomously.
 | `waiting`          | what the run waits for, until when no FR starts, and where the details are                                   |
 | `updated`          | that egon follows the pin and which release runs from now on                                                 |
 | `tools`            | which tools were updated, what failed, what waits for a person, what a busy night left; nothing without news |
-| `info`             | nothing, but for the two cases below                                                                         |
+| `info`             | nothing, but for the three cases below                                                                       |
 
-A notice of the kind `info` goes to Telegram in two cases only: a pull request of an FR was
+A notice of the kind `info` goes to Telegram in three cases only: a pull request of an FR was
 closed without a merge (the pull request's number, the FR, the Mac, and the two commands that
-rebuild or block the FR), and reservations left behind. A repeat of a state that waits for a
-person, and a reminder of a failure that still lasts, is the message of its kind and adds, in
-egon's own words, since when it is unchanged: a time, nothing of the notice's line. The title of
-a started FR is one line of the FR's front matter. For a night that upgraded nothing because a
-project stayed busy, the message of the kind `tools` names the tools the night left as they were
-and the minutes the job waited, and says whether this project was busy, another project on this
-Mac, or both; it names no other project.
+rebuild or block the FR), reservations left behind, and a working copy of a finished FR that
+stayed because it has uncommitted changes (the FR, the Mac, whether its worktree, the agent's
+clone or both stayed, the command egon recorded as the last that changed the clone where there
+is one, and the command that shows and removes what is left: `egon cleanup`, for an autonomous
+project `egon host do cleanup`). A repeat of a state that waits for a person, and a reminder of
+a failure that still lasts, is the message of its kind and adds, in egon's own words, since when
+it is unchanged: a time, nothing of the notice's line. The title of a started FR is one line of
+the FR's front matter. For a night that upgraded nothing because a project stayed busy, the
+message of the kind `tools` names the tools the night left as they were and the minutes the job
+waited, and says whether this project was busy, another project on this Mac, or both; it names
+no other project.
 
 #### Scenario: Nothing to take
 
@@ -264,6 +268,16 @@ Mac, or both; it names no other project.
 - **THEN** the message names `claude`, `git` and 180 minutes, says that this project and one
   other on this Mac were busy, in German where that is the person's language, and holds nothing
   of the notice's line
+
+#### Scenario: A clone that stayed
+
+- **WHEN** the notice of R2 goes out for FR 0004 of an autonomous project on a Mac named
+  `studio`, the agent's clone stayed with `package.json` deleted, and `post_merge` is recorded
+  as the last command that changed it
+- **THEN** the message names FR 0004, `studio`, the agent's clone, `post_merge` and
+  `egon host do cleanup`, in German where that is the person's language
+- **AND** it holds neither `package.json` nor the clone's path nor anything else of the
+  notice's line
 
 ### Requirement: A run that only waits says what it waits for
 

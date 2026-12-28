@@ -45,6 +45,11 @@ changes a spec; change the specs, never this list.
 
 - [fix-rounds](review/fix-rounds/spec.md): An FR that does not pass goes back to its build session with what was found, instead of stopping at once: a finding of the review, a red check, a conflict with the base. A fix round is one such way back. This is for the people who hand FRs over: what egon can put right itself, it does, within a limit; where it cannot say why a check is red, a person decides with the pull request open.
 
+## run
+
+- [finish](run/finish/spec.md): Once the pull request of an FR is merged, by egon or by a person, egon finishes the FR: it removes the working copies it made for it, deletes the FR's branches, lets the person's checkout follow the base and tells the person what the FR's owner checklist names for after the merge. This capability is what a person can rely on after a merge: the FR is done, the queue goes on, and nothing that may hold work is removed. Not complete yet (started by FR 0058).
+- [unexpected-end](run/unexpected-end/spec.md): A run can meet an error none of its steps expected: a file it cannot read, a command of git that fails, a state nobody foresaw. This capability is what happens then, for the person who owns the work: they hear it, the run state keeps it, a run that is started again by itself does not repeat it without end, and an FR the error keeps coming back on waits for them. Not complete yet (started by FR 0058).
+
 ## stops
 
 - [blocking](stops/blocking/spec.md): When a stop condition holds for an FR, egon blocks it: the FR moves from `ready/` to `blocked/` through a pull request of its own that says why it stopped and what it takes to go on, and what was built until then is kept for a person. This capability is how a stop is carried out, for the people who find an FR in `blocked/`: they find its reason, its work and nothing half done, also where the machine, the network or GitHub failed on the way. Not complete yet (started by FR 0043).
