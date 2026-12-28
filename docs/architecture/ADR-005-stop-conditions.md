@@ -191,7 +191,9 @@ folder, its first ten changes and the way on: `egon cleanup` (autonomous `egon h
 shows the folder, and removes it once its changes are gone. Telegram sends this notice too, without
 a path or a file's name. Until then such a folder ended the run, and every later start ended at the
 same line: one deleted file in a clone held a client project's queue for hours (2026-12-26). What a person
-checked out in the worktree since does not matter either: merged, nothing is taken from it any more.
+checked out in the worktree since does not matter either: merged, nothing is taken from it any more,
+and egon moves no branch there. Commits made in it on no branch get one, `fr/<id>-kept-<n>`, before a
+clean worktree goes, and the notice `merged` names it.
 A finished FR that comes back to `ready/` is reserved again only once such a folder is gone.
 
 **The core records which of its own commands changed the clone.** When it runs a command of the
