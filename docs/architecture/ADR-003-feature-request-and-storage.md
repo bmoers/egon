@@ -250,6 +250,8 @@ file in `draft/` that is not what the pull request carries.
 `egon implement start` refuses an FR whose draft is aside while the base does not have it in
 `ready/`: the base's text in `blocked/` or `draft/` is the one the draft corrects. Once the base
 got the FR by a merge after the draft was proposed, its text is the newer one and counts.
+`egon ready` refuses such an FR the same way where GitHub does not say what became of the pull
+request, and never proposes the older text in the draft's place.
 
 The edit of a file the checkout's commit has (a blocked FR edited where it lies) stays in the
 checkout until the merge, as before; then, while it is unchanged, egon puts back the committed
