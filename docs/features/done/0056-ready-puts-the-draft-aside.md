@@ -303,10 +303,10 @@ None.
 ## Implementation notes
 
 ```metrics
-duration_minutes: 26
-fix_rounds: 0
-tokens: 5512685
-cost_usd: 4.40
-session_seconds: 1144
+duration_minutes: 49
+fix_rounds: 1
+tokens: 12323612
+cost_usd: 11.06
+session_seconds: 2183
 stopped: 0
 ```
