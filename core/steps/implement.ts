@@ -16,7 +16,7 @@ import { fetchOrigin, readAtRef, remoteFrBranches, type Repo } from '../repo.ts'
 import { appendEvent } from '../runstate.ts';
 import { readFrSnapshot, readFrState, saveFrSnapshot, updateFrState, type FrState } from '../state.ts';
 import { donePath } from '../checks/scope.ts';
-import { readAside, superseded } from '../aside.ts';
+import { asideInstead } from '../aside.ts';
 import { blobId, headBlob, rememberMovedDraft } from '../drafts.ts';
 import { buildFrSet, listFrPaths, loadFrFiles, loadFrSet, loadTree, localFrPaths } from '../store.ts';
 import { prepareWork, workMergeOpen, workState } from '../work.ts';
@@ -63,11 +63,9 @@ export async function handOverText(ctx: Ctx, repo: Repo, profile: Profile, id: s
     break;
   }
   const source = localPath ?? basePath;
-  // Its draft was proposed, and is out of the checkout until that is decided (FR 0056). The base's
-  // text outside ready/ is then the one the draft corrects (a blocked FR moved to draft/), and never
-  // built, unless the base got the FR by a merge since: its text is the newer one.
-  const aside = localPath || basePath?.startsWith(`${features}/ready/`) ? undefined : readAside(repo).find((a) => a.id === id);
-  if (aside && !(basePath && (await superseded(ctx, repo, profile, aside)))) {
+  // Its draft was proposed, and is out of the checkout until that is decided (FR 0056).
+  const aside = localPath ? undefined : await asideInstead(ctx, repo, profile, id, basePath);
+  if (aside) {
     throw new Refused(`${basePath ? `${basePath} on ${base} has the text of FR ${id} from before your draft` : `FR ${id} is not on ${base} yet`}: ${aside.url} proposes the draft, and egon keeps it aside meanwhile`, {
       steps: [step('Merge that pull request, and start the FR then. Or close it, and get the draft back to build it here:', `egon ready --back ${id}`)],
     });

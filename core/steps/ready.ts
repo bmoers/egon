@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ctx } from '../context.ts';
 import { errorText, Failure, Refused, runIt, UsageError } from '../errors.ts';
-import { putAside, readAside, settleAside, type AsideDraft } from '../aside.ts';
+import { asideInstead, putAside, readAside, settleAside, type AsideDraft } from '../aside.ts';
 import { FR_FILE_NAME, frPathIn, readFr, SECTION, withoutSections, withReadyBy, type Fr } from '../fr.ts';
 import { personLogin } from '../instance.ts';
 import type { GitHub } from '../github/client.ts';
@@ -18,7 +18,7 @@ import type { Profile } from '../profile.ts';
 import { changedOnBaseSince, fetchOrigin, readAtRef, type Repo } from '../repo.ts';
 import { appendEvent } from '../runstate.ts';
 import { readFrState } from '../state.ts';
-import { blobId, headBlob, readMovedDrafts, rememberMovedDraft, rememberProposedFiles, settleMovedDrafts } from '../drafts.ts';
+import { blobId, headBlob, rememberMovedDraft, rememberProposedFiles, settleMovedDrafts } from '../drafts.ts';
 import { buildFrSet, designAsItWillLie, listFrPaths, loadDesignFiles, loadFrFiles, loadTree, localFrPaths, withDesign } from '../store.ts';
 import { folderOf, SCREENS, SYSTEM, systemProblems } from '../design.ts';
 import { freeBranch, openPull, propose } from './propose.ts';
@@ -178,20 +178,51 @@ async function notCarried(ctx: Ctx, repo: Repo, profile: Profile, branches: read
   return [...lines];
 }
 
+/** Whether this checkout has a text of FR `id` in draft/ or blocked/ that its commit does not have. */
+async function writtenHere(ctx: Ctx, repo: Repo, features: string, id: string, localAll: readonly string[]): Promise<boolean> {
+  for (const path of localAll) {
+    if (!name(path).startsWith(`${id}-`) || !['draft', 'blocked'].some((s) => path.startsWith(`${features}/${s}/`))) continue;
+    if ((await headBlob(ctx, repo, path)) !== blobId(readFileSync(join(repo.main, path)))) return true;
+  }
+  return false;
+}
+
 /** The drafts put aside of `ids` that an open pull request carries and that this checkout has no other text for. */
 async function heldAside(ctx: Ctx, repo: Repo, features: string, ids: readonly string[], localAll: readonly string[], open: readonly AsideDraft[]): Promise<AsideDraft[]> {
   const held: AsideDraft[] = [];
   for (const id of ids) {
     const a = open.find((x) => x.id === id);
-    if (!a) continue;
-    let written = false;
-    for (const path of localAll) {
-      if (!name(path).startsWith(`${id}-`) || !['draft', 'blocked'].some((s) => path.startsWith(`${features}/${s}/`))) continue;
-      if ((await headBlob(ctx, repo, path)) !== blobId(readFileSync(join(repo.main, path)))) written = true;
-    }
-    if (!written) held.push(a);
+    if (a && !(await writtenHere(ctx, repo, features, id, localAll))) held.push(a);
   }
   return held;
+}
+
+/**
+ * Whether the screens of `ids` or the design system, as they are in this checkout now, are not what
+ * the pull request from `branch` puts on the base. A file this checkout never changed is no
+ * difference where the base went on since its commit.
+ */
+async function designDiffers(ctx: Ctx, repo: Repo, profile: Profile, branch: string, ids: readonly string[]): Promise<boolean> {
+  if (profile.paths.design === 'off') return false;
+  const ref = `origin/${branch}`;
+  const { features } = profile.paths;
+  for (const path of await listFrPaths(ctx, repo, ref, features)) {
+    const id = FR_FILE_NAME.exec(name(path))?.[1];
+    if (!id || !ids.includes(id)) continue;
+    const bytes = await readAtRef(ctx, repo, ref, path);
+    if (!bytes || readFr(path, bytes, features).fr?.meta.design !== 'true') continue;
+    const there = await loadDesignFiles(ctx, repo, ref, profile, [id]);
+    const here = await designAsItWillLie(ctx, repo, ref, profile, id);
+    for (const file of new Set([...there.keys(), ...here.keys()])) {
+      const mine = here.get(file);
+      const theirs = there.get(file);
+      if (mine && theirs?.equals(mine)) continue;
+      const untouched = (await headBlob(ctx, repo, file)) === (mine && blobId(mine));
+      if (untouched && (await changedOnBaseSince(ctx, repo.main, `origin/${profile.base}`, [file])).length > 0) continue;
+      return true;
+    }
+  }
+  return false;
 }
 
 /** `egon ready` again for drafts put aside: names the pull request that carries exactly these FRs, or refuses with those that carry some. */
@@ -203,7 +234,7 @@ async function namePulls(ctx: Ctx, repo: Repo, profile: Profile, ids: readonly s
   const again = [...differs, `merge or close it first, then egon ready ${ids.join(' ')}`].join('\n');
   if (first && held.every((a) => a.pr === first.pr)) {
     const carried = await movedBy(ctx, repo, `origin/${profile.base}`, first.branch, profile.paths.features);
-    if (carried.join() === ids.join()) return [openLine(ids, first.url, readMovedDrafts(repo).some((d) => d.kind === 'design' && d.branch === first.branch)), ...differs];
+    if (carried.join() === ids.join()) return [openLine(ids, first.url, await designDiffers(ctx, repo, profile, first.branch, ids)), ...differs];
     // The branch these FRs would get is that pull request's: its name has only the first and the last ID.
     if (ids.length > 1 && first.branch.replace(/-ready-[0-9]+$/, '-ready') === readyBranch(ids)) throw new Refused(`the open pull request ${first.url} moves FR ${carried.join(', ') || 'none'}, not ${named}\n${again}`);
   }
@@ -276,6 +307,10 @@ async function moveToReady(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, i
   const refused: Error[] = [];
   for (const id of ids) {
     try {
+      // Its pull request is not known to be open, and its draft could not come back: the base's text
+      // is the one from before it.
+      const aside = (await writtenHere(ctx, repo, features, id, localAll)) ? undefined : await asideInstead(ctx, repo, profile, id, onBaseAll.find((path) => name(path).startsWith(`${id}-`)));
+      if (aside) throw new Refused(`the draft of FR ${id} is still aside, proposed in ${aside.url}, and egon does not propose an older text in its place: get it back with egon ready --back ${id}, then egon ready ${ids.join(' ')}`);
       moves.push(await findMove(ctx, repo, profile, id, onBaseAll, localAll));
     } catch (error) {
       if (!(error instanceof Refused || error instanceof UsageError)) throw error;
@@ -424,7 +459,7 @@ async function moveToReady(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, i
   }
   if (proposed.existed) kept.push(...(await differing([branch])));
   const frs = single ? `FR ${named}` : `FRs ${named}`;
-  if (proposed.existed) return [openLine(ids, proposed.url, designChanged.length > 0), ...kept];
+  if (proposed.existed) return [openLine(ids, proposed.url, await designDiffers(ctx, repo, profile, branch, ids)), ...kept];
   for (const id of ids) appendEvent(repo, ctx.now(), { event: 'ready-proposed', fr: id, detail: proposed.url });
   return [`opened ${proposed.url}: ${frs} to ready; a person merges it, and egon run takes ${single ? 'the FR' : 'them'}`, ...kept];
 }

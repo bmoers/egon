@@ -126,15 +126,20 @@ export async function headBlob(ctx: Ctx, repo: Repo, path: string): Promise<stri
 }
 
 /**
- * Puts back this checkout's committed version of `path`, or removes it where the commit has none.
- * Returns whether the commit had it.
+ * Puts back this checkout's committed version of a file that is as egon read it (`back`), or
+ * removes it where the commit has none (`removed`). One the person changed (`changed`) or removed
+ * (`gone`) since egon last looked stays so.
  */
-async function backToCommit(ctx: Ctx, repo: Repo, path: string): Promise<boolean> {
-  const file = join(repo.main, path);
-  const committed = (await headBlob(ctx, repo, path)) === undefined ? undefined : await readAtRef(ctx, repo, 'HEAD', path);
+async function backToCommit(ctx: Ctx, repo: Repo, d: MovedDraft): Promise<'back' | 'removed' | 'changed' | 'gone'> {
+  const file = join(repo.main, d.path);
+  const committed = (await headBlob(ctx, repo, d.path)) === undefined ? undefined : await readAtRef(ctx, repo, 'HEAD', d.path);
+  // Looked at again and settled back to back, with nothing awaited in between: git may have been
+  // asked about other files for a minute meanwhile, and what the person saved is nowhere else.
+  if (!existsSync(file)) return 'gone';
+  if (sha256(readFileSync(file)) !== d.sha256) return 'changed';
   if (committed) writeFileSync(file, committed);
-  else rmSync(file, { force: true });
-  return committed !== undefined;
+  else rmSync(file);
+  return committed ? 'back' : 'removed';
 }
 
 /**
@@ -218,7 +223,11 @@ export interface DraftState {
   readonly gone: readonly MovedDraft[];
 }
 
-/** Where each remembered draft stands, against `origin/<base>` as fetched; never fetches, never removes. */
+/**
+ * Where each remembered draft stands, against `origin/<base>` as fetched. It fetches no branch and
+ * changes no file; where the base's commits leave open how a draft's pull request ended, git
+ * fetches that one's last commit (`endsWithText`).
+ */
 export async function movedDraftState(ctx: Ctx, repo: Repo, profile: Profile): Promise<DraftState> {
   const state = { removable: [] as MovedDraft[], changed: [] as MovedDraft[], pending: [] as MovedDraft[], gone: [] as MovedDraft[] };
   for (const d of readMovedDrafts(repo)) {
@@ -245,14 +254,19 @@ export async function movedDraftState(ctx: Ctx, repo: Repo, profile: Profile): P
  * stays and stays remembered, so `egon doctor` names it.
  */
 export async function settleMovedDrafts(ctx: Ctx, repo: Repo, profile: Profile): Promise<string[]> {
-  if (readMovedDrafts(repo).length === 0) return [];
+  const before = readMovedDrafts(repo);
+  if (before.length === 0) return [];
   const state = await movedDraftState(ctx, repo, profile);
   const lines: string[] = [];
-  const design = { back: 0, gone: 0 };
+  const design = { back: 0, removed: 0 };
+  const kept = [...state.changed, ...state.pending];
   for (const d of state.removable) {
-    const committed = await backToCommit(ctx, repo, d.path);
+    const done = await backToCommit(ctx, repo, d);
+    if (done === 'changed') kept.push(d);
+    if (done === 'changed' || done === 'gone') continue;
+    const committed = done === 'back';
     if (d.kind === 'design') {
-      design[committed ? 'back' : 'gone'] += 1;
+      design[done] += 1;
       continue;
     }
     if (d.kind !== 'spec') {
@@ -270,9 +284,11 @@ export async function settleMovedDrafts(ctx: Ctx, repo: Repo, profile: Profile):
     );
   }
   // The design's files in one line: a screen has an image per viewport and theme.
-  if (design.back + design.gone > 0) {
-    lines.push(`put back this checkout's committed version of ${design.back + design.gone} file(s) of the design (${design.gone} new ones removed): their pull request put yours on ${profile.base}, and git pull brings them`);
+  if (design.back + design.removed > 0) {
+    lines.push(`put back this checkout's committed version of ${design.back + design.removed} file(s) of the design (${design.removed} new ones removed): their pull request put yours on ${profile.base}, and git pull brings them`);
   }
-  writeMovedDrafts(repo, [...state.changed, ...state.pending]);
+  // Only what was settled here is forgotten: another command may have remembered a file meanwhile.
+  const has = (all: readonly MovedDraft[], d: MovedDraft) => all.some((x) => JSON.stringify(x) === JSON.stringify(d));
+  writeMovedDrafts(repo, readMovedDrafts(repo).filter((d) => !has(before, d) || has(kept, d)));
   return lines;
 }

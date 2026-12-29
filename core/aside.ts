@@ -175,10 +175,22 @@ export type Standing =
  * into done/ straight from a conversation, whatever became of it. That one was not this draft's, so
  * the draft is an older text of the FR (or its ID is another FR's by now).
  */
-export async function superseded(ctx: Ctx, repo: Repo, profile: Profile, a: AsideDraft): Promise<boolean> {
+async function superseded(ctx: Ctx, repo: Repo, profile: Profile, a: AsideDraft): Promise<boolean> {
   const paths = ['ready', 'done'].map((s) => `:(glob)${profile.paths.features}/${s}/**/${a.id}-*.md`);
   const log = await ctx.git.run(['log', '--format=%H', '-n', '1', `${a.since}..origin/${profile.base}`, '--', ...paths], { cwd: repo.main });
   return log.code === 0 && log.stdout.trim() !== '';
+}
+
+/**
+ * The draft put aside of FR `id` that the base does not have yet, for a checkout without a changed
+ * text of the FR. `basePath` is where the base has the FR, if it does. Its text in draft/ or
+ * blocked/ is the one from before the draft (a blocked FR moved to draft/ and corrected there), and
+ * is neither built nor proposed; once the base got the FR by a merge since, its text is the newer one.
+ */
+export async function asideInstead(ctx: Ctx, repo: Repo, profile: Profile, id: string, basePath: string | undefined): Promise<AsideDraft | undefined> {
+  if (basePath && !['draft', 'blocked'].some((s) => basePath.startsWith(`${profile.paths.features}/${s}/`))) return undefined;
+  const a = readAside(repo).find((x) => x.id === id);
+  return a && !(basePath && (await superseded(ctx, repo, profile, a))) ? a : undefined;
 }
 
 interface Pull {
