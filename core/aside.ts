@@ -77,7 +77,7 @@ export function readAside(repo: Repo): AsideDraft[] {
 
 function forget(a: AsideDraft): void {
   rmSync(a.copy, { force: true });
-  rmSync(`${a.copy}.tmp`, { force: true });
+  for (const left of ['.tmp', '.back']) rmSync(`${a.copy}${left}`, { force: true });
   rmSync(a.copy.replace(/\.md$/, '.json'), { force: true });
 }
 
@@ -138,8 +138,11 @@ function layBack(repo: Repo, a: AsideDraft): 'back' | 'same' | 'other' {
   const temp = `${a.copy}.back`;
   mkdirSync(dirname(file), { recursive: true });
   try {
+    // One left from an egon that was ended right after the link below is the person's file in draft/
+    // itself, by another name: its name goes, and it is never written to.
+    rmSync(temp, { force: true });
     // A link appears with its whole content or not at all, and fails where a file lies.
-    writeFileSync(temp, readFileSync(a.copy), { flush: true });
+    writeFileSync(temp, readFileSync(a.copy), { flag: 'wx', flush: true });
     chmodSync(temp, a.mode);
     try {
       linkSync(temp, file);
