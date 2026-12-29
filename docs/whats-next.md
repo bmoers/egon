@@ -236,10 +236,12 @@ facts about Claude Code and GitHub they rest on in [CLAUDE.md](../CLAUDE.md).
   grill-me: only what earlier answers make answerable, facts from the repository, done when a
   stranger could decide every requirement), with the ID from `egon id` and the template
   `templates/fr.md`; `/egon:ready` and `egon ready <id>...` open the pull request that moves it to
-  `ready/`, which a person merges; several FRs go in one, checked together (2026-12-17). `draft/` and `ready/` keep a `.gitkeep`. The draft `egon ready`
-  moved leaves the checkout once the base has it and it's unchanged (`egon run`, the next
-  `egon ready`, `egon doctor --fix`; Boris, 2026-12-06: it stayed behind after FR 0009 of
-  egon.works); a blocked FR edited where it lies goes back to the committed version the same way,
+  `ready/`, which a person merges; several FRs go in one, checked together (2026-12-17). `draft/` and `ready/` keep a `.gitkeep`. A draft
+  only the checkout has leaves it as soon as its pull request is open (FR 0056, Boris, 2026-12-24;
+  until then it stayed until the merge): egon keeps it whole in its state directory
+  (`core/aside.ts`), forgets it once merged, puts it back when the pull request is closed, and on
+  request with `egon ready --back <id>`; `egon id` counts it. Not run live yet. A blocked FR
+  edited where it lies goes back to the committed version once the base has the edit,
   so `egon sync` follows the base (2026-12-14: in a client project, sync stayed behind such an
   edit until a `git restore`). No FR in a silo
   (Boris, 2026-12-06): `/egon:new` first reads the project's goal (the document `CLAUDE.md`

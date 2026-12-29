@@ -31,6 +31,7 @@ import { hasStage, isUnprotectedMerge, type Profile } from './profile.ts';
 import { downInstance, guardInstance, runCycle, uatTimeoutMs } from './cycle.ts';
 import { queueView } from './queue.ts';
 import { fetchOrigin, loadBaseProfile, remoteFrBranches, type Repo } from './repo.ts';
+import { forgetLanded } from './aside.ts';
 import { settleMovedDrafts } from './drafts.ts';
 import { claudeConfigDir, installPinned, otherPin, runningRelease } from './steps/update.ts';
 import { changedLines, reviewLevel, reviewMode, securityReview, type ReviewMode } from './review-level.ts';
@@ -670,8 +671,10 @@ async function work(ctx: Ctx, repo: Repo, deps: RunDeps, at: Where, busy: BusyCl
     const base = forPin;
     const ref = `origin/${base.base}`;
     // Drafts that egon ready moved and the base has now leave this checkout (attended only: an
-    // autonomous run's repository is the core's, where nobody writes drafts).
+    // autonomous run's repository is the core's, where nobody writes drafts); of one put aside,
+    // the copy is forgotten.
     for (const line of await settleMovedDrafts(ctx, repo, base)) ctx.out.print(line);
+    await forgetLanded(ctx, repo, base);
 
     // The Mac's tools (ADR-010 §2.10): the nightly job's report, and a new claude checked before
     // the run takes up an FR with it.

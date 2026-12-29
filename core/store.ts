@@ -1,9 +1,9 @@
 // All FRs of the repository at one ref, with every problem found, per file and across files.
-import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { Refused } from './errors.ts';
 import { join } from 'node:path';
 import type { Ctx } from './context.ts';
-import { checkFr, newSpecsOf, readFr, requirementsOf, STATUSES, type Fr } from './fr.ts';
+import { checkFr, FR_FILE_NAME, newSpecsOf, readFr, requirementsOf, STATUSES, type Fr } from './fr.ts';
 import type { Profile } from './profile.ts';
 import { readBlobs, type Repo } from './repo.ts';
 import { capabilityOf, parseSpec, specEdits } from './specs.ts';
@@ -20,6 +20,15 @@ function candidate(path: string, features: string): boolean {
   const relative = path.slice(features.length + 1);
   const [folder, ...rest] = relative.split('/');
   return STATUSES.some((s) => s === folder) && rest.length > 0 && path.endsWith('.md');
+}
+
+/** The FR files under the features path of this checkout, drafts not yet committed included. */
+export function localFrPaths(repo: Repo, features: string): string[] {
+  const root = join(repo.main, features);
+  if (!existsSync(root)) return [];
+  return (readdirSync(root, { recursive: true, encoding: 'utf8' }) as string[])
+    .map((path) => `${features}/${path.split('\\').join('/')}`)
+    .filter((path) => FR_FILE_NAME.test(path.split('/').pop() ?? ''));
 }
 
 /** Files and directories of the repository at a ref, for checks of `touches` and the specs. */

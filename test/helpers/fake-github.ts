@@ -209,6 +209,7 @@ export class FakeGitHub {
         ...this.newPr,
       };
       this.prs.push(pr);
+      await this.keepHead(pr.number);
       return this.#answer(201, { number: pr.number, html_url: this.#url(pr.number) });
     }
     if (method === 'GET' && rest === 'pulls') {
@@ -226,6 +227,17 @@ export class FakeGitHub {
       if (typeof body['body'] === 'string') pr.body = body['body'];
       if (body['state'] === 'closed') pr.state = 'CLOSED';
       return this.#answer(200, { number: pr.number });
+    }
+    if (method === 'GET' && pull) {
+      const pr = this.prs[Number(pull[1]) - 1];
+      if (!pr) return this.#answer(404, { message: 'Not Found' });
+      return this.#answer(200, {
+        number: pr.number,
+        html_url: this.#url(pr.number),
+        state: pr.state === 'OPEN' ? 'open' : 'closed',
+        merged_at: pr.state === 'MERGED' ? '2026-12-01T10:00:00Z' : null,
+        merge_commit_sha: pr.mergeCommit,
+      });
     }
     const comment = /^issues\/([0-9]+)\/comments$/.exec(rest);
     if (method === 'POST' && comment) {
@@ -322,6 +334,12 @@ export class FakeGitHub {
         : this.#answer(200, { default_workflow_permissions: this.workflowPermissions, can_approve_pull_request_reviews: false });
     }
     throw new Error(`fake gh: unsupported REST call ${method} ${full}`);
+  }
+
+  /** GitHub's own ref of a pull request, which keeps its last commit when the branch is deleted (live, 2026-12-29). */
+  async keepHead(n: number): Promise<void> {
+    const head = await this.refSha(`refs/heads/${this.prs[n - 1]?.head}`);
+    if (head) await this.git.out(['update-ref', `refs/pull/${n}/head`, head], { cwd: this.origin });
   }
 
   #url(n: number): string {

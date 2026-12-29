@@ -21,19 +21,24 @@ export interface Proposal {
 
 export interface Proposed {
   readonly url: string;
+  readonly number: number;
   /** The PR was open already; nothing was pushed. */
   readonly existed: boolean;
 }
 
 /** The URL of the open pull request from `branch`, if there is one. */
 export async function openPull(gh: GitHub, branch: string): Promise<string | undefined> {
+  return (await openPullOf(gh, branch))?.url;
+}
+
+async function openPullOf(gh: GitHub, branch: string): Promise<{ url: string; number: number } | undefined> {
   const open = await gh.call<{ number: number; html_url: string }[]>('GET', gh.path(`pulls?state=open&head=${encodeURIComponent(`${gh.repo.owner}:${branch}`)}`));
-  return open[0]?.html_url;
+  return open[0] && { url: open[0].html_url, number: open[0].number };
 }
 
 export async function propose(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub, p: Proposal): Promise<Proposed> {
-  const url = await openPull(gh, p.branch);
-  if (url) return { url, existed: true };
+  const open = await openPullOf(gh, p.branch);
+  if (open) return { ...open, existed: true };
 
   const tree = join(repo.worktreesDir, p.branch.replaceAll('/', '-'));
   // -b, not -B: a local branch of that name is someone's, never reset.
@@ -52,7 +57,7 @@ export async function propose(ctx: Ctx, repo: Repo, profile: Profile, gh: GitHub
     await ctx.git.run(['worktree', 'remove', '--force', tree], { cwd: repo.main });
     await ctx.git.run(['branch', '-D', p.branch], { cwd: repo.main });
   }
-  return { url: await createPull(gh, profile, p), existed: false };
+  return { ...(await createPull(gh, profile, p)), existed: false };
 }
 
 /**
@@ -73,9 +78,9 @@ export async function freeBranch(ctx: Ctx, repo: Repo, gh: GitHub, name: string)
   for (let n = 2; ; n++) if (!taken.has(`${name}-${n}`)) return `${name}-${n}`;
 }
 
-/** Opens the pull request from `p.branch`, which is on origin already; its URL. */
-export async function createPull(gh: GitHub, profile: Profile, p: Pick<Proposal, 'branch' | 'title' | 'body'>): Promise<string> {
+/** Opens the pull request from `p.branch`, which is on origin already; its URL and number. */
+export async function createPull(gh: GitHub, profile: Profile, p: Pick<Proposal, 'branch' | 'title' | 'body'>): Promise<{ url: string; number: number }> {
   const created = await gh.request<{ number: number; html_url: string }>('POST', gh.path('pulls'), { title: p.title, head: p.branch, base: profile.base, body: p.body });
   if (created.status !== 201) throw new Failure(`creating the PR for ${p.branch}: HTTP ${created.status}`);
-  return created.data.html_url;
+  return { url: created.data.html_url, number: created.data.number };
 }

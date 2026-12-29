@@ -166,7 +166,7 @@ export async function proposeSpecs(ctx: Ctx, repo: Repo, profile: Profile, gh: G
   let url: string;
   if (left) {
     await bringUpToDate(ctx, repo, profile, gh, { branch, specs, scope, files: proposed });
-    url = await createPull(gh, profile, { branch, title, body });
+    url = (await createPull(gh, profile, { branch, title, body })).url;
   } else {
     url = (await propose(ctx, repo, profile, gh, { branch, changes, title, body })).url;
   }

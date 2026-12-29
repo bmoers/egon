@@ -299,3 +299,14 @@ text. The review decides this by reading them.
 ## Owner checklist
 
 None.
+
+## Implementation notes
+
+```metrics
+duration_minutes: 72
+fix_rounds: 2
+tokens: 17765258
+cost_usd: 17.10
+session_seconds: 3159
+stopped: 0
+```

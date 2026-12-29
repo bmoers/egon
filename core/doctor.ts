@@ -43,6 +43,7 @@ import { liveSession } from './live-session.ts';
 import { formatCompactWindow, formatSize, hasStage, isUnprotectedMerge, PROFILE_PATH, type BuildLimit, type Profile } from './profile.ts';
 import { personDockerHost } from './cycle.ts';
 import { fetchOrigin, loadBaseProfile, readAtRef, locateRepo, remoteFrBranches, type Repo } from './repo.ts';
+import { asideStandings, asideTrouble, settleAside } from './aside.ts';
 import { headBlob, movedDraftState, settleMovedDrafts } from './drafts.ts';
 import { describeSecret } from './secret.ts';
 import { readHalt, readLock } from './runstate.ts';
@@ -483,11 +484,11 @@ export async function doctor(ctx: Ctx, options: DoctorOptions = {}): Promise<Che
     add({ area: 'git identity', level: 'ok', detail: `${who.name} <${who.email}>, author of the sessions' commits` });
   });
 
-  // Drafts egon ready moved that the base has now (draftChecks).
+  // Drafts egon ready moved that the base has now, or whose pull request is closed (draftChecks).
   if (profile) {
     const p = profile;
     await guard('drafts', async () => {
-      for (const check of await draftChecks(ctx, r, p)) add(check);
+      for (const check of await draftChecks(ctx, r, p, options.connect)) add(check);
     });
   }
 
@@ -1026,6 +1027,7 @@ export async function repairRunState(ctx: Ctx, repo: Repo): Promise<string[]> {
   try {
     const { profile } = await loadBaseProfile(ctx, repo);
     for (const line of await settleMovedDrafts(ctx, repo, profile)) lines.push(`fixed: ${line}`);
+    for (const s of (await settleAside(ctx, repo, profile, () => connect(ctx, repo, profile))).lines) lines.push(`${s.back ? 'fixed' : 'not fixed'}: ${s.line}`);
   } catch {
     // No profile on the base: no draft egon ready could have moved.
   }
@@ -1665,10 +1667,18 @@ async function notifierPermission(tn: string, method: NotifyMethod, runner: Runn
 /**
  * Drafts egon ready moved that the base has now (2026-12-06): egon doctor --fix removes the
  * unchanged ones, and puts an FR edited where it lies back to the commit (2026-12-14); a changed
- * one is the person's.
+ * one is the person's. And the drafts put aside (FR 0056) that a person has to know of: merged with
+ * another text, closed, or GitHub does not say.
  */
-export async function draftChecks(ctx: Ctx, r: Repo, p: Profile): Promise<Check[]> {
+export async function draftChecks(ctx: Ctx, r: Repo, p: Profile, github: (p: Profile) => Promise<GitHub> = (x) => connect(ctx, r, x)): Promise<Check[]> {
   const checks: Check[] = [];
+  for (const { draft, standing } of await asideStandings(ctx, r, p, () => github(p))) {
+    const trouble =
+      standing.is === 'closed'
+        ? { detail: `pull request #${draft.pr} of FR ${draft.id} was closed without a merge, and its draft is still aside`, fix: `egon sync puts it back at ${draft.path}, or names what lies in its place` }
+        : asideTrouble(r, draft, standing);
+    if (trouble) checks.push({ area: 'drafts', level: 'warn', ...trouble });
+  }
   const state = await movedDraftState(ctx, r, p);
   const designWaiting = state.removable.filter((d) => d.kind === 'design');
   if (designWaiting.length > 0) {
@@ -1686,6 +1696,10 @@ export async function draftChecks(ctx: Ctx, r: Repo, p: Profile): Promise<Check[
     );
   }
   for (const d of state.gone) {
+    if (!d.kind) {
+      checks.push({ area: 'drafts', level: 'warn', detail: `the draft of FR ${d.id} (${d.path}) was proposed on ${d.branch}, which is gone from origin, and ${p.base} does not have it as proposed`, fix: `if its pull request was closed, egon ready ${d.id} proposes it again; if it was merged, remove the draft once you don't need it: rm ${d.path}` });
+      continue;
+    }
     checks.push({
       area: 'drafts',
       level: 'warn',

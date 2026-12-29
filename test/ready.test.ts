@@ -11,6 +11,7 @@ import { GitHub } from '../core/github/client.ts';
 import { parseProfile } from '../core/profile.ts';
 import { locateRepo } from '../core/repo.ts';
 import { nextId, ready } from '../core/steps/ready.ts';
+import { bringBack, readAside } from '../core/aside.ts';
 import { movedDraftState, readMovedDrafts, settleMovedDrafts } from '../core/drafts.ts';
 import { testCtx } from './helpers/ctx.ts';
 import { withReadyBy, readFr } from '../core/fr.ts';
@@ -48,6 +49,9 @@ async function world(t: TestContext) {
   return { repo, fake, ctx, r, gh, profile, local };
 }
 
+/** The draft of `id` lies in the checkout while its pull request is open: the person had it put back (FR 0056). */
+const putBack = (w: Awaited<ReturnType<typeof world>>, id: string) => bringBack(w.ctx, w.r, async () => w.gh, id);
+
 const show = (w: Awaited<ReturnType<typeof world>>, ref: string, path: string) => w.fake.git.run(['show', `${ref}:${path}`], { cwd: w.repo.origin });
 
 test('egon id: one above every ID on the base, in this checkout and on the branches of origin', async (t) => {
@@ -71,11 +75,13 @@ test('egon ready: a PR that moves the checkout\'s draft to ready/, without its r
   assert.equal(moved.stdout, mine(frText({ id: '0003' })), 'the review record is gone, ready_by is set, nothing else changed');
   assert.match(moved.stdout, /\nready_by: owner\n---\n/);
   assert.match(lines, /opened https:\/\/github\.test\/o\/r\/pull\/1: FR 0003 to ready/);
-  assert.match(lines, /the draft in this checkout stays until the pull request is merged; egon removes it then, as long as it's unchanged \(docs\/features\/draft\/0003-a-small-feature\.md\)/);
+  assert.doesNotMatch(lines, /draft/, 'FR 0056: nothing of the draft put aside');
   assert.equal(existsSync(join(w.r.worktreesDir, 'docs-fr-0003-ready')), false, 'no worktree left behind');
 
   assert.match((await ready(w.ctx, w.r, w.profile, w.gh, '0003')).join('\n'), /the PR for FR 0003 is open: https:\/\/github\.test\/o\/r\/pull\/1/);
   assert.equal(w.fake.prs.length, 1);
+  await putBack(w, '0003');
+  assert.match((await ready(w.ctx, w.r, w.profile, w.gh, '0003')).join('\n'), /the draft in this checkout stays until the pull request is merged; egon removes it then, as long as it's unchanged \(docs\/features\/draft\/0003-a-small-feature\.md\)/);
 });
 
 test('egon ready: a draft on the base leaves draft/ in the same PR', async (t) => {
@@ -157,9 +163,10 @@ async function commitOnly(w: Awaited<ReturnType<typeof world>>, message: string,
   await w.repo.push();
 }
 
-test('a moved draft stays while its pull request is open, and goes once the base has it, unchanged (2026-12-06)', async (t) => {
+test('a moved draft put back stays while its pull request is open, and goes once the base has it, unchanged (2026-12-06)', async (t) => {
   const w = await world(t);
   await ready(w.ctx, w.r, w.profile, w.gh, '0003');
+  await putBack(w, '0003');
   assert.deepEqual(readMovedDrafts(w.r).map((d) => [d.id, d.path]), [['0003', DRAFT_0003]]);
 
   assert.deepEqual(await settleMovedDrafts(w.ctx, w.r, w.profile), [], 'not merged yet: it stays');
@@ -176,6 +183,7 @@ test('a moved draft stays while its pull request is open, and goes once the base
 test('a moved draft changed since egon ready stays, and is named, never removed', async (t) => {
   const w = await world(t);
   await ready(w.ctx, w.r, w.profile, w.gh, '0003');
+  await putBack(w, '0003');
   w.local('0003-a-small-feature.md', frText({ id: '0003', append: `${REVIEW}\nA thought added later.\n` }));
   await mergeReady(w, '0003');
   assert.deepEqual(await settleMovedDrafts(w.ctx, w.r, w.profile), []);
@@ -188,17 +196,20 @@ test('a moved draft changed since egon ready stays, and is named, never removed'
 test('the next egon ready removes a draft an earlier one moved, before it does its own', async (t) => {
   const w = await world(t);
   await ready(w.ctx, w.r, w.profile, w.gh, '0003');
+  await putBack(w, '0003');
   await mergeReady(w, '0003');
   w.local('0004-a-small-feature.md', frText({ id: '0004' }));
   const lines = await ready(w.ctx, w.r, w.profile, w.gh, '0004');
   assert.match(lines[0] ?? '', /^removed the draft of FR 0003 from this checkout/);
   assert.equal(existsSync(join(w.repo.work, DRAFT_0003)), false);
-  assert.deepEqual(readMovedDrafts(w.r).map((d) => d.id), ['0004']);
+  assert.deepEqual(readMovedDrafts(w.r), []);
+  assert.deepEqual(readAside(w.r).map((a) => a.id), ['0004']);
 });
 
 test('a moved draft the person removed already is forgotten', async (t) => {
   const w = await world(t);
   await ready(w.ctx, w.r, w.profile, w.gh, '0003');
+  await putBack(w, '0003');
   rmSync(join(w.repo.work, DRAFT_0003));
   await mergeReady(w, '0003');
   assert.deepEqual(await settleMovedDrafts(w.ctx, w.r, w.profile), []);
@@ -208,6 +219,7 @@ test('a moved draft the person removed already is forgotten', async (t) => {
 test('another FR with the same ID on the base removes nothing: only the merge of exactly this draft does', async (t) => {
   const w = await world(t);
   await ready(w.ctx, w.r, w.profile, w.gh, '0003');
+  await putBack(w, '0003');
   // Someone else's FR 0003 lands while this pull request is still open: other text, same path.
   w.repo.write({ 'docs/features/ready/0003-a-small-feature.md': frText({ id: '0003', append: '\nAnother author.\n' }) });
   await commitOnly(w, 'docs(fr): another 0003', 'docs/features/ready/0003-a-small-feature.md');
@@ -220,6 +232,7 @@ test('another FR with the same ID on the base removes nothing: only the merge of
 test('a merged draft whose FR moved on to done/ since is still recognised and removed', async (t) => {
   const w = await world(t);
   await ready(w.ctx, w.r, w.profile, w.gh, '0003');
+  await putBack(w, '0003');
   await mergeReady(w, '0003');
   // egon built it meanwhile: the FR left ready/ for done/, with notes.
   await w.repo.git.out(['pull', '--quiet', 'origin', 'main'], { cwd: w.repo.work });
@@ -323,7 +336,7 @@ test('a blocked FR edited again after egon ready, and egon ready again on the op
   const [entry] = readMovedDrafts(w.r);
   const again = REVISED_0006.replace('the revised expectation', 'the revised expectation, once more');
   writeFileSync(join(w.repo.work, BLOCKED_0006), again);
-  assert.match((await ready(w.ctx, w.r, w.profile, w.gh, '0006')).join('\n'), new RegExp(`${BLOCKED_0006} in this checkout is not what the open pull request carries: egon leaves it to you; close the pull request, and egon ready 0006 opens a new one with it`));
+  assert.match((await ready(w.ctx, w.r, w.profile, w.gh, '0006')).join('\n'), new RegExp(`${BLOCKED_0006} in this checkout is not what the open pull request carries: the change is not in it, and egon leaves it to you; close the pull request, and egon ready 0006 opens a new one with it`));
   assert.deepEqual(readMovedDrafts(w.r), [entry], 'the record of what the pull request carries stays');
   await mergeReady(w, '0006');
   const out = await syncOut(w);
@@ -368,7 +381,7 @@ test('egon ready with several IDs: one PR moves them all, checked together, so a
   assert.equal((await show(w, branch, 'docs/features/ready/0003-a-small-feature.md')).stdout, mine(frText({ id: '0003' })), 'without its review record');
   assert.notEqual((await show(w, branch, 'docs/features/draft/0002-a-small-feature.md')).code, 0, "the base's draft leaves draft/");
   assert.match(lines, /opened https:\/\/github\.test\/o\/r\/pull\/1: FRs 0002, 0003, 0007 to ready/);
-  assert.deepEqual(readMovedDrafts(w.r).map((d) => d.id).sort(), ['0003', '0007'], 'both drafts of this checkout wait for the merge');
+  assert.deepEqual(readAside(w.r).map((a) => a.id).sort(), ['0003', '0007'], 'both drafts of this checkout are aside until the merge');
 
   assert.match((await ready(w.ctx, w.r, w.profile, w.gh, '0002', '0003', '0007')).join('\n'), /the PR for FRs 0002, 0003, 0007 is open: https:\/\/github\.test\/o\/r\/pull\/1/);
   assert.equal(w.fake.prs.length, 1);
@@ -420,6 +433,8 @@ test('once the PR of several is merged, every draft it moved goes from this chec
   const w = await world(t);
   w.local('0004-a-small-feature.md', frText({ id: '0004' }));
   await ready(w.ctx, w.r, w.profile, w.gh, '0003', '0004');
+  await putBack(w, '0003');
+  await putBack(w, '0004');
   await w.fake.git.run(['update-ref', 'refs/heads/main', 'refs/heads/docs/frs-0003-0004-ready'], { cwd: w.repo.origin });
   await w.repo.git.out(['fetch', '--quiet', 'origin'], { cwd: w.repo.work });
   assert.equal((await settleMovedDrafts(w.ctx, w.r, w.profile)).length, 2);

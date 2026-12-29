@@ -6,7 +6,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ctx } from '../context.ts';
-import { Failure, Refused, runIt, UsageError } from '../errors.ts';
+import { Failure, Refused, runIt, step, UsageError } from '../errors.ts';
 import { frPathIn, readFr, SECTION, withoutSections, type Fr, someoneElses } from '../fr.ts';
 import type { GitHub } from '../github/client.ts';
 import { openFr, type FrContext } from '../frctx.ts';
@@ -16,10 +16,10 @@ import { fetchOrigin, readAtRef, remoteFrBranches, type Repo } from '../repo.ts'
 import { appendEvent } from '../runstate.ts';
 import { readFrSnapshot, readFrState, saveFrSnapshot, updateFrState, type FrState } from '../state.ts';
 import { donePath } from '../checks/scope.ts';
+import { asideInstead } from '../aside.ts';
 import { blobId, headBlob, rememberMovedDraft } from '../drafts.ts';
-import { buildFrSet, listFrPaths, loadFrFiles, loadFrSet, loadTree } from '../store.ts';
+import { buildFrSet, listFrPaths, loadFrFiles, loadFrSet, loadTree, localFrPaths } from '../store.ts';
 import { prepareWork, workMergeOpen, workState } from '../work.ts';
-import { localFrPaths } from './ready.ts';
 import { releaseFr, type Released } from './release.ts';
 import { reserve } from './reserve.ts';
 import { instanceName, personLogin } from '../instance.ts';
@@ -55,9 +55,21 @@ export async function handOverText(ctx: Ctx, repo: Repo, profile: Profile, id: s
   const basePath = onBase.find(movable);
   // The checkout's file counts where the person wrote or changed it; an unchanged copy of this
   // checkout's commit may be behind the base, whose text then holds.
-  let localPath = localFrPaths(repo, features).filter(isId).find(movable);
-  if (localPath && basePath && (await headBlob(ctx, repo, localPath)) === blobId(readFileSync(join(repo.main, localPath)))) localPath = undefined;
+  // A draft first, as egon ready takes it: a blocked FR copied to draft/ and corrected there lies in both.
+  let localPath: string | undefined;
+  for (const path of open.flatMap((folder) => localFrPaths(repo, features).filter((p) => isId(p) && p.startsWith(folder)))) {
+    if (basePath && (await headBlob(ctx, repo, path)) === blobId(readFileSync(join(repo.main, path)))) continue;
+    localPath = path;
+    break;
+  }
   const source = localPath ?? basePath;
+  // Its draft was proposed, and is out of the checkout until that is decided (FR 0056).
+  const aside = localPath ? undefined : await asideInstead(ctx, repo, profile, id, basePath);
+  if (aside) {
+    throw new Refused(`${basePath ? `${basePath} on ${base} has the text of FR ${id} from before your draft` : `FR ${id} is not on ${base} yet`}: ${aside.url} proposes the draft, and egon keeps it aside meanwhile`, {
+      steps: [step('Merge that pull request, and start the FR then. Or close it, and get the draft back to build it here:', `egon ready --back ${id}`)],
+    });
+  }
   if (!source) throw new UsageError(`no FR ${id} in draft/, blocked/ or ready/ of this checkout or of ${base}`);
   const bytes = localPath ? readFileSync(join(repo.main, localPath)) : await readAtRef(ctx, repo, base, source);
   if (!bytes) throw new Failure(`cannot read ${source}`);

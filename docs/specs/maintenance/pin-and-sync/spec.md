@@ -273,13 +273,13 @@ refused for the pin first, and as a profile error only under its own pin.
 
 ### Requirement: egon sync puts back what egon's merged pull requests proposed from this checkout
 
-Files that egon proposed from this checkout in a pull request (a draft moved to `ready/`, a
-blocked FR edited where it lies, a spec, files of the design) stay in the checkout until that
-pull request is merged, and would then keep `git pull` from bringing the merged version. Once the
-base has them, `egon sync` puts each unchanged file back to what this checkout's commit has: a
-file the commit does not have is removed, any other goes back to its committed version. It says
-so in a line per file, and in one line for all files of the design. A file the person changed
-since stays as it is.
+Files that egon proposed from this checkout in a pull request and that stay in it until the merge
+(a blocked FR edited where it lies, a spec, files of the design, a draft a person had egon put
+back) would then keep `git pull` from bringing the merged version. Once the base has them, `egon
+sync` puts each unchanged file back to what this checkout's commit has: a file the commit does not
+have is removed, any other goes back to its committed version. It says so in a line per file, and
+in one line for all files of the design. A file the person changed since stays as it is. A draft
+that `egon ready` put aside is settled by the rules of `project/drafts`.
 
 #### Scenario: A merged design
 
@@ -319,12 +319,18 @@ rebases or overwrites the person's changes; it still ends with exit 0.
 At its end `egon sync` says, each in one line and only where there is something: how many files
 of this checkout wait in pull requests egon opened and stay until those are merged; how many were
 proposed in pull requests whose branch is gone, which `egon doctor` names with what to do; and
-how many changed here since egon proposed them, which are the person's.
+how many changed here since egon proposed them, which are the person's. A draft put aside whose
+pull request is open is not among them: nothing of it is in the checkout, and nothing is to do.
 
 #### Scenario: A pull request not merged yet
 
-- **WHEN** egon proposed a draft from this checkout and its pull request is open
+- **WHEN** egon proposed a spec from this checkout and its pull request is open
 - **THEN** `egon sync` says one file waits in a pull request egon opened, and leaves it
+
+#### Scenario: A draft put aside
+
+- **WHEN** the only pull request that waits is that of a draft put aside
+- **THEN** `egon sync` says nothing of it
 
 ### Requirement: egon sync is a person's command
 
