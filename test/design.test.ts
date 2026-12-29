@@ -2,7 +2,7 @@
 // folder, egon ready with the screens, egon design, the queue and the skill.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { imageName, parseScreensReadme, renderManifest, screensProblems, systemProblems } from '../core/design.ts';
 import { readMovedDrafts, settleMovedDrafts } from '../core/drafts.ts';
@@ -155,6 +155,31 @@ test('egon ready takes the screens and the changes to the system into the FR\'s 
   assert.match((await settleMovedDrafts(w.ctx, w.r, w.profile)).join('\n'), /put back this checkout's committed version of 12 file\(s\) of the design \(12 new ones removed\)/);
   assert.equal(existsSync(join(w.repo.work, 'docs/design/screens/0003/list-empty.html')), false, 'git pull brings them now');
   assert.equal(existsSync(join(w.repo.work, 'docs/design/system/tokens.css')), false);
+});
+
+test('egon ready again on the open pull request of a draft put aside says whether the screens as they are now are in it (FR 0056)', async (t) => {
+  for (const onBase of [true, false]) {
+    const w = await world(t);
+    for (const [n, b] of fullSystem()) w.put({ [`docs/design/system/${n}`]: b });
+    for (const [n, b] of screens({ 'list-empty.html': '<p/>' }, TABLE, DEFAULT_DESIGN, '0003')) w.put({ [`docs/design/screens/0003/${n}`]: b });
+    if (onBase) {
+      // The pull request then carries no file of the design.
+      await w.repo.commit('docs(design): the screens of 0003');
+      await w.repo.push();
+    }
+    w.put({ 'docs/features/draft/0003-a-small-feature.md': frText({ id: '0003', frontmatter: 'design: true', body: REQUIREMENTS_BODY }) });
+    await ready(w.ctx, w.r, w.profile, w.gh, '0003');
+    assert.equal(existsSync(join(w.repo.work, 'docs/features/draft/0003-a-small-feature.md')), false);
+    const again = async () => (await ready(w.ctx, w.r, w.profile, w.gh, '0003')).join('\n');
+    assert.match(await again(), /the PR for FR 0003 is open: .*; merge it, and egon run takes the FR/, `unchanged, on the base: ${onBase}`);
+    w.put({ 'docs/design/screens/0003/list-empty.html': '<p>changed</p>' });
+    assert.match(await again(), /is open: .*; this checkout's screens and design as they are now are not in it: close it, and egon ready 0003 opens a new one with them/, `changed, on the base: ${onBase}`);
+    w.put({ 'docs/design/screens/0003/list-empty.html': '<p/>' });
+    rmSync(join(w.repo.work, 'docs/design/system/README.md'));
+    w.put({ 'docs/design/system/README.md': 'another system' });
+    assert.match(await again(), /as they are now are not in it/, `the system, on the base: ${onBase}`);
+    assert.equal(w.fake.prs.length, 1);
+  }
 });
 
 test('egon ready refuses an FR with design whose screens would not pass, and names why', async (t) => {

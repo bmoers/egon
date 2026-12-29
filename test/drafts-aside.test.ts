@@ -14,6 +14,7 @@ import { withReadyBy } from '../core/fr.ts';
 import { GitHub } from '../core/github/client.ts';
 import { parseProfile } from '../core/profile.ts';
 import { readAside, settleAside } from '../core/aside.ts';
+import { readMovedDrafts, rememberProposedSpec } from '../core/drafts.ts';
 import { loadBaseProfile, locateRepo } from '../core/repo.ts';
 import { handOverText, startConversation } from '../core/steps/implement.ts';
 import { nextId, ready } from '../core/steps/ready.ts';
@@ -731,6 +732,81 @@ test('R3: where egon ready refuses because of an open pull request, it says too 
     await assert.rejects(propose(w, ...ids), (e: unknown) => e instanceof Refused && /pull\/1/.test(e.message) && NOT_CARRIED_0005.test(e.message), ids.join());
   }
   assert.equal(w.fake.prs.length, 1);
+});
+
+/** The base has FR 0004 in blocked/; the person moved it to draft/ in the checkout and corrected it there. */
+async function correctedBlocked(w: World): Promise<string> {
+  const blocked = 'docs/features/blocked/0004-a-small-feature.md';
+  w.write(blocked, frText({ id: '0004', append: '\n## Blocked\n\nStop condition 7.\n' }));
+  await w.repo.git.out(['add', '--', blocked], { cwd: w.repo.work });
+  await w.repo.git.out(['commit', '--quiet', '-m', 'chore(fr): block 0004'], { cwd: w.repo.work });
+  await w.repo.push();
+  rmSync(join(w.repo.work, blocked));
+  const corrected = draftText('0004').replace('Do the thing.', 'Do the thing well.');
+  w.write(draftPath('0004'), corrected);
+  return corrected;
+}
+
+test('R2: GitHub does not say what became of the pull request: egon ready never proposes the text the draft put aside corrects', async (t) => {
+  const w = await world(t);
+  const corrected = await correctedBlocked(w);
+  await propose(w, '0004');
+  await propose(w, '0005');
+  await close(w, { branch: 'deleted' });
+  await close(w, { branch: 'deleted' }, 2);
+  // Only the question what became of them fails; everything else of GitHub answers.
+  const silent: Runner = async (command, args, options) => (/\/pulls\/[0-9]+$/.test(String(args[4])) ? unreachable(command, args, options) : w.fake.runner(command, args, options));
+  // 0004 is in blocked/ on the base, 0005 nowhere but aside; alone, and together with another.
+  w.write(draftPath('0006'), draftText('0006'));
+  for (const [ids, named] of [[['0004'], '0004'], [['0005'], '0005'], [['0004', '0006'], '0004']] as const) {
+    await assert.rejects(readyCommand.run(w.command(silent), [...ids]), (e: unknown) => e instanceof Refused && e.message.includes(`egon ready --back ${named}`), ids.join());
+  }
+  assert.equal(w.fake.prs.length, 2);
+  assert.equal(copies(w, corrected).length, 1);
+  assert.equal(w.read(draftPath('0006')), draftText('0006'));
+  // Once GitHub answers, the corrected text is what is proposed.
+  await propose(w, '0004');
+  assert.match(await w.fake.git.out(['show', `refs/heads/${w.fake.prs[2]?.head}:${readyPath('0004')}`], { cwd: w.repo.origin }), /Do the thing well\./);
+});
+
+/** Drafts 0004 and 0005 brought back and merged as proposed, 0005 changed on the base since: git asks origin how its pull request ended. */
+async function bothBackAndMerged(t: TestContext, meanwhile: (w: World) => void) {
+  const w = await world(t);
+  await propose(w, '0004', '0005');
+  await back(w, '0004');
+  await back(w, '0005');
+  await merge(w);
+  await changeOnBase(w, '0005');
+  const ctx = w.command();
+  const run = ctx.git.run.bind(ctx.git);
+  let asked = 0;
+  ctx.git.run = async (args, options) => {
+    if (args[0] === 'fetch' && args.some((a) => a.includes('refs/pull/'))) {
+      asked += 1;
+      if (asked === 1) meanwhile(w);
+    }
+    return run(args, options);
+  };
+  assert.equal(await sync.run(ctx, []), EXIT.ok);
+  assert.ok(asked > 0, 'git asked origin');
+  return { w, out: ctx.captured.stdout.join('\n') };
+}
+
+test('R5: a draft saved while egon sync settles another stays as it is now', async (t) => {
+  const changed = `${draftText('0004')}\nSaved while git fetched.\n`;
+  const { w, out } = await bothBackAndMerged(t, (x) => x.write(draftPath('0004'), changed));
+  assert.equal(w.read(draftPath('0004')), changed);
+  assert.equal(w.read(draftPath('0005')), undefined);
+  assert.doesNotMatch(out, /removed the draft of FR 0004/);
+  assert.match(out, /1 file\(s\) changed here since egon proposed them/);
+});
+
+test('R5: what another command remembers while egon sync settles is not forgotten', async (t) => {
+  const { w } = await bothBackAndMerged(t, (x) => {
+    x.write(SPEC, spec('Titles become slugs in links.'));
+    rememberProposedSpec(x.r, new Date(), { capability: 'slugs', path: SPEC, bytes: readFileSync(join(x.repo.work, SPEC)), branch: 'docs/specs-slugs' });
+  });
+  assert.deepEqual(readMovedDrafts(w.r).map((d) => d.path), [SPEC]);
 });
 
 test('R4.1: egon id counts a draft put aside whose branch is gone', async (t) => {
