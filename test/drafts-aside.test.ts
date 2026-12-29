@@ -3,7 +3,7 @@
 // the person asks. The numbers are the FR's scenarios.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { ready as readyCommand } from '../core/commands/ready.ts';
 import { specs as specsCommand } from '../core/commands/specs.ts';
@@ -325,6 +325,38 @@ test('R2: egon ended before the copy went: the draft lies in draft/ already, and
   await propose(w, '0004');
   await close(w);
   w.write(draftPath('0004'), draftText('0004'));
+  assert.match(await syncOut(w), /its draft is back in this checkout/);
+  assert.equal(w.read(draftPath('0004')), draftText('0004'));
+  assert.deepEqual(copies(w, draftText('0004')), []);
+});
+
+test('R2: egon ended in the middle of putting a draft back, and the person edited it since: the edit is never overwritten', async (t) => {
+  const w = await world(t);
+  await propose(w, '0004');
+  await close(w);
+  const [copy] = copies(w, draftText('0004'));
+  assert.ok(copy);
+  // As egon leaves it when it ends right after the draft is back: its own name for the same file is still there.
+  const leftover = join(w.repo.work, `${copy}.back`);
+  writeFileSync(leftover, draftText('0004'));
+  linkSync(leftover, join(w.repo.work, draftPath('0004')));
+  const edited = `${draftText('0004')}\nA thought after the interruption.\n`;
+  w.write(draftPath('0004'), edited);
+  const out = await syncOut(w);
+  assert.equal(w.read(draftPath('0004')), edited);
+  assert.deepEqual(copies(w, draftText('0004')), [copy], 'the copy stays, and nothing is left beside it');
+  assert.ok(out.includes(copy) && out.includes(draftPath('0004')), out);
+  assert.equal(existsSync(leftover), false);
+});
+
+test('R2: the same without an edit: the draft is back, and nothing is left behind', async (t) => {
+  const w = await world(t);
+  await propose(w, '0004');
+  await close(w);
+  const [copy] = copies(w, draftText('0004'));
+  const leftover = join(w.repo.work, `${copy}.back`);
+  writeFileSync(leftover, draftText('0004'));
+  linkSync(leftover, join(w.repo.work, draftPath('0004')));
   assert.match(await syncOut(w), /its draft is back in this checkout/);
   assert.equal(w.read(draftPath('0004')), draftText('0004'));
   assert.deepEqual(copies(w, draftText('0004')), []);
